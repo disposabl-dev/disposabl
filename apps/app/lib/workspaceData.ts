@@ -650,7 +650,6 @@ export function useLiveWorkspaceData(
         : {}),
       visibility: entry.app.visibility as AppVisibility,
       access: entry.app.access as AppAccessLevel,
-      isV2: true,
       _creationTime: entry.app.createdAt,
       deployments: entry.deployments.map((d) => ({
         _id: String(d._id),

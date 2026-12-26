@@ -222,31 +222,11 @@ describe("v2/users & agentV2 GDPR erasure", () => {
       ctx.storage.store(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" })),
     );
     const { victimV2AppId, otherV2AppId } = await t.run(async (ctx) => {
-      await ctx.db.insert("apps", {
-        userId,
-        name: "My App",
-        slug: "my-app",
-        iconStorageId: iconBlobId,
-        platforms: ["web"],
-        githubOwner: "acme",
-        githubRepoName: "my-app",
-        githubRepositoryId: 101,
-        convexProjectId: 202,
-      });
-      await ctx.db.insert("apps", {
-        userId: otherUserId,
-        name: "Other App",
-        slug: "other-app",
-        platforms: ["web"],
-        githubOwner: "acme",
-        githubRepoName: "other-app",
-        githubRepositoryId: 102,
-        convexProjectId: 203,
-      });
       const vApp = await ctx.db.insert("v2Apps", {
         userId,
         idempotencyKey: "k-victim",
         name: "Victim V2",
+        iconStorageId: iconBlobId,
         platforms: ["web"],
         features: [],
         visibility: "private",
@@ -257,6 +237,27 @@ describe("v2/users & agentV2 GDPR erasure", () => {
           convex: { teamId: 1, projectId: 211, deploymentName: "prod-v2", siteUrl: "https://prod-v2.convex.site" },
           readyAt: Date.now(),
         },
+      });
+      await ctx.db.insert("appDomains", {
+        userId,
+        appId: vApp,
+        hostname: "victim-v2.example.com",
+        apexDomain: "example.com",
+        isApex: false,
+        routingMode: "gateway",
+        source: "external",
+        isPrimary: true,
+        verificationToken: "tok-victim",
+        state: {
+          kind: "active",
+          dnsRecords: [],
+          convexSyncStatus: "synced",
+          statusSummary: "Active",
+          verifiedAt: Date.now(),
+          lastCheckedAt: Date.now(),
+        },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
       });
       await ctx.db.insert("v2AppMembers", {
         appId: vApp,
@@ -351,7 +352,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     expect(await t.run((ctx) => ctx.db.system.get("_storage", iconBlobId))).toBeNull();
     expect(
       await t.run((ctx) =>
-        ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+        ctx.db.query("appDomains").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ),
     ).toEqual([]);
     expect(

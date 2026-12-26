@@ -5,7 +5,7 @@ import type { Id } from "../_generated/dataModel";
 import { action, type ActionCtx } from "../_generated/server";
 import { resolveStorePublishingCredentials } from "../v2/lib/account";
 import { platform } from "../functions";
-import { ensure } from "../lib/core";
+import { ensure } from "../v2/lib/core";
 import { storeKind } from "../components/publishing/schema";
 
 const MD5_S = [
@@ -134,14 +134,14 @@ async function uploadToApplePresignedUrls(
   }
 }
 
-async function requireOwnedApp(ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">) {
-  const app = await ctx.runQuery(internal.apps.internal.getOwned, { userId, appId });
+async function requireOwnedApp(ctx: ActionCtx, userId: Id<"users">, appId: Id<"v2Apps">) {
+  const app = await ctx.runQuery(internal.v2.apps.internal.getOwned, { userId, appId });
   ensure(app, "App not found.", 404);
   return app;
 }
 
 const uploadScreenshotsArgs = {
-  appId: v.id("apps"),
+  appId: v.id("v2Apps"),
   store: storeKind,
   displayType: v.string(),
   locale: v.optional(v.string()),
@@ -175,7 +175,7 @@ async function uploadScreenshotsImpl(
   ctx: ActionCtx,
   args: {
     userId: Id<"users">;
-    appId: Id<"apps">;
+    appId: Id<"v2Apps">;
     store: "apple" | "play";
     displayType: string;
     locale?: string;
@@ -336,7 +336,7 @@ export const uploadScreenshotsForUser = platform.internalAction({
 });
 
 const uploadVideoArgs = {
-  appId: v.id("apps"),
+  appId: v.id("v2Apps"),
   previewType: v.string(),
   locale: v.optional(v.string()),
   versionName: v.optional(v.string()),
@@ -361,7 +361,7 @@ async function uploadVideoImpl(
   ctx: ActionCtx,
   args: {
     userId: Id<"users">;
-    appId: Id<"apps">;
+    appId: Id<"v2Apps">;
     previewType: string;
     locale?: string;
     versionName?: string;

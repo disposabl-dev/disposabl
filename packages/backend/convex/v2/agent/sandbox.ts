@@ -42,8 +42,8 @@ import {
   TOOLCHAIN_SYNC_PATH,
   TOOLCHAIN_SYNC_VERSION,
 } from "./toolchainSync";
-import { resolveConvexToken } from "../../lib/convex";
-import { resolveGithubToken } from "../../lib/github";
+import { resolveConvexToken } from "../lib/convex";
+import { resolveGithubToken } from "../lib/github";
 import { budget, checkCredits, CREDIT, toCredits } from "../billing";
 
 export { getSandboxProvider, type SandboxProvider };

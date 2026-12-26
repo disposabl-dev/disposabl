@@ -8,7 +8,7 @@ import sodium from "libsodium-wrappers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import { sealSecret } from "../convex/lib/core";
+import { sealSecret } from "../convex/v2/lib/core";
 import schema from "../convex/schema";
 import { V2_APP_RETRY_DELAYS_MS } from "../convex/v2/apps/machine";
 import { SCOPES } from "../convex/v2/lib/crypto";
@@ -225,7 +225,7 @@ describe("v2/apps resumable creation state machine", () => {
     });
     expect(ready?.url).toBe("https://orbit-2.disposabl.xyz");
     expect(createdRepos).toEqual(["orbit", "orbit-2"]);
-    expect(await t.query(api.gateway.index.resolve, { hostname: "orbit-2.disposabl.xyz" })).toEqual({
+    expect(await t.query(api.v2.gateway.resolve, { hostname: "orbit-2.disposabl.xyz" })).toEqual({
       origin: "https://happy-orbit-123.convex.site",
     });
 
@@ -577,7 +577,7 @@ describe("v2/apps resumable creation state machine", () => {
     expect(cxCreates).toBe(2);
   });
 
-  test("shares slug namespace with legacy apps, retries personal GitHub 503, and cleans up unused iconSvg on idempotent replay", async () => {
+  test("avoids existing slug collisions, retries personal GitHub 503, and cleans up unused iconSvg on idempotent replay", async () => {
     const { t } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
@@ -591,16 +591,21 @@ describe("v2/apps resumable creation state machine", () => {
         github: { owner: "alice", installationId: "101", member: { id: 7, login: "alice" }, userToken },
         convex: { teamId: 42, teamSlug: "acme-team", accessToken: cxToken },
       });
-      // Legacy v1 app already claims "shared-slug"
-      await ctx.db.insert("apps", {
+      // Existing v2 app already claims "shared-slug"
+      await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "existing-shared-slug",
         name: "Shared Slug",
-        slug: "shared-slug",
         platforms: ["web"],
-        githubOwner: "alice",
-        githubRepoName: "shared-slug",
-        githubRepositoryId: 7001,
-        convexProjectId: 7002,
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "shared-slug",
+          github: { owner: "alice", installationId: "101", repoName: "shared-slug", repositoryId: 7001 },
+          convex: { teamId: 42, projectId: 7002, deploymentName: "shared-slug", siteUrl: "https://shared-slug.convex.site" },
+          readyAt: Date.now(),
+        },
       });
     });
 
@@ -642,17 +647,7 @@ describe("v2/apps resumable creation state machine", () => {
       idempotencyKey: "dup-icon-key",
       wait: false,
     });
-    expect(first.slug).toBe("shared-slug-2"); // Avoided collision with legacy apps table
-
-    // Legacy allocator also sees v2Apps slugs
-    const legacyNext = await t.query(internal.apps.internal.nextSlug, {
-      userId,
-      name: "Shared Slug",
-      github: { owner: "alice", installationId: "101", member: { id: 7, login: "alice" }, userToken },
-      teamId: 42,
-      from: 1,
-    });
-    expect(legacyNext.slug).toBe("shared-slug-3");
+    expect(first.slug).toBe("shared-slug-2"); // Avoided collision with existing v2Apps row
 
     // Duplicate create with iconSvg must NOT leak an extra _storage blob
     const replay = await authed.action(api.v2.apps.index.create, {

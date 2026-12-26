@@ -1,10 +1,8 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
-import { ensure, SECRET_NAME_RE, unsealSecret } from "../../lib/core";
+import { ensure, SECRET_NAME_RE, unsealSecret } from "./core";
 
 const BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
-
-export type AnyAppId = Id<"apps"> | Id<"v2Apps">;
 
 export const SCOPES = {
   appleAuth: "v2:appleAuth",
@@ -13,10 +11,10 @@ export const SCOPES = {
   appleIosCert: "v2:apple:iosCert",
   appleMacosCert: "v2:apple:macosCert",
   play: "v2:play",
-  appAppleAuth: (id: AnyAppId) => `v2:app:${id}:appleAuth`,
-  appGoogleAuth: (id: AnyAppId) => `v2:app:${id}:googleAuth`,
-  appKeystore: (id: AnyAppId) => `v2:app:${id}:androidKeystore`,
-  appSecret: (id: AnyAppId, name: string) => `v2:app:${id}:secret:${name}`,
+  appAppleAuth: (id: Id<"v2Apps">) => `v2:app:${id}:appleAuth`,
+  appGoogleAuth: (id: Id<"v2Apps">) => `v2:app:${id}:googleAuth`,
+  appKeystore: (id: Id<"v2Apps">) => `v2:app:${id}:androidKeystore`,
+  appSecret: (id: Id<"v2Apps">, name: string) => `v2:app:${id}:secret:${name}`,
 } as const;
 
 export const defined = (obj: Record<string, unknown>) =>

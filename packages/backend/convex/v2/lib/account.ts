@@ -1,10 +1,8 @@
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "../../_generated/server";
-import { ensure } from "../../lib/core";
-import { collectAppleSecrets } from "./apple";
+import { ensure } from "./core";
 import { SCOPES, unsealOrThrow } from "./crypto";
-import { collectGoogleSecrets } from "./google";
 
 export async function readAccount(ctx: QueryCtx, userId: Id<"users">) {
   ensure(await ctx.db.get("users", userId), "Account unavailable.");
@@ -38,19 +36,4 @@ export async function resolveStorePublishingCredentials(
     };
   }
   return result;
-}
-
-export async function resolveStoreGithubEntries(
-  ctx: ActionCtx,
-  userId: Id<"users">,
-  platforms: readonly string[] = ["ios", "android", "macos"],
-): Promise<Array<{ name: string; value: string }>> {
-  const account: Doc<"v2Connections"> | null = await ctx.runQuery(internal.v2.connections.internal.getAccountRow, { userId });
-  if (!account) return [];
-  const fakeApp = { _id: "" as Id<"apps">, platforms: [...platforms] } as Doc<"apps">;
-  const [appleRes, googleRes] = await Promise.all([
-    collectAppleSecrets(userId, fakeApp, account, null, { iap: false, clearUnconfiguredAuth: false }),
-    collectGoogleSecrets(userId, fakeApp, account, null, { iap: false, clearUnconfiguredAuth: false, clearRemovedKeystore: false }),
-  ]);
-  return [...appleRes.gh, ...googleRes.gh].flatMap(([name, value]) => (value === null ? [] : [{ name, value }]));
 }

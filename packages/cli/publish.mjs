@@ -152,15 +152,17 @@ function detectVideoMeta(filePath, bytes) {
 async function resolveAppId(appRef, callApi) {
   const clean = appRef?.trim();
   if (!clean) throw new Error("Missing required option --app <slug|id>.");
-  const apps = await callApi("apps/list", "GET", {});
+  const apps = await callApi("v2/apps/list", "GET", {});
   const list = Array.isArray(apps) ? apps : [];
   const match = list.find(
-    (a) => a && (a._id === clean || a.slug?.toLowerCase() === clean.toLowerCase()),
+    (entry) =>
+      entry?.app &&
+      (entry.app.appId === clean || entry.app.slug?.toLowerCase() === clean.toLowerCase()),
   );
-  if (!match?._id) {
-    throw new Error(`Could not find app "${clean}". Run \`disposabl apps list\` to view your apps.`);
+  if (!match?.app?.appId) {
+    throw new Error(`Could not find app "${clean}". Run \`disposabl v2 apps list\` to view your apps.`);
   }
-  return match._id;
+  return match.app.appId;
 }
 
 async function stageAsset(callApi, filePath, contentType) {

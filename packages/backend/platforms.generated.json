@@ -16,1111 +16,6 @@
   },
   "operations": [
     {
-      "path": "apps/actions/create",
-      "name": "apps_actions_create",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Create new apps with optional package name and logo.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "platforms": {
-            "type": "array",
-            "items": {
-              "enum": [
-                "web",
-                "android",
-                "ios",
-                "macos",
-                "api",
-                "mcp",
-                "cli",
-                "sdk",
-                "claude-plugin",
-                "codex-plugin"
-              ]
-            }
-          },
-          "features": {
-            "type": "array",
-            "items": {
-              "const": "authentication"
-            }
-          },
-          "packageName": {
-            "type": "string"
-          },
-          "iconStorageId": {
-            "type": "string",
-            "description": "ID of a document in \"_storage\""
-          },
-          "iconSvg": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "string",
-        "description": "ID of a document in \"apps\""
-      }
-    },
-    {
-      "path": "apps/actions/setBranding",
-      "name": "apps_actions_setBranding",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Set an app's package name and/or logo (uploaded storageId or inline SVG).",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          },
-          "packageName": {
-            "type": "string"
-          },
-          "iconStorageId": {
-            "type": "string",
-            "description": "ID of a document in \"_storage\""
-          },
-          "iconSvg": {
-            "type": "string"
-          },
-          "clearIcon": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          },
-          "packageName": {
-            "type": "string"
-          },
-          "iconUrl": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "packageName"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "apps/createIconUploadUrl",
-      "name": "apps_createIconUploadUrl",
-      "kind": "mutation",
-      "method": "POST",
-      "destructive": false,
-      "description": "Get a one-time upload URL for uploading an app logo/icon image (PNG, JPEG, WebP, or SVG).",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "uploadUrl": {
-            "type": "string"
-          },
-          "maxBytes": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "uploadUrl",
-          "maxBytes"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "apps/delete",
-      "name": "apps_delete",
-      "kind": "action",
-      "method": "DELETE",
-      "destructive": true,
-      "description": "Delete an app along with its GitHub repository, Convex project, previews, deployments, and storage files.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          },
-          "deletedGithubRepo": {
-            "type": "boolean"
-          },
-          "deletedConvexProject": {
-            "type": "boolean"
-          },
-          "deletedPreviews": {
-            "type": "number"
-          },
-          "deletedDeployments": {
-            "type": "number"
-          },
-          "deletedFiles": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "appId",
-          "deletedGithubRepo",
-          "deletedConvexProject",
-          "deletedPreviews",
-          "deletedDeployments",
-          "deletedFiles"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "apps/get",
-      "name": "apps_get",
-      "kind": "query",
-      "method": "GET",
-      "destructive": false,
-      "description": "View your apps and downloads.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "ui": {
-        "slug": "apps-list-view",
-        "target": "components/apps/AppsListView"
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "app": {
-                "type": "object",
-                "properties": {
-                  "userId": {
-                    "type": "string",
-                    "description": "ID of a document in \"users\""
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "slug": {
-                    "type": "string"
-                  },
-                  "packageName": {
-                    "type": "string"
-                  },
-                  "platforms": {
-                    "type": "array",
-                    "items": {
-                      "enum": [
-                        "web",
-                        "android",
-                        "ios",
-                        "macos",
-                        "api",
-                        "mcp",
-                        "cli",
-                        "sdk",
-                        "claude-plugin",
-                        "codex-plugin"
-                      ]
-                    }
-                  },
-                  "features": {
-                    "type": "array",
-                    "items": {
-                      "const": "authentication"
-                    }
-                  },
-                  "authSettings": {
-                    "type": "object",
-                    "properties": {
-                      "appleEnabled": {
-                        "type": "boolean"
-                      },
-                      "appleServicesId": {
-                        "type": "string"
-                      },
-                      "googleEnabled": {
-                        "type": "boolean"
-                      },
-                      "googleMode": {
-                        "enum": [
-                          "account",
-                          "custom"
-                        ]
-                      }
-                    },
-                    "additionalProperties": false
-                  },
-                  "githubOwner": {
-                    "type": "string"
-                  },
-                  "githubInstallationId": {
-                    "type": "string"
-                  },
-                  "githubRepoName": {
-                    "type": "string"
-                  },
-                  "githubRepositoryId": {
-                    "type": "number"
-                  },
-                  "convexProjectId": {
-                    "type": "number"
-                  },
-                  "convexSiteUrl": {
-                    "type": "string"
-                  },
-                  "feedbackKeyHash": {
-                    "type": "string"
-                  },
-                  "_id": {
-                    "type": "string",
-                    "description": "ID of a document in \"apps\""
-                  },
-                  "_creationTime": {
-                    "type": "number"
-                  },
-                  "url": {
-                    "type": "string"
-                  },
-                  "iconUrl": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "userId",
-                  "name",
-                  "slug",
-                  "platforms",
-                  "githubOwner",
-                  "githubRepoName",
-                  "githubRepositoryId",
-                  "convexProjectId",
-                  "_id",
-                  "_creationTime"
-                ],
-                "additionalProperties": false
-              },
-              "deployments": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "_id": {
-                      "type": "string",
-                      "description": "ID of a document in \"deployments\""
-                    },
-                    "_creationTime": {
-                      "type": "number"
-                    },
-                    "appId": {
-                      "type": "string",
-                      "description": "ID of a document in \"apps\""
-                    },
-                    "previewId": {
-                      "type": "string",
-                      "description": "ID of a document in \"previews\""
-                    },
-                    "environment": {
-                      "enum": [
-                        "preview",
-                        "production"
-                      ]
-                    },
-                    "platform": {
-                      "enum": [
-                        "web",
-                        "android",
-                        "ios",
-                        "macos",
-                        "api",
-                        "mcp",
-                        "cli",
-                        "sdk",
-                        "claude-plugin",
-                        "codex-plugin"
-                      ]
-                    },
-                    "commitSha": {
-                      "type": "string"
-                    },
-                    "runCreatedAt": {
-                      "type": "number"
-                    },
-                    "runId": {
-                      "type": "number"
-                    },
-                    "status": {
-                      "enum": [
-                        "pending",
-                        "building",
-                        "success",
-                        "error",
-                        "skipped",
-                        "failed"
-                      ]
-                    },
-                    "type": {
-                      "enum": [
-                        "ota",
-                        "native"
-                      ]
-                    },
-                    "artifacts": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "fileId": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "url": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "fileId",
-                          "name"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "errorMessage": {
-                      "type": "string"
-                    },
-                    "url": {
-                      "type": "string"
-                    },
-                    "updatedAt": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "_id",
-                    "_creationTime",
-                    "appId",
-                    "environment",
-                    "platform",
-                    "commitSha",
-                    "status",
-                    "type",
-                    "updatedAt"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            },
-            "required": [
-              "app",
-              "deployments"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "null"
-          }
-        ]
-      }
-    },
-    {
-      "path": "apps/list",
-      "name": "apps_list",
-      "kind": "query",
-      "method": "GET",
-      "destructive": false,
-      "description": "See your list of apps.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "ui": {
-        "slug": "apps-list-view",
-        "target": "components/apps/AppsListView",
-        "title": "Disposabl Apps",
-        "description": "Interactive list of your Disposabl apps and production deployments."
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "userId": {
-              "type": "string",
-              "description": "ID of a document in \"users\""
-            },
-            "name": {
-              "type": "string"
-            },
-            "slug": {
-              "type": "string"
-            },
-            "packageName": {
-              "type": "string"
-            },
-            "platforms": {
-              "type": "array",
-              "items": {
-                "enum": [
-                  "web",
-                  "android",
-                  "ios",
-                  "macos",
-                  "api",
-                  "mcp",
-                  "cli",
-                  "sdk",
-                  "claude-plugin",
-                  "codex-plugin"
-                ]
-              }
-            },
-            "features": {
-              "type": "array",
-              "items": {
-                "const": "authentication"
-              }
-            },
-            "authSettings": {
-              "type": "object",
-              "properties": {
-                "appleEnabled": {
-                  "type": "boolean"
-                },
-                "appleServicesId": {
-                  "type": "string"
-                },
-                "googleEnabled": {
-                  "type": "boolean"
-                },
-                "googleMode": {
-                  "enum": [
-                    "account",
-                    "custom"
-                  ]
-                }
-              },
-              "additionalProperties": false
-            },
-            "githubOwner": {
-              "type": "string"
-            },
-            "githubInstallationId": {
-              "type": "string"
-            },
-            "githubRepoName": {
-              "type": "string"
-            },
-            "githubRepositoryId": {
-              "type": "number"
-            },
-            "convexProjectId": {
-              "type": "number"
-            },
-            "convexSiteUrl": {
-              "type": "string"
-            },
-            "feedbackKeyHash": {
-              "type": "string"
-            },
-            "_id": {
-              "type": "string",
-              "description": "ID of a document in \"apps\""
-            },
-            "_creationTime": {
-              "type": "number"
-            },
-            "url": {
-              "type": "string"
-            },
-            "iconUrl": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "userId",
-            "name",
-            "slug",
-            "platforms",
-            "githubOwner",
-            "githubRepoName",
-            "githubRepositoryId",
-            "convexProjectId",
-            "_id",
-            "_creationTime"
-          ],
-          "additionalProperties": false
-        }
-      }
-    },
-    {
-      "path": "apps/settings/checkLiveAuthForUser",
-      "name": "apps_settings_checkLiveAuthForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Verify live auth:providers status (Google and Apple sign-in) on an app's deployed Convex production backend.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "google": {
-            "type": "boolean"
-          },
-          "apple": {
-            "type": "boolean"
-          },
-          "site": {
-            "type": "string"
-          },
-          "error": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "enabled",
-          "google",
-          "apple"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "apps/settings/configureAuthForUser",
-      "name": "apps_settings_configureAuthForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Enable, update, or disable Sign in with Apple or Sign in with Google for an app using account-level Connections or app-specific overrides, and sync immediately to Convex production.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          },
-          "provider": {
-            "enum": [
-              "apple",
-              "google"
-            ]
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "servicesId": {
-            "type": "string"
-          },
-          "teamId": {
-            "type": "string"
-          },
-          "keyId": {
-            "type": "string"
-          },
-          "privateKey": {
-            "type": "string"
-          },
-          "fileName": {
-            "type": "string"
-          },
-          "googleMode": {
-            "enum": [
-              "account",
-              "custom"
-            ]
-          },
-          "clientId": {
-            "type": "string"
-          },
-          "clientSecret": {
-            "type": "string"
-          },
-          "clientSecretJson": {
-            "type": "string"
-          },
-          "sync": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "appId",
-          "provider",
-          "enabled"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "provider": {
-            "enum": [
-              "apple",
-              "google"
-            ]
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "syncedConvex": {
-            "type": "boolean"
-          },
-          "syncedVars": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "provider",
-          "enabled",
-          "syncedConvex",
-          "syncedVars"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "apps/settings/getForUser",
-      "name": "apps_settings_getForUser",
-      "kind": "query",
-      "method": "GET",
-      "destructive": false,
-      "description": "Inspect an app's settings: OAuth callback URLs, Sign in with Apple / Google status, account defaults, and encrypted secrets metadata.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "app": {
-                "type": "object",
-                "properties": {
-                  "_id": {
-                    "type": "string",
-                    "description": "ID of a document in \"apps\""
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "slug": {
-                    "type": "string"
-                  },
-                  "packageName": {
-                    "type": "string"
-                  },
-                  "githubOwner": {
-                    "type": "string"
-                  },
-                  "githubRepoName": {
-                    "type": "string"
-                  },
-                  "platforms": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "hasAuthentication": {
-                    "type": "boolean"
-                  },
-                  "convexSiteUrl": {
-                    "type": "string"
-                  },
-                  "oauthOrigin": {
-                    "type": "string"
-                  },
-                  "usesConvexSiteCallback": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "_id",
-                  "name",
-                  "slug",
-                  "packageName",
-                  "githubOwner",
-                  "githubRepoName",
-                  "platforms",
-                  "hasAuthentication",
-                  "oauthOrigin",
-                  "usesConvexSiteCallback"
-                ],
-                "additionalProperties": false
-              },
-              "callbacks": {
-                "type": "object",
-                "properties": {
-                  "appleDomain": {
-                    "type": "string"
-                  },
-                  "appleReturnUrl": {
-                    "type": "string"
-                  },
-                  "googleRedirectUri": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "appleDomain",
-                  "appleReturnUrl",
-                  "googleRedirectUri"
-                ],
-                "additionalProperties": false
-              },
-              "accountConnections": {
-                "type": "object",
-                "properties": {
-                  "apple": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "teamId": {
-                            "type": "string"
-                          },
-                          "keyId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "teamId",
-                          "keyId"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "google": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "clientId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "clientId"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "appleStore": {
-                    "type": "boolean"
-                  },
-                  "playStore": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "apple",
-                  "google",
-                  "appleStore",
-                  "playStore"
-                ],
-                "additionalProperties": false
-              },
-              "auth": {
-                "type": "object",
-                "properties": {
-                  "apple": {
-                    "type": "object",
-                    "properties": {
-                      "enabled": {
-                        "type": "boolean"
-                      },
-                      "servicesId": {
-                        "type": "string"
-                      },
-                      "usesAccountDefault": {
-                        "type": "boolean"
-                      },
-                      "ready": {
-                        "type": "boolean"
-                      },
-                      "missingReason": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "enabled",
-                      "usesAccountDefault",
-                      "ready"
-                    ],
-                    "additionalProperties": false
-                  },
-                  "google": {
-                    "type": "object",
-                    "properties": {
-                      "enabled": {
-                        "type": "boolean"
-                      },
-                      "mode": {
-                        "enum": [
-                          "account",
-                          "custom"
-                        ]
-                      },
-                      "clientId": {
-                        "type": "string"
-                      },
-                      "hasSecret": {
-                        "type": "boolean"
-                      },
-                      "ready": {
-                        "type": "boolean"
-                      },
-                      "missingReason": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "enabled",
-                      "mode",
-                      "hasSecret",
-                      "ready"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "required": [
-                  "apple",
-                  "google"
-                ],
-                "additionalProperties": false
-              },
-              "secrets": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "_id": {
-                      "type": "string",
-                      "description": "ID of a document in \"v2AppSecrets\""
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "target": {
-                      "enum": [
-                        "github",
-                        "convex",
-                        "both"
-                      ]
-                    },
-                    "category": {
-                      "enum": [
-                        "auth",
-                        "system",
-                        "custom"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "_id",
-                    "name",
-                    "target",
-                    "category"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            },
-            "required": [
-              "app",
-              "callbacks",
-              "accountConnections",
-              "auth",
-              "secrets"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "null"
-          }
-        ]
-      }
-    },
-    {
-      "path": "apps/updateBranding",
-      "name": "apps_updateBranding",
-      "kind": "mutation",
-      "method": "POST",
-      "destructive": false,
-      "description": "Update an app's package name and/or uploaded logo icon.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          },
-          "packageName": {
-            "type": "string"
-          },
-          "iconStorageId": {
-            "type": "string",
-            "description": "ID of a document in \"_storage\""
-          },
-          "clearIcon": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          },
-          "packageName": {
-            "type": "string"
-          },
-          "iconUrl": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "packageName"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
       "path": "domains/buy",
       "name": "domains_buy",
       "kind": "action",
@@ -1140,7 +35,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "domain": {
             "type": "string"
@@ -1173,7 +68,7 @@
               },
               "appId": {
                 "type": "string",
-                "description": "ID of a document in \"apps\""
+                "description": "ID of a document in \"v2Apps\""
               },
               "hostname": {
                 "type": "string"
@@ -1369,7 +264,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "domain": {
             "type": "string"
@@ -1396,7 +291,7 @@
           },
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "hostname": {
             "type": "string"
@@ -1558,7 +453,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           }
         },
         "required": [
@@ -1573,7 +468,7 @@
             "properties": {
               "appId": {
                 "type": "string",
-                "description": "ID of a document in \"apps\""
+                "description": "ID of a document in \"v2Apps\""
               },
               "appSlug": {
                 "type": "string"
@@ -1595,7 +490,7 @@
                     },
                     "appId": {
                       "type": "string",
-                      "description": "ID of a document in \"apps\""
+                      "description": "ID of a document in \"v2Apps\""
                     },
                     "hostname": {
                       "type": "string"
@@ -1800,7 +695,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "domainId": {
             "type": "string",
@@ -1820,7 +715,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "domains": {
             "type": "array",
@@ -1833,7 +728,7 @@
                 },
                 "appId": {
                   "type": "string",
-                  "description": "ID of a document in \"apps\""
+                  "description": "ID of a document in \"v2Apps\""
                 },
                 "hostname": {
                   "type": "string"
@@ -2050,7 +945,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "domainId": {
             "type": "string",
@@ -2255,7 +1150,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "domainId": {
             "type": "string",
@@ -2277,7 +1172,7 @@
           },
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "hostname": {
             "type": "string"
@@ -2720,882 +1615,6 @@
       }
     },
     {
-      "path": "previews/attachProof",
-      "name": "previews_attachProof",
-      "kind": "mutation",
-      "method": "POST",
-      "destructive": false,
-      "description": "Attach Before/After visual proofs and deterministic verification metrics to an app preview.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          },
-          "previewId": {
-            "type": "string",
-            "description": "ID of a document in \"previews\""
-          },
-          "previewSlug": {
-            "type": "string"
-          },
-          "proofs": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "storageId": {
-                  "type": "string",
-                  "description": "ID of a document in \"_storage\""
-                },
-                "contentType": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                },
-                "device": {
-                  "type": "string"
-                },
-                "stage": {
-                  "enum": [
-                    "before",
-                    "after"
-                  ]
-                }
-              },
-              "required": [
-                "storageId"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "verification": {
-            "type": "object",
-            "properties": {
-              "summary": {
-                "type": "string"
-              },
-              "baseRef": {
-                "type": "string"
-              },
-              "baseSha": {
-                "type": "string"
-              },
-              "commitSha": {
-                "type": "string"
-              },
-              "producer": {
-                "enum": [
-                  "agent-peach",
-                  "agent-web",
-                  "dev-local",
-                  "ci-smoke"
-                ]
-              },
-              "confidenceScore": {
-                "type": "number"
-              },
-              "mergeTier": {
-                "enum": [
-                  "auto_merge",
-                  "auto_fix",
-                  "human_review"
-                ]
-              },
-              "verdict": {
-                "enum": [
-                  "held",
-                  "broken",
-                  "needs_human",
-                  "unverified"
-                ]
-              },
-              "checks": {
-                "type": "object",
-                "properties": {
-                  "checkErrors": {
-                    "type": "number"
-                  },
-                  "verifyPassed": {
-                    "type": "number"
-                  },
-                  "verifyFailed": {
-                    "type": "number"
-                  },
-                  "overflows": {
-                    "type": "number"
-                  },
-                  "slowFramePct": {
-                    "type": "number"
-                  },
-                  "consoleErrors": {
-                    "type": "number"
-                  },
-                  "propertyTestsPassed": {
-                    "type": "number"
-                  },
-                  "propertyTestsFailed": {
-                    "type": "number"
-                  },
-                  "designScore": {
-                    "type": "number"
-                  },
-                  "p0Count": {
-                    "type": "number"
-                  },
-                  "p1Count": {
-                    "type": "number"
-                  },
-                  "assertionsPassed": {
-                    "type": "number"
-                  },
-                  "assertionsFailed": {
-                    "type": "number"
-                  }
-                },
-                "additionalProperties": false
-              }
-            },
-            "additionalProperties": false
-          },
-          "replace": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "appId",
-          "proofs"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "previewId": {
-            "type": "string",
-            "description": "ID of a document in \"previews\""
-          },
-          "previewSlug": {
-            "type": "string"
-          },
-          "proofUrls": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "storageId": {
-                  "type": "string",
-                  "description": "ID of a document in \"_storage\""
-                },
-                "url": {
-                  "type": "string"
-                },
-                "contentType": {
-                  "type": "string"
-                },
-                "label": {
-                  "type": "string"
-                },
-                "device": {
-                  "type": "string"
-                },
-                "stage": {
-                  "enum": [
-                    "before",
-                    "after"
-                  ]
-                }
-              },
-              "required": [
-                "storageId",
-                "url"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "previewId",
-          "previewSlug",
-          "proofUrls"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "previews/createProofUploadUrl",
-      "name": "previews_createProofUploadUrl",
-      "kind": "mutation",
-      "method": "POST",
-      "destructive": false,
-      "description": "Get a one-time upload URL for attaching a Before/After screenshot or clip to a preview proof.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "uploadUrl": {
-            "type": "string"
-          },
-          "maxBytes": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "uploadUrl",
-          "maxBytes"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "previews/get",
-      "name": "previews_get",
-      "kind": "query",
-      "method": "GET",
-      "destructive": false,
-      "description": "View app previews.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "previewId": {
-            "type": "string",
-            "description": "ID of a document in \"previews\""
-          }
-        },
-        "required": [
-          "previewId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "preview": {
-                "type": "object",
-                "properties": {
-                  "_id": {
-                    "type": "string",
-                    "description": "ID of a document in \"previews\""
-                  },
-                  "_creationTime": {
-                    "type": "number"
-                  },
-                  "appId": {
-                    "type": "string",
-                    "description": "ID of a document in \"apps\""
-                  },
-                  "branchId": {
-                    "type": "string"
-                  },
-                  "previewSlug": {
-                    "type": "string"
-                  },
-                  "hostname": {
-                    "type": "string"
-                  },
-                  "status": {
-                    "enum": [
-                      "pending",
-                      "published",
-                      "archived"
-                    ]
-                  },
-                  "proofs": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "storageId": {
-                          "type": "string",
-                          "description": "ID of a document in \"_storage\""
-                        },
-                        "contentType": {
-                          "type": "string"
-                        },
-                        "label": {
-                          "type": "string"
-                        },
-                        "device": {
-                          "type": "string"
-                        },
-                        "stage": {
-                          "enum": [
-                            "before",
-                            "after"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "storageId"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "verification": {
-                    "type": "object",
-                    "properties": {
-                      "summary": {
-                        "type": "string"
-                      },
-                      "baseRef": {
-                        "type": "string"
-                      },
-                      "baseSha": {
-                        "type": "string"
-                      },
-                      "commitSha": {
-                        "type": "string"
-                      },
-                      "producer": {
-                        "enum": [
-                          "agent-peach",
-                          "agent-web",
-                          "dev-local",
-                          "ci-smoke"
-                        ]
-                      },
-                      "confidenceScore": {
-                        "type": "number"
-                      },
-                      "mergeTier": {
-                        "enum": [
-                          "auto_merge",
-                          "auto_fix",
-                          "human_review"
-                        ]
-                      },
-                      "verdict": {
-                        "enum": [
-                          "held",
-                          "broken",
-                          "needs_human",
-                          "unverified"
-                        ]
-                      },
-                      "checks": {
-                        "type": "object",
-                        "properties": {
-                          "checkErrors": {
-                            "type": "number"
-                          },
-                          "verifyPassed": {
-                            "type": "number"
-                          },
-                          "verifyFailed": {
-                            "type": "number"
-                          },
-                          "overflows": {
-                            "type": "number"
-                          },
-                          "slowFramePct": {
-                            "type": "number"
-                          },
-                          "consoleErrors": {
-                            "type": "number"
-                          },
-                          "propertyTestsPassed": {
-                            "type": "number"
-                          },
-                          "propertyTestsFailed": {
-                            "type": "number"
-                          },
-                          "designScore": {
-                            "type": "number"
-                          },
-                          "p0Count": {
-                            "type": "number"
-                          },
-                          "p1Count": {
-                            "type": "number"
-                          },
-                          "assertionsPassed": {
-                            "type": "number"
-                          },
-                          "assertionsFailed": {
-                            "type": "number"
-                          }
-                        },
-                        "additionalProperties": false
-                      },
-                      "updatedAt": {
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "updatedAt"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "required": [
-                  "_id",
-                  "_creationTime",
-                  "appId",
-                  "previewSlug",
-                  "status"
-                ],
-                "additionalProperties": false
-              },
-              "deployments": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "_id": {
-                      "type": "string",
-                      "description": "ID of a document in \"deployments\""
-                    },
-                    "_creationTime": {
-                      "type": "number"
-                    },
-                    "appId": {
-                      "type": "string",
-                      "description": "ID of a document in \"apps\""
-                    },
-                    "previewId": {
-                      "type": "string",
-                      "description": "ID of a document in \"previews\""
-                    },
-                    "environment": {
-                      "enum": [
-                        "preview",
-                        "production"
-                      ]
-                    },
-                    "platform": {
-                      "enum": [
-                        "web",
-                        "android",
-                        "ios",
-                        "macos",
-                        "api",
-                        "mcp",
-                        "cli",
-                        "sdk",
-                        "claude-plugin",
-                        "codex-plugin"
-                      ]
-                    },
-                    "commitSha": {
-                      "type": "string"
-                    },
-                    "runCreatedAt": {
-                      "type": "number"
-                    },
-                    "runId": {
-                      "type": "number"
-                    },
-                    "status": {
-                      "enum": [
-                        "pending",
-                        "building",
-                        "success",
-                        "error",
-                        "skipped",
-                        "failed"
-                      ]
-                    },
-                    "type": {
-                      "enum": [
-                        "ota",
-                        "native"
-                      ]
-                    },
-                    "artifacts": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "fileId": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "url": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "fileId",
-                          "name"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "errorMessage": {
-                      "type": "string"
-                    },
-                    "url": {
-                      "type": "string"
-                    },
-                    "updatedAt": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "_id",
-                    "_creationTime",
-                    "appId",
-                    "environment",
-                    "platform",
-                    "commitSha",
-                    "status",
-                    "type",
-                    "updatedAt"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            },
-            "required": [
-              "preview",
-              "deployments"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "null"
-          }
-        ]
-      }
-    },
-    {
-      "path": "previews/list",
-      "name": "previews_list",
-      "kind": "query",
-      "method": "GET",
-      "destructive": false,
-      "description": "See app previews.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "preview": {
-              "type": "object",
-              "properties": {
-                "_id": {
-                  "type": "string",
-                  "description": "ID of a document in \"previews\""
-                },
-                "_creationTime": {
-                  "type": "number"
-                },
-                "appId": {
-                  "type": "string",
-                  "description": "ID of a document in \"apps\""
-                },
-                "branchId": {
-                  "type": "string"
-                },
-                "previewSlug": {
-                  "type": "string"
-                },
-                "hostname": {
-                  "type": "string"
-                },
-                "status": {
-                  "enum": [
-                    "pending",
-                    "published",
-                    "archived"
-                  ]
-                },
-                "proofs": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "storageId": {
-                        "type": "string",
-                        "description": "ID of a document in \"_storage\""
-                      },
-                      "contentType": {
-                        "type": "string"
-                      },
-                      "label": {
-                        "type": "string"
-                      },
-                      "device": {
-                        "type": "string"
-                      },
-                      "stage": {
-                        "enum": [
-                          "before",
-                          "after"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "storageId"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "verification": {
-                  "type": "object",
-                  "properties": {
-                    "summary": {
-                      "type": "string"
-                    },
-                    "baseRef": {
-                      "type": "string"
-                    },
-                    "baseSha": {
-                      "type": "string"
-                    },
-                    "commitSha": {
-                      "type": "string"
-                    },
-                    "producer": {
-                      "enum": [
-                        "agent-peach",
-                        "agent-web",
-                        "dev-local",
-                        "ci-smoke"
-                      ]
-                    },
-                    "confidenceScore": {
-                      "type": "number"
-                    },
-                    "mergeTier": {
-                      "enum": [
-                        "auto_merge",
-                        "auto_fix",
-                        "human_review"
-                      ]
-                    },
-                    "verdict": {
-                      "enum": [
-                        "held",
-                        "broken",
-                        "needs_human",
-                        "unverified"
-                      ]
-                    },
-                    "checks": {
-                      "type": "object",
-                      "properties": {
-                        "checkErrors": {
-                          "type": "number"
-                        },
-                        "verifyPassed": {
-                          "type": "number"
-                        },
-                        "verifyFailed": {
-                          "type": "number"
-                        },
-                        "overflows": {
-                          "type": "number"
-                        },
-                        "slowFramePct": {
-                          "type": "number"
-                        },
-                        "consoleErrors": {
-                          "type": "number"
-                        },
-                        "propertyTestsPassed": {
-                          "type": "number"
-                        },
-                        "propertyTestsFailed": {
-                          "type": "number"
-                        },
-                        "designScore": {
-                          "type": "number"
-                        },
-                        "p0Count": {
-                          "type": "number"
-                        },
-                        "p1Count": {
-                          "type": "number"
-                        },
-                        "assertionsPassed": {
-                          "type": "number"
-                        },
-                        "assertionsFailed": {
-                          "type": "number"
-                        }
-                      },
-                      "additionalProperties": false
-                    },
-                    "updatedAt": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "updatedAt"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "required": [
-                "_id",
-                "_creationTime",
-                "appId",
-                "previewSlug",
-                "status"
-              ],
-              "additionalProperties": false
-            },
-            "deployments": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "_id": {
-                    "type": "string",
-                    "description": "ID of a document in \"deployments\""
-                  },
-                  "_creationTime": {
-                    "type": "number"
-                  },
-                  "appId": {
-                    "type": "string",
-                    "description": "ID of a document in \"apps\""
-                  },
-                  "previewId": {
-                    "type": "string",
-                    "description": "ID of a document in \"previews\""
-                  },
-                  "environment": {
-                    "enum": [
-                      "preview",
-                      "production"
-                    ]
-                  },
-                  "platform": {
-                    "enum": [
-                      "web",
-                      "android",
-                      "ios",
-                      "macos",
-                      "api",
-                      "mcp",
-                      "cli",
-                      "sdk",
-                      "claude-plugin",
-                      "codex-plugin"
-                    ]
-                  },
-                  "commitSha": {
-                    "type": "string"
-                  },
-                  "runCreatedAt": {
-                    "type": "number"
-                  },
-                  "runId": {
-                    "type": "number"
-                  },
-                  "status": {
-                    "enum": [
-                      "pending",
-                      "building",
-                      "success",
-                      "error",
-                      "skipped",
-                      "failed"
-                    ]
-                  },
-                  "type": {
-                    "enum": [
-                      "ota",
-                      "native"
-                    ]
-                  },
-                  "artifacts": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "fileId": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "url": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "fileId",
-                        "name"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "errorMessage": {
-                    "type": "string"
-                  },
-                  "url": {
-                    "type": "string"
-                  },
-                  "updatedAt": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "_id",
-                  "_creationTime",
-                  "appId",
-                  "environment",
-                  "platform",
-                  "commitSha",
-                  "status",
-                  "type",
-                  "updatedAt"
-                ],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": [
-            "preview",
-            "deployments"
-          ],
-          "additionalProperties": false
-        }
-      }
-    },
-    {
       "path": "publishing/index/cancelForUser",
       "name": "publishing_index_cancelForUser",
       "kind": "action",
@@ -3611,7 +1630,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "releaseId": {
             "type": "string"
@@ -3761,7 +1780,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "store": {
             "enum": [
@@ -3919,7 +1938,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "store": {
             "enum": [
@@ -3997,7 +2016,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           }
         },
         "required": [
@@ -4534,7 +2553,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "emailId": {
             "type": "string"
@@ -4624,7 +2643,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "releaseId": {
             "type": "string"
@@ -4774,7 +2793,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "store": {
             "enum": [
@@ -4810,7 +2829,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "store": {
             "enum": [
@@ -4898,7 +2917,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "store": {
             "enum": [
@@ -5084,7 +3103,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           }
         },
         "required": [
@@ -5269,7 +3288,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "releaseId": {
             "type": "string"
@@ -5419,7 +3438,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "store": {
             "enum": [
@@ -5574,7 +3593,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "releaseId": {
             "type": "string"
@@ -5736,7 +3755,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "store": {
             "enum": [
@@ -5880,7 +3899,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"apps\""
+            "description": "ID of a document in \"v2Apps\""
           },
           "previewType": {
             "type": "string"
@@ -6524,7 +4543,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Create a v2 app with optional inline SVG logo and wait for GitHub, Convex, and secret provisioning to finish.",
+      "description": "Create a v2 app with optional logo (iconStorageId, iconDataUrl, or iconSvg) and wait for GitHub, Convex, and secret provisioning to finish.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -6576,6 +4595,9 @@
             "type": "string"
           },
           "iconSvg": {
+            "type": "string"
+          },
+          "iconDataUrl": {
             "type": "string"
           },
           "wait": {
@@ -6766,6 +4788,39 @@
       }
     },
     {
+      "path": "v2/apps/createIconUploadUrl",
+      "name": "v2_apps_createIconUploadUrl",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Get a one-time upload URL for uploading an app icon (PNG, JPEG, WebP, or SVG).",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "uploadUrl": {
+            "type": "string"
+          },
+          "maxBytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "uploadUrl",
+          "maxBytes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "v2/apps/delete",
       "name": "v2_apps_delete",
       "kind": "action",
@@ -6833,6 +4888,10 @@
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "apps-list-view",
+        "target": "components/apps/AppsListView"
       },
       "inputSchema": {
         "type": "object",
@@ -7042,6 +5101,10 @@
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "apps-list-view",
+        "target": "components/apps/AppsListView"
       },
       "inputSchema": {
         "type": "object",
@@ -7439,6 +5502,12 @@
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "apps-list-view",
+        "target": "components/apps/AppsListView",
+        "title": "Disposabl Apps",
+        "description": "Interactive list of your Disposabl apps and production deployments."
       },
       "inputSchema": {
         "type": "object",
@@ -7855,6 +5924,9 @@
             "description": "ID of a document in \"_storage\""
           },
           "iconSvg": {
+            "type": "string"
+          },
+          "iconDataUrl": {
             "type": "string"
           }
         },
@@ -8511,7 +6583,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Update a v2 app's name, visibility, platforms, features, or logo; automatically provisions a permanent Android upload keystore if Android is added.",
+      "description": "Update a v2 app's name, visibility, platforms, features, or logo (iconStorageId, iconDataUrl, iconSvg, or clearIcon); automatically provisions a permanent Android upload keystore if Android is added.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -8564,6 +6636,9 @@
             "description": "ID of a document in \"_storage\""
           },
           "iconSvg": {
+            "type": "string"
+          },
+          "iconDataUrl": {
             "type": "string"
           },
           "clearIcon": {
@@ -9274,16 +7349,8 @@
         "type": "object",
         "properties": {
           "appId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "description": "ID of a document in \"apps\""
-              },
-              {
-                "type": "string",
-                "description": "ID of a document in \"v2Apps\""
-              }
-            ]
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
           }
         },
         "required": [
@@ -9297,16 +7364,8 @@
             "type": "object",
             "properties": {
               "appId": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "description": "ID of a document in \"apps\""
-                  },
-                  {
-                    "type": "string",
-                    "description": "ID of a document in \"v2Apps\""
-                  }
-                ]
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
               },
               "callbacks": {
                 "type": "object",
@@ -9482,16 +7541,8 @@
         "type": "object",
         "properties": {
           "appId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "description": "ID of a document in \"apps\""
-              },
-              {
-                "type": "string",
-                "description": "ID of a document in \"v2Apps\""
-              }
-            ]
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
           },
           "name": {
             "type": "string"
@@ -9823,16 +7874,8 @@
         "type": "object",
         "properties": {
           "appId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "description": "ID of a document in \"apps\""
-              },
-              {
-                "type": "string",
-                "description": "ID of a document in \"v2Apps\""
-              }
-            ]
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
           },
           "appleAuth": {
             "anyOf": [
@@ -9927,16 +7970,8 @@
         "type": "object",
         "properties": {
           "appId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "description": "ID of a document in \"apps\""
-              },
-              {
-                "type": "string",
-                "description": "ID of a document in \"v2Apps\""
-              }
-            ]
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
           },
           "synced": {
             "type": "object",
@@ -9996,16 +8031,8 @@
         "type": "object",
         "properties": {
           "appId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "description": "ID of a document in \"apps\""
-              },
-              {
-                "type": "string",
-                "description": "ID of a document in \"v2Apps\""
-              }
-            ]
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
           },
           "name": {
             "type": "string"
@@ -10118,16 +8145,8 @@
         "type": "object",
         "properties": {
           "appId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "description": "ID of a document in \"apps\""
-              },
-              {
-                "type": "string",
-                "description": "ID of a document in \"v2Apps\""
-              }
-            ]
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
           },
           "includeIap": {
             "type": "boolean"

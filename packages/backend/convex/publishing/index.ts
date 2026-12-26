@@ -4,10 +4,10 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action, env, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx } from "../_generated/server";
-import { getOwnedApp } from "../apps/internal";
+import { getOwnedApp } from "../v2/apps/access";
 import { readAccount, resolveStorePublishingCredentials } from "../v2/lib/account";
 import { platform } from "../functions";
-import { ensure } from "../lib/core";
+import { ensure } from "../v2/lib/core";
 import {
   eventSource,
   releaseStatus,
@@ -172,14 +172,14 @@ const detailsResult = v.union(
   v.null(),
 );
 
-async function requireOwnedApp(ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">) {
-  const app = await ctx.runQuery(internal.apps.internal.getOwned, { userId, appId });
+async function requireOwnedApp(ctx: ActionCtx, userId: Id<"users">, appId: Id<"v2Apps">) {
+  const app = await ctx.runQuery(internal.v2.apps.internal.getOwned, { userId, appId });
   ensure(app, "App not found.", 404);
   return app;
 }
 
 export const getSummary = query({
-  args: { appId: v.id("apps") },
+  args: { appId: v.id("v2Apps") },
   returns: summaryResult,
   handler: async (ctx, { appId }) => {
     const userId = await getAuthUserId(ctx);
@@ -201,7 +201,7 @@ export const getSummary = query({
 });
 
 export const getDetails = query({
-  args: { appId: v.id("apps") },
+  args: { appId: v.id("v2Apps") },
   returns: detailsResult,
   handler: async (ctx, { appId }) => {
     const userId = await getAuthUserId(ctx);
@@ -225,7 +225,7 @@ export const getDetails = query({
 export const getDetailsForUser = platform.internalQuery({
   platforms: true,
   description: "Inspect App Store and Google Play publishing setup, active releases, and status history for an app.",
-  args: { userId: v.id("users"), appId: v.id("apps") },
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: detailsResult,
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
@@ -321,7 +321,7 @@ async function configureImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
   args: {
-    appId: Id<"apps">;
+    appId: Id<"v2Apps">;
     store: "apple" | "play";
     identifier: string;
     autoPublish?: boolean;
@@ -347,7 +347,7 @@ async function configureImpl(
 
 export const configure = action({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     store: storeKind,
     identifier: v.string(),
     autoPublish: v.optional(v.boolean()),
@@ -363,7 +363,7 @@ export const configureForUser = platform.internalAction({
   description: "Bind an app to App Store Connect or Google Play and auto-configure Apple webhooks and Play notification email.",
   args: {
     userId: v.id("users"),
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     store: storeKind,
     identifier: v.string(),
     autoPublish: v.optional(v.boolean()),
@@ -375,7 +375,7 @@ export const configureForUser = platform.internalAction({
 });
 
 export const listBuilds = action({
-  args: { appId: v.id("apps"), store: storeKind },
+  args: { appId: v.id("v2Apps"), store: storeKind },
   returns: v.object({
     builds: v.array(buildValidator),
     liveVersionName: v.optional(v.string()),
@@ -406,7 +406,7 @@ export const listBuilds = action({
 export const listBuildsForUser = platform.internalAction({
   platforms: true,
   description: "List TestFlight and Google Play Testing builds ready for store submission.",
-  args: { userId: v.id("users"), appId: v.id("apps"), store: storeKind },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), store: storeKind },
   returns: v.object({
     builds: v.array(buildValidator),
     liveVersionName: v.optional(v.string()),
@@ -429,7 +429,7 @@ async function publishImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
   args: {
-    appId: Id<"apps">;
+    appId: Id<"v2Apps">;
     store: "apple" | "play";
     buildId?: string;
     versionName: string;
@@ -464,7 +464,7 @@ async function publishImpl(
 
 export const publish = action({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     store: storeKind,
     buildId: v.optional(v.string()),
     versionName: v.string(),
@@ -484,7 +484,7 @@ export const publishForUser = platform.internalAction({
   description: "Promote a TestFlight or Google Play Testing build directly to App Store or Google Play production review.",
   args: {
     userId: v.id("users"),
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     store: storeKind,
     buildId: v.optional(v.string()),
     versionName: v.string(),
@@ -503,7 +503,7 @@ export const publishForUser = platform.internalAction({
 async function inspectListingImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
-  appId: Id<"apps">,
+  appId: Id<"v2Apps">,
   store: "apple" | "play",
   locale?: string,
 ) {
@@ -519,7 +519,7 @@ async function inspectListingImpl(
 }
 
 const updateListingArgs = {
-  appId: v.id("apps"),
+  appId: v.id("v2Apps"),
   store: storeKind,
   locale: v.optional(v.string()),
   versionName: v.optional(v.string()),
@@ -565,7 +565,7 @@ async function updateListingImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
   args: {
-    appId: Id<"apps">;
+    appId: Id<"v2Apps">;
     store: "apple" | "play";
     locale?: string;
     versionName?: string;
@@ -612,7 +612,7 @@ async function deleteMediaAssetImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
   args: {
-    appId: Id<"apps">;
+    appId: Id<"v2Apps">;
     store: "apple" | "play";
     kind?: "screenshot" | "preview";
     assetId?: string;
@@ -645,7 +645,7 @@ const deleteMediaResult = v.object({
 
 export const inspectListing = action({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     store: storeKind,
     locale: v.optional(v.string()),
   },
@@ -659,7 +659,7 @@ export const inspectListingForUser = platform.internalAction({
   description: "Inspect live App Store Connect or Google Play store listing metadata, tracks, screenshot sets, and preview sets.",
   args: {
     userId: v.id("users"),
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     store: storeKind,
     locale: v.optional(v.string()),
   },
@@ -687,7 +687,7 @@ export const updateListingForUser = platform.internalAction({
 
 export const deleteMediaAsset = action({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     store: storeKind,
     kind: v.optional(v.union(v.literal("screenshot"), v.literal("preview"))),
     assetId: v.optional(v.string()),
@@ -703,7 +703,7 @@ export const deleteMediaAssetForUser = platform.internalAction({
   description: "Delete a screenshot or App Preview video from App Store Connect, or an image (or image set) from Google Play.",
   args: {
     userId: v.id("users"),
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     store: storeKind,
     kind: v.optional(v.union(v.literal("screenshot"), v.literal("preview"))),
     assetId: v.optional(v.string()),
@@ -783,7 +783,7 @@ export const deleteTempAssets = internalMutation({
 export const goLiveForUser = platform.internalAction({
   platforms: true,
   description: "Trigger manual go-live for an approved App Store or Google Play release.",
-  args: { userId: v.id("users"), appId: v.id("apps"), releaseId: v.string() },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), releaseId: v.string() },
   returns: releaseValidator,
   handler: async (ctx, { userId, appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
     await requireOwnedApp(ctx, userId, appId);
@@ -802,7 +802,7 @@ export const updateRolloutForUser = platform.internalAction({
   description: "Expand, complete, pause, or resume a phased App Store or Google Play rollout.",
   args: {
     userId: v.id("users"),
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     releaseId: v.string(),
     action: v.union(v.literal("expand"), v.literal("complete"), v.literal("pause"), v.literal("resume")),
     percent: v.optional(v.number()),
@@ -825,7 +825,7 @@ export const updateRolloutForUser = platform.internalAction({
 export const cancelForUser = platform.internalAction({
   platforms: true,
   description: "Cancel an in-review App Store submission.",
-  args: { userId: v.id("users"), appId: v.id("apps"), releaseId: v.string() },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), releaseId: v.string() },
   returns: releaseValidator,
   handler: async (ctx, { userId, appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
     await requireOwnedApp(ctx, userId, appId);
@@ -841,7 +841,7 @@ export const cancelForUser = platform.internalAction({
 async function syncAllImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
-  appId: Id<"apps">,
+  appId: Id<"v2Apps">,
 ): Promise<Infer<typeof syncAllResultValidator>> {
   await requireOwnedApp(ctx, userId, appId);
   const creds = await resolveStorePublishingCredentials(ctx, userId);
@@ -875,7 +875,7 @@ async function syncAllImpl(
 }
 
 export const getInboxEmail = action({
-  args: { appId: v.id("apps"), emailId: v.string() },
+  args: { appId: v.id("v2Apps"), emailId: v.string() },
   returns: inboxEmailDetailValidator,
   handler: async (ctx, { appId, emailId }) => {
     const userId = await requireUserId(ctx);
@@ -890,7 +890,7 @@ export const getInboxEmail = action({
 export const getInboxEmailForUser = platform.internalAction({
   platforms: true,
   description: "Fetch the full plain-text body of a store notification email (loading and caching it from Resend if previously truncated).",
-  args: { userId: v.id("users"), appId: v.id("apps"), emailId: v.string() },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), emailId: v.string() },
   returns: inboxEmailDetailValidator,
   handler: async (ctx, { userId, appId, emailId }) => {
     await requireOwnedApp(ctx, userId, appId);
@@ -904,7 +904,7 @@ export const getInboxEmailForUser = platform.internalAction({
 export const syncForUser = platform.internalAction({
   platforms: true,
   description: "Reconcile the live status of an App Store or Google Play release.",
-  args: { userId: v.id("users"), appId: v.id("apps"), releaseId: v.string() },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), releaseId: v.string() },
   returns: releaseValidator,
   handler: async (ctx, { userId, appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
     await requireOwnedApp(ctx, userId, appId);
@@ -920,13 +920,13 @@ export const syncForUser = platform.internalAction({
 export const syncAllForUser = platform.internalAction({
   platforms: true,
   description: "Reconcile the live status of the latest release on each configured store for an app.",
-  args: { userId: v.id("users"), appId: v.id("apps") },
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: syncAllResultValidator,
   handler: async (ctx, { userId, appId }) => syncAllImpl(ctx, userId, appId),
 });
 
 export const goLive = action({
-  args: { appId: v.id("apps"), releaseId: v.string() },
+  args: { appId: v.id("v2Apps"), releaseId: v.string() },
   returns: releaseValidator,
   handler: async (ctx, { appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
     const userId = await requireUserId(ctx);
@@ -943,7 +943,7 @@ export const goLive = action({
 
 export const updateRollout = action({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     releaseId: v.string(),
     action: v.union(v.literal("expand"), v.literal("complete"), v.literal("pause"), v.literal("resume")),
     percent: v.optional(v.number()),
@@ -965,7 +965,7 @@ export const updateRollout = action({
 });
 
 export const cancel = action({
-  args: { appId: v.id("apps"), releaseId: v.string() },
+  args: { appId: v.id("v2Apps"), releaseId: v.string() },
   returns: releaseValidator,
   handler: async (ctx, { appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
     const userId = await requireUserId(ctx);
@@ -980,7 +980,7 @@ export const cancel = action({
 });
 
 export const sync = action({
-  args: { appId: v.id("apps"), releaseId: v.string() },
+  args: { appId: v.id("v2Apps"), releaseId: v.string() },
   returns: releaseValidator,
   handler: async (ctx, { appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
     const userId = await requireUserId(ctx);
@@ -995,14 +995,14 @@ export const sync = action({
 });
 
 export const syncAll = action({
-  args: { appId: v.id("apps") },
+  args: { appId: v.id("v2Apps") },
   returns: syncAllResultValidator,
   handler: async (ctx, { appId }) => syncAllImpl(ctx, await requireUserId(ctx), appId),
 });
 
 export const addComment = mutation({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     releaseId: v.string(),
     comment: v.string(),
     markStatus: v.optional(v.union(v.literal("rejected"), v.literal("additional_review"))),

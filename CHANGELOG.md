@@ -2,6 +2,16 @@
 
 ## 2026-12-26
 
+### Store publishing, simplified app settings, and easier icon uploads
+Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+
+Streamlined app management so store publishing, sign-in settings, secrets, and interactive app lists work consistently across every app.
+
+- **Store publishing on every app:** Manage App Store and Google Play listings, screenshots, and release rollouts directly from your app workspace and CLI.
+- **Cleaner sign-in and secret settings:** Configure Apple and Google sign-in defaults or app-specific credentials and encrypted secrets from a single unified settings flow.
+- **Upload any app icon format:** Set or update an app's icon with PNG, JPEG, WebP, or SVG images in a single step, and browse your apps interactively inside MCP clients.
+- **Reliable mobile update status:** Over-the-air mobile updates now keep their latest status and install links even when native builds are skipped in the same release.
+
 ### App visibility, private invites, and public Showcase
 Platforms: Web, iOS, Android, Mac, CLI, MCP, API
 

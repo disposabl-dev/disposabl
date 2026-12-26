@@ -59,15 +59,6 @@ export type AppSettingsPayload = {
   secrets: AppSettingsSecretItem[]
 }
 
-export type LiveAuthCheckResult = {
-  ok: boolean
-  enabled: boolean
-  google: boolean
-  apple: boolean
-  site?: string
-  error?: string
-}
-
 export type AccountAuthDetails = {
   appleAuth: {
     teamId: string

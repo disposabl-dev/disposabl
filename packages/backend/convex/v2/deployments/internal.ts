@@ -13,7 +13,7 @@ import {
   convexSiteOrigin,
   ensure,
   previewHostname,
-} from "../../lib/core";
+} from "../lib/core";
 import { v2Deployment, v2Preview } from "../../machines";
 import { deploymentType, platform as platformValidator } from "../../states";
 import { resolveAppAccess } from "../apps/access";
@@ -142,16 +142,35 @@ export async function latestV2Deployments(
         ]);
         latest =
           latestNative && latestOta
-            ? latestOta.state.runId >= latestNative.state.runId
+            ? latestOta.state.runId > latestNative.state.runId
               ? latestOta
               : latestNative
             : (latestNative ?? latestOta);
       } else {
-        latest = await ctx.db
+        const [first, second] = await ctx.db
           .query("v2Deployments")
           .withIndex("by_target", (q) => q.eq("appId", appId).eq("previewId", previewId).eq("platform", plat))
           .order("desc")
-          .first();
+          .take(2);
+        if (
+          first?.type === "native" &&
+          first.state.kind === "skipped" &&
+          second?.type === "ota" &&
+          second.commitSha === first.commitSha &&
+          second.state.runId === first.state.runId
+        ) {
+          latest = second;
+        } else if (
+          first?.type === "ota" &&
+          second?.type === "native" &&
+          second.commitSha === first.commitSha &&
+          second.state.runId === first.state.runId &&
+          second.state.kind === "success"
+        ) {
+          latest = second;
+        } else {
+          latest = first ?? null;
+        }
       }
       if (!latest) return null;
       const presented = presentV2Deployment(latest);

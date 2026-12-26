@@ -47,23 +47,61 @@ export type AppsListViewItem = {
 
 type AppDetailPayload = { app: AppsListViewItem; deployments: AppsListDeploymentSummary[] }
 
-const isDetailPayload = (v: unknown): v is AppDetailPayload =>
+type McpV2App = {
+  appId: string
+  name: string
+  slug: string
+  packageName?: string
+  iconUrl?: string
+  platforms: PlatformKey[]
+  url?: string
+  github?: { owner: string; repoName: string }
+  visibility?: AppVisibility
+  access?: AppAccessLevel
+  createdAt: number
+}
+
+type McpV2Summary = {
+  app: McpV2App
+  deployments: AppsListDeploymentSummary[]
+  lastActivityAt?: number
+}
+
+const isV2App = (v: unknown): v is McpV2App =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as { appId?: unknown }).appId === 'string' &&
+  typeof (v as { slug?: unknown }).slug === 'string' &&
+  Array.isArray((v as { platforms?: unknown }).platforms)
+
+const isV2Summary = (v: unknown): v is McpV2Summary =>
   typeof v === 'object' &&
   v !== null &&
   'app' in v &&
-  typeof (v as { app?: unknown }).app === 'object' &&
-  (v as { app?: unknown }).app !== null &&
+  isV2App((v as { app?: unknown }).app) &&
   Array.isArray((v as { deployments?: unknown }).deployments)
 
-const isAppsArray = (v: unknown): v is AppsListViewItem[] =>
-  Array.isArray(v) &&
-  v.every(
-    (i) =>
-      typeof i === 'object' &&
-      i !== null &&
-      typeof (i as { _id?: unknown })._id === 'string' &&
-      typeof (i as { slug?: unknown }).slug === 'string',
-  )
+function toViewItem(
+  app: McpV2App,
+  deployments?: AppsListDeploymentSummary[],
+  lastActivityAt?: number,
+): AppsListViewItem {
+  return {
+    _id: app.appId,
+    name: app.name,
+    slug: app.slug,
+    ...(app.packageName ? { packageName: app.packageName } : {}),
+    ...(app.iconUrl ? { iconUrl: app.iconUrl } : {}),
+    platforms: app.platforms,
+    ...(app.url ? { url: app.url } : {}),
+    ...(app.github ? { githubOwner: app.github.owner, githubRepoName: app.github.repoName } : {}),
+    ...(app.visibility ? { visibility: app.visibility } : {}),
+    ...(app.access ? { access: app.access } : {}),
+    _creationTime: app.createdAt,
+    ...(lastActivityAt !== undefined ? { lastActivityAt } : {}),
+    ...(deployments ? { deployments } : {}),
+  }
+}
 
 function itemIssue(deployments?: AppsListDeploymentSummary[]): 'building' | 'error' | null {
   if (!deployments?.length) return null
@@ -207,7 +245,7 @@ export function AppsListView<T extends AppsListViewItem>({
   renderExtraFilter,
   renderRowWrapper,
 }: AppsListViewProps<T>) {
-  const mcp = useMcpApp<AppsListViewItem[] | AppDetailPayload>()
+  const mcp = useMcpApp<McpV2Summary[] | McpV2Summary | McpV2App>()
   const [mcpApps, setMcpApps] = useState<AppsListViewItem[] | null>(null)
   const [mcpDetail, setMcpDetail] = useState<AppDetailPayload | null>(null)
   const [query, setQuery] = useState('')
@@ -215,21 +253,23 @@ export function AppsListView<T extends AppsListViewItem>({
 
   useEffect(() => {
     if (!mcp) return
-    if (isAppsArray(mcp.data)) {
-      setMcpApps(mcp.data)
-      setMcpDetail(null)
-    } else if (isDetailPayload(mcp.data)) {
-      const detail = mcp.data
-      setMcpDetail(detail)
-      setMcpApps((prev) =>
-        prev
-          ? prev.map((item) =>
-              item._id === detail.app._id
-                ? { ...item, ...detail.app, deployments: detail.deployments }
-                : item,
-            )
-          : prev,
+    if (Array.isArray(mcp.data) && mcp.data.every(isV2Summary)) {
+      setMcpApps(
+        mcp.data.map((entry) => toViewItem(entry.app, entry.deployments, entry.lastActivityAt)),
       )
+      setMcpDetail(null)
+    } else if (isV2Summary(mcp.data)) {
+      const app = toViewItem(mcp.data.app, mcp.data.deployments, mcp.data.lastActivityAt)
+      setMcpDetail({ app, deployments: mcp.data.deployments })
+      setMcpApps((prev) =>
+        prev ? prev.map((item) => (item._id === app._id ? { ...item, ...app } : item)) : prev,
+      )
+    } else if (isV2App(mcp.data)) {
+      const app = toViewItem(mcp.data)
+      setMcpDetail((prev) => ({
+        app,
+        deployments: prev?.app._id === app._id ? prev.deployments : [],
+      }))
     }
   }, [mcp?.data])
 
@@ -240,7 +280,7 @@ export function AppsListView<T extends AppsListViewItem>({
     onSelectApp ??
     (mcp
       ? (app: T) => {
-          void mcp.callTool('apps_get', { appId: app._id })
+          void mcp.callTool('v2_apps_getBySlug', { slug: app.slug })
         }
       : undefined)
 
@@ -265,8 +305,8 @@ export function AppsListView<T extends AppsListViewItem>({
       <InlineAppDetail
         detail={mcpDetail}
         busy={mcp.busy}
-        onBack={() => (mcpApps ? setMcpDetail(null) : void mcp.callTool('apps_list', {}))}
-        onRefresh={() => void mcp.callTool('apps_get', { appId: mcpDetail.app._id })}
+        onBack={() => (mcpApps ? setMcpDetail(null) : void mcp.callTool('v2_apps_list', {}))}
+        onRefresh={() => void mcp.callTool('v2_apps_getBySlug', { slug: mcpDetail.app.slug })}
         onOpenUrl={mcp.openLink}
       />
     )

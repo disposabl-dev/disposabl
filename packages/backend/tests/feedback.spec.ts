@@ -85,29 +85,36 @@ describe("/api/feedback deployment-JWT relay", () => {
     const t = setupTest();
     const { appId, dupAppId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
-      await ctx.db.insert("apps", {
+      const now = Date.now();
+      await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "fb-disposabl",
         name: "Disposabl",
-        slug: "disposabl",
         platforms: ["web"],
-        githubOwner: "disposabl-dev",
-        githubInstallationId: "9000",
-        githubRepoName: "disposabl",
-        githubRepositoryId: 700,
-        convexProjectId: 100,
-        convexSiteUrl: "https://disposabl-main.convex.site",
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "disposabl",
+          github: { owner: "disposabl-dev", installationId: "9000", repoName: "disposabl", repositoryId: 700 },
+          convex: { teamId: 1, projectId: 100, deploymentName: "disposabl-main", siteUrl: "https://disposabl-main.convex.site" },
+          readyAt: now,
+        },
       });
-      const appId = await ctx.db.insert("apps", {
+      const appId = await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "fb-orbit",
         name: "Orbit",
-        slug: "orbit",
         platforms: ["web"],
-        githubOwner: "acme",
-        githubInstallationId: "9001",
-        githubRepoName: "orbit",
-        githubRepositoryId: 777,
-        convexProjectId: 101,
-        convexSiteUrl: "https://cool-chef-123.convex.site",
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "orbit",
+          github: { owner: "acme", installationId: "9001", repoName: "orbit", repositoryId: 777 },
+          convex: { teamId: 1, projectId: 101, deploymentName: "cool-chef-123", siteUrl: "https://cool-chef-123.convex.site" },
+          readyAt: now,
+        },
       });
       await ctx.db.insert("appDomains", {
         userId,
@@ -124,11 +131,11 @@ describe("/api/feedback deployment-JWT relay", () => {
           dnsRecords: [],
           convexSyncStatus: "synced",
           statusSummary: "Active",
-          verifiedAt: Date.now(),
-          lastCheckedAt: Date.now(),
+          verifiedAt: now,
+          lastCheckedAt: now,
         },
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
       });
       await ctx.db.insert("appDomains", {
         userId,
@@ -145,42 +152,53 @@ describe("/api/feedback deployment-JWT relay", () => {
           dnsRecords: [],
           convexSyncStatus: "pending_verification",
           statusSummary: "Pending",
-          lastCheckedAt: Date.now(),
-          nextCheckAt: Date.now() + 60_000,
+          lastCheckedAt: now,
+          nextCheckAt: now + 60_000,
         },
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
       });
-      await ctx.db.insert("previews", {
+      await ctx.db.insert("v2Previews", {
         appId,
-        previewSlug: "pr-42",
+        branch: "refs/pull/42/merge",
+        slug: "pr-42",
         hostname: "orbit--pr-42.disposabl.xyz",
-        state: { kind: "published", publishedAt: Date.now() },
-        convexSiteUrl: "https://brave-otter-456.convex.site",
+        state: {
+          kind: "published",
+          siteUrl: "https://brave-otter-456.convex.site",
+          publishedAt: now,
+          archiveAt: now + 60_000,
+        },
       });
-      const dupAppId = await ctx.db.insert("apps", {
+      const dupAppId = await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "fb-dup-a",
         name: "DupA",
-        slug: "dup-a",
         platforms: ["web"],
-        githubOwner: "acme",
-        githubInstallationId: "9002",
-        githubRepoName: "dup-a",
-        githubRepositoryId: 778,
-        convexProjectId: 102,
-        convexSiteUrl: "https://dup-site-789.convex.site",
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "dup-a",
+          github: { owner: "acme", installationId: "9002", repoName: "dup-a", repositoryId: 778 },
+          convex: { teamId: 1, projectId: 102, deploymentName: "dup-site-789", siteUrl: "https://dup-site-789.convex.site" },
+          readyAt: now,
+        },
       });
-      await ctx.db.insert("apps", {
+      await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "fb-dup-b",
         name: "DupB",
-        slug: "dup-b",
         platforms: ["web"],
-        githubOwner: "acme",
-        githubInstallationId: "9002",
-        githubRepoName: "dup-b",
-        githubRepositoryId: 779,
-        convexProjectId: 103,
-        convexSiteUrl: "https://dup-site-789.convex.site",
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "dup-b",
+          github: { owner: "acme", installationId: "9002", repoName: "dup-b", repositoryId: 779 },
+          convex: { teamId: 1, projectId: 103, deploymentName: "dup-site-789", siteUrl: "https://dup-site-789.convex.site" },
+          readyAt: now,
+        },
       });
       return { appId, dupAppId };
     });
@@ -188,7 +206,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     expect(dupAppId).toBeTruthy();
 
     expect(
-      await t.query(internal.deployments.feedback.resolveTarget, {
+      await t.query(internal.v2.feedbackRelay.resolveTarget, {
         issuer: "https://disposabl-main.convex.cloud",
       }),
     ).toEqual({
@@ -204,7 +222,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     });
 
     expect(
-      await t.query(internal.deployments.feedback.resolveTarget, {
+      await t.query(internal.v2.feedbackRelay.resolveTarget, {
         issuer: "https://cool-chef-123.convex.cloud",
       }),
     ).toEqual({
@@ -221,7 +239,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     });
 
     expect(
-      await t.query(internal.deployments.feedback.resolveTarget, {
+      await t.query(internal.v2.feedbackRelay.resolveTarget, {
         issuer: "https://brave-otter-456.convex.cloud",
       }),
     ).toEqual({
@@ -237,17 +255,17 @@ describe("/api/feedback deployment-JWT relay", () => {
 
     // Duplicate convexSiteUrl, component sub-issuer, and unknown issuer all fail closed.
     expect(
-      await t.query(internal.deployments.feedback.resolveTarget, {
+      await t.query(internal.v2.feedbackRelay.resolveTarget, {
         issuer: "https://dup-site-789.convex.cloud",
       }),
     ).toBeNull();
     expect(
-      await t.query(internal.deployments.feedback.resolveTarget, {
+      await t.query(internal.v2.feedbackRelay.resolveTarget, {
         issuer: "https://cool-chef-123.convex.cloud/components/auth",
       }),
     ).toBeNull();
     expect(
-      await t.query(internal.deployments.feedback.resolveTarget, {
+      await t.query(internal.v2.feedbackRelay.resolveTarget, {
         issuer: "https://unknown-app-999.convex.cloud",
       }),
     ).toBeNull();
@@ -265,28 +283,36 @@ describe("/api/feedback deployment-JWT relay", () => {
     const t = setupTest();
     await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
-      await ctx.db.insert("apps", {
+      const now = Date.now();
+      await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "fb-orbit-2",
         name: "Orbit",
-        slug: "orbit",
         platforms: ["web"],
-        githubOwner: "acme",
-        githubInstallationId: "9001",
-        githubRepoName: "orbit",
-        githubRepositoryId: 777,
-        convexProjectId: 101,
-        convexSiteUrl: "https://cool-chef-123.convex.site",
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "orbit",
+          github: { owner: "acme", installationId: "9001", repoName: "orbit", repositoryId: 777 },
+          convex: { teamId: 1, projectId: 101, deploymentName: "cool-chef-123", siteUrl: "https://cool-chef-123.convex.site" },
+          readyAt: now,
+        },
       });
-      await ctx.db.insert("apps", {
+      await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "fb-no-install",
         name: "NoInstall",
-        slug: "no-install",
         platforms: ["web"],
-        githubOwner: "acme",
-        githubRepoName: "no-install",
-        githubRepositoryId: 778,
-        convexProjectId: 102,
-        convexSiteUrl: "https://no-install-123.convex.site",
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "no-install",
+          github: { owner: "acme", installationId: "", repoName: "no-install", repositoryId: 778 },
+          convex: { teamId: 1, projectId: 102, deploymentName: "no-install-123", siteUrl: "https://no-install-123.convex.site" },
+          readyAt: now,
+        },
       });
     });
 
@@ -437,17 +463,20 @@ describe("/api/feedback deployment-JWT relay", () => {
     const t = setupTest();
     await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
-      await ctx.db.insert("apps", {
+      await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "fb-503",
         name: "Orbit",
-        slug: "orbit",
         platforms: ["web"],
-        githubOwner: "acme",
-        githubInstallationId: "9001",
-        githubRepoName: "orbit",
-        githubRepositoryId: 777,
-        convexProjectId: 101,
-        convexSiteUrl: "https://cool-chef-123.convex.site",
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "orbit",
+          github: { owner: "acme", installationId: "9001", repoName: "orbit", repositoryId: 777 },
+          convex: { teamId: 1, projectId: 101, deploymentName: "cool-chef-123", siteUrl: "https://cool-chef-123.convex.site" },
+          readyAt: Date.now(),
+        },
       });
     });
 
@@ -468,36 +497,6 @@ describe("/api/feedback deployment-JWT relay", () => {
     expect(res.status).toBe(503);
   });
 
-  test("apps.internal.create succeeds without feedbackKeyHash", async () => {
-    const t = setupTest();
-    const appId = await t.run(async (ctx) => {
-      const userId = await ctx.db.insert("users", {});
-      await ctx.db.insert("v2Connections", {
-        userId,
-        github: { owner: "acme", installationId: "9001", member: { id: 1, login: "acme" } },
-        convex: { teamId: 42, teamSlug: "acme", accessToken: "sealed" },
-      });
-      return { userId };
-    });
-    const createdId = await t.mutation(internal.apps.internal.create, {
-      target: {
-        userId: appId.userId,
-        name: "Nova",
-        github: { owner: "acme", installationId: "9001", member: { id: 1, login: "acme" } },
-        teamId: 42,
-        from: 1,
-      },
-      githubRepoName: "nova",
-      githubRepositoryId: 888,
-      convexProjectId: 202,
-      convexSiteUrl: "https://nova-app-123.convex.site",
-      platforms: ["web"],
-    });
-    const doc = await t.run((ctx) => ctx.db.get("apps", createdId));
-    expect(doc?.feedbackKeyHash).toBeUndefined();
-    expect(doc?.convexSiteUrl).toBe("https://nova-app-123.convex.site");
-  });
-
   test("round-trips feedbackApi sender through /api/feedback to GitHub with real deployment JWT, even if FEEDBACK_GITHUB_REPO is set", async () => {
     process.env.CONVEX_CLOUD_URL = "https://some.convex.cloud";
     process.env.CONVEX_SITE_URL = "https://some.convex.site";
@@ -510,17 +509,20 @@ describe("/api/feedback deployment-JWT relay", () => {
     const t = setupTest();
     await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
-      await ctx.db.insert("apps", {
+      await ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "fb-roundtrip",
         name: "Disposabl",
-        slug: "disposabl",
         platforms: ["web"],
-        githubOwner: "disposabl-dev",
-        githubInstallationId: "9000",
-        githubRepoName: "disposabl",
-        githubRepositoryId: 700,
-        convexProjectId: 100,
-        convexSiteUrl: "https://some.convex.site",
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "disposabl",
+          github: { owner: "disposabl-dev", installationId: "9000", repoName: "disposabl", repositoryId: 700 },
+          convex: { teamId: 1, projectId: 100, deploymentName: "some", siteUrl: "https://some.convex.site" },
+          readyAt: Date.now(),
+        },
       });
     });
 

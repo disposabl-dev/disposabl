@@ -5,7 +5,7 @@ import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import { query } from "../_generated/server";
 import { internalMutation, mutation, platform } from "../functions";
-import { appDomain, deployment, desktopRequest, preview, v2App, v2ConnectionFlow, v2Deployment, v2Preview } from "../machines";
+import { appDomain, desktopRequest, v2App, v2ConnectionFlow, v2Deployment, v2Preview } from "../machines";
 import { resolveVerifiedUserEmail } from "./apps/access";
 
 export const me = query({
@@ -96,56 +96,25 @@ export const purgeAccount = internalMutation({
       grants.map((g) => ctx.runMutation(components.mcp.grants.revoke, { userId, grantId: g._id })),
     );
 
-    // Purge all user-owned apps, their child tables (deployments, previews, secrets, domains, publishing), and stored blobs.
-    const [apps, v2Apps] = await Promise.all([
-      ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
-      ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect(),
-    ]);
-    for (const app of apps) {
-      const [deployments, previews, v2AppConns, v2Secrets, domains] = await Promise.all([
-        ctx.db.query("deployments").withIndex("by_commit", (q) => q.eq("appId", app._id)).collect(),
-        ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).collect(),
-        ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", app._id)).collect(),
-        ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", app._id)).collect(),
-        ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id)).collect(),
-      ]);
-      for (const dep of deployments) {
-        await deployment.purge(ctx, dep._id, { force: true });
-      }
-      for (const prev of previews) {
-        for (const proof of prev.proofs ?? []) {
-          if (await ctx.db.system.get("_storage", proof.storageId)) {
-            await ctx.storage.delete(proof.storageId);
-          }
-        }
-        await preview.purge(ctx, prev._id, { force: true });
-      }
-      await Promise.all([
-        ...v2AppConns.map((c) => ctx.db.delete("v2AppConnections", c._id)),
-        ...v2Secrets.map((s) => ctx.db.delete("v2AppSecrets", s._id)),
-      ]);
-      for (const dom of domains) {
-        await appDomain.purge(ctx, dom._id, { force: true });
-      }
-      if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {
-        await ctx.storage.delete(app.iconStorageId);
-      }
-      await ctx.runMutation(components.publishing.lib.purgeApp, { appId: String(app._id) });
-      await ctx.db.delete("apps", app._id);
-    }
+    // Purge all user-owned v2 apps, their child tables (deployments, previews, secrets, members, domains, publishing), and stored blobs.
+    const v2Apps = await ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect();
     for (const app of v2Apps) {
-      const [v2Deployments, v2Previews, v2AppConns, v2Secrets, v2Members] = await Promise.all([
+      const [v2Deployments, v2Previews, v2AppConns, v2Secrets, v2Members, domains] = await Promise.all([
         ctx.db.query("v2Deployments").withIndex("by_commit", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2Previews").withIndex("by_appId_and_slug", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2AppMembers").withIndex("by_appId_and_email", (q) => q.eq("appId", app._id)).collect(),
+        ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id)).collect(),
       ]);
       for (const dep of v2Deployments) {
         await v2Deployment.purge(ctx, dep._id, { force: true });
       }
       for (const prev of v2Previews) {
         await v2Preview.purge(ctx, prev._id, { force: true });
+      }
+      for (const dom of domains) {
+        await appDomain.purge(ctx, dom._id, { force: true });
       }
       await Promise.all([
         ...v2AppConns.map((c) => ctx.db.delete("v2AppConnections", c._id)),

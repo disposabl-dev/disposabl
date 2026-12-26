@@ -1,13 +1,8 @@
 import type { Doc, Id } from "../../_generated/dataModel";
-import { ensure, sealSecret } from "../../lib/core";
-import { p12Input, parseJson, SCOPES, unsealJson, unsealOrThrow, type AnyAppId } from "./crypto";
+import { ensure, sealSecret } from "./core";
+import { p12Input, parseJson, SCOPES, unsealJson, unsealOrThrow } from "./crypto";
 
-type GoogleTargetApp = {
-  _id: AnyAppId;
-  platforms: readonly string[];
-  features?: readonly string[];
-  authSettings?: Doc<"apps">["authSettings"];
-};
+type GoogleTargetApp = Pick<Doc<"v2Apps">, "_id" | "platforms" | "features">;
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const ANDROID_KS_VARS = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"] as const;
@@ -44,7 +39,7 @@ export async function sealPlayAccount(userId: Id<"users">, rawJson: string) {
 
 export async function sealAndroidKeystore(
   userId: Id<"users">,
-  appId: AnyAppId,
+  appId: Id<"v2Apps">,
   input: { alias: string; base64: string; password: string },
 ) {
   const alias = input.alias.trim();
@@ -67,7 +62,7 @@ export function resolveGoogleAuth(
     : source === "account"
       ? { clientId: account!.googleAuth!.clientId, clientSecret: account!.googleAuth!.clientSecret, scope: SCOPES.googleAuth }
       : null;
-  const ready = Boolean(app.authSettings?.googleEnabled !== false && creds);
+  const ready = Boolean(creds);
   return { ready, source, clientId: creds?.clientId, creds };
 }
 
@@ -95,7 +90,7 @@ export async function collectGoogleSecrets(
     for (const name of ANDROID_KS_VARS) gh.push([name, null]);
   }
 
-  if (app.features?.includes("authentication") || appConn?.googleAuth || opts.clearUnconfiguredAuth) {
+  if (app.features.includes("authentication") || appConn?.googleAuth || opts.clearUnconfiguredAuth) {
     const auth = resolveGoogleAuth(app, account, appConn);
     if (auth.ready && auth.creds) {
       const secret = await unsealOrThrow(userId, auth.creds.scope, auth.creds.clientSecret, `${auth.source} Google OAuth secret`);

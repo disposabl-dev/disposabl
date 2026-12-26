@@ -4,7 +4,7 @@ import { components, internal } from "../../_generated/api";
 import type { Doc } from "../../_generated/dataModel";
 import { internalAction } from "../../_generated/server";
 import { internalMutation } from "../../functions";
-import { HttpError, sealSecret } from "../../lib/core";
+import { HttpError, sealSecret } from "../lib/core";
 import { v2App } from "../../machines";
 import { v2AppConvex, v2AppErrorCode, v2AppStage } from "../../states";
 import { runAppSync } from "../connections/internal";
@@ -217,7 +217,7 @@ export const provisionSecrets = internalAction({
     let generatedKeystore: { alias: string; base64: string; password: string } | undefined;
     if (needOtaKey || needAndroidKeystore) {
       const generated: { otaPem?: string; androidKeystore?: { alias: string; base64: string; password: string } } =
-        await ctx.runAction(internal.lib.secretsNode.generateAppKeys, {
+        await ctx.runAction(internal.v2.lib.secretsNode.generateAppKeys, {
           ota: needOtaKey,
           androidKeystore: needAndroidKeystore,
         });

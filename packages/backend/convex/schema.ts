@@ -8,29 +8,17 @@ import {
   appMemberRole,
   appVisibility,
   connectionFlowState,
-  deploymentState,
   deploymentType,
   domainRoutingMode,
   domainSource,
   oauthProvider,
   platform,
-  presentedDeployment,
-  previewState,
-  previewVerification,
-  proofItem,
   v2AppState,
   v2DeploymentState,
   v2PreviewState,
 } from "./states";
 
-export const appAuthSettings = v.object({
-  appleEnabled: v.optional(v.boolean()),
-  appleServicesId: v.optional(v.string()),
-  googleEnabled: v.optional(v.boolean()),
-  googleMode: v.optional(v.union(v.literal("account"), v.literal("custom"))),
-});
 export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.literal("both"));
-export const v2AppId = v.union(v.id("apps"), v.id("v2Apps"));
 
 // === V2 Connections ===
 const sealed = v.string();
@@ -60,34 +48,9 @@ export default defineSchema({
   ...authTables,
   ...feedbackTables,
 
-  apps: defineTable({
-    userId: v.id("users"),
-    name: v.string(),
-    slug: v.string(),
-    packageName: v.optional(v.string()),
-    iconStorageId: v.optional(v.id("_storage")),
-    platforms: v.array(platform),
-    features: v.optional(v.array(v.literal("authentication"))),
-    authSettings: v.optional(appAuthSettings),
-    githubOwner: v.string(),
-    githubInstallationId: v.optional(v.string()),
-    githubRepoName: v.string(),
-    githubRepositoryId: v.number(),
-    convexProjectId: v.number(),
-    convexSiteUrl: v.optional(v.string()),
-    // deprecated: retained for existing apps documents until backfilled
-    feedbackKeyHash: v.optional(v.string()),
-    activePreviewCount: v.optional(v.number()),
-    latestDeployments: v.optional(v.array(presentedDeployment)),
-  })
-    .index("by_userId", ["userId"])
-    .index("by_slug", ["slug"])
-    .index("by_githubRepositoryId", ["githubRepositoryId"])
-    .index("by_convexSiteUrl", ["convexSiteUrl"]),
-
   appDomains: defineTable({
     userId: v.id("users"),
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     hostname: v.string(),
     apexDomain: v.string(),
     isApex: v.boolean(),
@@ -111,72 +74,6 @@ export default defineSchema({
     dayCount: v.number(),
     updatedAt: v.number(),
   }).index("by_userId", ["userId"]),
-
-  previews: defineTable({
-    appId: v.id("apps"),
-    previewSlug: v.string(),
-    hostname: v.string(),
-    state: previewState,
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- branch ref metadata is optional in every preview state
-    branchId: v.optional(v.string()),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- visual proof attachments may be added in any preview state
-    proofs: v.optional(v.array(proofItem)),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- verification metrics are independent of preview publish state
-    verification: v.optional(previewVerification),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- cached preview deployment origin for single-read gateway routing
-    convexSiteUrl: v.optional(v.string()),
-  })
-    .index("by_appId_and_previewSlug", ["appId", "previewSlug"])
-    .index("by_appId_and_state", ["appId", "state.kind"])
-    .index("by_appId_and_branchId", ["appId", "branchId"])
-    .index("by_hostname", ["hostname"])
-    .index("by_convexSiteUrl", ["convexSiteUrl"])
-    .index("by_state", ["state.kind"]),
-
-  deployments: defineTable({
-    appId: v.id("apps"),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- production deployments have no preview row in any state
-    previewId: v.optional(v.id("previews")),
-    environment: v.union(v.literal("preview"), v.literal("production")),
-    platform,
-    commitSha: v.string(),
-    type: deploymentType,
-    state: deploymentState,
-  })
-    .index("by_commit", ["appId", "previewId", "commitSha", "platform", "type"])
-    .index("by_target", [
-      "appId",
-      "environment",
-      "previewId",
-      "platform",
-      "state.runCreatedAt",
-      "state.runId",
-      "state.updatedAt",
-    ])
-    .index("by_target_and_type_and_status", [
-      "appId",
-      "environment",
-      "previewId",
-      "platform",
-      "type",
-      "state.kind",
-      "state.runCreatedAt",
-      "state.runId",
-      "state.updatedAt",
-    ])
-    .index("by_state_staleAt", ["state.kind", "state.staleAt"]),
-
-  benchmarkEvents: defineTable({
-    ts: v.number(),
-    category: v.string(),
-    event: v.string(),
-    userId: v.optional(v.string()),
-    threadId: v.optional(v.string()),
-    appId: v.optional(v.string()),
-    runId: v.optional(v.number()),
-    durationMs: v.optional(v.number()),
-    data: v.optional(v.any()),
-  }).index("by_ts", ["ts"]),
 
   // === V2 ===
   v2Apps: defineTable({
@@ -221,7 +118,7 @@ export default defineSchema({
   }).index("by_userId", ["userId"]),
 
   v2AppConnections: defineTable({
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     appleAuth: v.optional(v2AppAppleAuth),
     googleAuth: v.optional(v2GoogleAuth),
     googleAuthDisabled: v.optional(v.boolean()),
@@ -238,7 +135,7 @@ export default defineSchema({
     .index("by_state_expiresAt", ["state.kind", "state.expiresAt"]),
 
   v2AppSecrets: defineTable({
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     name: v.string(),
     value: sealed,
     target: secretTarget,

@@ -23,7 +23,6 @@ import {
   maskClientId,
   settingsErrorMessage,
   type AppSettingsPayload,
-  type LiveAuthCheckResult,
   type SecretTarget,
 } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
@@ -68,7 +67,7 @@ function CopyRow({
 
 type AppSettingsActions = {
   configureAuth: (args: {
-    appId: Id<'apps'> | Id<'v2Apps'>
+    appId: Id<'v2Apps'>
     provider: 'apple' | 'google'
     enabled: boolean
     servicesId?: string
@@ -77,20 +76,19 @@ type AppSettingsActions = {
     clientSecret?: string
     clientSecretJson?: string
   }) => Promise<{ syncedVars: string[] }>
-  checkLiveAuth: (args: { appId: Id<'apps'> | Id<'v2Apps'> }) => Promise<LiveAuthCheckResult>
   setSecret: (args: {
-    appId: Id<'apps'> | Id<'v2Apps'>
+    appId: Id<'v2Apps'>
     name: string
     value: string
     target: SecretTarget
     sync: boolean
   }) => Promise<unknown>
   removeSecret: (args: {
-    appId: Id<'apps'> | Id<'v2Apps'>
+    appId: Id<'v2Apps'>
     name: string
     syncRemote: boolean
   }) => Promise<unknown>
-  syncApp: (args: { appId: Id<'apps'> | Id<'v2Apps'> }) => Promise<{
+  syncApp: (args: { appId: Id<'v2Apps'> }) => Promise<{
     githubSynced: string[]
     convexSynced: string[]
     derivedSynced: string[]
@@ -113,14 +111,7 @@ function AppSettingsContent({
   onClose: () => void
   showDangerZone?: boolean
 }) {
-  const {
-    openConnectionsModal,
-    openDomainsSheet,
-    openPublishSheet,
-    deleteApp,
-    selectApp,
-    showToast,
-  } = useWorkspace()
+  const { openConnectionsModal, openPublishSheet, deleteApp, selectApp, showToast } = useWorkspace()
 
   const [tab, setTab] = useState<SettingsTab>('secrets')
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -141,10 +132,6 @@ function AppSettingsContent({
   const [googleBusy, setGoogleBusy] = useState(false)
   const [googleError, setGoogleError] = useState<string | null>(null)
 
-  // Live verify state
-  const [checkingLive, setCheckingLive] = useState(false)
-  const [liveResult, setLiveResult] = useState<LiveAuthCheckResult | null>(null)
-
   // Secrets state
   const [secretName, setSecretName] = useState('')
   const [secretValue, setSecretValue] = useState('')
@@ -154,7 +141,7 @@ function AppSettingsContent({
   const [syncingAll, setSyncingAll] = useState(false)
   const [showSystemSecrets, setShowSystemSecrets] = useState(false)
 
-  const appId = app._id as Id<'apps'>
+  const appId = app._id as Id<'v2Apps'>
   const customSecrets = payload.secrets.filter((s) => s.category === 'custom')
   const managedSecrets = payload.secrets.filter((s) => s.category !== 'custom')
 
@@ -245,21 +232,6 @@ function AppSettingsContent({
       setGoogleError('Could not find web.client_id and web.client_secret in this JSON file.')
     }
     if (input) input.value = ''
-  }
-
-  const handleCheckLive = async () => {
-    if (!liveMode || !actions || checkingLive) return
-    setCheckingLive(true)
-    hapticSelection()
-    try {
-      const res = await actions.checkLiveAuth({ appId })
-      setLiveResult(res)
-      if (!res.ok) showToast(res.error || 'Could not reach live app auth', 'error')
-    } catch (err) {
-      showToast(settingsErrorMessage(err), 'error')
-    } finally {
-      setCheckingLive(false)
-    }
   }
 
   const handleAddSecret = async () => {
@@ -354,37 +326,9 @@ function AppSettingsContent({
 
       {tab === 'auth' ? (
         <div className="ds-col" style={{ gap: 16 }}>
-          <div className="ds-row-between" style={{ gap: 8 }}>
-            <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              {liveResult?.ok ? (
-                <>
-                  <span
-                    className={`ds-publish-pill ${liveResult.apple ? 'is-live' : 'is-neutral'}`}
-                  >
-                    Apple: {liveResult.apple ? 'Live' : 'Off'}
-                  </span>
-                  <span
-                    className={`ds-publish-pill ${liveResult.google ? 'is-live' : 'is-neutral'}`}
-                  >
-                    Google: {liveResult.google ? 'Live' : 'Off'}
-                  </span>
-                </>
-              ) : (
-                <span style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)' }}>
-                  Changes sync straight to this app’s Convex deployment.
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              className="ds-btn ds-secondary-pill ds-pill-sm"
-              disabled={!liveMode || checkingLive}
-              onClick={() => void handleCheckLive()}
-            >
-              <Glyph name="refresh" size={13} />
-              <span>{checkingLive ? 'Checking…' : 'Verify live'}</span>
-            </button>
-          </div>
+          <span style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)' }}>
+            Changes sync straight to this app’s Convex deployment.
+          </span>
 
           <div className="ds-settings-group">
             <div className="ds-settings-row">
@@ -810,20 +754,7 @@ function AppSettingsContent({
           </div>
 
           <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            {!app.isV2 ? (
-              <button
-                type="button"
-                className="ds-btn ds-secondary-pill ds-pill-sm"
-                onClick={() => {
-                  onClose()
-                  openDomainsSheet({ app })
-                }}
-              >
-                <Glyph name="globe" size={14} />
-                <span>Custom domains</span>
-              </button>
-            ) : null}
-            {!app.isV2 && (app.platforms.includes('ios') || app.platforms.includes('android')) ? (
+            {app.platforms.includes('ios') || app.platforms.includes('android') ? (
               <button
                 type="button"
                 className="ds-btn ds-secondary-pill ds-pill-sm"
@@ -908,7 +839,7 @@ function AppSettingsContent({
   )
 }
 
-function LiveV2AppSettingsModalBody({
+function LiveAppSettingsModalBody({
   app,
   onClose,
   showDangerZone = false,
@@ -921,7 +852,6 @@ function LiveV2AppSettingsModalBody({
   const v2Conn = useQuery(api.v2.connections.index.getApp, { appId })
   const account = useQuery(api.v2.connections.index.get, {})
   const setAppConn = useAction(api.v2.connections.index.setApp)
-  const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
   const setSecret = useAction(api.v2.connections.index.setSecret)
   const removeSecret = useAction(api.v2.connections.index.removeSecret)
   const syncApp = useAction(api.v2.connections.index.syncApp)
@@ -1067,79 +997,9 @@ function LiveV2AppSettingsModalBody({
           })
           return { syncedVars: res.synced?.convexSynced ?? [] }
         },
-        checkLiveAuth: async () => (await checkLiveAuth({ appId })) as LiveAuthCheckResult,
         setSecret: (args) => setSecret({ ...args, appId }),
         removeSecret: (args) => removeSecret({ ...args, appId }),
         syncApp: () => syncApp({ appId }),
-      }}
-      onClose={onClose}
-      showDangerZone={showDangerZone}
-    />
-  )
-}
-
-function LiveAppSettingsModalBody({
-  app,
-  onClose,
-  showDangerZone = false,
-}: {
-  app: AppItem
-  onClose: () => void
-  showDangerZone?: boolean
-}) {
-  if (app.isV2) {
-    return (
-      <LiveV2AppSettingsModalBody app={app} onClose={onClose} showDangerZone={showDangerZone} />
-    )
-  }
-  return (
-    <LiveLegacyAppSettingsModalBody app={app} onClose={onClose} showDangerZone={showDangerZone} />
-  )
-}
-
-function LiveLegacyAppSettingsModalBody({
-  app,
-  onClose,
-  showDangerZone = false,
-}: {
-  app: AppItem
-  onClose: () => void
-  showDangerZone?: boolean
-}) {
-  const payload = useQuery(api.apps.settings.get, { appId: app._id as Id<'apps'> }) as
-    AppSettingsPayload | null | undefined
-  const configureAuth = useAction(api.apps.settings.configureAuth)
-  const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
-  const setSecret = useAction(api.v2.connections.index.setSecret)
-  const removeSecret = useAction(api.v2.connections.index.removeSecret)
-  const syncApp = useAction(api.v2.connections.index.syncApp)
-
-  if (payload === undefined) {
-    return (
-      <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '12px 0' }}>
-        Loading settings…
-      </span>
-    )
-  }
-  if (!payload) {
-    return (
-      <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '12px 0' }}>
-        App settings are unavailable.
-      </span>
-    )
-  }
-  return (
-    <AppSettingsContent
-      app={app}
-      payload={payload}
-      liveMode
-      actions={{
-        configureAuth: (args) => configureAuth({ ...args, appId: app._id as Id<'apps'> }),
-        checkLiveAuth: async () =>
-          (await checkLiveAuth({ appId: app._id as Id<'apps'> })) as LiveAuthCheckResult,
-        setSecret,
-        removeSecret,
-        syncApp,
       }}
       onClose={onClose}
       showDangerZone={showDangerZone}

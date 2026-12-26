@@ -1,15 +1,10 @@
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { ActionCtx } from "../../_generated/server";
-import { ensure, sealSecret } from "../../lib/core";
-import { defined, matchId, p12Input, pemKey, SCOPES, unsealJson, unsealOrThrow, type AnyAppId } from "./crypto";
+import { ensure, sealSecret } from "./core";
+import { defined, matchId, p12Input, pemKey, SCOPES, unsealJson, unsealOrThrow } from "./crypto";
 
-type AppleTargetApp = {
-  _id: AnyAppId;
-  platforms: readonly string[];
-  features?: readonly string[];
-  authSettings?: Doc<"apps">["authSettings"];
-};
+type AppleTargetApp = Pick<Doc<"v2Apps">, "_id" | "platforms" | "features">;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const APPLE_ID_RE = /^[A-Z0-9]{10}$/;
@@ -28,7 +23,7 @@ function parseServicesId(raw: string) {
 
 async function sealCert(ctx: ActionCtx, userId: Id<"users">, input: { p12: string; password: string }, label: string, scope: string) {
   const { p12, password } = p12Input(input.p12, input.password, label);
-  const info = await ctx.runAction(internal.lib.secretsNode.inspectP12, { p12Base64: p12, password });
+  const info = await ctx.runAction(internal.v2.lib.secretsNode.inspectP12, { p12Base64: p12, password });
   ensure(info.expiresAt > Date.now(), `${label} certificate has expired.`, 400);
   return { ...info, p12: await sealSecret(userId, scope, JSON.stringify({ p12, password })) };
 }
@@ -47,7 +42,7 @@ export async function sealAccountAppleAuth(
 
 export async function sealAppAppleAuth(
   userId: Id<"users">,
-  appId: AnyAppId,
+  appId: Id<"v2Apps">,
   input: { servicesId?: string; teamId?: string; keyId?: string; privateKey?: string; fileName?: string },
 ) {
   const keyId = input.keyId ?? extractKeyId(input.fileName);
@@ -134,7 +129,7 @@ export function resolveAppleAuth(
     : account?.appleAuth
       ? { teamId: account.appleAuth.teamId, keyId: account.appleAuth.keyId, privateKey: account.appleAuth.privateKey, scope: SCOPES.appleAuth }
       : null;
-  const ready = Boolean(app.authSettings?.appleEnabled !== false && servicesId && creds);
+  const ready = Boolean(servicesId && creds);
   return { ready, source, servicesId, creds };
 }
 
@@ -169,7 +164,7 @@ export async function collectAppleSecrets(
     }
   }
 
-  if (app.features?.includes("authentication") || appConn?.appleAuth || opts.clearUnconfiguredAuth) {
+  if (app.features.includes("authentication") || appConn?.appleAuth || opts.clearUnconfiguredAuth) {
     const auth = resolveAppleAuth(app, account, appConn);
     if (auth.ready && auth.servicesId && auth.creds) {
       const key = await unsealOrThrow(userId, auth.creds.scope, auth.creds.privateKey, "Sign in with Apple key");

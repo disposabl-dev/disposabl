@@ -10,7 +10,7 @@ import {
 import { v } from "convex/values";
 import { api } from "./_generated/api";
 import { env } from "./_generated/server";
-import { DISPOSABL_SITE_URL } from "./deployments/feedback";
+import { DISPOSABL_SITE_URL } from "./v2/feedbackRelay";
 import { platform } from "./functions";
 
 export const { uploadUrl, submit, process, get, markForwarded, recordFailure, signToken } = feedbackApi({

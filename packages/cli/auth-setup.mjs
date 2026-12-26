@@ -28,15 +28,17 @@ function readLocalFile(filePath) {
 async function resolveAppId(appRef, callApi) {
   const clean = appRef?.trim();
   if (!clean) throw new Error("Missing required option --app <slug|id>.");
-  const apps = await callApi("apps/internal/list", "GET", {});
+  const apps = await callApi("v2/apps/list", "GET", {});
   const list = Array.isArray(apps) ? apps : [];
   const match = list.find(
-    (a) => a && (a._id === clean || a.slug?.toLowerCase() === clean.toLowerCase()),
+    (entry) =>
+      entry?.app &&
+      (entry.app.appId === clean || entry.app.slug?.toLowerCase() === clean.toLowerCase()),
   );
-  if (!match?._id) {
-    throw new Error(`Could not find app "${clean}". Run \`disposabl apps list\` to view your apps.`);
+  if (!match?.app?.appId) {
+    throw new Error(`Could not find app "${clean}". Run \`disposabl v2 apps list\` to view your apps.`);
   }
-  return match._id;
+  return match.app.appId;
 }
 
 export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output }) {
@@ -53,10 +55,10 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
         "  connections    Show saved account-level Apple/Google sign-in defaults",
         "",
         "App Settings (sync directly to an app's Convex deployment):",
-        "  enable apple   --app <slug|id> --services-id <ID>",
-        "  enable google  --app <slug|id> [--account | --file <client_secret.json> | --client-id <ID> --client-secret <SECRET>]",
-        "  disable <apple|google> --app <slug|id>",
-        "  status         --app <slug|id> [--live]",
+        "  enable apple   --app <slug|id> --services-id <ID> [--no-sync]",
+        "  enable google  --app <slug|id> [--account | --file <client_secret.json> | --client-id <ID> --client-secret <SECRET>] [--no-sync]",
+        "  disable <apple|google> --app <slug|id> [--no-sync]",
+        "  status         --app <slug|id>",
       ].join("\n"),
     );
   }
@@ -114,35 +116,46 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
       "--no-sync": "boolean",
     });
     const appId = await resolveAppId(opts["--app"], callApi);
-    const file = opts["--file"] ? readLocalFile(opts["--file"]) : null;
-    const hasCustomGoogle = Boolean(file || opts["--client-id"] || opts["--client-secret"]);
-    const args = {
-      appId,
-      provider,
-      enabled: sub === "enable",
-      ...(opts["--services-id"] ? { servicesId: opts["--services-id"] } : {}),
-      ...(provider === "google"
-        ? { googleMode: opts["--account"] ? "account" : hasCustomGoogle ? "custom" : "account" }
-        : {}),
-      ...(file ? { clientSecretJson: file.content } : {}),
-      ...(opts["--client-id"] ? { clientId: opts["--client-id"] } : {}),
-      ...(opts["--client-secret"] ? { clientSecret: opts["--client-secret"] } : {}),
-      ...(opts["--no-sync"] ? { sync: false } : {}),
-    };
-    const result = await callApi("apps/settings/configureAuthForUser", "POST", args);
-    const settings = await callApi("apps/settings/getForUser", "GET", { appId });
-    return output({ ...result, callbacks: settings?.callbacks });
+    const sync = !opts["--no-sync"];
+
+    let body;
+    if (provider === "apple") {
+      body = {
+        appId,
+        appleAuth:
+          sub === "enable"
+            ? { ...(opts["--services-id"] ? { servicesId: opts["--services-id"] } : {}) }
+            : null,
+        sync,
+      };
+    } else if (sub === "disable") {
+      body = { appId, googleAuthDisabled: true, googleAuth: null, sync };
+    } else {
+      const file = opts["--file"] ? readLocalFile(opts["--file"]) : null;
+      const hasCustom = !opts["--account"] && Boolean(file || opts["--client-id"] || opts["--client-secret"]);
+      body = {
+        appId,
+        googleAuthDisabled: false,
+        googleAuth: hasCustom
+          ? {
+              ...(file ? { clientSecretJson: file.content } : {}),
+              ...(opts["--client-id"] ? { clientId: opts["--client-id"] } : {}),
+              ...(opts["--client-secret"] ? { clientSecret: opts["--client-secret"] } : {}),
+            }
+          : null,
+        sync,
+      };
+    }
+
+    const result = await callApi("v2/connections/setApp", "POST", body);
+    const settings = await callApi("v2/connections/getApp", "GET", { appId });
+    return output({ ...result, ...settings });
   }
 
   if (sub === "status") {
-    const opts = parseFlags(rest, { "--app": "string", "--live": "boolean" });
+    const opts = parseFlags(rest, { "--app": "string" });
     const appId = await resolveAppId(opts["--app"], callApi);
-    const settings = await callApi("apps/settings/getForUser", "GET", { appId });
-    if (opts["--live"]) {
-      const live = await callApi("apps/settings/checkLiveAuthForUser", "POST", { appId });
-      return output({ ...settings, live });
-    }
-    return output(settings);
+    return output(await callApi("v2/connections/getApp", "GET", { appId }));
   }
 
   throw new Error(

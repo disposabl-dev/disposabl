@@ -8,9 +8,9 @@ import platforms from "../platforms.generated.json";
 import { components } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
 import { callback } from "./v2/connections/flows";
-import { relayFeedback } from "./deployments/feedback";
-import { workflowEvent } from "./deployments/github";
-import { callbackPath } from "./lib/core";
+import { workflowEvent } from "./v2/deployments/github";
+import { relayFeedback } from "./v2/feedbackRelay";
+import { callbackPath } from "./v2/lib/core";
 import { registerRoutes } from "./platformKeys";
 
 const http = createHttpRouter(

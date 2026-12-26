@@ -89,7 +89,7 @@ function LiveDomainsSummaryRow({
   app: AppItem
   onOpenDomains: () => void
 }) {
-  const live = useQuery(api.domains.index.list, { appId: app._id as Id<'apps'> })
+  const live = useQuery(api.domains.index.list, { appId: app._id as Id<'v2Apps'> })
   return (
     <SummaryContent
       app={app}
@@ -110,7 +110,7 @@ export function DomainsSummaryRow({
   isAuthenticated: boolean
   onOpenDomains: () => void
 }) {
-  if (app.isV2 || (app.access ?? 'owner') !== 'owner') {
+  if (!isDemo || (app.access ?? 'owner') !== 'owner') {
     return null
   }
   if (

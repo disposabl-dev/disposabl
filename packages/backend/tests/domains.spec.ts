@@ -7,7 +7,7 @@ import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import publishingSchema from "../convex/components/publishing/schema";
 import { SEARCH_WINDOW_LIMIT } from "../convex/domains/internal";
-import { sealSecret } from "../convex/lib/core";
+import { sealSecret } from "../convex/v2/lib/core";
 import {
   buildRequiredDnsRecords,
   buildSearchCandidates,
@@ -63,21 +63,23 @@ function setupTest() {
 async function seedUserAndApp(
   t: ReturnType<typeof setupTest>,
   opts: { withConvex?: boolean } = {},
-): Promise<{ userId: Id<"users">; appId: Id<"apps"> }> {
+): Promise<{ userId: Id<"users">; appId: Id<"v2Apps"> }> {
   const userId = await t.run(async (ctx) => ctx.db.insert("users", {}));
   const appId = await t.run(async (ctx) =>
-    ctx.db.insert("apps", {
+    ctx.db.insert("v2Apps", {
       userId,
+      idempotencyKey: "domains-test-app",
       name: "SnowGlobe 3D",
-      slug: "snowglobe-3d",
       platforms: ["web", "ios", "android"],
-      githubOwner: "disposabl",
-      githubRepoName: "snowglobe-3d",
-      githubRepositoryId: 9001,
-      convexProjectId: 4242,
-      convexSiteUrl: "https://cool-chef-123.convex.site",
-      activePreviewCount: 0,
-      latestDeployments: [],
+      features: [],
+      visibility: "private",
+      state: {
+        kind: "ready",
+        slug: "snowglobe-3d",
+        github: { owner: "disposabl", installationId: "1", repoName: "snowglobe-3d", repositoryId: 9001 },
+        convex: { teamId: 77, projectId: 4242, deploymentName: "cool-chef-123", siteUrl: "https://cool-chef-123.convex.site" },
+        readyAt: Date.now(),
+      },
     }),
   );
   if (opts.withConvex) {
@@ -380,7 +382,7 @@ describe("domains backend workflows", () => {
     expect(connected.status).toBe("pending_dns");
     expect(connected.dnsRecords).toHaveLength(2);
 
-    const beforeResolve = await t.query(api.gateway.index.resolve, {
+    const beforeResolve = await t.query(api.v2.gateway.resolve, {
       hostname: "menu.myfreeapp.com",
     });
     expect(beforeResolve).toBeNull();
@@ -394,7 +396,7 @@ describe("domains backend workflows", () => {
     });
     expect(refreshed.domains[0]?.status).toBe("active");
 
-    const afterResolve = await t.query(api.gateway.index.resolve, {
+    const afterResolve = await t.query(api.v2.gateway.resolve, {
       hostname: "menu.myfreeapp.com",
     });
     expect(afterResolve).toEqual({ origin: "https://cool-chef-123.convex.site" });

@@ -5,6 +5,7 @@ import { internal } from "../../_generated/api";
 import { action, query } from "../../_generated/server";
 import { mutation } from "../../functions";
 import { appMemberRole } from "../../states";
+import { MAX_APP_ICON_BYTES } from "../lib/core";
 import { resolveAppAccess } from "./access";
 import {
   createActionFields,
@@ -26,6 +27,15 @@ import {
   type V2AppView,
   type V2PublicAppResult,
 } from "./internal";
+
+export const createIconUploadUrl = mutation({
+  args: {},
+  returns: v.object({ uploadUrl: v.string(), maxBytes: v.number() }),
+  handler: async (ctx) => {
+    await requireUserId(ctx);
+    return { uploadUrl: await ctx.storage.generateUploadUrl(), maxBytes: MAX_APP_ICON_BYTES };
+  },
+});
 
 export const startCreate = mutation({
   args: createAppFields,

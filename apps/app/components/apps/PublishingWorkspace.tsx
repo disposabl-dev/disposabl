@@ -1729,7 +1729,7 @@ function LivePublishingWorkspace({
   hideHeader?: boolean
   showBack?: boolean
 }) {
-  const appId = app._id as Id<'apps'>
+  const appId = app._id as Id<'v2Apps'>
   const details = useQuery(api.publishing.index.getDetails, { appId })
   const connectAppleAct = useAction(api.publishing.index.connectApple)
   const connectPlayAct = useAction(api.publishing.index.connectPlay)

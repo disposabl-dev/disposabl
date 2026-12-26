@@ -20,7 +20,7 @@ import {
 } from "./internal";
 
 export const list = query({
-  args: { appId: v.id("apps") },
+  args: { appId: v.id("v2Apps") },
   returns: v.union(listResultValidator, v.null()),
   handler: async (ctx, { appId }) => {
     const userId = await getAuthUserId(ctx);
@@ -36,7 +36,7 @@ export const search = action({
 
 export const connect = action({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     domain: v.string(),
     routingMode: v.optional(domainRoutingMode),
   },
@@ -47,7 +47,7 @@ export const connect = action({
 
 export const buy = action({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     domain: v.string(),
     maxPriceCents: v.optional(v.number()),
     routingMode: v.optional(domainRoutingMode),
@@ -59,7 +59,7 @@ export const buy = action({
 
 export const refresh = action({
   args: {
-    appId: v.id("apps"),
+    appId: v.id("v2Apps"),
     domainId: v.optional(v.id("appDomains")),
     syncConvex: v.optional(v.boolean()),
   },
@@ -69,7 +69,7 @@ export const refresh = action({
 });
 
 export const setPrimary = mutation({
-  args: { appId: v.id("apps"), domainId: v.id("appDomains") },
+  args: { appId: v.id("v2Apps"), domainId: v.id("appDomains") },
   returns: presentedAppDomain,
   handler: async (ctx, { appId, domainId }): Promise<PresentedAppDomain> =>
     ctx.runMutation(internal.domains.internal.setPrimary, {
@@ -80,7 +80,7 @@ export const setPrimary = mutation({
 });
 
 export const remove = action({
-  args: { appId: v.id("apps"), domainId: v.id("appDomains") },
+  args: { appId: v.id("v2Apps"), domainId: v.id("appDomains") },
   returns: v.object({ removed: v.boolean(), hostname: v.optional(v.string()) }),
   handler: async (ctx, { appId, domainId }) =>
     removeDomainImpl(ctx, await requireUserId(ctx), appId, domainId),

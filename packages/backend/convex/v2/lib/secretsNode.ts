@@ -4,10 +4,14 @@ import { createHash, createPublicKey, generateKeyPairSync, randomBytes } from "n
 import { ConvexError, v } from "convex/values";
 import sodium from "libsodium-wrappers";
 import forge from "node-forge";
-import { internalAction } from "../_generated/server";
+import { internalAction } from "../../_generated/server";
 
 const spkiDer = (pem: string) => {
-  try { return createPublicKey(pem).export({ type: "spki", format: "der" }); } catch { return null; }
+  try {
+    return createPublicKey(pem).export({ type: "spki", format: "der" });
+  } catch {
+    return null;
+  }
 };
 
 export const inspectP12 = internalAction({
@@ -22,7 +26,10 @@ export const inspectP12 = internalAction({
     }
     const keys = [forge.pki.oids.pkcs8ShroudedKeyBag, forge.pki.oids.keyBag]
       .flatMap((t) => pfx.getBags({ bagType: t })[t] ?? [])
-      .flatMap((b) => { const d = b.key ? spkiDer(forge.pki.privateKeyToPem(b.key)) : null; return d ? [d] : []; });
+      .flatMap((b) => {
+        const d = b.key ? spkiDer(forge.pki.privateKeyToPem(b.key)) : null;
+        return d ? [d] : [];
+      });
     if (!keys.length) throw new ConvexError("No signing private key found inside the .p12 bundle.");
 
     const cert = (pfx.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] ?? []).find((b) => {
@@ -66,23 +73,21 @@ function generateAndroidKeystore() {
   };
 }
 
-async function sealEntriesForGithub(publicKey: string, entries: Array<{ name: string; value: string }>) {
-  await sodium.ready;
-  const enc = sodium.base64_variants.ORIGINAL;
-  const recipient = sodium.from_base64(publicKey, enc);
-  return entries.map(({ name, value }) => ({
-    name,
-    encryptedValue: sodium.to_base64(sodium.crypto_box_seal(value, recipient), enc),
-  }));
-}
-
 export const sealGithubSecrets = internalAction({
   args: {
     publicKey: v.string(),
     entries: v.array(v.object({ name: v.string(), value: v.string() })),
   },
   returns: v.array(v.object({ name: v.string(), encryptedValue: v.string() })),
-  handler: async (_, { publicKey, entries }) => sealEntriesForGithub(publicKey, entries),
+  handler: async (_, { publicKey, entries }) => {
+    await sodium.ready;
+    const enc = sodium.base64_variants.ORIGINAL;
+    const recipient = sodium.from_base64(publicKey, enc);
+    return entries.map(({ name, value }) => ({
+      name,
+      encryptedValue: sodium.to_base64(sodium.crypto_box_seal(value, recipient), enc),
+    }));
+  },
 });
 
 export const generateAppKeys = internalAction({
@@ -102,37 +107,4 @@ export const generateAppKeys = internalAction({
         })()
       : {}),
   }),
-});
-
-export const prepareRepoSecrets = internalAction({
-  args: {
-    publicKey: v.string(),
-    deployKey: v.string(),
-    previewDeployKey: v.optional(v.string()),
-    extraEntries: v.optional(v.array(v.object({ name: v.string(), value: v.string() }))),
-  },
-  returns: v.object({
-    encrypted: v.array(v.object({ name: v.string(), encryptedValue: v.string() })),
-    appSecrets: v.array(v.object({ name: v.string(), value: v.string() })),
-  }),
-  handler: async (_, { publicKey, deployKey, previewDeployKey, extraEntries }) => {
-    const { keystoreBase64, password, alias } = generateAndroidKeystore();
-    const otaPem = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-    const appSecrets: Array<{ name: string; value: string }> = [
-      { name: "CONVEX_DEPLOY_KEY", value: deployKey },
-      ...(previewDeployKey ? [{ name: "CONVEX_DEPLOY_KEY_PREVIEW", value: previewDeployKey }] : []),
-      { name: "OTA_SIGNING_KEY_PEM", value: otaPem },
-      { name: "ANDROID_KEYSTORE_BASE64", value: keystoreBase64 },
-      { name: "ANDROID_KEYSTORE_PASSWORD", value: password },
-      { name: "ANDROID_KEY_ALIAS", value: alias },
-    ];
-    const merged = new Map<string, string>();
-    for (const item of extraEntries ?? []) merged.set(item.name, item.value);
-    for (const item of appSecrets) merged.set(item.name, item.value);
-    const encrypted = await sealEntriesForGithub(
-      publicKey,
-      Array.from(merged, ([name, value]) => ({ name, value })),
-    );
-    return { encrypted, appSecrets };
-  },
 });

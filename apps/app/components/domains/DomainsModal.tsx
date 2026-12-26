@@ -116,7 +116,7 @@ function LiveDomainsModal({
   app: AppItem
 }) {
   const { showToast } = useWorkspace()
-  const appId = app._id as Id<'apps'>
+  const appId = app._id as Id<'v2Apps'>
   const payload = useQuery(api.domains.index.list, { appId }) as
     AppDomainsListPayload | null | undefined
   const searchAction = useAction(api.domains.index.search)
@@ -276,7 +276,7 @@ export function DomainsModal({
   app: AppItem
 }) {
   const { isDemo, isAuthenticated } = useWorkspace()
-  if (!isDemo && app.isV2) {
+  if (!isDemo) {
     return null
   }
   if (

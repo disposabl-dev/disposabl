@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { internal } from "../../_generated/api";
 import { query } from "../../_generated/server";
 import { mutation } from "../../functions";
-import { ensure } from "../../lib/core";
+import { ensure } from "../lib/core";
 import { generateV2UploadUrls, v2DeploymentView, type V2DeploymentView } from "./internal";
 
 export const list = query({
