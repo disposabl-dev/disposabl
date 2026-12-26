@@ -1,8 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { internal } from "../convex/_generated/api";
+import type { ActionCtx } from "../convex/_generated/server";
 import {
   buildTemplateSyncCommand,
+  cleanupCubicleTemplate,
+  refreshCubicleTemplate,
   TEMPLATE_PEACH_KEY_FILE,
   TEMPLATE_SCRUB_CMD,
   waitForBoatTemplateReady,
@@ -128,5 +132,325 @@ describe("sandbox template refresh", () => {
     expect(body).toContain("components.boat.sandboxes.get");
     expect(body).not.toContain("boat.refresh(");
     expect(body).not.toContain("/dev/shm/");
+  });
+});
+
+type ActionHandler<Args, Res> = { _handler: (ctx: ActionCtx, args: Args) => Promise<Res> };
+
+const runCleanupCubicleTemplate = (
+  cleanupCubicleTemplate as unknown as ActionHandler<{ boxId: string; deleteBox: boolean; attempt?: number }, void>
+)._handler;
+
+const runRefreshCubicleTemplate = (
+  refreshCubicleTemplate as unknown as ActionHandler<{ force?: boolean }, unknown>
+)._handler;
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeCubicleBox(overrides: Partial<{ id: string; state: string; labels: Record<string, string>; memorySaved: boolean }> = {}) {
+  return {
+    id: overrides.id ?? "box-tmpl-1",
+    name: "disposabl-template-disposabl-environment",
+    org: { id: "org-1", name: "disposabl" },
+    size: "default",
+    baseImage: "ubuntu-ci",
+    isDesktop: false,
+    environment: null,
+    labels: overrides.labels ?? {
+      app: "disposabl",
+      role: "template",
+      template: "disposabl-environment",
+      setup_sha: "oldsha",
+    },
+    state: overrides.state ?? "paused",
+    memorySaved: overrides.memorySaved ?? true,
+    failure: null,
+    pauseOnIdleSeconds: 1800,
+    lastActivityAt: null,
+    pauseAt: null,
+    expiresAt: null,
+    sourceSnapshotId: null,
+    ssh: { user: "cubicle", host: null, command: null, hostname: null, hostKey: null },
+    createdAt: "2026-12-25T00:00:00Z",
+  };
+}
+
+function createMockActionCtx() {
+  const scheduled: Array<{ delayMs: number; fn: unknown; args: unknown }> = [];
+  const mutations: Array<{ fn: unknown; args: unknown }> = [];
+  let nextJob = 1;
+  const ctx = {
+    scheduler: {
+      runAfter: async (delayMs: number, fn: unknown, args: unknown) => {
+        scheduled.push({ delayMs, fn, args });
+        return `job-${nextJob++}`;
+      },
+    },
+    runMutation: async (fn: unknown, args: unknown) => {
+      mutations.push({ fn, args });
+      return null;
+    },
+  } as unknown as ActionCtx;
+  return { ctx, scheduled, mutations };
+}
+
+describe("Cubicle template cleanup & refresh scrub safety", () => {
+  const ENV_KEYS = ["CUBICLE_API_KEY", "CUBICLE_API_URL", "CUBICLE_ORG", "PEACH_API_KEY"] as const;
+  let savedEnv: Record<string, string | undefined>;
+  let originalFetch: typeof globalThis.fetch;
+
+  beforeEach(() => {
+    savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+    originalFetch = globalThis.fetch;
+    process.env.CUBICLE_API_KEY = "cbk_test";
+    process.env.CUBICLE_API_URL = "https://api.cubicle.test";
+    delete process.env.CUBICLE_ORG;
+    process.env.PEACH_API_KEY = "pk_test_secret";
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    for (const key of ENV_KEYS) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+  });
+
+  function installRefreshMockFetch(opts: {
+    scrubOutcome: "ok" | "fail" | "timeout";
+    syncOutcome?: "ok" | "fail";
+    throwOnKeyWrite?: boolean;
+  }) {
+    const pauseCalls: Array<{ includeMemory?: boolean; wait?: boolean }> = [];
+    const writtenPaths: string[] = [];
+    let scrubCalls = 0;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.includes("raw.githubusercontent.com")) {
+        return new Response("#!/usr/bin/env bash\necho setup\n", { status: 200 });
+      }
+      if (method === "GET" && url === "https://api.cubicle.test/v1/boxes/disposabl-template-disposabl-environment") {
+        return jsonResponse(makeCubicleBox({ state: "paused" }));
+      }
+      if (method === "POST" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1/start") {
+        return jsonResponse(makeCubicleBox({ state: "running" }));
+      }
+      if (method === "GET" && url.startsWith("https://api.cubicle.test/v1/snapshots")) {
+        return jsonResponse({ items: [] });
+      }
+      if (method === "PUT" && url.startsWith("https://api.cubicle.test/v1/boxes/box-tmpl-1/files")) {
+        const filePath = new URL(url).searchParams.get("path") ?? "";
+        writtenPaths.push(filePath);
+        if (opts.throwOnKeyWrite && filePath === TEMPLATE_PEACH_KEY_FILE) {
+          return jsonResponse({ error: { code: "bad_request", message: "disk write error" } }, 400);
+        }
+        return new Response(null, { status: 204 });
+      }
+      if (method === "POST" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1/commands") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { argv?: string[] };
+        const script = body.argv?.[2] ?? "";
+        if (script === TEMPLATE_SCRUB_CMD) {
+          scrubCalls++;
+          if (opts.scrubOutcome === "ok") {
+            return jsonResponse({ id: "cmd-scrub", state: "complete", exitCode: 0, failure: null, outputTruncated: false, stdout: "", stderr: "" });
+          }
+          if (opts.scrubOutcome === "timeout") {
+            return jsonResponse({ id: "cmd-scrub", state: "timeout", exitCode: null, failure: "timed out", outputTruncated: false, stdout: "", stderr: "" });
+          }
+          return jsonResponse({ id: "cmd-scrub", state: "complete", exitCode: 1, failure: null, outputTruncated: false, stdout: "", stderr: "scrub failed" });
+        }
+        if (script.includes("SETUP_SHA=")) {
+          return jsonResponse({
+            id: "cmd-probe",
+            state: "complete",
+            exitCode: 0,
+            failure: null,
+            outputTruncated: false,
+            stdout: "ONE=1.0.0\nPEACH=peach v1.0.0 runtime v1.0.0\nPW=/home/cubicle/.peach/playwright-core/package.json\nSYNC=ok\nSETUP_SHA=oldsha\n",
+            stderr: "",
+          });
+        }
+        const ok = (opts.syncOutcome ?? "fail") === "ok";
+        return jsonResponse({
+          id: "cmd-sync",
+          state: "complete",
+          exitCode: ok ? 0 : 1,
+          failure: null,
+          outputTruncated: false,
+          stdout: "",
+          stderr: ok ? "" : "sync failed",
+        });
+      }
+      if (method === "POST" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1/pause") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { includeMemory?: boolean; wait?: boolean };
+        pauseCalls.push(body);
+        return jsonResponse(makeCubicleBox({ state: "paused", memorySaved: Boolean(body.includeMemory) }));
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    }) as typeof fetch;
+
+    return { pauseCalls, writtenPaths, getScrubCalls: () => scrubCalls };
+  }
+
+  test("cleanupCubicleTemplate retries without calling pauseBox when scrub exits non-zero", async () => {
+    const pauseCalls: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1") {
+        return jsonResponse(makeCubicleBox({ state: "running" }));
+      }
+      if (method === "POST" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1/commands") {
+        return jsonResponse({ id: "cmd-scrub", state: "complete", exitCode: 1, failure: null, outputTruncated: false, stdout: "", stderr: "rm failed" });
+      }
+      if (method === "POST" && url.endsWith("/pause")) {
+        pauseCalls.push(url);
+        return jsonResponse(makeCubicleBox({ state: "paused" }));
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    }) as typeof fetch;
+
+    const { ctx, scheduled } = createMockActionCtx();
+    await runCleanupCubicleTemplate(ctx, { boxId: "box-tmpl-1", deleteBox: false });
+
+    expect(pauseCalls).toHaveLength(0);
+    expect(scheduled).toEqual([
+      {
+        delayMs: 30_000,
+        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        args: { boxId: "box-tmpl-1", deleteBox: false, attempt: 1 },
+      },
+    ]);
+  });
+
+  test("cleanupCubicleTemplate retries without calling pauseBox when scrub times out", async () => {
+    const pauseCalls: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1") {
+        return jsonResponse(makeCubicleBox({ state: "running" }));
+      }
+      if (method === "POST" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1/commands") {
+        return jsonResponse({ id: "cmd-scrub", state: "timeout", exitCode: null, failure: "timed out", outputTruncated: false, stdout: "", stderr: "" });
+      }
+      if (method === "POST" && url.endsWith("/pause")) {
+        pauseCalls.push(url);
+        return jsonResponse(makeCubicleBox({ state: "paused" }));
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    }) as typeof fetch;
+
+    const { ctx, scheduled } = createMockActionCtx();
+    await runCleanupCubicleTemplate(ctx, { boxId: "box-tmpl-1", deleteBox: false, attempt: 2 });
+
+    expect(pauseCalls).toHaveLength(0);
+    expect(scheduled).toEqual([
+      {
+        delayMs: 90_000,
+        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        args: { boxId: "box-tmpl-1", deleteBox: false, attempt: 3 },
+      },
+    ]);
+  });
+
+  test("cleanupCubicleTemplate pauses with includeMemory: false after successful scrub", async () => {
+    const pauseBodies: Array<{ includeMemory?: boolean; wait?: boolean }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1") {
+        return jsonResponse(makeCubicleBox({ state: "running" }));
+      }
+      if (method === "POST" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1/commands") {
+        return jsonResponse({ id: "cmd-scrub", state: "complete", exitCode: 0, failure: null, outputTruncated: false, stdout: "", stderr: "" });
+      }
+      if (method === "POST" && url === "https://api.cubicle.test/v1/boxes/box-tmpl-1/pause") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { includeMemory?: boolean; wait?: boolean };
+        pauseBodies.push(body);
+        return jsonResponse(makeCubicleBox({ state: "paused", memorySaved: false }));
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url}`);
+    }) as typeof fetch;
+
+    const { ctx, scheduled } = createMockActionCtx();
+    await runCleanupCubicleTemplate(ctx, { boxId: "box-tmpl-1", deleteBox: false });
+
+    expect(pauseBodies).toEqual([{ includeMemory: false, wait: true }]);
+    expect(scheduled).toHaveLength(0);
+  });
+
+  test("refreshCubicleTemplate schedules cleanup without calling pauseBox when scrub fails after key staging", async () => {
+    const mock = installRefreshMockFetch({ scrubOutcome: "fail", syncOutcome: "fail" });
+    const { ctx, scheduled } = createMockActionCtx();
+
+    await expect(runRefreshCubicleTemplate(ctx, {})).rejects.toThrow(/Cubicle template command failed/);
+
+    expect(mock.writtenPaths).toContain(TEMPLATE_PEACH_KEY_FILE);
+    expect(mock.getScrubCalls()).toBe(1);
+    expect(mock.pauseCalls).toHaveLength(0);
+    expect(scheduled.filter((s) => s.delayMs === 30_000)).toEqual([
+      {
+        delayMs: 30_000,
+        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        args: { boxId: "box-tmpl-1", deleteBox: false },
+      },
+    ]);
+  });
+
+  test("refreshCubicleTemplate schedules cleanup without calling pauseBox when scrub times out after key staging", async () => {
+    const mock = installRefreshMockFetch({ scrubOutcome: "timeout", syncOutcome: "fail" });
+    const { ctx, scheduled } = createMockActionCtx();
+
+    await expect(runRefreshCubicleTemplate(ctx, {})).rejects.toThrow(/Cubicle template command failed/);
+
+    expect(mock.writtenPaths).toContain(TEMPLATE_PEACH_KEY_FILE);
+    expect(mock.getScrubCalls()).toBe(1);
+    expect(mock.pauseCalls).toHaveLength(0);
+    expect(scheduled.filter((s) => s.delayMs === 30_000)).toEqual([
+      {
+        delayMs: 30_000,
+        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        args: { boxId: "box-tmpl-1", deleteBox: false },
+      },
+    ]);
+  });
+
+  test("refreshCubicleTemplate schedules cleanup without calling pauseBox when key writeFile throws and scrub fails", async () => {
+    const mock = installRefreshMockFetch({ scrubOutcome: "fail", throwOnKeyWrite: true });
+    const { ctx, scheduled } = createMockActionCtx();
+
+    await expect(runRefreshCubicleTemplate(ctx, {})).rejects.toThrow(/disk write error/);
+
+    expect(mock.writtenPaths).toContain(TEMPLATE_PEACH_KEY_FILE);
+    expect(mock.getScrubCalls()).toBe(1);
+    expect(mock.pauseCalls).toHaveLength(0);
+    expect(scheduled.filter((s) => s.delayMs === 30_000)).toEqual([
+      {
+        delayMs: 30_000,
+        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        args: { boxId: "box-tmpl-1", deleteBox: false },
+      },
+    ]);
+  });
+
+  test("refreshCubicleTemplate permits pauseBox (includeMemory: false) after successful scrub following key staging failure", async () => {
+    const mock = installRefreshMockFetch({ scrubOutcome: "ok", syncOutcome: "fail" });
+    const { ctx, scheduled } = createMockActionCtx();
+
+    await expect(runRefreshCubicleTemplate(ctx, {})).rejects.toThrow(/Cubicle template command failed/);
+
+    expect(mock.writtenPaths).toContain(TEMPLATE_PEACH_KEY_FILE);
+    expect(mock.getScrubCalls()).toBe(1);
+    expect(mock.pauseCalls).toEqual([{ includeMemory: false, wait: true }]);
+    expect(scheduled.filter((s) => s.delayMs === 30_000)).toHaveLength(0);
   });
 });
