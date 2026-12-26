@@ -115,6 +115,8 @@
 .docs-prose a { color: var(--kc-fg); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--kc-line-strong); }
 .docs-prose a:hover { text-decoration-color: var(--kc-fg); }
 .docs-prose ul, .docs-prose ol { margin: 0 0 16px; padding-left: 22px; }
+.docs-prose ul { list-style: disc; }
+.docs-prose ol { list-style: decimal; }
 .docs-prose li { margin-bottom: 6px; }
 .docs-prose code:not(pre code) { padding: 2px 6px; border-radius: 6px; background: var(--kc-surface-soft); border: 1px solid var(--kc-line); font-family: var(--kc-mono); font-size: 0.87em; }
 .docs-prose pre { margin: 18px 0; padding: 15px 18px; border-radius: var(--kc-radius); border: 1px solid var(--kc-line); background: var(--kc-surface-code); overflow-x: auto; font-family: var(--kc-mono); font-size: 13px; line-height: 1.6; }

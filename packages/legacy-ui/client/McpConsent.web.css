@@ -40,6 +40,7 @@
 .mcp-scopes ul {
   margin: 8px 0 0;
   padding: 0 0 0 16px;
+  list-style: disc;
   color: var(--auth-muted);
   font-size: 13px;
 }

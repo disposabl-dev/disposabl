@@ -325,6 +325,7 @@
 .changelog-entry-md ul {
   margin: 0;
   padding-left: 18px;
+  list-style: disc;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -347,6 +348,7 @@
 }
 .changelog-entry-md a {
   color: var(--cl-fg);
+  text-decoration: underline;
   text-underline-offset: 2px;
 }
 .changelog-full-highlights {

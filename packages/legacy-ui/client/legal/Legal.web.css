@@ -53,6 +53,12 @@
   padding-left: 1.35rem;
   color: light-dark(#3b4658, #b4bac6);
 }
+.legal-page ul {
+  list-style: disc;
+}
+.legal-page ol {
+  list-style: decimal;
+}
 .legal-page li + li {
   margin-top: 6px;
 }
@@ -67,5 +73,6 @@
 .legal-page a,
 .auth-agreement a {
   color: inherit;
+  text-decoration: underline;
   text-underline-offset: 3px;
 }

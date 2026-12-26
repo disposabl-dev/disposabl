@@ -78,10 +78,23 @@ describe('@disposabl/kit/client/ui contract', () => {
     expect(uiCss).toContain('var(--app-surface')
     expect(uiCss).toContain('var(--app-accent')
 
+    const globalsPath = resolve(ROOT, 'apps/app/styles/globals.css')
+    if (existsSync(globalsPath)) {
+      const globalsCss = readFileSync(globalsPath, 'utf8')
+      expect(globalsCss, 'globals.css must avoid backdrop-filter').not.toContain('backdrop-filter')
+      expect(globalsCss, 'globals.css must avoid -webkit- prefixes').not.toContain('-webkit-')
+      expect(globalsCss, 'globals.css must avoid appearance').not.toMatch(/\bappearance\s*:/)
+      expect(globalsCss, 'globals.css must avoid scroll-behavior').not.toContain('scroll-behavior')
+      expect(globalsCss, 'globals.css must avoid font-smoothing').not.toContain('font-smoothing')
+    }
+
     const themePath = resolve(ROOT, 'apps/app/components/theme.css')
     if (existsSync(themePath)) {
       const themeCss = readFileSync(themePath, 'utf8')
-      if (!themeCss.includes('./design/tokens.css')) {
+      const globalsImportsTokens =
+        existsSync(globalsPath) &&
+        readFileSync(globalsPath, 'utf8').includes('../components/design/tokens.css')
+      if (!themeCss.includes('./design/tokens.css') && !globalsImportsTokens) {
         expect(themeCss, 'starter theme.css must use light-dark()').toContain('light-dark(')
         expect(themeCss).toContain('--app-accent:')
         expect(themeCss).toContain('--app-surface:')

@@ -1,0 +1,117 @@
+@import 'tailwindcss';
+@import '../components/design/tokens.css';
+@source '../node_modules/@disposabl/kit/client';
+
+/*
+ * Single-source-of-truth theme tokens for Web, iOS, Android, and macOS.
+ * Maps Tailwind v4 / shadcn semantic tokens onto Disposabl's canonical --ds-* palette
+ * (Warm Alabaster #f8f7f5, OLED mobile dark #000000, stepped desktop dark #0b0c0e,
+ * Midnight Ink #101a32, and Vermilion Coral #be2e21 / #ff6b57).
+ */
+:root {
+  color-scheme: light dark;
+
+  --background: var(--ds-bg);
+  --foreground: var(--ds-ink);
+  --card: var(--ds-surface);
+  --card-foreground: var(--ds-ink);
+  --popover: var(--ds-elevated);
+  --popover-foreground: var(--ds-ink);
+  --primary: var(--ds-inverse);
+  --primary-foreground: var(--ds-inverse-ink);
+  --secondary: var(--ds-surface-2);
+  --secondary-foreground: var(--ds-ink);
+  --muted: var(--ds-surface-2);
+  --muted-foreground: var(--ds-ink-muted);
+  --accent: var(--ds-hover);
+  --accent-foreground: var(--ds-ink);
+  --brand: var(--ds-accent);
+  --brand-foreground: var(--ds-accent-ink);
+  --destructive: var(--ds-error);
+  --destructive-foreground: light-dark(#ffffff, #1a0605);
+  --border: var(--ds-border);
+  --input: var(--ds-border-strong);
+  --ring: var(--ds-focus);
+  --radius: 0.75rem;
+}
+
+/* Re-bind surface tokens on stepped desktop/public surfaces (mobile stays pure #000000 OLED) */
+.ds-desktop-surface,
+.ds-pub-site {
+  --background: var(--ds-bg);
+  --card: var(--ds-surface);
+  --popover: var(--ds-elevated);
+  --secondary: var(--ds-surface-2);
+  --muted: var(--ds-surface-2);
+  --accent: var(--ds-hover);
+}
+
+html.t_light,
+.mobile-light {
+  color-scheme: light;
+}
+
+html.t_dark,
+.mobile-dark {
+  color-scheme: dark;
+}
+
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, system-ui,
+    sans-serif;
+  --font-display:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, system-ui,
+    sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-weight: 400;
+  }
+}
+
+/* Keep closed popovers hidden even when styled with Tailwind layout utilities (flex/grid/block). */
+[popover]:not(:popover-open):not([data-open]) {
+  display: none;
+}
