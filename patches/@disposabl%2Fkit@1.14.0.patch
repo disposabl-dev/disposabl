@@ -235,7 +235,7 @@ index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..6680cbaf52eb8a608693728def98ba01
 +5. **All 6 states & zero layout shift** (`PASS / REVISE`) — Reserved media slots, shape-matched skeleton, actionable empty state, inline error recovery.
 +6. **Delete pass** (`PASS / REVISE`) — Every decorative badge, coaching blurb, left-border callout, and redundant wrapper deleted.
 diff --git a/docs/get-started.md b/docs/get-started.md
-index d0804f475ae236ea5c719bd4435cda61cfc2689f..fab42a49a029e9dd2d999200d4484712abcb8874 100644
+index d0804f475ae236ea5c719bd4435cda61cfc2689f..b6ee7e772e039074ba9e38215ecd30046977bd06 100644
 --- a/docs/get-started.md
 +++ b/docs/get-started.md
 @@ -1,17 +1,30 @@
@@ -264,7 +264,7 @@ index d0804f475ae236ea5c719bd4435cda61cfc2689f..fab42a49a029e9dd2d999200d4484712
 +
 +1. **Bootstrap `.one/docs/` immediately:** On a freshly scaffolded repo, run `cd apps/app && one check` once right after `bun install` so `apps/app/.one/docs/` is generated before you design or code. Never guess One APIs from React Native or Next.js.
 +2. **Disposabl CLI provisioning (non-blocking):** Check `disposabl whoami --no-update`.
-+   - If signed in and creating a new hosted app, provision via `disposabl v2 apps create` (or `disposabl apps actions create` on older CLIs) and keep all default platforms unless the user asked for a subset.
++   - If signed in and creating a new hosted app, provision via `disposabl apps create` (and upload bespoke `apps/app/public/app-icon.png` via `disposabl apps update --icon-data-url ...`) keeping all default platforms unless the user asked for a subset.
 +   - If `disposabl` is absent or signed out, build and verify locally first (`bun create disposabl-app <dir>`) and let the user sign in later.
 +3. **Treat `disposabl.json` as the source of truth:** Keep all default platforms (`web`, `android`, `ios`, `macos`) unless explicitly told otherwise. Set a real `name` (starts with a letter), unique lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, `iconBackgroundColor`, and `orientation` (`"default"` unless gameplay genuinely requires `"landscape"` or `"portrait"`).
 +4. **Replace the starter app icon:** Always replace `apps/app/public/app-icon.png` with a bespoke **1024×1024 px opaque square PNG** (**hard cap: 1 MB**, ~18% centered padding, no transparent corners) matching your app's palette and `iconBackgroundColor`. Use an image-generation tool (`generate_image`) if available or rasterize a bespoke SVG; visually inspect it before shipping.
@@ -330,7 +330,7 @@ index dcd76fbb5c88db71e83c5782e7da5d1a28675a7a..32ca0a98adbad0be71e263aa4de256c1
 +- **One** — `apps/app/.one/docs/README.md` (bootstrap via `one check` if missing; or use `one mcp`).
  - **Convex** — `packages/backend/node_modules/convex/docs/what-to-use-when.md` and `index.md`.
 diff --git a/docs/native-and-games.md b/docs/native-and-games.md
-index e84f485a426de0d7da3975219f0922e52baaf5b2..3e6876064f0536139d4c3323cbd0886a2d9e77bb 100644
+index e84f485a426de0d7da3975219f0922e52baaf5b2..70363617ed104385ca7c963f0238a597659c640a 100644
 --- a/docs/native-and-games.md
 +++ b/docs/native-and-games.md
 @@ -1,15 +1,37 @@
@@ -348,8 +348,8 @@ index e84f485a426de0d7da3975219f0922e52baaf5b2..3e6876064f0536139d4c3323cbd0886a
 +## 1. Mobile (iOS Liquid Glass, Android Material 3, Foldables)
  
 -## Games & 3D
-+- **Native `<Tabs>` & `<Stack>` by default:** Whenever `disposabl.json` includes `ios` or `android` (and the app is not a full-screen game), put top-level sections in `apps/app/routes/(tabs)/_layout.tsx` using `<Tabs>` + `<Tabs.Screen>` (with SF Symbols on iOS and vector icons on Android/Web), remove root `routes/index.tsx` / `routes/index.web.tsx` so `/` maps to `routes/(tabs)/index.tsx`, and push detail/create/edit routes onto `<Stack>` (`<Stack.Header>`, `<Stack.Toolbar>`, `presentation: 'formSheet'`). Read `apps/app/.one/docs/components-Tabs.md` and `components-Stack.md`. Never hand-roll HTML `<nav>` bottom bars on mobile.
-+- **Native scrolling & controls:** Wrap scrollable mobile screens and sheets in `<UI.Scroll>` or `<UI.VirtualList>` (with `itemType` row recycling for heterogeneous feeds) — bare `<div>` + `overflow-auto` does not scroll natively. Compose from `apps/app/components/ui/*` (`one/ui`), and use `Swipeable.Action` (supports `ios={{ icon }}` SF Symbols) for mobile list actions with desktop menu fallbacks.
++- **Native `<Tabs>` & `<Stack>` by default:** Whenever `disposabl.json` includes `ios` or `android` (and the app is not a full-screen game), put top-level sections in `apps/app/routes/(tabs)/_layout.tsx` using `<Tabs>` + `<Tabs.Screen>` (with SF Symbols on iOS, vector icons on Android/Web, and `tabBarActiveTintColor` matching your brand `--primary`), remove root `routes/index.tsx` / `routes/index.web.tsx` so `/` maps to `routes/(tabs)/index.tsx`, and push detail/create/edit routes onto `<Stack>` (`<Stack.Header>`, `<Stack.Toolbar>`, `presentation: 'formSheet'`). Read `apps/app/.one/docs/components-Tabs.md` and `components-Stack.md`. Never hand-roll HTML `<nav>` bottom bars on mobile, and never trap core actions (`+ Add`, `Settings`, `Profile`) inside a web-only shell — mirror them in native `<Stack.Header>` / `<Stack.Toolbar>` or tab header controls so iOS, iPad, Android, and Foldables have full parity.
++- **Native scrolling, safe areas & controls:** Wrap scrollable mobile screens and sheets in `<UI.Scroll>` or `<UI.VirtualList>` (with `itemType` row recycling for heterogeneous feeds) — bare `<div>` + `overflow-auto` does not scroll natively. On iPadOS, `<Tabs>` floats as a top pill bar: always wrap tab screens in `<UI.SafeArea.View>` or native `<Stack.Header>` so titles never collide with the floating iPad tab pill. Compose from `apps/app/components/ui/*` (`one/ui`), place search/field icons as flex siblings (never absolute-positioned over native `<UI.Input>`), keep filter/`Select` rows in non-overlapping flex flow (`gap-2`), and use `Swipeable.Action` (supports `ios={{ icon }}` SF Symbols) for mobile list actions with desktop menu fallbacks.
 +- **iOS Liquid Glass (`*.ios.tsx`):** Use `UI.Glass` portably, or `iOS.GlassEffect` / `iOS.GlassEffectContainer`, `iOS.Form`, and Dynamic Type (`-apple-system-body`, `-headline`, etc.) inside `.ios.tsx` files (`apps/app/.one/docs/guides-ios-ui-liquid-glass.md`). Dismiss iOS sheets cleanly before swapping root navigators.
 +- **Android Material 3 (`*.android.tsx`):** Prefer M3 tonal surfaces over drop shadows, keep touch targets `>= 48dp`, and read `apps/app/.one/docs/guides-android-native.md` for `Android.*` components (note: `Android.IconButton` uses `onClick` and `enabled`, not `onPress`/`disabled`).
 +- **Foldables & rotation:** Keep `"orientation": "default"` in `disposabl.json` unless fixed orientation is required; adapt dual-pane layouts with `useHinge()`, `useWindowSegments()`, and `useSpanning()` (`apps/app/.one/docs/native/adaptive-layout.md`).
@@ -396,10 +396,10 @@ index 3f2c2a78b03820338526f4142e5009eb2d2be596..70cde685ae28967bacbdb0d29806d8f7
 +- **Custom native root layouts:** When passing custom `children` (such as a `<Stack>` navigator) into `NativeAuthProvider`, mount `<SchemeProvider>` explicitly around your navigator (custom `children` bypass the default `NativeRootLayout` wrapper).
 +- **App-owned UI:** Customize `apps/app/components/ui/*` (`cn` in `apps/app/lib/utils.ts`), `apps/app/components/AppLogo.tsx`, and the headless-backed Auth, Settings, Feedback, Payments, and MCP Consent screens inside `apps/app/components/`. Follow [design-craft.md](./design-craft.md) for visual uniqueness, anti-slop rules, and native motion.
 diff --git a/docs/verify-and-ship.md b/docs/verify-and-ship.md
-index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..daa53d7ee41e0d38ea6c2968bb48f12bdd8dac74 100644
+index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..48b34447668bf0190ab124b0aafbb32a745a31aa 100644
 --- a/docs/verify-and-ship.md
 +++ b/docs/verify-and-ship.md
-@@ -1,14 +1,55 @@
+@@ -1,14 +1,59 @@
 -# Verify & Ship
 -
 -- **Isolated worktree, UI self-critique & PR review:** Follow [workflow.md](./workflow.md) (pull latest `main` into a `disposabl/<branch>` worktree, run [code-review.md](./code-review.md) in parallel with CI and review bots), run the 5-point self-critique pass in [design-craft.md](./design-craft.md), and add a short user-facing note to `CHANGELOG.md` for visible changes.
@@ -452,10 +452,14 @@ index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..daa53d7ee41e0d38ea6c2968bb48f12b
 +
 +## 4. Mobile & Desktop Runtime Verification (Disposabl Canvas & macOS)
 +
-+- **iOS + Android + Foldable Duo on Linux or macOS (Disposabl Canvas / Peach):**
-+  - Runs 10 simulated devices (`ios-17-pro`, `ios-16`, `ios-se`, `ios-ipad-11`, `and-pixel-10`, `and-pixel-8-3btn`, `and-s24`, `and-s24-ultra`, `ios-duo-closed`, `ios-duo-book`) with zero Xcode or Android KVM.
-+  - Cloud sandbox: `disposabl-canvas status|load 3100|capture --dir /tmp/qa|record ios-17-pro --output /tmp/demo.mp4` and 1:1 simulator verbs (`describe`, `find --interactive-targets`, `do tap-text "..."`, `get errors 5`, `settings --theme dark`). From a laptop: `disposabl canvas start|load|capture|record|stop`.
-+  - Maestro/Detox mobile flows on Peach: `peach test <flow.yaml> --app <url> --record --zero-hitch`.
++- **iOS + Android + iPad + Foldable Duo (Disposabl Canvas / Peach — required for any app targeting `ios` or `android`):**
++  - Headless Web Chromium does **not** catch native iOS/Android layout overlaps, iPadOS floating top-tab collisions, missing native `<Stack.Header>`/`<Stack.Toolbar>` actions, or native input/select clipping — always verify on Disposabl Canvas whenever `ios` or `android` is affected.
++  - Runs 10 simulated devices (`ios-17-pro`, `ios-16`, `ios-se`, `ios-ipad-11`, `and-pixel-10`, `and-pixel-8-3btn`, `and-s24`, `and-s24-ultra`, `ios-duo-closed`, `ios-duo-book`) with zero Xcode or Android KVM:
++    - **Cloud sandbox:** `disposabl-canvas status|load 3100|capture --dir /tmp/qa --fresh|record ios-17-pro --output /tmp/demo.mp4`
++    - **Laptop → cloud sandbox:** `disposabl canvas start|load 3100|capture --dir /tmp/qa|record ios-17-pro|stop`
++    - **Local macOS (with Peach installed):** `bun scripts/disposabl-canvas.ts serve --no-open` → `load <port> --slots all` → `capture --dir /tmp/qa --fresh` → `stop`.
++  - **Minimum native QA pass:** Load the running `one dev --port <port>` server, visually inspect `ios-17-pro`, `and-pixel-10`, `ios-ipad-11`, and `ios-duo-book` in both light and dark (`settings --theme dark`), tap through primary tabs (`do tap-text "<Tab>" --first` — `--first` avoids duplicate matches on iOS Liquid Glass floating tab lenses), toggle foldable posture (`ios-duo-book device posture open`), and confirm `--slots all get errors 5` reports zero runtime errors.
++  - **Maestro/Detox mobile flows on Peach:** `peach test <flow.yaml> --app <url> --record --zero-hitch`.
 +- **macOS Desktop:** `one check --target macos` runs on Linux and macOS. On an Apple Silicon Mac with Xcode, verify live with `one build --target macos --outdir ./build-macos` and `one test --target macos --app ./build-macos/*.app`.
 +
 +## 5. Visual Hill-Climb, Before/After Proof v2 & Customer `CHANGELOG.md`
