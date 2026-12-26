@@ -550,14 +550,18 @@ function WorkspaceProviderInner({
     return registerMobileSettingsItem({
       label: 'Connections & sign-in',
       summary:
-        connections.appleAuth || connections.googleAuth
-          ? [connections.appleAuth ? 'Apple' : '', connections.googleAuth ? 'Google' : '']
+        connections.appleAuth || connections.googleAuth || connections.apns
+          ? [
+              connections.appleAuth ? 'Apple' : '',
+              connections.googleAuth ? 'Google' : '',
+              connections.apns ? 'APNs' : '',
+            ]
               .filter(Boolean)
               .join(' · ')
           : 'Configure',
       onOpen: () => openConnectionsModal('overview'),
     })
-  }, [connections.appleAuth, connections.googleAuth, openConnectionsModal])
+  }, [connections.apns, connections.appleAuth, connections.googleAuth, openConnectionsModal])
 
   const openAppPlatform = useCallback(
     (

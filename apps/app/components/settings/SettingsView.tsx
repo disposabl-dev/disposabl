@@ -15,7 +15,35 @@ import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
-export type SettingsFocusSection = 'overview' | 'apple' | 'google'
+export type SettingsFocusSection = 'overview' | 'apple' | 'google' | 'apns'
+
+type ApnsEnvOption = 'both' | 'production' | 'sandbox'
+
+const APNS_ENV_OPTIONS: ReadonlyArray<{ value: ApnsEnvOption; label: string }> = [
+  { value: 'both', label: 'Sandbox & Production' },
+  { value: 'production', label: 'Production' },
+  { value: 'sandbox', label: 'Sandbox' },
+]
+
+function formatApnsSummary(apns: {
+  teamId: string
+  production?: { keyId: string }
+  sandbox?: { keyId: string }
+}): string {
+  if (apns.production && apns.sandbox) {
+    if (apns.production.keyId === apns.sandbox.keyId) {
+      return `Team ${apns.teamId} · Production & Sandbox (${apns.production.keyId})`
+    }
+    return `Team ${apns.teamId} · Prod ${apns.production.keyId} · Sandbox ${apns.sandbox.keyId}`
+  }
+  if (apns.production) {
+    return `Team ${apns.teamId} · Production (${apns.production.keyId})`
+  }
+  if (apns.sandbox) {
+    return `Team ${apns.teamId} · Sandbox (${apns.sandbox.keyId})`
+  }
+  return `Team ${apns.teamId}`
+}
 
 function LiveSettingsBody({
   initialSection = 'overview',
@@ -45,6 +73,7 @@ function LiveSettingsBody({
     : null
   const [appleOpen, setAppleOpen] = useState(initialSection === 'apple')
   const [googleOpen, setGoogleOpen] = useState(initialSection === 'google')
+  const [apnsOpen, setApnsOpen] = useState(initialSection === 'apns')
   const [connectingProvider, setConnectingProvider] = useState<'github' | 'convex' | null>(null)
   const [disconnectingCloudflare, setDisconnectingCloudflare] = useState(false)
 
@@ -61,8 +90,17 @@ function LiveSettingsBody({
   const [savingGoogle, setSavingGoogle] = useState(false)
   const [googleError, setGoogleError] = useState<string | null>(null)
 
+  const [apnsTeamId, setApnsTeamId] = useState('')
+  const [apnsKeyId, setApnsKeyId] = useState('')
+  const [apnsEnv, setApnsEnv] = useState<ApnsEnvOption>('both')
+  const [apnsPrivateKey, setApnsPrivateKey] = useState('')
+  const [apnsFileName, setApnsFileName] = useState('')
+  const [savingApns, setSavingApns] = useState(false)
+  const [apnsError, setApnsError] = useState<string | null>(null)
+
   const savedApple = accountConn?.appleAuth ?? null
   const savedGoogle = accountConn?.googleAuth ?? null
+  const savedApns = accountConn?.apns ?? null
 
   const openAppleEditor = () => {
     hapticSelection()
@@ -81,6 +119,25 @@ function LiveSettingsBody({
     }
     setGoogleError(null)
     setGoogleOpen((v) => !v)
+  }
+
+  const openApnsEditor = () => {
+    hapticSelection()
+    if (!apnsOpen && savedApns) {
+      setApnsTeamId((v) => v || savedApns.teamId)
+      if (savedApns.production && savedApns.sandbox) {
+        setApnsEnv('both')
+        setApnsKeyId((v) => v || savedApns.production?.keyId || '')
+      } else if (savedApns.production) {
+        setApnsEnv('production')
+        setApnsKeyId((v) => v || savedApns.production?.keyId || '')
+      } else if (savedApns.sandbox) {
+        setApnsEnv('sandbox')
+        setApnsKeyId((v) => v || savedApns.sandbox?.keyId || '')
+      }
+    }
+    setApnsError(null)
+    setApnsOpen((v) => !v)
   }
 
   const handleConnectOauth = async (provider: 'github' | 'convex') => {
@@ -131,6 +188,19 @@ function LiveSettingsBody({
     } else {
       setGoogleError('Could not find web.client_id and web.client_secret in this JSON file.')
     }
+    if (input) input.value = ''
+  }
+
+  const handleApnsFileChange = async (e: { target: unknown }) => {
+    const input = e.target as { files?: ArrayLike<File>; value?: string } | null
+    const file = input?.files?.[0]
+    if (!file) return
+    const text = await file.text()
+    setApnsFileName(file.name)
+    setApnsPrivateKey(text.trim())
+    const parsedKeyId = extractAppleKeyIdFromFilename(file.name)
+    if (parsedKeyId) setApnsKeyId(parsedKeyId)
+    setApnsError(null)
     if (input) input.value = ''
   }
 
@@ -235,6 +305,86 @@ function LiveSettingsBody({
       setGoogleError(settingsErrorMessage(err))
     } finally {
       setSavingGoogle(false)
+    }
+  }
+
+  const handleSaveApns = async () => {
+    if (savingApns) return
+    setSavingApns(true)
+    setApnsError(null)
+    try {
+      const fallbackKeyId =
+        apnsEnv === 'production'
+          ? savedApns?.production?.keyId
+          : apnsEnv === 'sandbox'
+            ? savedApns?.sandbox?.keyId
+            : (savedApns?.production?.keyId ?? savedApns?.sandbox?.keyId)
+      const trimmedKey = apnsPrivateKey.trim()
+      const res = await saveConnection({
+        apns: {
+          teamId: (apnsTeamId || savedApns?.teamId || '').trim() || undefined,
+          keyId: apnsKeyId.trim() || (!trimmedKey ? fallbackKeyId : undefined) || undefined,
+          privateKey: trimmedKey || undefined,
+          fileName: apnsFileName || undefined,
+          environment: apnsEnv,
+        },
+      })
+      hapticNotification('success')
+      if (res.apns) {
+        setApnsTeamId(res.apns.teamId)
+        const nextKeyId =
+          apnsEnv === 'sandbox'
+            ? res.apns.sandbox?.keyId
+            : (res.apns.production?.keyId ?? res.apns.sandbox?.keyId)
+        if (nextKeyId) setApnsKeyId(nextKeyId)
+      }
+      setApnsPrivateKey('')
+      setApnsFileName('')
+      setApnsOpen(false)
+      showToast('APNs connection saved', 'success')
+    } catch (err) {
+      hapticNotification('error')
+      setApnsError(settingsErrorMessage(err))
+    } finally {
+      setSavingApns(false)
+    }
+  }
+
+  const handleDisconnectApns = async (slot: 'apns' | 'apnsProduction' | 'apnsSandbox' = 'apns') => {
+    if (savingApns) return
+    setSavingApns(true)
+    setApnsError(null)
+    try {
+      await disconnectSlot({ slot })
+      const clearsAll =
+        slot === 'apns' ||
+        (slot === 'apnsProduction' && !savedApns?.sandbox) ||
+        (slot === 'apnsSandbox' && !savedApns?.production)
+      if (clearsAll) {
+        setApnsTeamId('')
+        setApnsKeyId('')
+        setApnsPrivateKey('')
+        setApnsFileName('')
+        setApnsOpen(false)
+      } else if (slot === 'apnsProduction' && savedApns?.sandbox) {
+        setApnsEnv('sandbox')
+        setApnsKeyId(savedApns.sandbox.keyId)
+      } else if (slot === 'apnsSandbox' && savedApns?.production) {
+        setApnsEnv('production')
+        setApnsKeyId(savedApns.production.keyId)
+      }
+      showToast(
+        slot === 'apns'
+          ? 'APNs disconnected'
+          : slot === 'apnsProduction'
+            ? 'APNs Production key removed'
+            : 'APNs Sandbox key removed',
+        'neutral',
+      )
+    } catch (err) {
+      setApnsError(settingsErrorMessage(err))
+    } finally {
+      setSavingApns(false)
     }
   }
 
@@ -578,6 +728,188 @@ function LiveSettingsBody({
       </section>
 
       <section className="ds-col" style={{ gap: 8 }}>
+        <span className="ds-eyebrow">Push Notifications</span>
+        <div className="ds-settings-group">
+          <div className="ds-col" style={{ gap: 0 }}>
+            <div className="ds-settings-row">
+              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                <Glyph name="bell" size={18} color="var(--ds-ink)" />
+                <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                  <span className="ds-settings-row-title">Apple Push Notifications (APNs)</span>
+                  <span className="ds-settings-row-sub">
+                    {savedApns
+                      ? formatApnsSummary(savedApns)
+                      : 'Save your Apple Team ID & .p8 key for iOS push notifications'}
+                  </span>
+                </div>
+              </div>
+              <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
+                {savedApns ? <span className="ds-status-pill is-emerald">Saved</span> : null}
+                <button
+                  type="button"
+                  className="ds-btn ds-secondary-pill ds-pill-sm"
+                  aria-expanded={apnsOpen}
+                  onClick={openApnsEditor}
+                >
+                  {apnsOpen ? 'Hide' : savedApns ? 'Edit' : 'Configure'}
+                </button>
+              </div>
+            </div>
+
+            {apnsOpen ? (
+              <div className="ds-settings-editor">
+                {savedApns ? (
+                  <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    {savedApns.production ? (
+                      <span className="ds-status-pill is-emerald ds-mono">
+                        Production · {savedApns.production.keyId}
+                      </span>
+                    ) : null}
+                    {savedApns.sandbox ? (
+                      <span className="ds-status-pill is-emerald ds-mono">
+                        Sandbox · {savedApns.sandbox.keyId}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="ds-settings-grid-2">
+                  <label className="ds-settings-field">
+                    <span>Apple Team ID</span>
+                    <input
+                      type="text"
+                      className="ds-settings-input ds-mono"
+                      placeholder={savedApns?.teamId || 'XP9JVYA69J'}
+                      autoCapitalize="characters"
+                      value={apnsTeamId}
+                      onChange={(e) => setApnsTeamId(e.target.value.toUpperCase())}
+                    />
+                  </label>
+                  <label className="ds-settings-field">
+                    <span>APNs Key ID</span>
+                    <input
+                      type="text"
+                      className="ds-settings-input ds-mono"
+                      placeholder="Auto from .p8 file"
+                      autoCapitalize="characters"
+                      value={apnsKeyId}
+                      onChange={(e) => setApnsKeyId(e.target.value.toUpperCase())}
+                    />
+                  </label>
+                </div>
+
+                <div className="ds-settings-field">
+                  <span>Environment</span>
+                  <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    {APNS_ENV_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className="ds-btn ds-filter-chip is-xs"
+                        aria-pressed={apnsEnv === opt.value}
+                        onClick={() => {
+                          hapticSelection()
+                          setApnsEnv(opt.value)
+                          setApnsError(null)
+                          if (!apnsPrivateKey.trim() && savedApns) {
+                            if (opt.value === 'production' && savedApns.production) {
+                              setApnsKeyId(savedApns.production.keyId)
+                            } else if (opt.value === 'sandbox' && savedApns.sandbox) {
+                              setApnsKeyId(savedApns.sandbox.keyId)
+                            }
+                          }
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ds-settings-field">
+                  <div className="ds-row-between">
+                    <span>
+                      {savedApns ? 'Replace .p8 private key (optional)' : '.p8 Private key'}
+                    </span>
+                    {platform === 'web' ? (
+                      <label className="ds-settings-file-btn">
+                        <span>{apnsFileName || 'Upload .p8'}</span>
+                        <input
+                          type="file"
+                          accept=".p8,.pem,.txt"
+                          style={{ display: 'none' }}
+                          onChange={(e) => void handleApnsFileChange(e)}
+                        />
+                      </label>
+                    ) : null}
+                  </div>
+                  <textarea
+                    className="ds-settings-textarea ds-mono"
+                    rows={3}
+                    placeholder="-----BEGIN PRIVATE KEY-----"
+                    value={apnsPrivateKey}
+                    onChange={(e) => setApnsPrivateKey(e.target.value)}
+                  />
+                </div>
+
+                {apnsError ? (
+                  <span role="alert" className="ds-settings-error">
+                    {apnsError}
+                  </span>
+                ) : null}
+
+                <div className="ds-row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  {savedApns ? (
+                    <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="ds-btn ds-secondary-pill ds-pill-sm"
+                        disabled={savingApns}
+                        style={{ color: 'var(--ds-error)' }}
+                        onClick={() => void handleDisconnectApns('apns')}
+                      >
+                        Remove
+                      </button>
+                      {savedApns.production && savedApns.sandbox ? (
+                        <>
+                          <button
+                            type="button"
+                            className="ds-btn ds-secondary-pill ds-pill-sm"
+                            disabled={savingApns}
+                            onClick={() => void handleDisconnectApns('apnsProduction')}
+                          >
+                            Remove prod
+                          </button>
+                          <button
+                            type="button"
+                            className="ds-btn ds-secondary-pill ds-pill-sm"
+                            disabled={savingApns}
+                            onClick={() => void handleDisconnectApns('apnsSandbox')}
+                          >
+                            Remove sandbox
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    className="ds-btn ds-primary-pill ds-pill-sm"
+                    disabled={savingApns}
+                    onClick={() => void handleSaveApns()}
+                  >
+                    {savingApns ? 'Saving…' : 'Save APNs connection'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      <section className="ds-col" style={{ gap: 8 }}>
         <span className="ds-eyebrow">Native Signing &amp; Delivery</span>
         <div className="ds-settings-group">
           <div className="ds-settings-row">
@@ -699,6 +1031,7 @@ export function SettingsView({
     : null
   const [demoAppleOpen, setDemoAppleOpen] = useState(initialSection === 'apple')
   const [demoGoogleOpen, setDemoGoogleOpen] = useState(initialSection === 'google')
+  const [demoApnsOpen, setDemoApnsOpen] = useState(initialSection === 'apns')
 
   if (!canUseLiveConvex() || isDemo) {
     return (
@@ -854,6 +1187,60 @@ export function SettingsView({
                 <div className="ds-settings-editor">
                   <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
                     Sign in to upload Google Cloud client_secret.json or enter Client ID & Secret.
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </section>
+
+        <section className="ds-col" style={{ gap: 8 }}>
+          <span className="ds-eyebrow">Push Notifications</span>
+          <div className="ds-settings-group">
+            <div className="ds-col" style={{ gap: 0 }}>
+              <div className="ds-settings-row">
+                <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                  <Glyph name="bell" size={18} color="var(--ds-ink)" />
+                  <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                    <span className="ds-settings-row-title">Apple Push Notifications (APNs)</span>
+                    <span className="ds-settings-row-sub">
+                      Save your Apple Team ID &amp; .p8 key for iOS push notifications
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="ds-btn ds-secondary-pill ds-pill-sm"
+                  aria-expanded={demoApnsOpen}
+                  onClick={() => setDemoApnsOpen((v) => !v)}
+                >
+                  {demoApnsOpen ? 'Hide' : 'Configure'}
+                </button>
+              </div>
+              {demoApnsOpen ? (
+                <div className="ds-settings-editor">
+                  <div className="ds-settings-grid-2">
+                    <label className="ds-settings-field">
+                      <span>Apple Team ID</span>
+                      <input
+                        type="text"
+                        className="ds-settings-input ds-mono"
+                        placeholder="XP9JVYA69J"
+                        disabled
+                      />
+                    </label>
+                    <label className="ds-settings-field">
+                      <span>APNs Key ID</span>
+                      <input
+                        type="text"
+                        className="ds-settings-input ds-mono"
+                        placeholder="Auto from .p8 file"
+                        disabled
+                      />
+                    </label>
+                  </div>
+                  <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
+                    Sign in to save encrypted Apple Push Notifications (APNs) keys across your apps.
                   </span>
                 </div>
               ) : null}

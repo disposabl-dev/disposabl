@@ -20,12 +20,15 @@ import schema, {
 import { oauthProvider } from "../states";
 import { readAccount } from "../lib/account";
 import {
+  apnsEnvironment,
   collectAppleSecrets,
   mergeAccountAppleAuth,
+  mergeApns,
   mergeAppAppleAuth,
   mergeAppleStore,
   resolveAppleAuth,
   sealAccountAppleAuth,
+  sealApns,
   sealAppAppleAuth,
   sealAppleStore,
 } from "../lib/apple";
@@ -37,7 +40,7 @@ import { githubConnectionKey, githubFlowUrls, syncGithubSecrets, type SecretChan
 import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogleAuth, sealPlayAccount } from "../lib/google";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
-const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple"] as const;
+const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple", "apns"] as const;
 const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
 
 type FlowCtx = JobCtx<DataModel> & InternalCtx;
@@ -51,7 +54,9 @@ async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">
 
 export const disconnectSlot = v.union(
   v.literal("github"), v.literal("convex"), v.literal("cloudflare"), v.literal("appleAuth"), v.literal("googleAuth"),
-  v.literal("apple"), v.literal("appleIosCert"), v.literal("appleMacosCert"), v.literal("play"),
+  v.literal("apple"), v.literal("appleIosCert"), v.literal("appleMacosCert"),
+  v.literal("apns"), v.literal("apnsProduction"), v.literal("apnsSandbox"),
+  v.literal("play"),
 );
 
 export const certArg = v.object({ p12: v.string(), password: v.string() });
@@ -59,6 +64,16 @@ export const googleAuthArg = v.object({ clientId: v.optional(v.string()), client
 export const accountAppleAuthArg = v.object({ teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()), fileName: v.optional(v.string()) });
 export const appAppleAuthArg = v.object({ servicesId: v.optional(v.string()), teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()), fileName: v.optional(v.string()) });
 export const appleStoreArg = v.object({ issuerId: v.optional(v.string()), keyId: v.optional(v.string()), apiKey: v.optional(v.string()), fileName: v.optional(v.string()), iosCert: v.optional(certArg), macosCert: v.optional(certArg) });
+export const apnsKeyArg = v.object({ keyId: v.optional(v.string()), privateKey: v.optional(v.string()), fileName: v.optional(v.string()) });
+export const apnsArg = v.object({
+  teamId: v.optional(v.string()),
+  keyId: v.optional(v.string()),
+  privateKey: v.optional(v.string()),
+  fileName: v.optional(v.string()),
+  environment: v.optional(apnsEnvironment),
+  production: v.optional(apnsKeyArg),
+  sandbox: v.optional(apnsKeyArg),
+});
 export const keystoreArg = v.object({ alias: v.string(), base64: v.string(), password: v.string() });
 
 export const accountView = v.object({
@@ -68,6 +83,14 @@ export const accountView = v.object({
   appleAuth: v.union(v.object({ teamId: v.string(), keyId: v.string() }), v.null()),
   googleAuth: v.union(v.object({ clientId: v.string() }), v.null()),
   apple: v.union(v.object({ issuerId: v.string(), keyId: v.string(), iosCert: v.optional(v.object({ sha1: v.string(), expiresAt: v.number() })), macosCert: v.optional(v.object({ identity: v.string(), expiresAt: v.number() })) }), v.null()),
+  apns: v.union(
+    v.object({
+      teamId: v.string(),
+      production: v.optional(v.object({ keyId: v.string() })),
+      sandbox: v.optional(v.object({ keyId: v.string() })),
+    }),
+    v.null(),
+  ),
   play: v.union(v.object({ clientEmail: v.string() }), v.null()),
 });
 
@@ -89,6 +112,8 @@ export const syncView = v.object({
 });
 
 const applePatchArg = v.object({ issuerId: v.optional(v.string()), keyId: v.optional(v.string()), apiKey: v.optional(v.string()), iosCert: v.optional(appleIosCert), macosCert: v.optional(appleMacosCert) });
+const apnsKeyPatchArg = v.object({ keyId: v.optional(v.string()), privateKey: v.optional(v.string()) });
+export const apnsPatchArg = v.object({ teamId: v.optional(v.string()), production: v.optional(apnsKeyPatchArg), sandbox: v.optional(apnsKeyPatchArg) });
 const appleAuthPatchArg = v.object({ teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()) });
 const appAppleAuthPatchArg = v.object({ servicesId: v.optional(v.string()), teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()) });
 
@@ -102,7 +127,7 @@ function slotPatch<K extends string>(updates: Partial<Record<K, unknown>>, keys:
 }
 
 export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accountView> {
-  const { github, convex, cloudflare, appleAuth, googleAuth, apple, play } = s ?? {};
+  const { github, convex, cloudflare, appleAuth, googleAuth, apple, apns, play } = s ?? {};
   return {
     github: github ? { owner: github.owner, login: github.member.login } : null,
     convex: convex ? { teamId: convex.teamId, teamSlug: convex.teamSlug } : null,
@@ -116,6 +141,13 @@ export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accou
           iosCert: apple.iosCert && { sha1: apple.iosCert.sha1, expiresAt: apple.iosCert.expiresAt },
           macosCert: apple.macosCert && { identity: apple.macosCert.identity, expiresAt: apple.macosCert.expiresAt },
         }) as NonNullable<Infer<typeof accountView>["apple"]>)
+      : null,
+    apns: apns
+      ? (defined({
+          teamId: apns.teamId,
+          production: apns.production && { keyId: apns.production.keyId },
+          sandbox: apns.sandbox && { keyId: apns.sandbox.keyId },
+        }) as NonNullable<Infer<typeof accountView>["apns"]>)
       : null,
     play: play ? { clientEmail: play.clientEmail } : null,
   };
@@ -257,15 +289,17 @@ export const patchAccount = internalMutation({
     appleAuth: v.optional(v.union(appleAuthPatchArg, v.null())),
     googleAuth: v.optional(v.union(googleAuthConnection, v.null())),
     apple: v.optional(v.union(applePatchArg, v.null())),
+    apns: v.optional(v.union(apnsPatchArg, v.null())),
     play: v.optional(v.union(playConnection, v.null())),
   },
   returns: v.null(),
-  handler: async (ctx, { userId, apple, appleAuth, ...rest }) => {
+  handler: async (ctx, { userId, apple, apns, appleAuth, ...rest }) => {
     const existing = await readAccount(ctx, userId);
     const patch = slotPatch({
       ...rest,
       ...(appleAuth !== undefined ? { appleAuth: appleAuth === null ? null : mergeAccountAppleAuth(existing?.appleAuth, appleAuth) } : {}),
       ...(apple !== undefined ? { apple: apple === null ? null : mergeAppleStore(existing?.apple, apple) } : {}),
+      ...(apns !== undefined ? { apns: apns === null ? null : mergeApns(existing?.apns, apns) } : {}),
     }, ACCOUNT_SLOTS);
     if (!Object.keys(patch).length) return null;
     if (existing) await ctx.db.patch("connections", existing._id, patch);
@@ -429,7 +463,7 @@ export const saveFlow = internalMutation({
 
 export const get = platform.internalQuery({
   platforms: true,
-  description: "View your account-level GitHub, Convex, Cloudflare, Apple, Google, and Play connections.",
+  description: "View your account-level GitHub, Convex, Cloudflare, Apple, APNs, Google, and Play connections.",
   args: { userId: v.id("users") },
   returns: accountView,
   handler: async (ctx, { userId }) => presentAccount(await readAccount(ctx, userId)),
@@ -492,20 +526,22 @@ export const startFlow = platform.internalAction({
 
 export const save = platform.internalAction({
   platforms: true,
-  description: "Save or update account-level Apple Sign-In, Google Sign-In, App Store Connect / macOS notarization certs, or Google Play credentials.",
+  description: "Save or update account-level Apple Sign-In, Google Sign-In, App Store Connect / macOS notarization certs, Apple Push Notifications (APNs), or Google Play credentials.",
   args: {
     userId: v.id("users"),
     appleAuth: v.optional(accountAppleAuthArg),
     googleAuth: v.optional(googleAuthArg),
     apple: v.optional(appleStoreArg),
+    apns: v.optional(apnsArg),
     play: v.optional(v.object({ serviceAccount: v.string() })),
   },
   returns: accountView,
-  handler: async (ctx, { userId, appleAuth, googleAuth, apple, play }): Promise<Infer<typeof accountView>> => {
+  handler: async (ctx, { userId, appleAuth, googleAuth, apple, apns, play }): Promise<Infer<typeof accountView>> => {
     const patch = defined({
       appleAuth: appleAuth ? await sealAccountAppleAuth(userId, appleAuth) : undefined,
       googleAuth: googleAuth ? await sealGoogleAuth(userId, SCOPES.googleAuth, googleAuth) : undefined,
       apple: apple ? await sealAppleStore(ctx, userId, apple) : undefined,
+      apns: apns ? await sealApns(userId, apns) : undefined,
       play: play ? await sealPlayAccount(userId, play.serviceAccount) : undefined,
     });
     if (Object.keys(patch).length) await ctx.runMutation(internal.connections.internal.patchAccount, { userId, ...patch });
@@ -515,7 +551,7 @@ export const save = platform.internalAction({
 
 export const disconnect = platform.internalMutation({
   platforms: true,
-  description: "Disconnect an account-level connection or Apple signing certificate.",
+  description: "Disconnect an account-level connection, APNs key, or Apple signing certificate.",
   args: { userId: v.id("users"), slot: disconnectSlot },
   returns: v.null(),
   handler: async (ctx, { userId, slot }) => {
@@ -523,8 +559,22 @@ export const disconnect = platform.internalMutation({
     if (slot === "github" || slot === "convex" || slot === "cloudflare") await supersedeFlows(ctx, userId, slot);
     if (!saved) return null;
     const certKey = slot === "appleIosCert" ? "iosCert" : slot === "appleMacosCert" ? "macosCert" : null;
+    const apnsKeyName = slot === "apnsProduction" ? "production" : slot === "apnsSandbox" ? "sandbox" : null;
     if (certKey) {
       if (saved.apple?.[certKey]) await ctx.db.patch("connections", saved._id, { apple: { ...saved.apple, [certKey]: undefined } });
+    } else if (apnsKeyName) {
+      if (saved.apns?.[apnsKeyName]) {
+        const remaining = apnsKeyName === "production" ? saved.apns.sandbox : saved.apns.production;
+        if (!remaining) {
+          await ctx.db.patch("connections", saved._id, { apns: undefined });
+        } else {
+          const nextApns =
+            apnsKeyName === "production"
+              ? { teamId: saved.apns.teamId, sandbox: remaining }
+              : { teamId: saved.apns.teamId, production: remaining };
+          await ctx.db.patch("connections", saved._id, { apns: nextApns });
+        }
+      }
     } else {
       await ctx.db.patch("connections", saved._id, { [slot]: undefined });
     }

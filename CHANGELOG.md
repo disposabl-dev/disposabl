@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Apple Push Notifications connection
+Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+
+Save and manage Apple Push Notifications keys once at the account level so your iOS apps can deliver push notifications across sandbox and production environments.
+
+- Add your Apple Team ID and push key file in Account Settings or from the command line, supporting combined or separate sandbox and production keys.
+- View configured environment key identifiers anytime while keeping private keys encrypted and hidden after saving, or remove individual environment keys cleanly.
+
 ### Streamlined app workspace
 Platforms: Web, iOS, Android, Mac
 

@@ -20,6 +20,7 @@ describe('offline and default workspace safety', () => {
       play: false,
       appleAuth: false,
       googleAuth: false,
+      apns: false,
     })
   })
 

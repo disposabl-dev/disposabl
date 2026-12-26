@@ -51,8 +51,9 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
         "",
         "Account Connections (configure once, reuse across all apps):",
         "  connect-apple  --key <AuthKey_*.p8> [--team <TEAM_ID>] [--key-id <ID>]",
+        "  connect-apns   --key <AuthKey_*.p8> --team <TEAM_ID> [--key-id <ID>] [--env <both|production|sandbox>]",
         "  connect-google [--file <client_secret.json>] [--client-id <ID> --client-secret <SECRET>]",
-        "  connections    Show saved account-level Apple/Google sign-in defaults",
+        "  connections    Show saved account-level Apple/APNs/Google connections",
         "",
         "App Settings (sync directly to an app's Convex deployment):",
         "  enable apple   --app <slug|id> --services-id <ID> [--no-sync]",
@@ -84,6 +85,40 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
       ...(file ? { privateKey: file.content, fileName: file.fileName } : {}),
     };
     return output(await callApi("connections/save", "POST", { appleAuth }));
+  }
+
+  if (sub === "connect-apns") {
+    const opts = parseFlags(rest, {
+      "--key": "string",
+      "--team": "string",
+      "--team-id": "string",
+      "--key-id": "string",
+      "--env": "string",
+      "--environment": "string",
+    });
+    const teamId = opts["--team"] || opts["--team-id"];
+    const rawEnv = opts["--env"] ?? opts["--environment"];
+    let environment;
+    if (rawEnv !== undefined) {
+      const normalized = rawEnv.trim().toLowerCase();
+      if (normalized !== "both" && normalized !== "production" && normalized !== "sandbox") {
+        throw new Error(`Invalid APNs environment "${rawEnv}". Choose both, production, or sandbox.`);
+      }
+      environment = normalized;
+    }
+    const file = opts["--key"] ? readLocalFile(opts["--key"]) : null;
+    if (!teamId && !opts["--key-id"] && !file) {
+      throw new Error(
+        `Missing APNs credentials. Usage: ${bin} auth connect-apns --key <AuthKey_*.p8> --team <TEAM_ID> [--key-id <ID>] [--env <both|production|sandbox>]`,
+      );
+    }
+    const apns = {
+      ...(teamId ? { teamId } : {}),
+      ...(opts["--key-id"] ? { keyId: opts["--key-id"] } : {}),
+      ...(file ? { privateKey: file.content, fileName: file.fileName } : {}),
+      ...(environment ? { environment } : {}),
+    };
+    return output(await callApi("connections/save", "POST", { apns }));
   }
 
   if (sub === "connect-google") {
@@ -205,6 +240,6 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
   }
 
   throw new Error(
-    `Unknown auth subcommand "${sub}". Choose connect-apple, connect-google, connections, enable, disable or status.`,
+    `Unknown auth subcommand "${sub}". Choose connect-apple, connect-apns, connect-google, connections, enable, disable or status.`,
   );
 }

@@ -303,6 +303,7 @@ export const EMPTY_CONNECTIONS: ConnectionsState = {
   play: false,
   appleAuth: false,
   googleAuth: false,
+  apns: false,
 }
 
 export const EMPTY_CHAT_DATA: WorkspaceChatData = {
@@ -766,6 +767,7 @@ export function useLiveWorkspaceData(
             play: Boolean(liveConnections.play),
             appleAuth: Boolean(liveConnections.appleAuth),
             googleAuth: Boolean(liveConnections.googleAuth),
+            apns: Boolean(liveConnections.apns),
           }
         : {
             github: null,
@@ -774,6 +776,7 @@ export function useLiveWorkspaceData(
             play: false,
             appleAuth: false,
             googleAuth: false,
+            apns: false,
           },
     [liveConnections],
   )

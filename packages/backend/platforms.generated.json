@@ -3126,7 +3126,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
-      "description": "Disconnect an account-level connection or Apple signing certificate.",
+      "description": "Disconnect an account-level connection, APNs key, or Apple signing certificate.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3144,6 +3144,9 @@
               "apple",
               "appleIosCert",
               "appleMacosCert",
+              "apns",
+              "apnsProduction",
+              "apnsSandbox",
               "play"
             ]
           }
@@ -3163,7 +3166,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "View your account-level GitHub, Convex, Cloudflare, Apple, Google, and Play connections.",
+      "description": "View your account-level GitHub, Convex, Cloudflare, Apple, APNs, Google, and Play connections.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3342,6 +3345,49 @@
               }
             ]
           },
+          "apns": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string"
+                  },
+                  "production": {
+                    "type": "object",
+                    "properties": {
+                      "keyId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "keyId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "sandbox": {
+                    "type": "object",
+                    "properties": {
+                      "keyId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "keyId"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "teamId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "play": {
             "anyOf": [
               {
@@ -3369,6 +3415,7 @@
           "appleAuth",
           "googleAuth",
           "apple",
+          "apns",
           "play"
         ],
         "additionalProperties": false
@@ -3616,7 +3663,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Save or update account-level Apple Sign-In, Google Sign-In, App Store Connect / macOS notarization certs, or Google Play credentials.",
+      "description": "Save or update account-level Apple Sign-In, Google Sign-In, App Store Connect / macOS notarization certs, Apple Push Notifications (APNs), or Google Play credentials.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3702,6 +3749,61 @@
                   "p12",
                   "password"
                 ],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "apns": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "string"
+              },
+              "keyId": {
+                "type": "string"
+              },
+              "privateKey": {
+                "type": "string"
+              },
+              "fileName": {
+                "type": "string"
+              },
+              "environment": {
+                "enum": [
+                  "production",
+                  "sandbox",
+                  "both"
+                ]
+              },
+              "production": {
+                "type": "object",
+                "properties": {
+                  "keyId": {
+                    "type": "string"
+                  },
+                  "privateKey": {
+                    "type": "string"
+                  },
+                  "fileName": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "sandbox": {
+                "type": "object",
+                "properties": {
+                  "keyId": {
+                    "type": "string"
+                  },
+                  "privateKey": {
+                    "type": "string"
+                  },
+                  "fileName": {
+                    "type": "string"
+                  }
+                },
                 "additionalProperties": false
               }
             },
@@ -3891,6 +3993,49 @@
               }
             ]
           },
+          "apns": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string"
+                  },
+                  "production": {
+                    "type": "object",
+                    "properties": {
+                      "keyId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "keyId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "sandbox": {
+                    "type": "object",
+                    "properties": {
+                      "keyId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "keyId"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "teamId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "play": {
             "anyOf": [
               {
@@ -3918,6 +4063,7 @@
           "appleAuth",
           "googleAuth",
           "apple",
+          "apns",
           "play"
         ],
         "additionalProperties": false

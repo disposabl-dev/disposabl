@@ -1,10 +1,30 @@
+import { v } from "convex/values";
+import { importPKCS8, SignJWT } from "jose";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
-import { ensure, sealSecret } from "./core";
+import { ensure, HttpError, sealSecret } from "./core";
 import { defined, matchId, p12Input, pemKey, SCOPES, unsealJson, unsealOrThrow } from "./crypto";
 
+export const apnsEnvironment = v.union(v.literal("production"), v.literal("sandbox"), v.literal("both"));
+
 type AppleTargetApp = Pick<Doc<"apps">, "_id" | "platforms" | "features">;
+type ApnsKeyInput = { keyId?: string; privateKey?: string; fileName?: string };
+type ApnsInput = {
+  teamId?: string;
+  keyId?: string;
+  privateKey?: string;
+  fileName?: string;
+  environment?: "production" | "sandbox" | "both";
+  production?: ApnsKeyInput;
+  sandbox?: ApnsKeyInput;
+};
+type ApnsKeyPatch = { keyId?: string; privateKey?: string };
+type ApnsPatch = { teamId?: string; production?: ApnsKeyPatch; sandbox?: ApnsKeyPatch };
+
+export type AppleStoreAccessResult =
+  | { ok: true }
+  | { ok: false; code: "invalid_credentials" | "insufficient_permissions" | "transient"; message: string };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const APPLE_ID_RE = /^[A-Z0-9]{10}$/;
@@ -73,6 +93,60 @@ export async function sealAppleStore(
   });
 }
 
+async function validatedApnsPem(raw: string): Promise<string> {
+  const pem = pemKey(raw, "Apple Push Notifications (APNs)");
+  try {
+    await importPKCS8(pem, "ES256");
+  } catch {
+    throw new HttpError("Apple Push Notifications (APNs) private key must be a valid ES256 (.p8) PKCS#8 key.", 400);
+  }
+  return pem;
+}
+
+async function sealApnsKey(
+  userId: Id<"users">,
+  scope: string,
+  input: ApnsKeyInput,
+): Promise<ApnsKeyPatch> {
+  const rawKeyId = input.keyId ?? extractKeyId(input.fileName);
+  const keyId =
+    rawKeyId !== undefined
+      ? matchId(rawKeyId, APPLE_ID_RE, "APNs Key ID must be 10 alphanumeric characters.", true)
+      : undefined;
+  const privateKey = input.privateKey?.trim()
+    ? await sealSecret(userId, scope, await validatedApnsPem(input.privateKey))
+    : undefined;
+  return defined({ keyId, privateKey });
+}
+
+export async function sealApns(userId: Id<"users">, input: ApnsInput): Promise<ApnsPatch> {
+  const teamId =
+    input.teamId !== undefined
+      ? matchId(input.teamId, APPLE_ID_RE, "Apple Team ID must be 10 alphanumeric characters.", true)
+      : undefined;
+  const hasShorthand =
+    input.keyId !== undefined || input.privateKey !== undefined || input.fileName !== undefined;
+  const env = input.environment ?? "both";
+  const shorthand: ApnsKeyInput | undefined = hasShorthand
+    ? { keyId: input.keyId, privateKey: input.privateKey, fileName: input.fileName }
+    : undefined;
+  const prodInput =
+    input.production ?? (shorthand && (env === "production" || env === "both") ? shorthand : undefined);
+  const sandInput =
+    input.sandbox ?? (shorthand && (env === "sandbox" || env === "both") ? shorthand : undefined);
+
+  const [production, sandbox] = await Promise.all([
+    prodInput ? sealApnsKey(userId, SCOPES.apnsProduction, prodInput) : undefined,
+    sandInput ? sealApnsKey(userId, SCOPES.apnsSandbox, sandInput) : undefined,
+  ]);
+
+  return defined({
+    teamId,
+    production: production && Object.keys(production).length ? production : undefined,
+    sandbox: sandbox && Object.keys(sandbox).length ? sandbox : undefined,
+  });
+}
+
 export function mergeAccountAppleAuth(
   prev: Doc<"connections">["appleAuth"],
   next: { teamId?: string; keyId?: string; privateKey?: string },
@@ -114,6 +188,141 @@ export function mergeAppleStore(
     iosCert: next.iosCert ?? (sameIssuer ? prev?.iosCert : undefined),
     macosCert: next.macosCert ?? (sameIssuer ? prev?.macosCert : undefined),
   }) as NonNullable<Doc<"connections">["apple"]>;
+}
+
+function mergeApnsKey(
+  prev: { keyId: string; privateKey: string } | undefined,
+  next: ApnsKeyPatch | undefined,
+  sameTeam: boolean,
+  envLabel: "production" | "sandbox",
+): { keyId: string; privateKey: string } | undefined {
+  const base = sameTeam ? prev : undefined;
+  if (!next) return base;
+  const keyId = next.keyId ?? base?.keyId;
+  const privateKey = next.privateKey ?? (base?.keyId === keyId ? base?.privateKey : undefined);
+  ensure(keyId && privateKey, `Provide both Key ID and .p8 private key for APNs ${envLabel}.`, 400);
+  return { keyId, privateKey };
+}
+
+export function mergeApns(
+  prev: Doc<"connections">["apns"],
+  next: ApnsPatch,
+): NonNullable<Doc<"connections">["apns"]> {
+  const teamId = next.teamId ?? prev?.teamId;
+  ensure(teamId, "Provide Apple Team ID and at least one APNs key (Key ID and .p8 private key).", 400);
+  const sameTeam = prev?.teamId === teamId;
+  const production = mergeApnsKey(prev?.production, next.production, sameTeam, "production");
+  const sandbox = mergeApnsKey(prev?.sandbox, next.sandbox, sameTeam, "sandbox");
+  ensure(
+    production || sandbox,
+    "Provide Apple Team ID and at least one APNs key (Key ID and .p8 private key).",
+    400,
+  );
+  return defined({ teamId, production, sandbox }) as NonNullable<Doc<"connections">["apns"]>;
+}
+
+export async function signApnsJwt(
+  userId: Id<"users">,
+  apns: NonNullable<Doc<"connections">["apns"]>,
+  environment: "production" | "sandbox",
+): Promise<string> {
+  const key = apns[environment];
+  ensure(key, `APNs ${environment} key is not configured.`, 400);
+  const scope = environment === "production" ? SCOPES.apnsProduction : SCOPES.apnsSandbox;
+  const pem = await unsealOrThrow(userId, scope, key.privateKey, `APNs ${environment} private key`);
+  let signingKey;
+  try {
+    signingKey = await importPKCS8(pem, "ES256");
+  } catch {
+    throw new HttpError(`Stored APNs ${environment} private key is invalid.`, 500);
+  }
+  return new SignJWT({})
+    .setProtectedHeader({ alg: "ES256", kid: key.keyId })
+    .setIssuer(apns.teamId)
+    .setIssuedAt()
+    .sign(signingKey);
+}
+
+export async function signAscJwt(
+  userId: Id<"users">,
+  apple: NonNullable<Doc<"connections">["apple"]>,
+): Promise<string> {
+  const pem = await unsealOrThrow(userId, SCOPES.appleApiKey, apple.apiKey, "Apple App Store Connect API key");
+  let signingKey;
+  try {
+    signingKey = await importPKCS8(pem, "ES256");
+  } catch {
+    throw new HttpError("App Store Connect API key must be a valid ES256 (.p8) PKCS#8 key.", 400);
+  }
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({})
+    .setProtectedHeader({ alg: "ES256", kid: apple.keyId, typ: "JWT" })
+    .setIssuer(apple.issuerId)
+    .setAudience("appstoreconnect-v1")
+    .setIssuedAt(now)
+    .setExpirationTime(now + 10 * 60)
+    .sign(signingKey);
+}
+
+export async function verifyAppleStoreAccess(
+  userId: Id<"users">,
+  apple: NonNullable<Doc<"connections">["apple"]>,
+): Promise<AppleStoreAccessResult> {
+  let token: string;
+  try {
+    token = await signAscJwt(userId, apple);
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 400) {
+      return { ok: false, code: "invalid_credentials", message: err.data };
+    }
+    return {
+      ok: false,
+      code: "transient",
+      message: "Could not sign App Store Connect JWT. Please retry shortly.",
+    };
+  }
+
+  let res: Response;
+  try {
+    res = await fetch("https://api.appstoreconnect.apple.com/v1/bundleIds?limit=1", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return {
+      ok: false,
+      code: "transient",
+      message: "Could not reach App Store Connect API. Please retry shortly.",
+    };
+  }
+
+  if (res.ok) return { ok: true };
+  if (res.status === 401) {
+    return {
+      ok: false,
+      code: "invalid_credentials",
+      message:
+        "App Store Connect rejected the API key (HTTP 401). Check your Issuer ID, Key ID, and .p8 private key.",
+    };
+  }
+  if (res.status === 403) {
+    return {
+      ok: false,
+      code: "insufficient_permissions",
+      message:
+        "App Store Connect API key lacks permissions to inspect Bundle IDs (HTTP 403). Grant Admin or App Manager access.",
+    };
+  }
+  return {
+    ok: false,
+    code: "transient",
+    message: `App Store Connect API returned HTTP ${res.status}. Please retry shortly.`,
+  };
 }
 
 export function resolveAppleAuth(

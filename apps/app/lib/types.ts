@@ -144,6 +144,7 @@ export type ConnectionsState = {
   play: boolean
   appleAuth?: boolean
   googleAuth?: boolean
+  apns?: boolean
 }
 
 export function formatRelativeTime(timestamp: number): string {

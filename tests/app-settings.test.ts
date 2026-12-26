@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { classifyAppSecret } from '../apps/app/lib/settingsData'
 import { runAuthSetupCommand } from '../packages/cli/auth-setup.mjs'
 
@@ -176,5 +179,69 @@ describe('CLI auth-setup safety', () => {
       googleAuthDisabled: true,
       sync: true,
     })
+  })
+
+  test('auth connect-apns reads local .p8 key file and saves APNs without leaking private key in output', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'disposabl-apns-test-'))
+    const keyPath = join(dir, 'AuthKey_APNS123456.p8')
+    const fakePem = '-----BEGIN PRIVATE KEY-----\nSECRET_APNS_KEY_MATERIAL\n-----END PRIVATE KEY-----'
+    writeFileSync(keyPath, fakePem, 'utf8')
+
+    try {
+      const calls: Array<{ path: string; method: string; body: unknown }> = []
+      let printed: unknown = null
+      await runAuthSetupCommand({
+        bin: 'disposabl',
+        tail: ['connect-apns', '--key', keyPath, '--team', 'XP9JVYA69J', '--env', 'production'],
+        showHelp: false,
+        callApi: async (path: string, method: string, body: unknown) => {
+          calls.push({ path, method, body })
+          return {
+            apns: { teamId: 'XP9JVYA69J', production: { keyId: 'APNS123456' } },
+          }
+        },
+        output: (v: unknown) => {
+          printed = v
+        },
+      })
+
+      expect(calls).toEqual([
+        {
+          path: 'connections/save',
+          method: 'POST',
+          body: {
+            apns: {
+              teamId: 'XP9JVYA69J',
+              privateKey: fakePem,
+              fileName: 'AuthKey_APNS123456.p8',
+              environment: 'production',
+            },
+          },
+        },
+      ])
+      expect(printed).toEqual({
+        apns: { teamId: 'XP9JVYA69J', production: { keyId: 'APNS123456' } },
+      })
+      expect(JSON.stringify(printed)).not.toContain('SECRET_APNS_KEY_MATERIAL')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('auth connect-apns rejects invalid --env without calling API', async () => {
+    const calls: Array<{ path: string }> = []
+    await expect(
+      runAuthSetupCommand({
+        bin: 'disposabl',
+        tail: ['connect-apns', '--team', 'XP9JVYA69J', '--env', 'staging'],
+        showHelp: false,
+        callApi: async (path: string) => {
+          calls.push({ path })
+          return {}
+        },
+        output: () => {},
+      }),
+    ).rejects.toThrow(/Invalid APNs environment/)
+    expect(calls).toHaveLength(0)
   })
 })
