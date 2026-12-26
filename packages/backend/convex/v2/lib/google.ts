@@ -87,12 +87,12 @@ export async function collectGoogleSecrets(
     for (const name of ANDROID_KS_VARS) gh.push([name, null]);
   }
 
-  if (app.features.includes("authentication") || appConn?.googleAuth || opts.clearUnconfiguredAuth) {
+  if (app.features.includes("authentication") || appConn?.googleAuth || appConn?.googleAuthDisabled || opts.clearUnconfiguredAuth) {
     const auth = resolveGoogleAuth(app, account, appConn);
     if (auth.ready && auth.creds) {
       const secret = await unsealOrThrow(userId, auth.creds.scope, auth.creds.clientSecret, `${auth.source} Google OAuth secret`);
       cx.push(["AUTH_GOOGLE_CLIENT_ID", auth.creds.clientId], ["AUTH_GOOGLE_CLIENT_SECRET", secret]);
-    } else if (opts.clearUnconfiguredAuth) {
+    } else if (opts.clearUnconfiguredAuth || appConn?.googleAuthDisabled) {
       cx.push(["AUTH_GOOGLE_CLIENT_ID", null], ["AUTH_GOOGLE_CLIENT_SECRET", null]);
     }
   }

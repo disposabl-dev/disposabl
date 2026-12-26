@@ -941,7 +941,7 @@ function LiveAppSettingsModalBody({
         enabled: v2Conn.googleAuth.ready,
         mode: v2Conn.googleAuth.source === 'app' ? 'custom' : 'account',
         ...(v2Conn.googleAuth.clientId ? { clientId: v2Conn.googleAuth.clientId } : {}),
-        hasSecret: v2Conn.googleAuth.source === 'app' || v2Conn.googleAuth.ready,
+        hasSecret: v2Conn.googleAuth.source === 'app',
         ready: v2Conn.googleAuth.ready,
         ...(!v2Conn.googleAuth.ready
           ? { missingReason: 'Configure Google OAuth credentials to enable.' }

@@ -164,12 +164,12 @@ export async function collectAppleSecrets(
     }
   }
 
-  if (app.features.includes("authentication") || appConn?.appleAuth || opts.clearUnconfiguredAuth) {
+  if (app.features.includes("authentication") || appConn?.appleAuth || appConn?.appleAuthDisabled || opts.clearUnconfiguredAuth) {
     const auth = resolveAppleAuth(app, account, appConn);
     if (auth.ready && auth.servicesId && auth.creds) {
       const key = await unsealOrThrow(userId, auth.creds.scope, auth.creds.privateKey, "Sign in with Apple key");
       cx.push(["AUTH_APPLE_CLIENT_ID", auth.servicesId], ["AUTH_APPLE_TEAM_ID", auth.creds.teamId], ["AUTH_APPLE_KEY_ID", auth.creds.keyId], ["AUTH_APPLE_PRIVATE_KEY", key]);
-    } else if (opts.clearUnconfiguredAuth) {
+    } else if (opts.clearUnconfiguredAuth || appConn?.appleAuthDisabled) {
       for (const name of APPLE_AUTH_VARS) cx.push([name, null]);
     }
   }
