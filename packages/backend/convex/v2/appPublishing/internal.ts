@@ -48,7 +48,7 @@ function evaluateStoreCredentials(
   store: PublishStore,
   account: Doc<"v2Connections"> | null,
   appConn: Doc<"v2AppConnections"> | null,
-  now: number,
+  now: number | null,
 ): {
   store: PublishStore;
   label: string;
@@ -64,7 +64,7 @@ function evaluateStoreCredentials(
     const hasApiKey = Boolean(apple);
     const hasIosCert = Boolean(apple?.iosCert);
     const certExpiresAt = apple?.iosCert?.expiresAt ?? null;
-    const certExpired = Boolean(certExpiresAt !== null && certExpiresAt <= now);
+    const certExpired = Boolean(certExpiresAt !== null && now !== null && certExpiresAt <= now);
     const missing: PublishMissingRequirement[] = [];
     if (!hasApiKey) {
       missing.push("apple_api_key", "apple_ios_cert");
@@ -169,12 +169,12 @@ function presentPublishStatus(
   account: Doc<"v2Connections"> | null,
   appConn: Doc<"v2AppConnections"> | null,
   rows: Doc<"v2AppPublishes">[],
-  now: number,
+  now: number | null,
 ): PublishStatusView {
   const rowByStore = new Map(rows.map((r) => [r.store, r]));
   const stores: StorePublishView[] = targetStores.map((store) => {
-    const evalRes = evaluateStoreCredentials(store, account, appConn, now);
     const row = rowByStore.get(store) ?? null;
+    const evalRes = evaluateStoreCredentials(store, account, appConn, now ?? row?.state.checkedAt ?? null);
     return {
       ...evalRes,
       publishId: row?._id ?? null,
@@ -202,7 +202,7 @@ export async function getAppPublishingView(
     ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
     ctx.db.query("v2AppPublishes").withIndex("by_appId_and_store", (q) => q.eq("appId", appId)).collect(),
   ]);
-  return presentPublishStatus(appId, applicableStores(app), account, appConn, rows, Date.now());
+  return presentPublishStatus(appId, applicableStores(app), account, appConn, rows, null);
 }
 
 export const evaluateAndRecord = internalMutation({
@@ -215,6 +215,7 @@ export const evaluateAndRecord = internalMutation({
   handler: async (ctx, { userId, appId, store }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     ensure(app, "App not found.", 404);
+    ensure(app.state.kind === "ready", "Wait for app provisioning to finish before publishing.", 409);
 
     const applicable = applicableStores(app);
     let targets: PublishStore[];
@@ -266,6 +267,88 @@ export const evaluateAndRecord = internalMutation({
       .withIndex("by_appId_and_store", (q) => q.eq("appId", appId))
       .collect();
     return presentPublishStatus(appId, targets, account, appConn, updatedRows, now);
+  },
+});
+
+export const reconcileForApp = internalMutation({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("v2Apps"),
+    store: v2PublishStore,
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, appId, store }) => {
+    const row = await ctx.db
+      .query("v2AppPublishes")
+      .withIndex("by_appId_and_store", (q) => q.eq("appId", appId).eq("store", store))
+      .unique();
+    if (!row || row.userId !== userId) return null;
+
+    const [account, appConn] = await Promise.all([
+      readAccount(ctx, userId),
+      ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+    ]);
+    const now = Date.now();
+    const check = evaluateStoreCredentials(store, account, appConn, now);
+    if (!check.ready) {
+      await v2AppPublish.send(ctx, row._id, {
+        type: "BLOCK_MISSING_CREDENTIALS",
+        missing: check.missing,
+        message: check.message,
+        checkedAt: now,
+      });
+    }
+    return null;
+  },
+});
+
+const RECONCILE_PAGE_SIZE = 50;
+
+export const reconcileForUser = internalMutation({
+  args: {
+    userId: v.id("users"),
+    store: v2PublishStore,
+    cursor: v.optional(v.union(v.string(), v.null())),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, store, cursor }) => {
+    const user = await ctx.db.get("users", userId);
+    if (!user) return null;
+    const account = await ctx.db
+      .query("v2Connections")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    const page = await ctx.db
+      .query("v2AppPublishes")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .paginate({ numItems: RECONCILE_PAGE_SIZE, cursor: cursor ?? null });
+
+    const now = Date.now();
+    for (const row of page.page) {
+      if (row.store !== store) continue;
+      const appConn =
+        store === "play"
+          ? await ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", row.appId)).unique()
+          : null;
+      const check = evaluateStoreCredentials(store, account, appConn, now);
+      if (!check.ready) {
+        await v2AppPublish.send(ctx, row._id, {
+          type: "BLOCK_MISSING_CREDENTIALS",
+          missing: check.missing,
+          message: check.message,
+          checkedAt: now,
+        });
+      }
+    }
+
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.v2.appPublishing.internal.reconcileForUser, {
+        userId,
+        store,
+        cursor: page.continueCursor,
+      });
+    }
+    return null;
   },
 });
 

@@ -409,4 +409,103 @@ describe("v2/appPublishing state machine and credential readiness", () => {
       ),
     ).toEqual([]);
   });
+
+  test("rejects publish while app provisioning is still in progress", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("v2Apps", {
+        userId,
+        idempotencyKey: "key-provisioning",
+        name: "Provisioning App",
+        platforms: ["web", "ios", "android"],
+        features: [],
+        state: {
+          kind: "syncing_secrets",
+          slug: "provisioning-app",
+          github: { owner: "acme", installationId: "1", repoName: "provisioning-app", repositoryId: 202 },
+          convex: {
+            teamId: 1,
+            projectId: 2,
+            deploymentName: "prod:provisioning-app",
+            siteUrl: "https://provisioning-app.convex.site",
+          },
+          retryCount: 0,
+          opSeq: 1,
+          deadlineAt: Date.now() + 60_000,
+        },
+      }),
+    );
+    const authed = t.withIdentity({ subject: userId });
+
+    await expect(authed.action(api.v2.appPublishing.index.publish, { appId })).rejects.toThrow(
+      /Wait for app provisioning to finish/,
+    );
+  });
+
+  test("disconnecting store credentials or clearing androidKeystore transitions ready rows to missing_credentials", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await seedApp(t, userId, ["web", "ios", "android"]);
+    const authed = t.withIdentity({ subject: userId });
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert("v2Connections", {
+        userId,
+        apple: {
+          issuerId: "issuer-1",
+          keyId: "KEY1234567",
+          apiKey: "sealed-key",
+          iosCert: { sha1: "cafebabe", expiresAt: Date.now() + 86_400_000, p12: "sealed-p12" },
+        },
+        play: { clientEmail: "bot@play.iam.gserviceaccount.com", serviceAccount: "sealed-sa" },
+      });
+      await ctx.db.insert("v2AppConnections", {
+        appId,
+        androidKeystore: { alias: "upload", keystore: "sealed-ks" },
+      });
+    });
+
+    const readyRes = await authed.action(api.v2.appPublishing.index.publish, { appId });
+    expect(readyRes.ready).toBe(true);
+    expect(readyRes.stores.every((s) => s.machineState === "ready")).toBe(true);
+
+    // Removing the iOS Distribution cert immediately transitions apple -> missing_credentials
+    await authed.mutation(api.v2.connections.index.disconnect, { slot: "appleIosCert" });
+    const afterIosCert = await authed.query(api.v2.appPublishing.index.get, { appId });
+    expect(afterIosCert?.stores.find((s) => s.store === "apple")).toMatchObject({
+      machineState: "missing_credentials",
+      ready: false,
+      storeCredentialsReady: true,
+      testingReady: false,
+      missing: ["apple_ios_cert"],
+    });
+    expect(afterIosCert?.stores.find((s) => s.store === "play")?.machineState).toBe("ready");
+
+    // Clearing androidKeystore via setApp immediately transitions play -> missing_credentials
+    await authed.action(api.v2.connections.index.setApp, {
+      appId,
+      androidKeystore: null,
+      sync: false,
+    });
+    const afterKeystore = await authed.query(api.v2.appPublishing.index.get, { appId });
+    expect(afterKeystore?.stores.find((s) => s.store === "play")).toMatchObject({
+      machineState: "missing_credentials",
+      ready: false,
+      storeCredentialsReady: true,
+      testingReady: false,
+      missing: ["android_keystore"],
+    });
+
+    // Disconnecting play updates the missing list to include play_service_account too
+    await authed.mutation(api.v2.connections.index.disconnect, { slot: "play" });
+    const afterPlay = await authed.query(api.v2.appPublishing.index.get, { appId });
+    expect(afterPlay?.stores.find((s) => s.store === "play")).toMatchObject({
+      machineState: "missing_credentials",
+      ready: false,
+      storeCredentialsReady: false,
+      testingReady: false,
+      missing: ["play_service_account", "android_keystore"],
+    });
+  });
 });

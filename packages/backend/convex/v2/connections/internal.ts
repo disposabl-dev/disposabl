@@ -270,6 +270,12 @@ export const patchAccount = internalMutation({
     if (!Object.keys(patch).length) return null;
     if (existing) await ctx.db.patch("v2Connections", existing._id, patch);
     else if (Object.values(patch).some((val) => val !== undefined)) await ctx.db.insert("v2Connections", { userId, ...patch });
+    if ("apple" in patch) {
+      await ctx.runMutation(internal.v2.appPublishing.internal.reconcileForUser, { userId, store: "apple" });
+    }
+    if ("play" in patch) {
+      await ctx.runMutation(internal.v2.appPublishing.internal.reconcileForUser, { userId, store: "play" });
+    }
     return null;
   },
 });
@@ -298,6 +304,9 @@ export const patchApp = internalMutation({
       else await ctx.db.patch("v2AppConnections", existing._id, patch);
     } else if (Object.values(patch).some((val) => val !== undefined)) {
       await ctx.db.insert("v2AppConnections", { appId, ...patch });
+    }
+    if (rest.androidKeystore === null) {
+      await ctx.runMutation(internal.v2.appPublishing.internal.reconcileForApp, { userId, appId, store: "play" });
     }
     return null;
   },
@@ -527,6 +536,11 @@ export const disconnect = platform.internalMutation({
       if (saved.apple?.[certKey]) await ctx.db.patch("v2Connections", saved._id, { apple: { ...saved.apple, [certKey]: undefined } });
     } else {
       await ctx.db.patch("v2Connections", saved._id, { [slot]: undefined });
+    }
+    if (slot === "apple" || slot === "appleIosCert") {
+      await ctx.runMutation(internal.v2.appPublishing.internal.reconcileForUser, { userId, store: "apple" });
+    } else if (slot === "play") {
+      await ctx.runMutation(internal.v2.appPublishing.internal.reconcileForUser, { userId, store: "play" });
     }
     return null;
   },
