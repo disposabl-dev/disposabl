@@ -52,7 +52,7 @@ Then run full local checks:
 bun run check
 bun run lint
 bun run --cwd apps/app format --check
-bun test tests   # plus any targeted backend / one verify checks
+bun test ./tests/   # plus any targeted backend / one verify checks
 ```
 
 - **User-facing changes:** Follow the `disposabl-changelog` skill and add a concise, non-technical entry at the top of `CHANGELOG.md` so CI's `Check customer changelog` step passes.

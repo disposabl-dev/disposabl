@@ -2,12 +2,12 @@
 
 ## 2026-12-26
 
-### Updated agent docs with design craft, workflow, and code review guides
+### New design craft, workflow, and code review documentation
 Platforms: Web, CLI
 
-Upgraded Disposabl to `@disposabl/kit@1.12.0`, exposing the new design craft, isolated-worktree workflow, and lightweight code review guides directly under `/docs/agent`.
+Added new guides in Disposabl Docs covering visual design craft, isolated-branch delivery workflows with live previews, and lightweight code review practices.
 
-- Added root `AGENTS.md` and aligned `.agents/skills/disposabl-workflow` with the versioned kit workflow and fresh-subagent review loop.
+- Browse the full set of guides from the Docs home page, including direct links to Getting Started, Design Craft, Workflow, and Code Review.
 
 ### Faster preview deployments and release builds
 Platforms: CLI
