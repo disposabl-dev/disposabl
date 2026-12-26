@@ -53,6 +53,7 @@ import type * as v2_agent_runner from "../v2/agent/runner.js";
 import type * as v2_agent_sandbox from "../v2/agent/sandbox.js";
 import type * as v2_agent_sandboxProvider from "../v2/agent/sandboxProvider.js";
 import type * as v2_agent_toolchainSync from "../v2/agent/toolchainSync.js";
+import type * as v2_agent_webSearch from "../v2/agent/webSearch.js";
 import type * as v2_apps_index from "../v2/apps/index.js";
 import type * as v2_apps_internal from "../v2/apps/internal.js";
 import type * as v2_apps_machine from "../v2/apps/machine.js";
@@ -125,6 +126,7 @@ declare const fullApi: ApiFromModules<{
   "v2/agent/sandbox": typeof v2_agent_sandbox;
   "v2/agent/sandboxProvider": typeof v2_agent_sandboxProvider;
   "v2/agent/toolchainSync": typeof v2_agent_toolchainSync;
+  "v2/agent/webSearch": typeof v2_agent_webSearch;
   "v2/apps/index": typeof v2_apps_index;
   "v2/apps/internal": typeof v2_apps_internal;
   "v2/apps/machine": typeof v2_apps_machine;

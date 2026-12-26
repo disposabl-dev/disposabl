@@ -3,11 +3,32 @@ import { ConvexError } from "convex/values";
 import type { FxCustomProviderDefinition, FxCustomProviderModel, FxFetch, FxObserve } from "libfx";
 import { env, type ActionCtx } from "../../_generated/server";
 import { reserve } from "../billing";
+import { hasNativeWebSearch } from "./webSearch";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const MODEL_ID = "subquadratic/subq-savant-1.5";
-const NATIVE_SEARCH_PROVIDERS = /^(openai|anthropic|google|x-ai|perplexity|meta|meta-llama)\//i;
 const MAX_BUDGET_TEXT = 8_000;
+
+export function hasDirectWebSearchTool(tools: unknown[]): boolean {
+  return tools.some((t) => {
+    if (!t || typeof t !== "object") return false;
+    const rec = t as { name?: unknown; function?: { name?: unknown } };
+    return rec.name === "web_search" || rec.function?.name === "web_search";
+  });
+}
+
+export function injectWebSearchTool(tools: unknown[], model: string): unknown[] {
+  const hasOpenRouterSearch = tools.some(
+    (t) => t && typeof t === "object" && (t as { type?: string }).type === "openrouter:web_search",
+  );
+  if (hasOpenRouterSearch || hasDirectWebSearchTool(tools)) return tools;
+  return [
+    ...tools,
+    hasNativeWebSearch(model)
+      ? { type: "openrouter:web_search" }
+      : { type: "openrouter:web_search", parameters: { engine: "parallel" } },
+  ];
+}
 const MODEL_SPEC: FxCustomProviderModel = {
   contextWindow: 4_194_304,
   maxOutputTokens: 32_768,
@@ -101,14 +122,8 @@ export function createOpenRouterRuntime(p: {
         const body = JSON.parse(raw) as Record<string, unknown>;
         if (typeof body.model === "string" && body.model.trim()) model = body.model.trim();
         budgetMessages = summarizeBudgetMessages(body.messages);
-        const tools = Array.isArray(body.tools) ? [...body.tools] : [];
-        if (purpose === "agent" && !tools.some((t) => t && typeof t === "object" && (t as { type?: string }).type === "openrouter:web_search")) {
-          tools.push(
-            NATIVE_SEARCH_PROVIDERS.test(model)
-              ? { type: "openrouter:web_search" }
-              : { type: "openrouter:web_search", parameters: { engine: "parallel" } },
-          );
-        }
+        const baseTools = Array.isArray(body.tools) ? [...body.tools] : [];
+        const tools = purpose === "agent" ? injectWebSearchTool(baseTools, model) : baseTools;
         Object.assign(body, {
           user: p.userId,
           prompt_cache_key: p.threadId,
