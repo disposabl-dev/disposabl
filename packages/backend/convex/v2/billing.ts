@@ -93,18 +93,22 @@ type SettleUsage = Pick<
   "costNanos" | "promptTokens" | "completionTokens" | "cachedTokens" | "cachedWriteTokens" | "responseText" | "error"
 >;
 
-export async function reserve(ctx: ActionCtx, args: Admission & { userId: string }) {
-  const userId = args.userId as Id<"users">;
+export async function reserve(
+  ctx: ActionCtx,
+  args: Admission & { userId: string; allowDeferredDebit?: boolean },
+) {
+  const { allowDeferredDebit = false, ...admissionArgs } = args;
+  const userId = admissionArgs.userId as Id<"users">;
   await checkCredits(ctx, userId);
   const start = Date.now();
   const idempotencyKey =
-    args.idempotencyKey && args.idempotencyKey.length > 128
+    admissionArgs.idempotencyKey && admissionArgs.idempotencyKey.length > 128
       ? Array.from(
-          new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(args.idempotencyKey))),
+          new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(admissionArgs.idempotencyKey))),
           (b) => b.toString(16).padStart(2, "0"),
         ).join("")
-      : args.idempotencyKey;
-  const admission = await budget.begin(ctx, { ...args, idempotencyKey });
+      : admissionArgs.idempotencyKey;
+  const admission = await budget.begin(ctx, { ...admissionArgs, idempotencyKey });
   if (!admission.allowed) throw new ConvexError(admission.reason || "AI budget limit reached.");
   if (admission.reused) throw new ConvexError("This provider request has already started.");
   let result: Promise<void> | undefined;
@@ -127,6 +131,9 @@ export async function reserve(ctx: ActionCtx, args: Admission & { userId: string
           properties: { kind: "ai" },
         });
       } catch {
+        // Usage is already durably settled and retryDeduct is scheduled; callers that still need to
+        // deliver an already-paid artifact (e.g. saving a generated image) can opt into deferred debit.
+        if (allowDeferredDebit) return;
         throw new ConvexError("Billing service temporarily unavailable. Please retry.");
       }
       if (jobId) await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId }).catch(() => {});

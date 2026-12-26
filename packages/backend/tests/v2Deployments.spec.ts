@@ -378,6 +378,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     await t.run(async (ctx) => {
       await ctx.db.insert("v2AppSecrets", { appId, name: "MY_KEY", value: "sealed", target: "github" });
       await ctx.db.insert("v2AppConnections", { appId, androidKeystore: { alias: "upload", keystore: "sealed" } });
+      await ctx.db.insert("v2PreviewClosures", { appId, branch: "refs/heads/old", closedAt: 1_500 });
     });
 
     let deletedGhRepo = false;
@@ -421,6 +422,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(await authed.query(api.v2.apps.index.list, {})).toEqual([]);
     expect(await t.run((ctx) => ctx.db.query("v2AppSecrets").collect())).toEqual([]);
     expect(await t.run((ctx) => ctx.db.query("v2AppConnections").collect())).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.query("v2PreviewClosures").collect())).toEqual([]);
   });
 
   test("handles retryable update sync, OTA fallback past artifact-less builds, removed-platform completion, reinstalled feedback ID, and selected-repo 404", async () => {
@@ -933,6 +935,22 @@ describe("v2 apps CRUD, previews, and deployments", () => {
                 kind: "cloud",
                 deploymentUrl: "https://preview-branch-feat.convex.cloud",
               },
+              {
+                id: 3,
+                name: "preview-pr-55",
+                projectId: 8811,
+                deploymentType: "preview",
+                kind: "cloud",
+                deploymentUrl: "https://preview-pr-55.convex.cloud",
+              },
+              {
+                id: 4,
+                name: "preview-pr-66",
+                projectId: 8811,
+                deploymentType: "preview",
+                kind: "cloud",
+                deploymentUrl: "https://preview-pr-66.convex.cloud",
+              },
             ],
             200,
             url,
@@ -1014,13 +1032,14 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       expect(stillPublished.every((p) => p.preview.status === "published")).toBe(true);
 
       // Closing PR #42 archives ONLY refs/pull/42/merge and pauses its Convex preview deployment.
+      const pr42ClosedAt = new Date("2026-12-26T12:00:00Z").getTime();
       expect(
         (
           await sendWebhook("pull_request", {
             installation: { id: 101 },
             repository: { id: repoId },
             action: "closed",
-            pull_request: { number: 42 },
+            pull_request: { number: 42, closed_at: "2026-12-26T12:00:00Z" },
           })
         ).status,
       ).toBe(204);
@@ -1033,7 +1052,163 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       expect(afterPrClose.find((p) => p.preview.branch === "refs/heads/feat/cards")?.preview.status).toBe("published");
       expect(pausedDeployments).toEqual(["https://preview-pr-42.convex.cloud/api/v1/pause_deployment"]);
 
+      // A stale pre-close build finishing AFTER PR #42 was archived MUST NOT resurrect it or redundantly re-pause.
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr42stale",
+          runId: 203,
+          createdAt: pr42ClosedAt - 5_000,
+          updatedAt: pr42ClosedAt + 2_000,
+          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
+          platforms: ["web"],
+          type: "native",
+          status: "success",
+          url: "https://preview-pr-42.convex.site",
+        },
+      });
+      await advanceTime(t, 1_000);
+      await t.finishInProgressScheduledFunctions();
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
+      expect(pausedDeployments).toEqual(["https://preview-pr-42.convex.cloud/api/v1/pause_deployment"]);
+
+      // Reopening PR #42 with a newer post-close build (createdAt > closedAt) clears the closure and republishes cleanly.
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr42reopened",
+          runId: 204,
+          createdAt: pr42ClosedAt + 10_000,
+          updatedAt: pr42ClosedAt + 12_000,
+          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
+          platforms: ["web"],
+          type: "native",
+          status: "success",
+          url: "https://preview-pr-42.convex.site",
+        },
+      });
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("published");
+
+      // Race 1: PR #55 closes WHILE its first build is still in progress (pending).
+      // The closed pending row is hidden from list/previewCount, and when the pre-close build finishes it pauses immediately.
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr55sha",
+          runId: 205,
+          createdAt: pr42ClosedAt + 20_000,
+          updatedAt: pr42ClosedAt + 20_000,
+          preview: { branch: "refs/pull/55/merge", slug: "pending-55" },
+          platforms: ["web"],
+          type: "native",
+          status: "building",
+        },
+      });
+      expect(
+        (
+          await sendWebhook("pull_request", {
+            installation: { id: 101 },
+            repository: { id: repoId },
+            action: "closed",
+            pull_request: { number: 55, closed_at: new Date(pr42ClosedAt + 25_000).toISOString() },
+          })
+        ).status,
+      ).toBe(204);
+      const listWhileClosedPending = await authed.query(api.v2.previews.index.list, { appId });
+      expect(listWhileClosedPending.some((p) => p.preview.branch === "refs/pull/55/merge")).toBe(false);
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr55sha",
+          runId: 205,
+          createdAt: pr42ClosedAt + 20_000,
+          updatedAt: pr42ClosedAt + 30_000,
+          preview: { branch: "refs/pull/55/merge", slug: "pending-55" },
+          platforms: ["web"],
+          type: "native",
+          status: "success",
+          url: "https://preview-pr-55.convex.site",
+        },
+      });
+      await advanceTime(t, 1_000);
+      await t.finishInProgressScheduledFunctions();
+      const pr55Row = (await authed.query(api.v2.previews.index.list, { appId })).find(
+        (p) => p.preview.branch === "refs/pull/55/merge",
+      );
+      expect(pr55Row?.preview.status).toBe("archived");
+      expect(pausedDeployments).toContain("https://preview-pr-55.convex.cloud/api/v1/pause_deployment");
+
+      // Race 2: PR #66 closes BEFORE any workflow_job creates a preview row.
+      // No ghost preview row is created on close or pre-close building, and a late pre-close success pauses immediately.
+      expect(
+        (
+          await sendWebhook("pull_request", {
+            installation: { id: 101 },
+            repository: { id: repoId },
+            action: "closed",
+            pull_request: { number: 66, closed_at: new Date(pr42ClosedAt + 40_000).toISOString() },
+          })
+        ).status,
+      ).toBe(204);
+      expect(
+        await t.run((ctx) =>
+          ctx.db
+            .query("v2Previews")
+            .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/pull/66/merge"))
+            .collect(),
+        ),
+      ).toHaveLength(0);
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr66sha",
+          runId: 206,
+          createdAt: pr42ClosedAt + 35_000,
+          updatedAt: pr42ClosedAt + 36_000,
+          preview: { branch: "refs/pull/66/merge", slug: "early-close-66" },
+          platforms: ["web"],
+          type: "native",
+          status: "building",
+        },
+      });
+      expect(
+        await t.run((ctx) =>
+          ctx.db
+            .query("v2Previews")
+            .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/pull/66/merge"))
+            .collect(),
+        ),
+      ).toHaveLength(0);
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr66sha",
+          runId: 206,
+          createdAt: pr42ClosedAt + 35_000,
+          updatedAt: pr42ClosedAt + 45_000,
+          preview: { branch: "refs/pull/66/merge", slug: "early-close-66" },
+          platforms: ["web"],
+          type: "native",
+          status: "success",
+          url: "https://preview-pr-66.convex.site",
+        },
+      });
+      await advanceTime(t, 1_000);
+      await t.finishInProgressScheduledFunctions();
+      const pr66Row = (await authed.query(api.v2.previews.index.list, { appId })).find(
+        (p) => p.preview.branch === "refs/pull/66/merge",
+      );
+      expect(pr66Row?.preview.status).toBe("archived");
+      expect(pausedDeployments).toContain("https://preview-pr-66.convex.cloud/api/v1/pause_deployment");
+
       // Tag delete and default-branch delete are ignored cleanly.
+      const pausedBeforeDeleteChecks = pausedDeployments.length;
       expect(
         (
           await sendWebhook("delete", {
@@ -1054,7 +1229,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
           })
         ).status,
       ).toBe(204);
-      expect(pausedDeployments).toHaveLength(1);
+      expect(pausedDeployments).toHaveLength(pausedBeforeDeleteChecks);
 
       // Deleting branch feat/cards archives refs/heads/feat/cards and pauses its Convex preview deployment.
       expect(
@@ -1075,6 +1250,8 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       expect((await t.run((ctx) => ctx.db.get("v2Previews", branchPreview!.preview.previewId)))?.state.kind).toBe("archived");
       expect(pausedDeployments).toEqual([
         "https://preview-pr-42.convex.cloud/api/v1/pause_deployment",
+        "https://preview-pr-55.convex.cloud/api/v1/pause_deployment",
+        "https://preview-pr-66.convex.cloud/api/v1/pause_deployment",
         "https://preview-branch-feat.convex.cloud/api/v1/pause_deployment",
       ]);
     } finally {

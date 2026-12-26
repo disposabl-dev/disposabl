@@ -118,6 +118,11 @@ export const markResumed = internalMutation({
     const access = await resolveAppAccess(ctx, app, userId);
     if (access.kind !== "owner" && access.kind !== "write") return null;
     if ((preview.state.kind === "archived" || preview.state.kind === "archiving") && preview.state.siteUrl === expectedSiteUrl) {
+      const closure = await ctx.db
+        .query("v2PreviewClosures")
+        .withIndex("by_appId_and_branch", (q) => q.eq("appId", preview.appId).eq("branch", preview.branch))
+        .unique();
+      if (closure) await ctx.db.delete("v2PreviewClosures", closure._id);
       await v2Preview.trySend(ctx, previewId, { type: "RESUME" });
     }
     const updated = await ctx.db.get("v2Previews", previewId);
@@ -144,9 +149,14 @@ export const recordPauseResult = internalMutation({
 });
 
 export const archiveByBranch = internalMutation({
-  args: { repositoryId: v.number(), installationId: v.string(), branch: v.string() },
+  args: {
+    repositoryId: v.number(),
+    installationId: v.string(),
+    branch: v.string(),
+    closedAt: v.number(),
+  },
   returns: v.number(),
-  handler: async (ctx, { repositoryId, installationId, branch }) => {
+  handler: async (ctx, { repositoryId, installationId, branch, closedAt }) => {
     const app = await findV2AppByRepo(ctx, repositoryId);
     if (!app || app.state.kind === "deleting") return 0;
     const gh = appGithub(app);
@@ -156,6 +166,19 @@ export const archiveByBranch = internalMutation({
       if (accountGh?.owner.toLowerCase() !== gh.owner.toLowerCase() || accountGh.installationId !== installationId) {
         return 0;
       }
+    }
+    // Record close/delete independently of whether a preview row exists yet so delayed
+    // pre-close workflow_job completions cannot publish or resurrect this preview.
+    const existingClosure = await ctx.db
+      .query("v2PreviewClosures")
+      .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch))
+      .unique();
+    if (existingClosure) {
+      if (closedAt > existingClosure.closedAt) {
+        await ctx.db.patch("v2PreviewClosures", existingClosure._id, { closedAt });
+      }
+    } else {
+      await ctx.db.insert("v2PreviewClosures", { appId: app._id, branch, closedAt });
     }
     const previews = await ctx.db
       .query("v2Previews")
@@ -230,7 +253,18 @@ export const list = platform.internalQuery({
       ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archiving")).order("desc").take(50),
       ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archived")).order("desc").take(50),
     ]);
-    const previews = [...pending, ...published, ...archiving, ...archived].sort((a, b) => b._creationTime - a._creationTime).slice(0, 50);
+    const activePending = (
+      await Promise.all(
+        pending.map(async (p) => {
+          const closed = await ctx.db
+            .query("v2PreviewClosures")
+            .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", p.branch))
+            .unique();
+          return closed ? null : p;
+        }),
+      )
+    ).filter((p): p is Doc<"v2Previews"> => p !== null);
+    const previews = [...activePending, ...published, ...archiving, ...archived].sort((a, b) => b._creationTime - a._creationTime).slice(0, 50);
     return Promise.all(previews.map((p) => resolvePreview(ctx, p, access.kind === "owner")));
   },
 });

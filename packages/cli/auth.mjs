@@ -231,14 +231,16 @@ export async function resolveApiKey(origin, options) {
   if (fromEnv) return { apiKey: fromEnv, managed: false };
   const session = loadSession(origin, options);
   if (session.apiKey) return { apiKey: session.apiKey, managed: true };
-  const key = await mintCliKey(origin, await sessionToken(origin, options), options.bin || "disposabl", options.cloudOrigin);
-  saveSession(origin, { ...session, ...key }, options.scheme, options.env);
+  const token = await sessionToken(origin, options);
+  const current = loadSession(origin, options);
+  const key = await mintCliKey(origin, token, options.bin || "disposabl", options.cloudOrigin);
+  saveSession(origin, { ...current, ...key }, options.scheme, options.env);
   return { apiKey: key.apiKey, managed: true };
 }
 
 export async function rotateCliApiKey(origin, options) {
-  const session = loadSession(origin, options);
   const token = await sessionToken(origin, options);
+  const session = loadSession(origin, options);
   const key = await mintCliKey(origin, token, options.bin || "disposabl", options.cloudOrigin);
   if (session.keyId) await convexRpc(origin, "mutation", "platformKeys:revokeConnection", { id: session.keyId }, token, options.cloudOrigin).catch(() => {});
   saveSession(origin, { ...session, ...key }, options.scheme, options.env);

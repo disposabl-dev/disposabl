@@ -356,8 +356,10 @@ republished by a new commit.
   end note
   [*] --> pending : CREATE (server)
   pending --> published : PUBLISH(siteUrl) (server) / publish
+  pending --> archiving : ARCHIVE_STALE_PUBLISH(siteUrl) (server) / archiveStalePublish, starts job pauseRemote
   published --> published : PUBLISH(siteUrl) (server) / publish
   published --> archiving : ARCHIVE (server) / archive, starts job pauseRemote
+  published --> archiving : ARCHIVE_STALE_PUBLISH(siteUrl) (server) / archiveStalePublish, starts job pauseRemote
   published --> archiving : ARCHIVE_DUE at archiveAt / archive, starts job pauseRemote
   archiving --> archived : PAUSE_SUCCEEDED(archivedAt) (server) [matchesArchival] / completeArchive
   archiving --> archiving : PAUSE_FAILED(archivedAt, attempt) (server) [1. matchesPauseAttempt, hasPauseRetriesLeft] / schedulePauseRetry
@@ -366,8 +368,10 @@ republished by a new commit.
   archiving --> archived : PAUSE_RETRY_DUE at pauseRetryAt [else] / completeArchive
   archiving --> published : RESUME (server) / resume
   archiving --> published : PUBLISH(siteUrl) (server) / publish
+  archiving --> archiving : ARCHIVE_STALE_PUBLISH(siteUrl) (server) [siteUrlChanged] / archiveStalePublish, starts job pauseRemote
   archived --> published : RESUME (server) / resume
   archived --> published : PUBLISH(siteUrl) (server) / publish
+  archived --> archiving : ARCHIVE_STALE_PUBLISH(siteUrl) (server) [siteUrlChanged] / archiveStalePublish, starts job pauseRemote
 ```
 
 How a row is born:
@@ -377,12 +381,14 @@ How a row is born:
 From `pending`:
 
 - `PUBLISH(siteUrl) (server)` → `published`. Marks the preview published, records its live Convex site origin, and schedules 14-day archival.
+- `ARCHIVE_STALE_PUBLISH(siteUrl) (server)` → `archiving`. Immediately archives and pauses a preview deployment from a build started before the PR closed or branch was deleted.
 
 From `published`:
 
 - The clock sends `ARCHIVE_DUE` at archiveAt. Archives the preview and pauses its Convex deployment after 14 days.
 - `PUBLISH(siteUrl) (server)` stays put. Refreshes the live site origin and resets the 14-day archival deadline when a newer web build succeeds.
 - `ARCHIVE (server)` → `archiving`. Starts archiving the preview and pausing its Convex preview deployment.
+- `ARCHIVE_STALE_PUBLISH(siteUrl) (server)` → `archiving`. Immediately archives and pauses a preview deployment from a stale pre-close build.
 - `ARCHIVE_DUE at archiveAt` → `archiving`. Automatically archives the preview and starts pausing its Convex preview deployment after 14 days.
 
 From `archiving`:
@@ -395,11 +401,13 @@ From `archiving`:
 - `PAUSE_RETRY_DUE at pauseRetryAt` [else] → `archived`. Stops retrying once the pause retry budget is exhausted.
 - `RESUME (server)` → `published`. Restores the preview to published with a fresh 14-day window after unpausing Convex.
 - `PUBLISH(siteUrl) (server)` → `published`. Republishes the preview when a new web build succeeds.
+- `ARCHIVE_STALE_PUBLISH(siteUrl) (server)` [siteUrlChanged] stays put. Pauses a different Convex deployment URL if a stale pre-close build finished with a new origin.
 
 From `archived`:
 
 - `RESUME (server)` → `published`. Restores the archived preview to published with a fresh 14-day window after unpausing Convex.
 - `PUBLISH(siteUrl) (server)` → `published`. Republishes the archived preview when a new web build succeeds.
+- `ARCHIVE_STALE_PUBLISH(siteUrl) (server)` [siteUrlChanged] → `archiving`. Pauses a different Convex deployment URL if a stale pre-close build finished with a new origin.
 
 ## v2Deployment
 

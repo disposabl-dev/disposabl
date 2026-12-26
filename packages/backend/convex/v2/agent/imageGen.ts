@@ -1,21 +1,21 @@
 "use node";
 import { ConvexError } from "convex/values";
-import type { FxHostTool, FxToolResult } from "libfx";
+import type { FxHostTool } from "libfx";
+import { posix } from "node:path";
 import { env, type ActionCtx } from "../../_generated/server";
 import { reserve } from "../billing";
 import { STOPPED_TEXT } from "../components/agent/constants";
 import { detectImageMime, type SandboxFileBridge } from "./sandbox";
 
 const OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images";
-// Google Nano Banana 3 — live OpenRouter ZDR-verified endpoint with native opaque/transparent
-// backgrounds, crisp icon/text fidelity, 14 aspect ratios, and reference-image editing (~$0.03-0.04/1K image).
+// Google Nano Banana 3 — live OpenRouter /api/v1/images ZDR-verified Google Vertex endpoint with
+// native opaque/transparent backgrounds, crisp icon/text fidelity, 14 aspect ratios, and editing (~$0.03-0.04/1K image).
 export const IMAGE_GEN_MODEL_ID = "google/gemini-nano-banana-3";
 export const IMAGE_GEN_ESTIMATED_COST_NANOS = 40_000_000; // $0.04 fallback estimate for 1K image
 const IMAGE_GEN_TIMEOUT_MS = 90_000;
 const MAX_PROMPT_CHARS = 4_000;
 const MAX_REFERENCE_IMAGES = 4;
 const MAX_GENERATED_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_INLINE_PREVIEW_BYTES = 4 * 1024 * 1024;
 
 export const ALLOWED_ASPECT_RATIOS = [
   "1:1",
@@ -53,6 +53,17 @@ export type ImageGenToolInput = {
   background?: ImageBackground;
   outputFormat?: ImageOutputFormat;
   referencePaths?: string[];
+};
+
+export type ImageGenToolOutput = {
+  path: string;
+  mimeType: string;
+  bytes: number;
+  aspectRatio: ImageAspectRatio;
+  resolution: ImageResolution;
+  model: string;
+  zdr: true;
+  summary: string;
 };
 
 export type ImageGenToolOptions = {
@@ -115,8 +126,22 @@ export function normalizeImageGenOptions(input: ImageGenToolInput): {
   if (!prompt) throw new Error("Image prompt cannot be empty.");
 
   const outputPath = typeof input?.outputPath === "string" ? input.outputPath.trim() : "";
-  if (!outputPath || outputPath.includes("\0") || outputPath.endsWith("/")) {
-    throw new Error("Provide a valid file path for outputPath (for example, apps/app/public/app-icon.png).");
+  const normalizedTarget = outputPath
+    ? posix.normalize(outputPath === "~" ? "/" : outputPath.startsWith("~/") ? `/${outputPath.slice(2)}` : outputPath)
+    : "";
+  if (
+    !outputPath ||
+    outputPath.includes("\0") ||
+    outputPath.endsWith("/") ||
+    outputPath === "~" ||
+    /(?:^|\/)\.\.?$/.test(outputPath) ||
+    normalizedTarget === "/" ||
+    normalizedTarget === "." ||
+    normalizedTarget === ".."
+  ) {
+    throw new Error(
+      "Provide a valid file path for outputPath (for example, ~/workspace/app/apps/app/public/app-icon.png).",
+    );
   }
 
   const aspectRatio = input?.aspectRatio ?? "1:1";
@@ -166,7 +191,7 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
   return {
     name: "generate_image",
     description:
-      "Generate or edit an image with Zero Data Retention (ZDR) and save it directly to a file in the sandbox (for example `apps/app/public/app-icon.png` with `background: \"opaque\"` and `aspectRatio: \"1:1\"`, or transparent UI/game assets with `background: \"transparent\"`). Optionally pass `referencePaths` from the sandbox to edit or restyle existing images.",
+      "Generate or edit an image with Zero Data Retention (ZDR) and save it directly to a file in the sandbox (relative paths resolve from sandbox $HOME, not the last shell cwd — pass a full path like `~/workspace/app/apps/app/public/app-icon.png` with `background: \"opaque\"` and `aspectRatio: \"1:1\"`, or transparent UI/game assets with `background: \"transparent\"`). Optionally pass `referencePaths` from the sandbox to edit or restyle existing images.",
     idempotent: false,
     writes: true,
     inputSchema: {
@@ -178,7 +203,7 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
         },
         outputPath: {
           type: "string",
-          description: "Destination path in the sandbox (relative paths resolve from $HOME), e.g. apps/app/public/app-icon.png.",
+          description: "Destination file path in the sandbox (relative paths resolve from $HOME, not shell cwd), e.g. ~/workspace/app/apps/app/public/app-icon.png.",
         },
         aspectRatio: {
           type: "string",
@@ -208,13 +233,14 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
       },
       required: ["prompt", "outputPath"],
     },
-    execute: async (input, { signal, executionId }): Promise<FxToolResult> => {
+    execute: async (input, { signal, executionId }): Promise<ImageGenToolOutput> => {
       if (signal.aborted || (await options.isHalted())) throw new ConvexError(STOPPED_TEXT);
       if (!apiKey) throw new Error("OPENROUTER_API_KEY is empty.");
 
       const normalized = normalizeImageGenOptions(input);
 
-      // Load and validate any local reference images BEFORE reserving credits or hitting OpenRouter.
+      // Ensure the sandbox is ready and load any reference images BEFORE reserving credits or calling OpenRouter.
+      await options.files.prepare(signal);
       const inputReferences: Array<{ type: "image_url"; image_url: { url: string } }> = [];
       for (const refPath of normalized.referencePaths) {
         if (signal.aborted || (await options.isHalted())) throw new ConvexError(STOPPED_TEXT);
@@ -242,6 +268,9 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
         ],
         estimatedCostNanos: IMAGE_GEN_ESTIMATED_COST_NANOS,
         idempotencyKey: `v2:img:${options.threadId}:${options.runId}:${callKey}`,
+        // Durable retryDeduct is scheduled atomically inside settle; allow saving the paid image
+        // even if immediate credit debit has a transient delivery error.
+        allowDeferredDebit: true,
       });
 
       const timeoutSignal = AbortSignal.timeout(IMAGE_GEN_TIMEOUT_MS);
@@ -350,21 +379,25 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
 
       if (signal.aborted || (await options.isHalted())) throw new ConvexError(STOPPED_TEXT);
 
-      const { resolvedPath } = await options.files.writeFile(normalized.outputPath, bytes, signal);
+      // Skip re-checking credit balance on post-settlement write so exhausting credits on this
+      // image never discards an already-paid generation.
+      const { resolvedPath } = await options.files.writeFile(normalized.outputPath, bytes, signal, {
+        skipCreditCheck: true,
+      });
       const kb = Math.max(1, Math.round(bytes.byteLength / 1024));
       const summary = `Generated ${mimeType} (${kb} KB, ${normalized.aspectRatio}, ${normalized.resolution}, ZDR via ${IMAGE_GEN_MODEL_ID}) and saved to ${resolvedPath}`;
 
-      if (bytes.byteLength <= MAX_INLINE_PREVIEW_BYTES) {
-        return {
-          type: "libfx.tool-result",
-          text: summary,
-          images: [{ type: "image", mimeType, data: Buffer.from(bytes).toString("base64") }],
-        };
-      }
+      // Keep generated bytes strictly inside the ZDR boundary + sandbox filesystem (never auto-embed
+      // into the main chat model's non-ZDR context or the 4 MiB libfx session journal).
       return {
-        type: "libfx.tool-result",
-        text: `${summary} (exceeds inline preview size; inspect with view_image if needed)`,
-        images: [],
+        path: resolvedPath,
+        mimeType,
+        bytes: bytes.byteLength,
+        aspectRatio: normalized.aspectRatio,
+        resolution: normalized.resolution,
+        model: IMAGE_GEN_MODEL_ID,
+        zdr: true,
+        summary,
       };
     },
   };

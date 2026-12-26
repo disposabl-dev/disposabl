@@ -97,12 +97,13 @@ export const purgeAccount = internalMutation({
       grants.map((g) => ctx.runMutation(components.mcp.grants.revoke, { userId, grantId: g._id })),
     );
 
-    // Purge all user-owned v2 apps, their child tables (deployments, previews, secrets, members, domains, publishing), and stored blobs.
+    // Purge all user-owned v2 apps, their child tables (deployments, previews, closures, secrets, members, domains, publishing), and stored blobs.
     const v2Apps = await ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect();
     for (const app of v2Apps) {
-      const [v2Deployments, v2Previews, v2AppConns, v2Secrets, v2Members, domains] = await Promise.all([
+      const [v2Deployments, v2Previews, v2PreviewClosures, v2AppConns, v2Secrets, v2Members, domains] = await Promise.all([
         ctx.db.query("v2Deployments").withIndex("by_commit", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2Previews").withIndex("by_appId_and_slug", (q) => q.eq("appId", app._id)).collect(),
+        ctx.db.query("v2PreviewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2AppMembers").withIndex("by_appId_and_email", (q) => q.eq("appId", app._id)).collect(),
@@ -115,6 +116,7 @@ export const purgeAccount = internalMutation({
         await v2Preview.purge(ctx, prev._id, { force: true });
       }
       await Promise.all([
+        ...v2PreviewClosures.map((c) => ctx.db.delete("v2PreviewClosures", c._id)),
         ...v2AppConns.map((c) => ctx.db.delete("v2AppConnections", c._id)),
         ...v2Secrets.map((s) => ctx.db.delete("v2AppSecrets", s._id)),
         ...v2Members.map((m) => ctx.db.delete("v2AppMembers", m._id)),

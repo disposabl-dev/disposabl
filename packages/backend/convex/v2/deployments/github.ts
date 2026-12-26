@@ -9,11 +9,14 @@ const pullRequestClosedSchema = z.object({
   installation: ref,
   repository: ref,
   action: z.literal("closed"),
-  pull_request: z.object({ number: positiveId }),
+  pull_request: z.object({
+    number: positiveId,
+    closed_at: z.nullish(z.string()),
+  }),
 });
 const branchDeleteSchema = z.object({
   installation: ref,
-  repository: z.object({ id: positiveId, default_branch: z.optional(z.string()) }),
+  repository: z.object({ id: positiveId, default_branch: z.nullish(z.string()) }),
   ref_type: z.literal("branch"),
   ref: z.string().check(z.minLength(1)),
 });
@@ -101,10 +104,12 @@ export const workflowEvent = httpAction(async (ctx, request) => {
   if (eventName === "pull_request") {
     const parsed = pullRequestClosedSchema.safeParse(data).data;
     if (!parsed) return ignored;
+    const closedAt = ts(parsed.pull_request.closed_at) ?? Date.now();
     await ctx.runMutation(internal.v2.previews.internal.archiveByBranch, {
       repositoryId: parsed.repository.id,
       installationId: String(parsed.installation.id),
       branch: `refs/pull/${parsed.pull_request.number}/merge`,
+      closedAt,
     });
     return ignored;
   }
@@ -119,6 +124,7 @@ export const workflowEvent = httpAction(async (ctx, request) => {
       repositoryId: parsed.repository.id,
       installationId: String(parsed.installation.id),
       branch: `refs/heads/${branchName}`,
+      closedAt: Date.now(),
     });
     return ignored;
   }

@@ -233,12 +233,24 @@ export async function presentV2AppSummary(
       ? ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published")).take(100)
       : Promise.resolve([]),
   ]);
+  const activePendingCount = pendingPreviews.length
+    ? (
+        await Promise.all(
+          pendingPreviews.map((p) =>
+            ctx.db
+              .query("v2PreviewClosures")
+              .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", p.branch))
+              .unique(),
+          ),
+        )
+      ).filter((closed) => closed === null).length
+    : 0;
   const origin = appOrigin(app.state.slug);
   const deployments: V2DeploymentView[] = rawDeployments.map((d) => brandDeployment(d, origin));
   return {
     app: view,
     deployments,
-    previewCount: canSeePreviews ? pendingPreviews.length + publishedPreviews.length : 0,
+    previewCount: canSeePreviews ? activePendingCount + publishedPreviews.length : 0,
     lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)),
   };
 }
@@ -705,6 +717,13 @@ export const purgeRecords = internalMutation({
       await v2Preview.purge(ctx, p._id, { force: true });
     }
     if (previews.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: 25, deletedFiles };
+
+    const previewClosures = await ctx.db
+      .query("v2PreviewClosures")
+      .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId))
+      .take(50);
+    for (const c of previewClosures) await ctx.db.delete("v2PreviewClosures", c._id);
+    if (previewClosures.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
 
     const secrets = await ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).take(50);
     for (const s of secrets) await ctx.db.delete("v2AppSecrets", s._id);

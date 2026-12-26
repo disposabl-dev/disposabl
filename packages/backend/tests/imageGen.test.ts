@@ -20,12 +20,19 @@ const WEBP_BYTES = new Uint8Array([
 
 function makeFiles(overrides?: Partial<SandboxFileBridge>): {
   files: SandboxFileBridge;
-  written: Array<{ path: string; bytes: Uint8Array }>;
+  preparedCount: { value: number };
+  written: Array<{ path: string; bytes: Uint8Array; opts?: { skipCreditCheck?: boolean } }>;
   readPaths: string[];
 } {
-  const written: Array<{ path: string; bytes: Uint8Array }> = [];
+  const preparedCount = { value: 0 };
+  const written: Array<{ path: string; bytes: Uint8Array; opts?: { skipCreditCheck?: boolean } }> = [];
   const readPaths: string[] = [];
   const files: SandboxFileBridge = {
+    prepare:
+      overrides?.prepare ??
+      (async () => {
+        preparedCount.value++;
+      }),
     readImage:
       overrides?.readImage ??
       (async (path) => {
@@ -34,12 +41,12 @@ function makeFiles(overrides?: Partial<SandboxFileBridge>): {
       }),
     writeFile:
       overrides?.writeFile ??
-      (async (path, bytes) => {
-        written.push({ path, bytes });
+      (async (path, bytes, _signal, opts) => {
+        written.push({ path, bytes, opts });
         return { resolvedPath: `/home/cubicle/${path}` };
       }),
   };
-  return { files, written, readPaths };
+  return { files, preparedCount, written, readPaths };
 }
 
 describe("v2 ZDR image generation tool", () => {
@@ -67,7 +74,9 @@ describe("v2 ZDR image generation tool", () => {
     });
 
     expect(() => normalizeImageGenOptions({ prompt: "   ", outputPath: "a.png" })).toThrow(/empty/i);
-    expect(() => normalizeImageGenOptions({ prompt: "logo", outputPath: "dir/" })).toThrow(/outputPath/i);
+    for (const badPath of ["", "dir/", ".", "..", "~", "~/", "/", "foo/.", "foo/.."]) {
+      expect(() => normalizeImageGenOptions({ prompt: "logo", outputPath: badPath })).toThrow(/outputPath/i);
+    }
     expect(() =>
       normalizeImageGenOptions({
         prompt: "sticker",
@@ -84,11 +93,11 @@ describe("v2 ZDR image generation tool", () => {
     ).toThrow(/At most 4/i);
   });
 
-  test("calls OpenRouter /api/v1/images with ZDR + inline b64_json, settles exact cost, writes sandbox file, and returns inline preview", async () => {
+  test("calls OpenRouter /api/v1/images with ZDR + inline b64_json, settles exact cost, writes sandbox file, and returns metadata without leaking bytes outside ZDR", async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const reserved: Array<Record<string, unknown>> = [];
     const settled: Array<Record<string, unknown>> = [];
-    const { files, written, readPaths } = makeFiles();
+    const { files, preparedCount, written, readPaths } = makeFiles();
 
     const tool = createImageGenerationTool({
       ctx: fakeCtx,
@@ -122,7 +131,7 @@ describe("v2 ZDR image generation tool", () => {
     const result = await tool.execute(
       {
         prompt: "Crisp coral wave app icon, flat vector minimal style",
-        outputPath: "apps/app/public/app-icon.webp",
+        outputPath: "workspace/app/apps/app/public/app-icon.webp",
         aspectRatio: "1:1",
         resolution: "1K",
         background: "opaque",
@@ -131,6 +140,7 @@ describe("v2 ZDR image generation tool", () => {
       { signal: new AbortController().signal, executionId: "img_1", sessionId: "thread_1" },
     );
 
+    expect(preparedCount.value).toBe(1);
     expect(readPaths).toEqual(["drafts/sketch.png"]);
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://openrouter.ai/api/v1/images");
@@ -159,22 +169,59 @@ describe("v2 ZDR image generation tool", () => {
     expect(reserved).toHaveLength(1);
     expect(reserved[0].model).toBe(IMAGE_GEN_MODEL_ID);
     expect(reserved[0].idempotencyKey).toBe("v2:img:thread_1:run_1:img_1");
+    expect(reserved[0].allowDeferredDebit).toBe(true);
     expect(settled).toHaveLength(1);
     expect(settled[0].costNanos).toBe(34_200_000);
     expect(settled[0].promptTokens).toBe(42);
     expect(settled[0].completionTokens).toBe(1120);
 
     expect(written).toHaveLength(1);
-    expect(written[0].path).toBe("apps/app/public/app-icon.webp");
+    expect(written[0].path).toBe("workspace/app/apps/app/public/app-icon.webp");
     expect(Array.from(written[0].bytes)).toEqual(Array.from(WEBP_BYTES));
+    expect(written[0].opts).toEqual({ skipCreditCheck: true });
 
-    expect(result.type).toBe("libfx.tool-result");
-    expect(result.text).toContain("image/webp");
-    expect(result.text).toContain("/home/cubicle/apps/app/public/app-icon.webp");
-    expect(result.text).toContain(IMAGE_GEN_MODEL_ID);
-    expect(result.images).toEqual([
-      { type: "image", mimeType: "image/webp", data: Buffer.from(WEBP_BYTES).toString("base64") },
-    ]);
+    expect(result).toEqual({
+      path: "/home/cubicle/workspace/app/apps/app/public/app-icon.webp",
+      mimeType: "image/webp",
+      bytes: WEBP_BYTES.byteLength,
+      aspectRatio: "1:1",
+      resolution: "1K",
+      model: IMAGE_GEN_MODEL_ID,
+      zdr: true,
+      summary: expect.stringContaining("/home/cubicle/workspace/app/apps/app/public/app-icon.webp"),
+    });
+    expect("images" in result).toBe(false);
+    expect(JSON.stringify(result)).not.toContain(Buffer.from(WEBP_BYTES).toString("base64"));
+  });
+
+  test("fails fast on sandbox prepare error before reserving credits", async () => {
+    let reservedCount = 0;
+    const tool = createImageGenerationTool({
+      ctx: fakeCtx,
+      userId: "user_1",
+      threadId: "thread_1",
+      runId: "run_1",
+      apiKey: "or_live_secret",
+      referer: "https://disposabl.dev",
+      isHalted: async () => false,
+      files: makeFiles({
+        prepare: async () => {
+          throw new Error("Sandbox unavailable");
+        },
+      }).files,
+      reserveImpl: (async () => {
+        reservedCount++;
+        return async () => {};
+      }) as typeof import("../convex/v2/billing").reserve,
+    });
+
+    await expect(
+      tool.execute(
+        { prompt: "app icon", outputPath: "workspace/app/icon.png" },
+        { signal: new AbortController().signal, executionId: "img_prep_fail", sessionId: "thread_1" },
+      ),
+    ).rejects.toThrow("Sandbox unavailable");
+    expect(reservedCount).toBe(0);
   });
 
   test("settles fallback cost before sandbox write so write failures never lose billing", async () => {
