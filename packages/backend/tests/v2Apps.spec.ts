@@ -751,12 +751,44 @@ describe("v2/apps resumable creation state machine", () => {
     expect(readyCheck.warnings[0]).toMatch(/acme-org\/pulse already exists/i);
     expect(readyCheck.warnings[1]).toMatch(/40 projects/i);
 
-    // 3. Under selected-repo scope, a 404 on repos.get must NOT falsely report slugTakenOnGithub: false
+    // 3. Under selected-repo scope (both org AND personal GitHub App user tokens), a 404 on repos.get must NOT falsely report slugTakenOnGithub: false
     repoSelection = "selected";
     repoExists = false;
     const selectedCheck = await authed.action(api.v2.apps.index.preflight, { name: "Pulse" });
     expect(selectedCheck.ok).toBe(true);
     expect(selectedCheck.preview?.slugTakenOnGithub).toBeUndefined();
+
+    // Verify personal selected-repo installation also keeps slugTakenOnGithub undefined on 404
+    const personalUserId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const personalAuthed = t.withIdentity({ subject: personalUserId });
+    const personalGhTok = await sealSecret(personalUserId, "github:7", "ghu_personal_tok");
+    const personalCxTok = await sealSecret(personalUserId, "convex:42", "team:acme-team|secret-token");
+    await t.run(async (ctx) => {
+      await ctx.db.insert("v2Connections", {
+        userId: personalUserId,
+        github: { owner: "alice", installationId: "102", member: { id: 7, login: "alice" }, userToken: personalGhTok },
+        convex: { teamId: 42, teamSlug: "acme-team", accessToken: personalCxTok },
+      });
+    });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.github.com/app/installations/102") {
+        return jsonRes(
+          { id: 102, app_slug: "disposabl-dev", suspended_at: null, repository_selection: "selected", account: { type: "User", id: 7, login: "alice" } },
+          200,
+          url,
+        );
+      }
+      if (url === "https://api.github.com/app/installations/102/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/user") return jsonRes({ id: 7, login: "alice" }, 200, url);
+      if (url === "https://api.github.com/repos/alice/pulse") return jsonRes({ message: "Not Found" }, 404, url);
+      return prevFetch(input);
+    }) as typeof fetch;
+    const personalSelected = await personalAuthed.action(api.v2.apps.index.preflight, { name: "Pulse" });
+    expect(personalSelected.ok).toBe(true);
+    expect(personalSelected.preview?.slugTakenOnGithub).toBeUndefined();
+    globalThis.fetch = prevFetch;
 
     // 4. Connection-only preflight (no name) + transient GitHub 502 alongside revoked Convex 401 -> both reported cleanly
     ghOutage = true;

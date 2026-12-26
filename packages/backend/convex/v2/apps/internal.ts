@@ -895,7 +895,7 @@ async function runPreflight(
               verified.repoClient,
               gh.owner,
               pre.allocatedSlug,
-              verified.personal || verified.repositorySelection === "all",
+              verified.repositorySelection === "all",
             )
           : undefined;
       return { ok: true, transient: false, owner: gh.owner, slugTakenOnGithub };
