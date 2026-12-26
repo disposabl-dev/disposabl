@@ -7,3 +7,7 @@ export function ModalClose({ onClose, label = 'Close' }: { onClose: () => void; 
     </Android.IconButton>
   )
 }
+
+export function ModalCloseSpacer() {
+  return <span className="w-12 shrink-0" aria-hidden="true" />
+}

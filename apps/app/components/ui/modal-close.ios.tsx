@@ -7,7 +7,11 @@ export function ModalClose({ onClose, label = 'Close' }: { onClose: () => void; 
       systemImage="xmark"
       onPress={onClose}
       swiftStyle={{ controlSize: 'regular', buttonStyle: 'glass', buttonBorderShape: 'circle' }}
-      style={{ width: 36, height: 36 }}
+      style={{ width: 44, height: 44 }}
     />
   )
+}
+
+export function ModalCloseSpacer() {
+  return <span className="w-11 shrink-0" aria-hidden="true" />
 }

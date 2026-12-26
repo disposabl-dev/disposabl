@@ -7,7 +7,7 @@ export function ModalClose({ onClose, label = 'Close' }: { onClose: () => void; 
       size="icon"
       aria-label={label}
       onClick={onClose}
-      className="h-9 w-9 min-h-9 min-w-9 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+      className="h-11 w-11 min-h-11 min-w-11 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground sm:h-9 sm:w-9 sm:min-h-9 sm:min-w-9"
     >
       <svg
         width={16}
@@ -24,4 +24,8 @@ export function ModalClose({ onClose, label = 'Close' }: { onClose: () => void; 
       </svg>
     </Button>
   )
+}
+
+export function ModalCloseSpacer() {
+  return <span className="w-11 shrink-0 sm:w-9" aria-hidden="true" />
 }

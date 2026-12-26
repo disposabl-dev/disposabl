@@ -32,7 +32,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
-import { ModalClose } from '../ui/modal-close'
+import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
 import { Separator } from '../ui/separator'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../ui/sheet'
 import { Switch } from '../ui/switch'
@@ -117,7 +117,7 @@ function ProfileCard({
       <Button
         variant="ghost"
         aria-label={masked ? 'Account' : label}
-        className="flex min-h-[72px] min-w-0 flex-1 items-center justify-between gap-3 rounded-none px-4 py-3 text-left"
+        className="flex min-h-[72px] min-w-0 flex-1 items-center justify-between gap-3 rounded-none px-4 py-3 text-left sm:min-h-[72px]"
         onClick={onOpen}
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -141,7 +141,7 @@ function ProfileCard({
         <Button
           variant="ghost"
           size="icon"
-          className="mr-1.5 h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground"
+          className="mr-1.5 h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground sm:h-11 sm:w-11"
           aria-label={revealIdentity ? 'Hide email' : 'Reveal email'}
           aria-pressed={revealIdentity}
           onClick={() => {
@@ -166,7 +166,7 @@ function BillingRow({ onOpen }: { onOpen: () => void }) {
   return (
     <Button
       variant="ghost"
-      className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left"
+      className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
       onClick={onOpen}
     >
       <span className="text-sm font-medium text-foreground">Plans & credits</span>
@@ -243,7 +243,7 @@ export function MobileSettingsSheet({
           <SheetHeader className="flex-1 items-center pr-0 text-center">
             <SheetTitle>{reporting ? 'Report a bug or feedback' : 'Settings'}</SheetTitle>
           </SheetHeader>
-          <span className="w-9" aria-hidden="true" />
+          <ModalCloseSpacer />
         </div>
 
         <Scroll style={{ flex: 1 }}>
@@ -281,7 +281,7 @@ export function MobileSettingsSheet({
                     {extraSettingsItem && (
                       <Button
                         variant="ghost"
-                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left"
+                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
                         onClick={() => afterClose(extraSettingsItem.onOpen)}
                       >
                         <span className="text-sm font-medium text-foreground">
@@ -344,7 +344,7 @@ export function MobileSettingsSheet({
                       <Separator />
                       <Button
                         variant="ghost"
-                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left"
+                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
                         onClick={() => setReporting(true)}
                       >
                         <span className="text-sm font-medium text-foreground">
@@ -363,7 +363,7 @@ export function MobileSettingsSheet({
                     <>
                       <Button
                         variant="ghost"
-                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left"
+                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
                         onClick={legal.openPrivacy}
                       >
                         <span className="text-sm font-medium text-foreground">Privacy Policy</span>
@@ -374,7 +374,7 @@ export function MobileSettingsSheet({
                       <Separator />
                       <Button
                         variant="ghost"
-                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left"
+                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
                         onClick={legal.openTerms}
                       >
                         <span className="text-sm font-medium text-foreground">Terms of Use</span>
@@ -387,7 +387,7 @@ export function MobileSettingsSheet({
                   )}
                   <Button
                     variant="ghost"
-                    className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left"
+                    className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
                     onClick={() => {
                       void One.Clipboard.setString(versionText)
                         .then((ok) => {
@@ -447,7 +447,7 @@ export function MobilePlansSheet({
           <SheetHeader className="flex-1 items-center pr-0 text-center">
             <SheetTitle>Plans & credits</SheetTitle>
           </SheetHeader>
-          <span className="w-9" aria-hidden="true" />
+          <ModalCloseSpacer />
         </div>
 
         <Scroll style={{ flex: 1 }}>

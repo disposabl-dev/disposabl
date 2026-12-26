@@ -79,23 +79,77 @@ describe('Disposabl UI primitives & theme contract', () => {
     expect(rollingSrc).toContain('<span className="whitespace-pre">{prefix}</span>')
     expect(rollingSrc).toContain('<span className="whitespace-pre">{suffix}</span>')
     const buttonSrc = readFileSync(resolve(UI_DIR, 'button.tsx'), 'utf8')
+    expect(buttonSrc).toContain("default: 'min-h-11 px-4 py-2 text-sm sm:min-h-10'")
+    expect(buttonSrc).toContain("lg: 'min-h-12 rounded-lg px-6 text-base sm:min-h-11'")
+    expect(buttonSrc).toContain("icon: 'h-11 w-11 p-0 sm:h-10 sm:w-10'")
     expect(buttonSrc).toContain("variant !== 'link'")
     expect(buttonSrc).toContain('active:opacity-80')
     expect(buttonSrc).toContain('disabled:opacity-50 data-[disabled]:opacity-50')
     expect(buttonSrc).toContain('disabled:active:opacity-50')
     expect(buttonSrc).toContain('data-[disabled]:active:opacity-50')
+    expect(buttonSrc).toContain('motion-reduce:transition-none')
     expect(buttonSrc).not.toContain('active:scale-')
     const copyButtonSrc = readFileSync(resolve(UI_DIR, 'copy-button.tsx'), 'utf8')
     expect(copyButtonSrc).not.toContain('transition-colors')
     expect(copyButtonSrc).toContain('group-active/copy:scale-[0.96]')
+    expect(copyButtonSrc).toContain('motion-reduce:group-active/copy:scale-100')
     const holdButtonSrc = readFileSync(resolve(UI_DIR, 'hold-button.tsx'), 'utf8')
     expect(holdButtonSrc).toContain('group-data-[holding]/hold:scale-[0.97]')
+    expect(holdButtonSrc).toContain('motion-reduce:group-data-[holding]/hold:scale-100')
+    const modalCloseSrc = readFileSync(resolve(UI_DIR, 'modal-close.tsx'), 'utf8')
+    expect(modalCloseSrc).toContain('h-11 w-11 min-h-11 min-w-11')
+    expect(modalCloseSrc).toContain('export function ModalCloseSpacer()')
+    const modalCloseIosSrc = readFileSync(resolve(UI_DIR, 'modal-close.ios.tsx'), 'utf8')
+    expect(modalCloseIosSrc).toContain('width: 44, height: 44')
+    expect(modalCloseIosSrc).toContain('export function ModalCloseSpacer()')
+    const modalCloseAndroidSrc = readFileSync(resolve(UI_DIR, 'modal-close.android.tsx'), 'utf8')
+    expect(modalCloseAndroidSrc).toContain('export function ModalCloseSpacer()')
+    const modalCloseMacSrc = readFileSync(resolve(UI_DIR, 'modal-close.macos.tsx'), 'utf8')
+    expect(modalCloseMacSrc).toContain('export function ModalCloseSpacer()')
+    const nativeAuthDialogSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/auth/NativeAuthDialog.tsx'),
+      'utf8',
+    )
+    expect(nativeAuthDialogSrc).toContain('<ModalCloseSpacer />')
+    expect(nativeAuthDialogSrc).not.toContain('sm:min-h-0')
+    const mobileSettingsSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/settings/MobileSettingsSheet.tsx'),
+      'utf8',
+    )
+    expect(mobileSettingsSrc).toContain('<ModalCloseSpacer />')
+    expect(mobileSettingsSrc).toContain('sm:min-h-[72px]')
+    expect(mobileSettingsSrc).toContain('sm:min-h-12')
+    const paymentsPanelSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/payments/PaymentsPanel.tsx'),
+      'utf8',
+    )
+    expect(paymentsPanelSrc).not.toContain('sm:min-h-0')
+    const authFormSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/auth/AuthForm.tsx'),
+      'utf8',
+    )
+    expect(authFormSrc).not.toContain('h-10 w-10')
+    expect(authFormSrc).toContain('h-11 w-11 text-muted-foreground hover:text-foreground sm:h-9')
+    const mcpConsentSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/auth/McpConsentPage.web.tsx'),
+      'utf8',
+    )
+    expect(mcpConsentSrc).toContain('tracking-[0.18em] text-foreground tabular-nums')
+    expect(mcpConsentSrc).not.toContain('rounded-xl border border-border bg-muted/60')
     const start = { prev: 10, direction: null, tick: 0 } as const
+    expect(nextRollState(start, 10)).toBe(start)
     expect(nextRollState(start, 20)).toEqual({ prev: 20, direction: 'up', tick: 1 })
     expect(nextRollState({ prev: 20, direction: 'up', tick: 1 }, 5)).toEqual({
       prev: 5,
       direction: 'down',
       tick: 2,
+    })
+    const nanInit = { prev: Number.NaN, direction: null, tick: 0 } as const
+    expect(nextRollState(nanInit, Number.NaN)).toBe(nanInit)
+    expect(nextRollState({ prev: 20, direction: 'up', tick: 1 }, Number.NaN)).toEqual({
+      prev: Number.NaN,
+      direction: null,
+      tick: 1,
     })
   })
 })

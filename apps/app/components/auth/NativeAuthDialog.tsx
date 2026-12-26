@@ -18,7 +18,7 @@ import { DisposablMark } from '../design/Brand'
 import { FeedbackForm } from '../FeedbackDialog'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog'
-import { ModalClose } from '../ui/modal-close'
+import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../ui/sheet'
 import { AccountPanel, ConnectedAuthForm, DesktopSignInPanel } from './AuthForm'
 
@@ -32,11 +32,11 @@ function MobileLegalAgreement({ site }: { site?: string }) {
         </span>
       )}
       <span>By continuing, you agree to our</span>
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-center gap-1.5">
         <Button
           variant="link"
           size="sm"
-          className="min-h-11 px-1.5 text-xs sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
+          className="min-h-11 px-1.5 text-xs"
           disabled={!legal.canOpen}
           onClick={legal.openPrivacy}
         >
@@ -46,7 +46,7 @@ function MobileLegalAgreement({ site }: { site?: string }) {
         <Button
           variant="link"
           size="sm"
-          className="min-h-11 px-1.5 text-xs sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
+          className="min-h-11 px-1.5 text-xs"
           disabled={!legal.canOpen}
           onClick={legal.openTerms}
         >
@@ -187,7 +187,7 @@ export function NativeAuthDialog({
           }
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="w-9" aria-hidden="true" />
+            <ModalCloseSpacer />
             <SheetHeader className="flex-1 items-center pr-0 text-center">
               <SheetTitle>{title}</SheetTitle>
             </SheetHeader>
@@ -210,7 +210,7 @@ export function NativeAuthDialog({
     >
       <DialogContent showCloseButton={false} className="ds-desktop-surface">
         <div className="flex items-center justify-between gap-2">
-          <span className="w-9" aria-hidden="true" />
+          <ModalCloseSpacer />
           <DialogHeader className="flex-1 items-center pr-0 text-center">
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
