@@ -80,9 +80,12 @@ type AppSettingsActions = {
     sync: boolean
   }) => Promise<unknown>
   removeSecret: (args: { appId: Id<'apps'>; name: string; syncRemote: boolean }) => Promise<unknown>
-  syncApp: (args: {
-    appId: Id<'apps'>
-  }) => Promise<{ githubSynced: string[]; convexSynced: string[]; derivedSynced: string[]; customSynced: string[] }>
+  syncApp: (args: { appId: Id<'apps'> }) => Promise<{
+    githubSynced: string[]
+    convexSynced: string[]
+    derivedSynced: string[]
+    customSynced: string[]
+  }>
 }
 
 function AppSettingsContent({
