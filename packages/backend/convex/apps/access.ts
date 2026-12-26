@@ -17,10 +17,6 @@ export function normalizeInviteEmail(raw: string): string {
   return email;
 }
 
-export function appVisibilityOf(app: Pick<Doc<"apps">, "visibility">): AppVisibility {
-  return app.visibility ?? "private";
-}
-
 export async function getOwnedApp(
   ctx: QueryCtx,
   userId: Id<"users">,
@@ -68,7 +64,7 @@ export async function resolveAppAccess(
     }
   }
 
-  const visibility = appVisibilityOf(app);
+  const { visibility } = app;
   if ((visibility === "public" || visibility === "unlisted") && app.state.kind === "ready") {
     return { kind: "read" };
   }

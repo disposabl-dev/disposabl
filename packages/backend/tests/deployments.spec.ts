@@ -97,6 +97,7 @@ async function seedReadyV2App(
       name: "Nova",
       platforms: opts?.platforms ?? ["web", "ios"],
       features: [],
+      visibility: "private",
       state: {
         kind: "ready",
         slug,
@@ -746,6 +747,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
         name: "Retryable",
         platforms: ["web"],
         features: [],
+        visibility: "private",
         state: {
           kind: "retry_wait",
           slug: "retryable",
@@ -817,6 +819,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
         name: "Active",
         platforms: ["web"],
         features: [],
+        visibility: "private",
         state: {
           kind: "creating_convex",
           slug: "active-app",

@@ -66,8 +66,7 @@ export default defineSchema({
     iconStorageId: v.optional(v.id("_storage")),
     platforms: v.array(platform),
     features: v.array(appFeature),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- defaults to private when omitted on older rows
-    visibility: v.optional(appVisibility),
+    visibility: appVisibility,
     state: appState,
   })
     .index("by_userId_and_state", ["userId", "state.kind"])

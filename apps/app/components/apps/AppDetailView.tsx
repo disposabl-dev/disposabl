@@ -98,7 +98,7 @@ export function AppDetailView({
   const access = app.access ?? 'owner'
   const isOwner = access === 'owner'
   const canWrite = access === 'owner' || access === 'write'
-  const visibility = app.visibility ?? 'private'
+  const { visibility } = app
   const appShareUrl = buildAppShareUrl(app._id)
 
   const webDep = app.deployments.find((d) => d.platform === 'web')
