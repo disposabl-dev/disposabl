@@ -472,6 +472,15 @@ export const beginDelete = internalMutation({
   },
 });
 
+export const hasDeleteClaim = internalQuery({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId, deleteSeq }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    return Boolean(app && app.userId === userId && app.state.kind === "deleting" && app.state.deleteSeq === deleteSeq);
+  },
+});
+
 export const commitDelete = internalMutation({
   args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
   returns: v.boolean(),
@@ -805,14 +814,23 @@ const remove = platform.internalAction({
     } = await ctx.runMutation(internal.v2.apps.internal.beginDelete, { userId, appId });
 
     let remoteMutated = false;
-    const onBeforeDelete = async () => {
-      const committed = await ctx.runMutation(internal.v2.apps.internal.commitDelete, {
-        userId,
-        appId,
-        deleteSeq: claim.deleteSeq,
-      });
-      ensure(committed, "App deletion state changed. Retry delete.", 409);
-      remoteMutated = true;
+    const hooks = {
+      beforeDelete: async () => {
+        const active = await ctx.runQuery(internal.v2.apps.internal.hasDeleteClaim, {
+          userId,
+          appId,
+          deleteSeq: claim.deleteSeq,
+        });
+        ensure(active, "App deletion state changed. Retry delete.", 409);
+      },
+      onAmbiguous: async () => {
+        remoteMutated = true;
+        await ctx.runMutation(internal.v2.apps.internal.commitDelete, {
+          userId,
+          appId,
+          deleteSeq: claim.deleteSeq,
+        });
+      },
     };
 
     let deletedGithubRepo = false;
@@ -831,7 +849,7 @@ const remove = platform.internalAction({
               ...tokens,
             });
           },
-          onBeforeDelete,
+          hooks,
         );
         remoteMutated = true;
         // Checkpoint confirmed GitHub deletion before deleting Convex so retries skip GitHub on selected-repo scopes.
@@ -839,7 +857,7 @@ const remove = platform.internalAction({
       }
 
       if (claim.convexProjectId !== undefined && claim.account?.convex) {
-        deletedConvexProject = await deleteConvexProject(userId, claim.account.convex, claim.convexProjectId, onBeforeDelete);
+        deletedConvexProject = await deleteConvexProject(userId, claim.account.convex, claim.convexProjectId, hooks);
       }
     } catch (err) {
       if (!remoteMutated) {

@@ -285,7 +285,7 @@ export async function deleteGithubRepo(
   repoName: string,
   repositoryId: number,
   saveTokens: SaveTokens,
-  onBeforeDelete?: () => Promise<void>,
+  hooks?: { beforeDelete?: () => Promise<void>; onAmbiguous?: () => Promise<void> },
 ): Promise<boolean> {
   const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
   ensure(appId && key, "GitHub App credentials are missing.", 503);
@@ -375,12 +375,22 @@ export async function deleteGithubRepo(
     `${conn.owner}/${repoName} is now owned by ${lookup.owner.login}.`,
   );
 
-  await onBeforeDelete?.();
+  await hooks?.beforeDelete?.();
   try {
     await installClient.rest.repos.delete({ owner: lookup.owner.login, repo: lookup.name });
     return true;
   } catch (err) {
-    if (err instanceof RequestError && err.status === 404) return verifyAbsentOrThrow();
+    if (err instanceof RequestError && err.status === 404) {
+      try {
+        return await verifyAbsentOrThrow();
+      } catch (verifyErr) {
+        await hooks?.onAmbiguous?.();
+        throw verifyErr;
+      }
+    }
+    if (!(err instanceof RequestError) || isRateLimited(err) || err.status >= 500) {
+      await hooks?.onAmbiguous?.();
+    }
     const mapped = mapGithubFailure(err, `deleting repository ${lookup.owner.login}/${lookup.name}`);
     throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
   }

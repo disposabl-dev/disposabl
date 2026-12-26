@@ -745,7 +745,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     });
 
     let repoAccessible = false;
-    let deleteFailsWith502 = true;
+    let deleteMode: "403" | "502" | "ok" = "403";
     let deleteCalls = 0;
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -767,7 +767,8 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       }
       if (url === "https://api.github.com/repos/acme-org/retryable" && init?.method === "DELETE") {
         deleteCalls++;
-        if (deleteFailsWith502) return jsonRes({ message: "Bad Gateway" }, 502, url);
+        if (deleteMode === "403") return jsonRes({ message: "Must have admin rights to Repository." }, 403, url);
+        if (deleteMode === "502") return jsonRes({ message: "Bad Gateway" }, 502, url);
         return new Response(null, { status: 204 });
       }
       throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
@@ -780,7 +781,15 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(restored?.github?.repositoryId).toBe(7777);
     expect(deleteCalls).toBe(0);
 
-    // 2. Active provisioning state cannot be claimed or purged
+    // 2. Definitive GitHub 403 on DELETE /repos/... (e.g. org policy forbids repo deletion) MUST ALSO restore the app!
+    repoAccessible = true;
+    await expect(authed.action(api.v2.apps.index.delete, { appId: retryAppId })).rejects.toThrow(/github_permission_denied/i);
+    expect(deleteCalls).toBe(1);
+    const restoredAfter403 = await authed.query(api.v2.apps.index.get, { appId: retryAppId });
+    expect(restoredAfter403?.status).toBe("retry_wait");
+    expect(restoredAfter403?.github?.repositoryId).toBe(7777);
+
+    // 3. Active provisioning state cannot be claimed or purged
     const activeAppId = await t.run((ctx) =>
       ctx.db.insert("v2Apps", {
         userId,
@@ -804,10 +813,10 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       t.mutation(internal.v2.apps.internal.purgeRecords, { userId, appId: activeAppId, deleteSeq: 1 }),
     ).rejects.toThrow(/deletion state changed/i);
 
-    // 3. Once DELETE /repos/... is actually sent and hits 502 (may have committed remotely), keep deleting checkpoint!
-    repoAccessible = true;
+    // 4. Ambiguous 502 on DELETE /repos/... (may have committed remotely) keeps deleting checkpoint with restore cleared!
+    deleteMode = "502";
     await expect(authed.action(api.v2.apps.index.delete, { appId: retryAppId })).rejects.toThrow(/retryable|502|deleting repository/i);
-    expect(deleteCalls).toBe(1);
+    expect(deleteCalls).toBe(2);
     const stuckDeleting = await t.run((ctx) => ctx.db.get("v2Apps", retryAppId));
     expect(stuckDeleting?.state.kind).toBe("deleting");
     if (stuckDeleting?.state.kind === "deleting") {
@@ -815,8 +824,8 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       expect(stuckDeleting.state.githubDeleted).toBe(false);
     }
 
-    // 4. Retrying delete succeeds and purges the app
-    deleteFailsWith502 = false;
+    // 5. Retrying delete succeeds and purges the app
+    deleteMode = "ok";
     const deleted = await authed.action(api.v2.apps.index.delete, { appId: retryAppId });
     expect(deleted).toMatchObject({ appId: retryAppId, deletedGithubRepo: true, deletedConvexProject: false });
     expect(await authed.query(api.v2.apps.index.get, { appId: retryAppId })).toBeNull();

@@ -336,19 +336,23 @@ export async function deleteConvexProject(
   userId: Id<"users">,
   conn: NonNullable<Doc<"v2Connections">["convex"]>,
   projectId: number,
-  onBeforeDelete?: () => Promise<void>,
+  hooks?: { beforeDelete?: () => Promise<void>; onAmbiguous?: () => Promise<void> },
 ): Promise<boolean> {
   const tokenRes = await verifyConvexToken(userId, conn);
   if (!tokenRes.ok) throw new ConvexError(`[${tokenRes.errorCode}] ${tokenRes.message}`);
-  await onBeforeDelete?.();
+  await hooks?.beforeDelete?.();
   const res = await fetch(`${API}/v1/projects/${projectId}/delete`, {
     method: "POST",
     headers: { Authorization: `Bearer ${tokenRes.data}` },
     redirect: "error",
   }).catch(() => null);
-  if (!res) throw new HttpError("Convex Management API unavailable.", 502);
+  if (!res) {
+    await hooks?.onAmbiguous?.();
+    throw new HttpError("Convex Management API unavailable.", 502);
+  }
   if (res.status === 404) return false;
   if (res.status === 429 || res.status >= 500) {
+    await hooks?.onAmbiguous?.();
     const err = parseConvexError(await res.text().catch(() => ""), res.status);
     throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${err.message}`, 502);
   }
