@@ -461,7 +461,7 @@ Convex access and creating the private
 GitHub repository.
   end note
   state "creating_convex" as creating_convex
-  creating_convex : slug, github, convexTeamId, retryCount, opSeq, deadlineAt
+  creating_convex : slug, github, convexTeamId, convexAttemptedAt?, convexPendingProjectId?, retryCount, opSeq, deadlineAt
   note right of creating_convex
 GitHub repository is saved permanently;
 creating the Convex production project.
@@ -475,14 +475,14 @@ OTA/Android keys write-ahead, and
 syncing all secrets.
   end note
   state "retry_wait" as retry_wait
-  retry_wait : slug, slugAttempt, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, retryCount, opSeq, errorCode, errorMessage, nextRetryAt
+  retry_wait : slug, slugAttempt, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, convexAttemptedAt?, convexPendingProjectId?, retryCount, opSeq, errorCode, errorMessage, nextRetryAt
   note right of retry_wait
 Waiting on an automatic exponential
 backoff timer before resuming the exact
 failed provisioning step.
   end note
   state "needs_attention" as needs_attention
-  needs_attention : slug, slugAttempt, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, opSeq, errorCode, errorMessage, pausedAt
+  needs_attention : slug, slugAttempt, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, convexAttemptedAt?, convexPendingProjectId?, opSeq, errorCode, errorMessage, pausedAt
   note right of needs_attention
 Paused on an actionable provider error
 (e.g. revoked OAuth, permissions, or
@@ -503,6 +503,7 @@ secrets.
   creating_github --> needs_attention : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp] / enterNeedsAttention
   creating_github --> retry_wait : TIMEOUT at deadlineAt [1. hasRetriesLeft] / timeoutToRetryWait
   creating_github --> needs_attention : TIMEOUT at deadlineAt [else] / timeoutToNeedsAttention
+  creating_convex --> creating_convex : MARK_CONVEX_PROGRESS(opSeq, attemptedAt?, pendingProjectId?) (server) [matchesOp] / markConvexProgress
   creating_convex --> syncing_secrets : CONVEX_CREATED(opSeq, convex) (server) [matchesOp] / enterSecrets, starts job enqueueStep
   creating_convex --> retry_wait : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, canAutoRetry] / enterRetryWait
   creating_convex --> needs_attention : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp] / enterNeedsAttention
@@ -543,6 +544,7 @@ From `creating_github`:
 From `creating_convex`:
 
 - The clock sends `TIMEOUT` at deadlineAt. Moves stalled Convex provisioning into retry_wait or needs_attention after 2 minutes.
+- `MARK_CONVEX_PROGRESS(opSeq, attemptedAt?, pendingProjectId?) (server)` [matchesOp] stays put. Records the Convex create attempt timestamp or pending project ID for exact retry recovery.
 - `CONVEX_CREATED(opSeq, convex) (server)` [matchesOp] → `syncing_secrets`. Persists the created Convex project and advances to key generation and secret sync.
 - `STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, canAutoRetry] → `retry_wait`. Schedules an automatic backoff retry after a transient failure during Convex project creation.
 - `STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp] → `needs_attention`. Pauses with checkpoint intact when Convex project creation hits an actionable error or exhausts retries.

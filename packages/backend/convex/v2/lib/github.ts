@@ -133,12 +133,14 @@ async function resolvePersonalToken(userId: Id<"users">, conn: V2Github, saveTok
   return data.access_token;
 }
 
+export const githubRepoMarker = (appId: Id<"v2Apps">) => `Managed by Disposabl [app:${appId}]`;
+
 export async function createGithubRepo(
   userId: Id<"users">,
   conn: V2Github,
   slug: string,
   saveTokens: SaveTokens,
-  recovery: { createdAfterMs: number; excludeRepositoryIds: ReadonlySet<number> },
+  recovery: { appId: Id<"v2Apps">; excludeRepositoryIds: ReadonlySet<number> },
 ): Promise<CreateGithubRepoResult> {
   const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
   ensure(appId && key, "GitHub App credentials are missing.", 503);
@@ -236,10 +238,11 @@ export async function createGithubRepo(
     }
   }
 
+  const description = githubRepoMarker(recovery.appId);
   try {
     const res = personal
-      ? await repoClient.rest.repos.createForAuthenticatedUser({ name: slug, private: true })
-      : await repoClient.rest.repos.createInOrg({ org: conn.owner, name: slug, private: true });
+      ? await repoClient.rest.repos.createForAuthenticatedUser({ name: slug, private: true, description })
+      : await repoClient.rest.repos.createInOrg({ org: conn.owner, name: slug, private: true, description });
     const repositoryId = positiveId.safeParse(res.data.id).data;
     if (res.status !== 201 || !res.data.private || res.data.name !== slug || !repositoryId || res.data.owner?.login !== conn.owner) {
       throw new HttpError(`Unexpected GitHub repository response for ${conn.owner}/${slug}.`, 502);
@@ -252,16 +255,13 @@ export async function createGithubRepo(
         try {
           const { data: existing } = await repoClient.rest.repos.get({ owner: conn.owner, repo: slug });
           const existingId = positiveId.safeParse(existing.id).data;
-          const createdAtMs = typeof existing.created_at === "string" ? Date.parse(existing.created_at) : Number.NaN;
           if (
             existingId &&
             !recovery.excludeRepositoryIds.has(existingId) &&
             existing.private === true &&
             existing.name === slug &&
             existing.owner?.login === conn.owner &&
-            existing.size === 0 &&
-            Number.isFinite(createdAtMs) &&
-            createdAtMs >= recovery.createdAfterMs - 5_000
+            existing.description === description
           ) {
             return { ok: true, repositoryId: existingId };
           }

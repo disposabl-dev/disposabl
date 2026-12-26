@@ -12,6 +12,7 @@ import { sealSecret } from "../convex/lib/core";
 import schema from "../convex/schema";
 import { V2_APP_RETRY_DELAYS_MS } from "../convex/v2/apps/machine";
 import { SCOPES } from "../convex/v2/lib/crypto";
+import { githubRepoMarker } from "../convex/v2/lib/github";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
 
@@ -159,9 +160,9 @@ describe("v2/apps resumable creation state machine", () => {
         return jsonRes({ id: 9001, name: body.name, private: true, owner: { login: "acme-org" } }, 201, url);
       }
       if (url === "https://api.github.com/repos/acme-org/orbit") {
-        // Pre-existing non-empty repo from earlier -> must be treated as a real slug collision, not recovered
+        // Unrelated empty private repo created by a teammate (even right now!) without Disposabl's appId marker -> must NOT be adopted
         return jsonRes(
-          { id: 8888, name: "orbit", private: true, size: 42, created_at: "2026-01-01T00:00:00Z", owner: { login: "acme-org" } },
+          { id: 8888, name: "orbit", private: true, size: 0, description: null, created_at: new Date().toISOString(), owner: { login: "acme-org" } },
           200,
           url,
         );
@@ -248,6 +249,7 @@ describe("v2/apps resumable creation state machine", () => {
       "start->creating_github:START",
       "creating_github->creating_github:GITHUB_SLUG_TAKEN",
       "creating_github->creating_convex:GITHUB_CREATED",
+      "creating_convex->creating_convex:MARK_CONVEX_PROGRESS",
       "creating_convex->syncing_secrets:CONVEX_CREATED",
       "syncing_secrets->ready:SECRETS_SYNCED",
     ]);
@@ -284,7 +286,10 @@ describe("v2/apps resumable creation state machine", () => {
         githubCreates++;
         return jsonRes({ id: 9002, name: "limit-app", private: true, owner: { login: "acme-org" } }, 201, url);
       }
-      if (url === "https://api.convex.dev/v1/teams/42/projects") return jsonRes([], 200, url);
+      if (url === "https://api.convex.dev/v1/teams/42/projects") {
+        // Even if a teammate creates a project named "limit-app" while paused in needs_attention, recovery must NOT adopt it!
+        return jsonRes([{ id: 9999, name: "limit-app", createTime: Date.now() }], 200, url);
+      }
       if (url === "https://api.convex.dev/v1/teams/42/create_project") {
         if (convexLimitHit) {
           return jsonRes({ code: "ProjectLimitReached", message: "Free teams are limited to 40 projects." }, 403, url);
@@ -425,13 +430,14 @@ describe("v2/apps resumable creation state machine", () => {
     await seedConnections(t, userId);
 
     let ghCreateAttempts = 0;
+    let ghCreateDescription = "";
     let cxCreateAttempts = 0;
-    let cxProjectCreatedOnProvider = false;
+    let cxProjectListCalls = 0;
     let cxDepLookups = 0;
     let previewKeyAttempts = 0;
     const pushedGithubSecrets: string[] = [];
 
-    globalThis.fetch = vi.fn(async (input) => {
+    globalThis.fetch = vi.fn(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
       if (url === "https://api.github.com/app/installations/101") {
@@ -442,34 +448,36 @@ describe("v2/apps resumable creation state machine", () => {
         return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
       }
       if (url === "https://api.github.com/orgs/acme-org/repos") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { description?: string };
+        ghCreateDescription = body.description ?? "";
         ghCreateAttempts++;
         if (ghCreateAttempts === 1) {
-          // Simulates repo created on GitHub, then response dropped (504) before client received 201
+          // Simulates repo created on GitHub with this appId's description marker, then response dropped (504)
           return jsonRes({ message: "Gateway Timeout" }, 504, url);
         }
         return jsonRes({ message: "Repository creation failed.", errors: [{ field: "name", code: "already_exists" }] }, 422, url);
       }
       if (url === "https://api.github.com/repos/acme-org/recover-me") {
-        // Freshly created empty private repo from attempt 1 -> should be adopted instead of bumping slug
+        // Repo carries this exact appId's marker from attempt 1 -> adopted instead of bumping slug
         return jsonRes(
-          { id: 9100, name: "recover-me", private: true, size: 0, created_at: new Date().toISOString(), owner: { login: "acme-org" } },
+          { id: 9100, name: "recover-me", private: true, size: 0, description: ghCreateDescription, created_at: new Date().toISOString(), owner: { login: "acme-org" } },
           200,
           url,
         );
       }
       if (url === "https://api.convex.dev/v1/teams/42/projects") {
-        return jsonRes(cxProjectCreatedOnProvider ? [{ id: 5100, name: "recover-me", createTime: Date.now() }] : [], 200, url);
+        cxProjectListCalls++;
+        return jsonRes([], 200, url);
       }
       if (url === "https://api.convex.dev/v1/teams/42/create_project") {
         cxCreateAttempts++;
-        cxProjectCreatedOnProvider = true;
         // Project created on Convex, but returns without deploymentName so deployment lookup fails transiently
         return jsonRes({ projectId: 5100 }, 200, url);
       }
       if (url === "https://api.convex.dev/v1/projects/5100/deployment?defaultProd=true") {
         cxDepLookups++;
         if (cxDepLookups === 1) {
-          // First lookup fails with 503; Workpool retries while retryCount is STILL 0
+          // First lookup fails with 503; Workpool retries while retryCount is STILL 0 and resolves pendingProjectId directly
           return jsonRes({ message: "Temporarily unavailable" }, 503, url);
         }
         return jsonRes({ name: "recovered-5100" }, 200, url);
@@ -495,10 +503,12 @@ describe("v2/apps resumable creation state machine", () => {
 
     const done = await authed.query(api.v2.apps.index.get, { appId: started.appId });
     expect(done?.status).toBe("ready");
-    expect(done?.slug).toBe("recover-me"); // Adopted existing repo, did NOT bump to recover-me-2
+    expect(done?.slug).toBe("recover-me"); // Adopted existing repo via appId marker, did NOT bump to recover-me-2
+    expect(ghCreateDescription).toBe(githubRepoMarker(started.appId));
     expect(done?.github?.repositoryId).toBe(9100);
     expect(done?.convex?.projectId).toBe(5100);
     expect(cxCreateAttempts).toBe(1); // Never called create_project a second time
+    expect(cxProjectListCalls).toBe(0); // Resolved exact convexPendingProjectId directly without name-matching
     expect(previewKeyAttempts).toBe(2); // Retried 429 instead of silently dropping preview key
     expect(pushedGithubSecrets).toContain("CONVEX_DEPLOY_KEY_PREVIEW");
 

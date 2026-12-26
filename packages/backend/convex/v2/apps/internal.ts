@@ -179,6 +179,20 @@ export const usedProviderIds = internalQuery({
   },
 });
 
+export const markConvexProgress = internalMutation({
+  args: { appId: v.id("v2Apps"), opSeq: v.number(), attemptedAt: v.optional(v.number()), pendingProjectId: v.optional(v.number()) },
+  returns: v.boolean(),
+  handler: async (ctx, { appId, opSeq, attemptedAt, pendingProjectId }) => {
+    const res = await v2App.trySend(ctx, appId, {
+      type: "MARK_CONVEX_PROGRESS",
+      opSeq,
+      ...(attemptedAt !== undefined ? { attemptedAt } : {}),
+      ...(pendingProjectId !== undefined ? { pendingProjectId } : {}),
+    });
+    return res.status === "done";
+  },
+});
+
 export const saveGeneratedKeys = internalMutation({
   args: {
     appId: v.id("v2Apps"),

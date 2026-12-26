@@ -157,7 +157,22 @@ export async function findExistingConvexProject(
   return { teamId, projectId: match.id, deploymentName: dep.data, siteUrl: `https://${dep.data}.convex.site` };
 }
 
-export async function createConvexProject(token: string, teamId: number, slug: string): Promise<ConvexResult<ConvexProjectInfo>> {
+export async function resolveConvexProject(
+  token: string,
+  teamId: number,
+  projectId: number,
+  initialDeployment?: unknown,
+): Promise<ConvexResult<ConvexProjectInfo>> {
+  const dep = await resolveDeploymentName(token, projectId, initialDeployment);
+  if (!dep.ok) return dep;
+  return { ok: true, data: { teamId, projectId, deploymentName: dep.data, siteUrl: `https://${dep.data}.convex.site` } };
+}
+
+export async function createConvexProject(
+  token: string,
+  teamId: number,
+  slug: string,
+): Promise<ConvexResult<{ projectId: number; deploymentName?: string }>> {
   const created = await convexApi<{ id?: unknown; projectId?: unknown; deploymentName?: unknown }>(`/v1/teams/${teamId}/create_project`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -166,9 +181,10 @@ export async function createConvexProject(token: string, teamId: number, slug: s
   if (!created.ok) return created;
   const projectId = positiveId.safeParse(created.data.id ?? created.data.projectId).data;
   if (!projectId) throw new HttpError("Convex did not return a valid project ID.", 502);
-  const dep = await resolveDeploymentName(token, projectId, created.data.deploymentName);
-  if (!dep.ok) return dep;
-  return { ok: true, data: { teamId, projectId, deploymentName: dep.data, siteUrl: `https://${dep.data}.convex.site` } };
+  const deploymentName = typeof created.data.deploymentName === "string" && DEPLOY_RE.test(created.data.deploymentName)
+    ? created.data.deploymentName
+    : undefined;
+  return { ok: true, data: { projectId, ...(deploymentName ? { deploymentName } : {}) } };
 }
 
 export async function mintConvexDeployKeys(

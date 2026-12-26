@@ -8,7 +8,7 @@ import { HttpError, sealSecret } from "../../lib/core";
 import { v2App } from "../../machines";
 import { v2AppConvex, v2AppErrorCode, v2AppStage } from "../../states";
 import { runAppSync } from "../connections/internal";
-import { createConvexProject, findExistingConvexProject, mintConvexDeployKeys, verifyConvexToken } from "../lib/convex";
+import { createConvexProject, findExistingConvexProject, mintConvexDeployKeys, resolveConvexProject, verifyConvexToken } from "../lib/convex";
 import { SCOPES } from "../lib/crypto";
 import { createGithubRepo } from "../lib/github";
 import { sealAndroidKeystore } from "../lib/google";
@@ -102,7 +102,7 @@ export const provisionGithub = internalAction({
           ...tokens,
         });
       },
-      { createdAfterMs: app._creationTime, excludeRepositoryIds: new Set(githubRepositoryIds) },
+      { appId: app._id, excludeRepositoryIds: new Set(githubRepositoryIds) },
     );
     if (repo.ok) return { kind: "github_created", repositoryId: repo.repositoryId };
     if (repo.kind === "slug_taken") return { kind: "slug_taken" };
@@ -126,14 +126,41 @@ export const provisionConvex = internalAction({
     const tokenRes = await verifyConvexToken(app.userId, account.convex);
     if (!tokenRes.ok) return fail(tokenRes.errorCode, tokenRes.message);
 
-    // Always check for an unbound project created during an earlier attempt (Workpool retry, timeout, or manual retry).
-    const { convexProjectIds } = await ctx.runQuery(internal.v2.apps.internal.usedProviderIds, { userId: app.userId });
-    const existing = await findExistingConvexProject(tokenRes.data, st.convexTeamId, st.slug, app._creationTime, new Set(convexProjectIds));
-    if (existing) return { kind: "convex_created", convex: existing };
+    // 1. If an earlier attempt already received a projectId before deployment lookup failed, resolve that exact ID directly.
+    if (st.convexPendingProjectId !== undefined) {
+      const resolved = await resolveConvexProject(tokenRes.data, st.convexTeamId, st.convexPendingProjectId);
+      if (!resolved.ok) return fail(resolved.errorCode, resolved.message);
+      return { kind: "convex_created", convex: resolved.data };
+    }
+
+    // 2. Only run name-based recovery when a prior create_project call had an uncertain outcome (network/5xx/timeout),
+    //    bounded to that specific attempt's timestamp rather than app._creationTime.
+    if (st.convexAttemptedAt !== undefined) {
+      const { convexProjectIds } = await ctx.runQuery(internal.v2.apps.internal.usedProviderIds, { userId: app.userId });
+      const existing = await findExistingConvexProject(tokenRes.data, st.convexTeamId, st.slug, st.convexAttemptedAt, new Set(convexProjectIds));
+      if (existing) return { kind: "convex_created", convex: existing };
+    } else {
+      const marked = await ctx.runMutation(internal.v2.apps.internal.markConvexProgress, {
+        appId: app._id,
+        opSeq,
+        attemptedAt: Date.now(),
+      });
+      if (!marked) return { kind: "noop" };
+    }
 
     const created = await createConvexProject(tokenRes.data, st.convexTeamId, st.slug);
     if (!created.ok) return fail(created.errorCode, created.message);
-    return { kind: "convex_created", convex: created.data };
+    if (!created.data.deploymentName) {
+      const recorded = await ctx.runMutation(internal.v2.apps.internal.markConvexProgress, {
+        appId: app._id,
+        opSeq,
+        pendingProjectId: created.data.projectId,
+      });
+      if (!recorded) return { kind: "noop" };
+    }
+    const resolved = await resolveConvexProject(tokenRes.data, st.convexTeamId, created.data.projectId, created.data.deploymentName);
+    if (!resolved.ok) return fail(resolved.errorCode, resolved.message);
+    return { kind: "convex_created", convex: resolved.data };
   },
 });
 
