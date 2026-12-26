@@ -121,7 +121,7 @@ describe("v2 ZDR image generation tool", () => {
           JSON.stringify({
             created: 1766700000,
             data: [{ b64_json: Buffer.from(WEBP_BYTES).toString("base64"), media_type: "image/webp" }],
-            usage: { prompt_tokens: 42, completion_tokens: 1120, cost: 0.0342 },
+            usage: { prompt_tokens: 42, completion_tokens: 1120, total_tokens: 1162, cost: 0.0342 },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -146,7 +146,10 @@ describe("v2 ZDR image generation tool", () => {
     expect(calls[0].url).toBe("https://openrouter.ai/api/v1/images");
     expect(calls[0].init?.method).toBe("POST");
     expect(calls[0].init?.redirect).toBe("manual");
-    expect((calls[0].init?.headers as Record<string, string>).Authorization).toBe("Bearer or_live_secret");
+    const headers = new Headers(calls[0].init?.headers);
+    expect(headers.get("authorization")).toBe("Bearer or_live_secret");
+    expect(headers.get("http-referer")).toBe("https://disposabl.dev");
+    expect(headers.get("x-title")).toBe("Disposabl");
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({
       model: IMAGE_GEN_MODEL_ID,
       prompt: "Crisp coral wave app icon, flat vector minimal style",
@@ -316,6 +319,27 @@ describe("v2 ZDR image generation tool", () => {
       ),
     ).rejects.toThrow("OpenRouter image generation failed (401): invalid key [REDACTED]");
     expect(String(settledErr[0]?.error)).not.toContain("or_leak_secret_xyz");
+
+    const redirectTool = createImageGenerationTool({
+      ctx: fakeCtx,
+      userId: "user_1",
+      threadId: "thread_1",
+      runId: "run_1",
+      apiKey: "or_key",
+      referer: "https://disposabl.dev",
+      isHalted: async () => false,
+      files: makeFiles().files,
+      reserveImpl: (async () => async () => {}) as typeof import("../convex/v2/billing").reserve,
+      fetchImpl: (async () =>
+        new Response(null, { status: 302, headers: { Location: "https://evil.example" } })) as typeof fetch,
+    });
+
+    await expect(
+      redirectTool.execute(
+        { prompt: "icon", outputPath: "icon.png" },
+        { signal: new AbortController().signal, executionId: "img_302", sessionId: "thread_1" },
+      ),
+    ).rejects.toThrow(/rejected redirect/i);
 
     const badBytesTool = createImageGenerationTool({
       ctx: fakeCtx,

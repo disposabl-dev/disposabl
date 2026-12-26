@@ -260,8 +260,9 @@ export const archiveByBranch = internalMutation({
       const nextClosedAt = Math.max(existingClosure.closedAt, closedAt);
       // Ignore delayed or redelivered close webhooks whose timestamp predates a newer reopen/resume.
       if (existingClosure.reopenedAt !== undefined && closedAt <= existingClosure.reopenedAt) {
-        if (nextClosedAt > existingClosure.closedAt) {
-          await ctx.db.patch("v2PreviewClosures", existingClosure._id, { closedAt: nextClosedAt });
+        const cappedClosedAt = Math.min(nextClosedAt, existingClosure.reopenedAt - 1);
+        if (cappedClosedAt > existingClosure.closedAt) {
+          await ctx.db.patch("v2PreviewClosures", existingClosure._id, { closedAt: cappedClosedAt });
         }
         return 0;
       }

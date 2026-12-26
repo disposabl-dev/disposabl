@@ -1,4 +1,6 @@
 "use node";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { generateImage } from "ai";
 import { ConvexError } from "convex/values";
 import type { FxHostTool } from "libfx";
 import { posix } from "node:path";
@@ -7,7 +9,6 @@ import { reserve } from "../billing";
 import { STOPPED_TEXT } from "../components/agent/constants";
 import { detectImageMime, type SandboxFileBridge } from "./sandbox";
 
-const OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images";
 // Google Nano Banana 3 — live OpenRouter /api/v1/images ZDR-verified Google Vertex endpoint with
 // native opaque/transparent backgrounds, crisp icon/text fidelity, 14 aspect ratios, and editing (~$0.03-0.04/1K image).
 export const IMAGE_GEN_MODEL_ID = "google/gemini-nano-banana-3";
@@ -78,15 +79,6 @@ export type ImageGenToolOptions = {
   files: SandboxFileBridge;
   fetchImpl?: typeof fetch;
   reserveImpl?: typeof reserve;
-};
-
-type OpenRouterImageResponse = {
-  data?: Array<{ b64_json?: unknown; media_type?: unknown }>;
-  usage?: {
-    cost?: unknown;
-    prompt_tokens?: unknown;
-    completion_tokens?: unknown;
-  };
 };
 
 function redactApiKey(text: string, apiKey: string): string {
@@ -239,16 +231,13 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
 
       const normalized = normalizeImageGenOptions(input);
 
-      // Ensure the sandbox is ready and load any reference images BEFORE reserving credits or calling OpenRouter.
+      // Prepare the sandbox and load any reference images BEFORE reserving credits or calling OpenRouter.
       await options.files.prepare(signal);
-      const inputReferences: Array<{ type: "image_url"; image_url: { url: string } }> = [];
+      const referenceImages: Uint8Array[] = [];
       for (const refPath of normalized.referencePaths) {
         if (signal.aborted || (await options.isHalted())) throw new ConvexError(STOPPED_TEXT);
         const refImg = await options.files.readImage(refPath, signal);
-        inputReferences.push({
-          type: "image_url",
-          image_url: { url: `data:${refImg.mimeType};base64,${Buffer.from(refImg.bytes).toString("base64")}` },
-        });
+        referenceImages.push(refImg.bytes);
       }
 
       if (signal.aborted || (await options.isHalted())) throw new ConvexError(STOPPED_TEXT);
@@ -276,40 +265,13 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
       const timeoutSignal = AbortSignal.timeout(IMAGE_GEN_TIMEOUT_MS);
       const requestSignal = AbortSignal.any([signal, timeoutSignal]);
 
-      let bytes: Uint8Array;
-      let mimeType: string;
       let costUsd: number | undefined;
       let promptTokens: number | undefined;
       let completionTokens: number | undefined;
 
-      try {
-        const res = await fetchFn(OPENROUTER_IMAGES_URL, {
-          method: "POST",
-          redirect: "manual",
-          signal: requestSignal,
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-            Accept: "application/json",
-            "HTTP-Referer": referer,
-            "X-Title": "Disposabl",
-          },
-          body: JSON.stringify({
-            model: IMAGE_GEN_MODEL_ID,
-            prompt: normalized.prompt,
-            n: 1,
-            aspect_ratio: normalized.aspectRatio,
-            resolution: normalized.resolution,
-            background: normalized.background,
-            output_format: normalized.outputFormat,
-            // Force inline base64 + strict Zero Data Retention (no prompt logging, no training, no hosted URLs).
-            response_format: "b64_json",
-            provider: { zdr: true, data_collection: "deny" },
-            user: options.userId,
-            ...(inputReferences.length > 0 ? { input_references: inputReferences } : {}),
-          }),
-        });
-
+      // Wrap fetch to reject redirects, format redacted HTTP errors, and capture exact OpenRouter usage.cost.
+      const trackedFetch: typeof fetch = async (req, init) => {
+        const res = await fetchFn(req, { ...init, redirect: "manual" });
         if (res.status >= 300 && res.status < 400) {
           throw new Error(`OpenRouter image generation rejected redirect (${res.status}).`);
         }
@@ -320,16 +282,54 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
             : `OpenRouter image generation failed (${res.status})`;
           throw new Error(redactApiKey(msg, apiKey));
         }
-
-        const payload = (await res.json()) as OpenRouterImageResponse;
-        const first = Array.isArray(payload?.data) ? payload.data[0] : undefined;
-        const b64 = typeof first?.b64_json === "string" ? first.b64_json.trim() : "";
-        if (!b64) {
-          throw new Error("OpenRouter image generation returned no image data.");
+        const parsed = (await res.clone().json().catch(() => null)) as {
+          usage?: { cost?: unknown; prompt_tokens?: unknown; completion_tokens?: unknown };
+        } | null;
+        if (typeof parsed?.usage?.cost === "number" && Number.isFinite(parsed.usage.cost) && parsed.usage.cost >= 0) {
+          costUsd = parsed.usage.cost;
         }
+        if (typeof parsed?.usage?.prompt_tokens === "number" && Number.isFinite(parsed.usage.prompt_tokens)) {
+          promptTokens = parsed.usage.prompt_tokens;
+        }
+        if (typeof parsed?.usage?.completion_tokens === "number" && Number.isFinite(parsed.usage.completion_tokens)) {
+          completionTokens = parsed.usage.completion_tokens;
+        }
+        return res;
+      };
 
-        const decoded = Buffer.from(b64, "base64");
-        bytes = new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength);
+      const openrouter = createOpenRouter({
+        apiKey,
+        headers: { "HTTP-Referer": referer, "X-Title": "Disposabl" },
+        fetch: trackedFetch,
+      });
+
+      let bytes: Uint8Array;
+      let mimeType: string;
+
+      try {
+        const generated = await generateImage({
+          model: openrouter.imageModel(IMAGE_GEN_MODEL_ID, { user: options.userId }),
+          prompt:
+            referenceImages.length > 0
+              ? { text: normalized.prompt, images: referenceImages }
+              : normalized.prompt,
+          aspectRatio: normalized.aspectRatio,
+          n: 1,
+          maxRetries: 0,
+          abortSignal: requestSignal,
+          providerOptions: {
+            openrouter: {
+              resolution: normalized.resolution,
+              background: normalized.background,
+              output_format: normalized.outputFormat,
+              // Force inline base64 + strict Zero Data Retention (no prompt logging, no training, no hosted URLs).
+              response_format: "b64_json",
+              provider: { zdr: true, data_collection: "deny" },
+            },
+          },
+        });
+
+        bytes = generated.image.uint8Array;
         if (bytes.byteLength === 0) {
           throw new Error("OpenRouter image generation returned an empty image.");
         }
@@ -343,17 +343,8 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
           throw new Error("OpenRouter image generation returned unrecognized image bytes.");
         }
         mimeType = detected;
-
-        const rawCost = payload?.usage?.cost;
-        costUsd = typeof rawCost === "number" && Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : undefined;
-        promptTokens =
-          typeof payload?.usage?.prompt_tokens === "number" && Number.isFinite(payload.usage.prompt_tokens)
-            ? payload.usage.prompt_tokens
-            : undefined;
-        completionTokens =
-          typeof payload?.usage?.completion_tokens === "number" && Number.isFinite(payload.usage.completion_tokens)
-            ? payload.usage.completion_tokens
-            : undefined;
+        promptTokens ??= generated.usage.inputTokens;
+        completionTokens ??= generated.usage.outputTokens;
       } catch (err) {
         if (signal.aborted) {
           await settleOnce({ error: STOPPED_TEXT }).catch(() => {});
