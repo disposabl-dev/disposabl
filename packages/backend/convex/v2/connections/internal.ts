@@ -12,6 +12,7 @@ import schema, {
   v2AppId,
   v2AppleIosCert,
   v2AppleMacosCert,
+  v2Cloudflare,
   v2Convex,
   v2Github,
   v2GoogleAuth,
@@ -29,13 +30,14 @@ import {
   sealAppAppleAuth,
   sealAppleStore,
 } from "../lib/apple";
+import { cloudflareConnectionKey, cloudflareFlowUrl } from "../lib/cloudflare";
 import { appConvex, convexConnectionKey, convexFlowUrl, syncConvexEnvVars } from "../lib/convex";
 import { defined, SCOPES, secretName, unsealOrThrow, type AnyAppId } from "../lib/crypto";
 import { githubConnectionKey, githubFlowUrls, syncGithubSecrets, type SecretChange } from "../lib/github";
 import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogleAuth, sealPlayAccount } from "../lib/google";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
-const ACCOUNT_SLOTS = ["github", "convex", "googleAuth", "play", "appleAuth", "apple"] as const;
+const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple"] as const;
 const APP_SLOTS = ["appleAuth", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
 
 type FlowCtx = JobCtx<DataModel> & InternalCtx;
@@ -58,7 +60,7 @@ async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: AnyAppId):
 }
 
 export const disconnectSlot = v.union(
-  v.literal("github"), v.literal("convex"), v.literal("appleAuth"), v.literal("googleAuth"),
+  v.literal("github"), v.literal("convex"), v.literal("cloudflare"), v.literal("appleAuth"), v.literal("googleAuth"),
   v.literal("apple"), v.literal("appleIosCert"), v.literal("appleMacosCert"), v.literal("play"),
 );
 
@@ -72,6 +74,7 @@ export const keystoreArg = v.object({ alias: v.string(), base64: v.string(), pas
 export const accountView = v.object({
   github: v.union(v.object({ owner: v.string(), login: v.string() }), v.null()),
   convex: v.union(v.object({ teamId: v.number(), teamSlug: v.string() }), v.null()),
+  cloudflare: v.union(v.object({ accountId: v.string(), accountName: v.string() }), v.null()),
   appleAuth: v.union(v.object({ teamId: v.string(), keyId: v.string() }), v.null()),
   googleAuth: v.union(v.object({ clientId: v.string() }), v.null()),
   apple: v.union(v.object({ issuerId: v.string(), keyId: v.string(), iosCert: v.optional(v.object({ sha1: v.string(), expiresAt: v.number() })), macosCert: v.optional(v.object({ identity: v.string(), expiresAt: v.number() })) }), v.null()),
@@ -109,10 +112,11 @@ function slotPatch<K extends string>(updates: Partial<Record<K, unknown>>, keys:
 }
 
 export function presentAccount(s: Doc<"v2Connections"> | null): Infer<typeof accountView> {
-  const { github, convex, appleAuth, googleAuth, apple, play } = s ?? {};
+  const { github, convex, cloudflare, appleAuth, googleAuth, apple, play } = s ?? {};
   return {
     github: github ? { owner: github.owner, login: github.member.login } : null,
     convex: convex ? { teamId: convex.teamId, teamSlug: convex.teamSlug } : null,
+    cloudflare: cloudflare ? { accountId: cloudflare.accountId, accountName: cloudflare.accountName } : null,
     appleAuth: appleAuth ? { teamId: appleAuth.teamId, keyId: appleAuth.keyId } : null,
     googleAuth: googleAuth ? { clientId: googleAuth.clientId } : null,
     apple: apple
@@ -259,6 +263,7 @@ export const patchAccount = internalMutation({
     userId: v.id("users"),
     github: v.optional(v.union(v2Github, v.null())),
     convex: v.optional(v.union(v2Convex, v.null())),
+    cloudflare: v.optional(v.union(v2Cloudflare, v.null())),
     appleAuth: v.optional(v.union(appleAuthPatchArg, v.null())),
     googleAuth: v.optional(v.union(v2GoogleAuth, v.null())),
     apple: v.optional(v.union(applePatchArg, v.null())),
@@ -321,6 +326,31 @@ export const updateGithubTokens = internalMutation({
   },
 });
 
+export const updateCloudflareTokens = internalMutation({
+  args: {
+    userId: v.id("users"),
+    accountId: v.string(),
+    accessToken: v.string(),
+    refreshToken: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, accountId, accessToken, refreshToken, expiresAt }) => {
+    const saved = await readAccount(ctx, userId);
+    if (saved?.cloudflare?.accountId === accountId) {
+      await ctx.db.patch("v2Connections", saved._id, {
+        cloudflare: {
+          ...saved.cloudflare,
+          accessToken,
+          ...(refreshToken !== undefined ? { refreshToken } : {}),
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+        },
+      });
+    }
+    return null;
+  },
+});
+
 export const writeAppSecrets = internalMutation({
   args: { userId: v.id("users"), appId: v2AppId, rows: v.array(v.object({ name: v.string(), value: v.union(v.string(), v.null()), target: v.optional(secretTarget) })) },
   returns: v.null(),
@@ -353,7 +383,12 @@ export const createFlow = internalMutation({
   returns: v.id("v2ConnectionFlows"),
   handler: async (ctx, { userId, provider, stateHash, expected }) => {
     const account = await readAccount(ctx, userId);
-    const current = provider === "github" ? githubConnectionKey(account?.github) : convexConnectionKey(account?.convex);
+    const current =
+      provider === "github"
+        ? githubConnectionKey(account?.github)
+        : provider === "convex"
+          ? convexConnectionKey(account?.convex)
+          : cloudflareConnectionKey(account?.cloudflare);
     ensure(current === expected, "Connections changed. Retry connection.");
     await supersedeFlows(ctx, userId, provider);
     return (await v2ConnectionFlow.create(ctx, { userId, provider }, { type: "START", stateHash })).id;
@@ -372,11 +407,19 @@ export const claimFlow = internalMutation({
 });
 
 export const saveFlow = internalMutation({
-  args: { flowId: v.id("v2ConnectionFlows"), connection: v.union(v.object({ github: v2Github }), v.object({ convex: v2Convex })) },
+  args: {
+    flowId: v.id("v2ConnectionFlows"),
+    connection: v.union(
+      v.object({ github: v2Github }),
+      v.object({ convex: v2Convex }),
+      v.object({ cloudflare: v2Cloudflare }),
+    ),
+  },
   returns: v.null(),
   handler: async (ctx, { flowId, connection }) => {
     const flow = await ctx.db.get("v2ConnectionFlows", flowId);
-    const provider: OAuthProvider = "github" in connection ? "github" : "convex";
+    const provider: OAuthProvider =
+      "github" in connection ? "github" : "convex" in connection ? "convex" : "cloudflare";
     ensure(flow && flow.provider === provider && flow.state.kind === "claimed" && (await ctx.db.get("users", flow.userId)), EXPIRED_MSG);
     ensure((await v2ConnectionFlow.trySend(ctx, flowId, { type: "COMPLETE", connection })).status === "done", EXPIRED_MSG);
     return null;
@@ -387,7 +430,7 @@ export const saveFlow = internalMutation({
 
 export const get = platform.internalQuery({
   platforms: true,
-  description: "View your account-level GitHub, Convex, Apple, Google, and Play connections.",
+  description: "View your account-level GitHub, Convex, Cloudflare, Apple, Google, and Play connections.",
   args: { userId: v.id("users") },
   returns: accountView,
   handler: async (ctx, { userId }) => presentAccount(await readAccount(ctx, userId)),
@@ -401,14 +444,17 @@ export const getApp = platform.internalQuery({
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return null;
-    const [account, appConn, secrets] = await Promise.all([
+    const [account, appConn, secrets, domains] = await Promise.all([
       readAccount(ctx, userId),
       ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
       ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect(),
+      ctx.db.query("v2Domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
     ]);
-    const origin =
-      convexSiteOrigin("state" in app ? appConvex(app)?.siteUrl : app.convexSiteUrl) ??
-      appOrigin("state" in app ? app.state.slug : app.slug);
+    const verifiedDomain = domains.find((d) => d.state.kind === "verified");
+    const origin = verifiedDomain
+      ? `https://${verifiedDomain.hostname}`
+      : (convexSiteOrigin("state" in app ? appConvex(app)?.siteUrl : app.convexSiteUrl) ??
+        appOrigin("state" in app ? app.state.slug : app.slug));
     const appleAuth = resolveAppleAuth(app, account, appConn);
     const googleAuth = resolveGoogleAuth(app, account, appConn);
     return {
@@ -425,15 +471,24 @@ export const getApp = platform.internalQuery({
 
 export const startFlow = platform.internalAction({
   platforms: true,
-  description: "Start a private GitHub or Convex OAuth connection flow and return its authorization link.",
+  description: "Start a private GitHub, Convex, or Cloudflare OAuth connection flow and return its authorization link.",
   args: { userId: v.id("users"), provider: oauthProvider },
   returns: v.object({ url: v.string(), fallbackUrl: v.optional(v.string()) }),
   handler: async (ctx, { userId, provider }) => {
     const account = await ctx.runQuery(internal.v2.connections.internal.getAccountRow, { userId });
-    const expected = provider === "github" ? githubConnectionKey(account?.github) : convexConnectionKey(account?.convex);
+    const expected =
+      provider === "github"
+        ? githubConnectionKey(account?.github)
+        : provider === "convex"
+          ? convexConnectionKey(account?.convex)
+          : cloudflareConnectionKey(account?.cloudflare);
     const state = crypto.randomUUID();
     await ctx.runMutation(internal.v2.connections.internal.createFlow, { userId, provider, stateHash: await hashState(state), expected });
-    return provider === "convex" ? convexFlowUrl(state) : githubFlowUrls(state);
+    return provider === "convex"
+      ? convexFlowUrl(state)
+      : provider === "cloudflare"
+        ? cloudflareFlowUrl(state)
+        : githubFlowUrls(state);
   },
 });
 
@@ -467,7 +522,7 @@ export const disconnect = platform.internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, slot }) => {
     const saved = await readAccount(ctx, userId);
-    if (slot === "github" || slot === "convex") await supersedeFlows(ctx, userId, slot);
+    if (slot === "github" || slot === "convex" || slot === "cloudflare") await supersedeFlows(ctx, userId, slot);
     if (!saved) return null;
     const certKey = slot === "appleIosCert" ? "iosCert" : slot === "appleMacosCert" ? "macosCert" : null;
     if (certKey) {

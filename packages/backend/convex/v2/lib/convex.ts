@@ -431,3 +431,162 @@ export async function syncConvexEnvVars(
   await updateConvexDeploymentEnvVars(await resolveDeployKey(userId, app, account, secrets), changes);
   return changes.map((c) => c.name);
 }
+
+// --- Custom Domains (Convex Management API) ---
+
+export type ConvexRequestDestination = "convexSite" | "convexCloud";
+
+export type ConvexCustomDomain = {
+  creationTime: number;
+  deploymentName: string;
+  requestDestination: ConvexRequestDestination;
+  domain: string;
+  verificationTime: number | null;
+};
+
+export type ConvexDomainOpResult<T = true> =
+  | { ok: true; data: T }
+  | { ok: false; proPlanRequired: boolean; authRevoked: boolean; reason: string };
+
+const CONVEX_SITE_HOST_RE = /^https:\/\/([a-z0-9-]+)\.convex\.site\/?$/i;
+const PRO_PLAN_ERROR_RE =
+  /\b(pro\s*plan|professional|upgrade|plan\s+required|subscription|billing|custom\s+domains?\s+(are|is)\s+(only|not)\s+(available|enabled|supported)|requires?\s+a?\s*(paid|pro))\b/i;
+
+export function deploymentNameFromSiteUrl(convexSiteUrl?: string): string | null {
+  if (!convexSiteUrl) return null;
+  const m = CONVEX_SITE_HOST_RE.exec(convexSiteUrl.trim());
+  return m?.[1] && DEPLOY_RE.test(m[1]) ? m[1] : null;
+}
+
+export async function resolveAppDeploymentName(
+  token: string,
+  app: Doc<"apps"> | Doc<"v2Apps">,
+): Promise<ConvexResult<string>> {
+  if ("state" in app) {
+    const cx = appConvex(app);
+    if (!cx) {
+      return {
+        ok: false,
+        errorCode: "convex_error",
+        message: "App is still provisioning its Convex deployment. Wait until the app is ready before linking a domain.",
+      };
+    }
+    return { ok: true, data: cx.deploymentName };
+  }
+  const fromUrl = deploymentNameFromSiteUrl(app.convexSiteUrl);
+  if (fromUrl) return { ok: true, data: fromUrl };
+  return resolveDeploymentName(token, app.convexProjectId);
+}
+
+async function parseDomainError(res: Response, fallback: string): Promise<string> {
+  const text = await res.text().catch(() => "");
+  if (!text) return fallback;
+  const parsed = parseConvexError(text, res.status);
+  return parsed.message || fallback;
+}
+
+function domainFailure(res: Response, reason: string): { ok: false; proPlanRequired: boolean; authRevoked: boolean; reason: string } {
+  const authRevoked = res.status === 401;
+  const proPlanRequired =
+    res.status === 402 || ((res.status === 400 || res.status === 403) && PRO_PLAN_ERROR_RE.test(reason));
+  return { ok: false, proPlanRequired, authRevoked, reason };
+}
+
+export async function listConvexCustomDomains(
+  token: string,
+  deploymentName: string,
+): Promise<ConvexDomainOpResult<ConvexCustomDomain[]>> {
+  const res = await fetch(`${API}/v1/deployments/${encodeURIComponent(deploymentName)}/custom_domains`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) return { ok: false, proPlanRequired: false, authRevoked: false, reason: "Convex API unavailable." };
+  if (!res.ok) return domainFailure(res, await parseDomainError(res, `Convex returned HTTP ${res.status}.`));
+  const data = (await res.json().catch(() => null)) as { domains?: unknown } | null;
+  const domains = Array.isArray(data?.domains)
+    ? data.domains.filter(
+        (item): item is ConvexCustomDomain =>
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as ConvexCustomDomain).domain === "string" &&
+          typeof (item as ConvexCustomDomain).deploymentName === "string",
+      )
+    : [];
+  return { ok: true, data: domains };
+}
+
+export async function createConvexCustomDomain(
+  token: string,
+  deploymentName: string,
+  domain: string,
+  requestDestination: ConvexRequestDestination = "convexSite",
+): Promise<ConvexDomainOpResult<{ alreadyExists: boolean }>> {
+  const res = await fetch(`${API}/v1/deployments/${encodeURIComponent(deploymentName)}/create_custom_domain`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ domain, requestDestination }),
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) return { ok: false, proPlanRequired: false, authRevoked: false, reason: "Convex API unavailable." };
+  if (res.ok) return { ok: true, data: { alreadyExists: false } };
+  const reason = await parseDomainError(res, `Convex rejected custom domain (HTTP ${res.status}).`);
+  if (/already\s+(exists|configured|added|registered)/i.test(reason)) {
+    return { ok: true, data: { alreadyExists: true } };
+  }
+  return domainFailure(res, reason);
+}
+
+export async function validateConvexCustomDomains(
+  token: string,
+  deploymentName: string,
+): Promise<ConvexDomainOpResult<true>> {
+  const res = await fetch(`${API}/v1/deployments/${encodeURIComponent(deploymentName)}/validate_custom_domains`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) return { ok: false, proPlanRequired: false, authRevoked: false, reason: "Convex API unavailable." };
+  if (res.ok) return { ok: true, data: true };
+  return domainFailure(res, await parseDomainError(res, `Convex domain validation failed (HTTP ${res.status}).`));
+}
+
+export async function deleteConvexCustomDomain(
+  token: string,
+  deploymentName: string,
+  domain: string,
+  requestDestination: ConvexRequestDestination = "convexSite",
+): Promise<ConvexDomainOpResult<true>> {
+  const res = await fetch(`${API}/v1/deployments/${encodeURIComponent(deploymentName)}/delete_custom_domain`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ domain, requestDestination }),
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) return { ok: false, proPlanRequired: false, authRevoked: false, reason: "Convex API unavailable." };
+  if (res.ok || res.status === 404) return { ok: true, data: true };
+  const reason = await parseDomainError(res, `Convex could not delete domain (HTTP ${res.status}).`);
+  if (/not\s*found|does\s+not\s+exist/i.test(reason)) return { ok: true, data: true };
+  return domainFailure(res, reason);
+}
+
+/**
+ * Updates a deployment's canonical CONVEX_SITE_URL (or CONVEX_CLOUD_URL) via Convex Deployment API
+ * using the user's OAuth Team Token (`Authorization: Convex <token>`).
+ */
+export async function updateConvexCanonicalUrl(
+  token: string,
+  deploymentName: string,
+  url: string | null,
+  requestDestination: ConvexRequestDestination = "convexSite",
+): Promise<ConvexDomainOpResult<true>> {
+  const res = await fetch(`https://${encodeURIComponent(deploymentName)}.convex.cloud/api/v1/update_canonical_url`, {
+    method: "POST",
+    headers: { Authorization: `Convex ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ requestDestination, ...(url !== null ? { url } : {}) }),
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) return { ok: false, proPlanRequired: false, authRevoked: false, reason: "Convex deployment API unavailable." };
+  if (res.ok) return { ok: true, data: true };
+  return domainFailure(res, await parseDomainError(res, `Convex canonical URL update failed (HTTP ${res.status}).`));
+}

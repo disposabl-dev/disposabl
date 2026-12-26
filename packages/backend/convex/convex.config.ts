@@ -10,6 +10,7 @@ import resend from "@convex-dev/resend/convex.config.js";
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
 import mcp from "@convex-dev/mcp/convex.config.js";
+import rateLimiter from "@convex-dev/rate-limiter/convex.config.js";
 import stateMachines from "@convex-dev/state-machines/convex.config.js";
 import staticHosting from "@convex-dev/static-hosting/convex.config.js";
 import workpool from "@convex-dev/workpool/convex.config.js";
@@ -37,6 +38,7 @@ const app = defineApp({
     CUBICLE_SSH_PRIVATE_KEY: opt,
     GITHUB_CLIENT_ID: opt, GITHUB_CLIENT_SECRET: opt, GITHUB_APP_PRIVATE_KEY: opt, GITHUB_WEBHOOK_SECRET: opt,
     CONVEX_OAUTH_CLIENT_ID: opt, CONVEX_OAUTH_CLIENT_SECRET: opt, CONNECTIONS_ENCRYPTION_KEY: opt, REVYL_API_KEY: opt, PEACH_API_KEY: opt,
+    CLOUDFLARE_OAUTH_CLIENT_ID: opt, CLOUDFLARE_OAUTH_CLIENT_SECRET: opt, CLOUDFLARE_API_TOKEN: opt, CLOUDFLARE_ACCOUNT_ID: opt,
     PUBLISHING_WEBHOOK_ORIGIN: opt,
   },
 });
@@ -48,6 +50,7 @@ app.use(boat, {
   env: { BOAT_API_KEY: app.env.BOAT_API_KEY, BOAT_WEBHOOK_SECRET: app.env.BOAT_WEBHOOK_SECRET },
 });
 app.use(mcp);
+app.use(rateLimiter);
 app.use(stateMachines);
 app.use(workpool, { name: "appProvisioning" });
 app.use(staticHosting);

@@ -7,12 +7,17 @@ import { env } from "../_generated/server";
 export class HttpError extends ConvexError<string> { constructor(message: string, readonly status: number) { super(message); } }
 export function ensure(condition: unknown, message: string, status?: number): asserts condition { if (!condition) throw status ? new HttpError(message, status) : new ConvexError(message); }
 
-export const providers = { github: "GitHub", convex: "Convex" } as const;
+export const providers = { github: "GitHub", convex: "Convex", cloudflare: "Cloudflare" } as const;
 export type Provider = keyof typeof providers;
 export const positiveId = z.number().check(z.int(), z.positive(), z.maximum(Number.MAX_SAFE_INTEGER));
 export const callbackPath = (provider: Provider) => `/webhooks/connections/${provider}`;
 export function credentials(provider: Provider) {
-  const [id, secret] = provider === "github" ? [env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET] : [env.CONVEX_OAUTH_CLIENT_ID, env.CONVEX_OAUTH_CLIENT_SECRET];
+  const [id, secret] =
+    provider === "github"
+      ? [env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET]
+      : provider === "convex"
+        ? [env.CONVEX_OAUTH_CLIENT_ID, env.CONVEX_OAUTH_CLIENT_SECRET]
+        : [env.CLOUDFLARE_OAUTH_CLIENT_ID, env.CLOUDFLARE_OAUTH_CLIENT_SECRET];
   ensure(id && secret, `${providers[provider]} connection is not configured.`, 503);
   return { client_id: id, client_secret: secret, redirect_uri: new URL(callbackPath(provider), env.CONVEX_SITE_URL).href };
 }

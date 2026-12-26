@@ -2,27 +2,16 @@ import { useMcpApp } from '@disposabl/kit/client/mcp'
 import { useEffect, useMemo, useState } from 'react'
 import {
   formatDomainPrice,
-  routingLabel,
   type AppDomainItem,
   type AppDomainsListPayload,
-  type DomainBuyResponse,
-  type DomainRefreshResponse,
-  type DomainRoutingMode,
   type DomainSearchResponse,
 } from '../../lib/domainsData'
 import { Glyph } from '../design/Icons'
 
 type DomainsViewActions = {
   search: (query: string) => Promise<DomainSearchResponse>
-  connect: (domain: string, routingMode?: DomainRoutingMode) => Promise<AppDomainItem>
-  buy: (
-    domain: string,
-    maxPriceCents?: number,
-    routingMode?: DomainRoutingMode,
-  ) => Promise<DomainBuyResponse>
-  refresh: (domainId?: string, syncConvex?: boolean) => Promise<DomainRefreshResponse>
-  setPrimary: (domainId: string) => Promise<unknown>
-  remove: (domainId: string) => Promise<unknown>
+  link: (domain: string) => Promise<AppDomainItem>
+  remove: (domainId: string, domain: string) => Promise<unknown>
   copyText?: (text: string) => Promise<void> | void
   openUrl?: (url: string) => Promise<void> | void
   notify?: (message: string, tone?: 'success' | 'neutral' | 'error') => void
@@ -70,54 +59,13 @@ function isSearchPayload(v: unknown): v is DomainSearchResponse {
     typeof v === 'object' &&
     v !== null &&
     'results' in v &&
-    'rateLimit' in v &&
+    'provider' in v &&
     Array.isArray((v as { results?: unknown }).results)
   )
 }
 
-function isRefreshPayload(v: unknown): v is DomainRefreshResponse {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    'domains' in v &&
-    'convexDomains' in v &&
-    Array.isArray((v as { domains?: unknown }).domains)
-  )
-}
-
-function isBuyPayload(v: unknown): v is DomainBuyResponse {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    'domain' in v &&
-    'purchased' in v &&
-    typeof (v as { domain?: unknown }).domain === 'object'
-  )
-}
-
 function isDomainItem(v: unknown): v is AppDomainItem {
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    'hostname' in v &&
-    'dnsRecords' in v &&
-    'routingMode' in v
-  )
-}
-
-function dotTone(status: AppDomainItem['status']): 'emerald' | 'amber' | 'error' {
-  if (status === 'active') return 'emerald'
-  if (status === 'pending_dns') return 'amber'
-  return 'error'
-}
-
-function shortMeta(dom: AppDomainItem): string {
-  const parts: string[] = []
-  if (dom.isPrimary) parts.push('Primary')
-  parts.push(routingLabel(dom.routingMode))
-  if (dom.status === 'pending_dns') parts.push('DNS pending')
-  else if (dom.status === 'error') parts.push('Action needed')
-  return parts.join(' · ')
+  return typeof v === 'object' && v !== null && 'domain' in v && 'records' in v && 'status' in v
 }
 
 export type DomainsViewProps = {
@@ -135,13 +83,7 @@ export function DomainsView({
   compact: compactProp,
   actions: actionsProp,
 }: DomainsViewProps) {
-  const mcp = useMcpApp<
-    | AppDomainsListPayload
-    | DomainSearchResponse
-    | DomainRefreshResponse
-    | DomainBuyResponse
-    | AppDomainItem
-  >()
+  const mcp = useMcpApp<AppDomainsListPayload | DomainSearchResponse | AppDomainItem>()
   const [mcpList, setMcpList] = useState<AppDomainsListPayload | null>(null)
   const [searchResult, setSearchResult] = useState<DomainSearchResponse | null>(null)
   const [input, setInput] = useState('')
@@ -150,7 +92,6 @@ export function DomainsView({
   const [notice, setNotice] = useState<{
     tone: 'emerald' | 'amber' | 'error'
     text: string
-    url?: string
   } | null>(null)
 
   useEffect(() => {
@@ -161,43 +102,32 @@ export function DomainsView({
     } else if (isSearchPayload(d)) {
       setSearchResult(d)
       setInput(d.query)
-    } else if (isRefreshPayload(d)) {
-      setMcpList((prev) => (prev ? { ...prev, domains: d.domains } : prev))
-    } else if (isBuyPayload(d)) {
-      setNotice({ tone: d.purchased ? 'emerald' : 'amber', text: d.message, url: d.checkoutUrl })
+    } else if (isDomainItem(d)) {
       setMcpList((prev) =>
         prev
-          ? { ...prev, domains: [d.domain, ...prev.domains.filter((x) => x._id !== d.domain._id)] }
+          ? { ...prev, domains: [d, ...prev.domains.filter((x) => x.domainId !== d.domainId)] }
           : prev,
       )
       setSearchResult(null)
       setInput('')
-      setExpandedId(d.domain.status === 'active' ? null : d.domain._id)
-    } else if (isDomainItem(d)) {
-      setMcpList((prev) =>
-        prev ? { ...prev, domains: [d, ...prev.domains.filter((x) => x._id !== d._id)] } : prev,
-      )
-      setSearchResult(null)
-      setInput('')
-      setExpandedId(d._id)
+      setExpandedId(d.status === 'verified' ? null : d.domainId)
     }
   }, [mcp?.data])
 
   const payload = dataProp ?? mcpList
   const compact = compactProp ?? Boolean(mcp)
   const domains = payload?.domains ?? []
-  const connectedHostnames = useMemo(
-    () => new Set(domains.map((d) => d.hostname.toLowerCase())),
+  const linkedHostnames = useMemo(
+    () => new Set(domains.map((d) => d.domain.toLowerCase())),
     [domains],
   )
-  const rateLimit = searchResult?.rateLimit ?? payload?.rateLimit
   const resolvedAppId = payload?.appId
   const defaultUrl =
-    payload?.defaultUrl ?? (appSlug ? `https://${appSlug}.disposabl.dev` : undefined)
+    payload?.defaultUrl ?? (appSlug ? `https://${appSlug}.disposabl.xyz` : undefined)
   const suggestedBase = (appSlug ?? payload?.appSlug ?? '').replace(/-/g, '')
   const typed = useMemo(() => parseTypedDomain(input), [input])
-  const alreadyConnectedTyped = Boolean(typed.hostname && connectedHostnames.has(typed.hostname))
-  const directConnectMode = Boolean(typed.hostname && typed.isSubdomain && !alreadyConnectedTyped)
+  const alreadyLinkedTyped = Boolean(typed.hostname && linkedHostnames.has(typed.hostname))
+  const directLinkMode = Boolean(typed.hostname && typed.isSubdomain && !alreadyLinkedTyped)
 
   const copy = async (text: string, label = 'Copied') => {
     if (actionsProp?.copyText) await actionsProp.copyText(text)
@@ -219,7 +149,7 @@ export function DomainsView({
       if (actionsProp) {
         setSearchResult(await actionsProp.search(q))
       } else if (mcp) {
-        await mcp.callTool('domains_search', { query: q })
+        await mcp.callTool('v2_domains_search', { query: q })
       }
     } catch (err) {
       setNotice({ tone: 'error', text: errorMessage(err) })
@@ -228,60 +158,33 @@ export function DomainsView({
     }
   }
 
-  const handleBuy = async (domain: string, priceCents: number | null) => {
-    if (busyKey) return
-    setBusyKey(`buy:${domain}`)
-    setNotice(null)
-    const maxPriceCents = priceCents ? Math.max(priceCents + 200, 2500) : 2500
-    try {
-      if (actionsProp) {
-        const res = await actionsProp.buy(domain, maxPriceCents)
-        setNotice({
-          tone: res.purchased ? 'emerald' : 'amber',
-          text: res.purchased
-            ? `${domain} is live`
-            : `${domain} reserved — finish checkout to activate`,
-          url: res.checkoutUrl,
-        })
-        setSearchResult(null)
-        setInput('')
-        setExpandedId(res.domain.status === 'active' ? null : res.domain._id)
-        actionsProp.notify?.(
-          res.purchased ? `${domain} connected` : `${domain} reserved`,
-          res.purchased ? 'success' : 'neutral',
-        )
-      } else if (mcp && resolvedAppId) {
-        await mcp.callTool('domains_buy', { appId: resolvedAppId, domain, maxPriceCents })
-      }
-    } catch (err) {
-      setNotice({ tone: 'error', text: errorMessage(err) })
-    } finally {
-      setBusyKey(null)
-    }
-  }
-
-  const handleConnect = async (rawDomain: string) => {
+  const handleLink = async (rawDomain: string, isCheck = false) => {
     const target = rawDomain.trim()
     if (!target || busyKey) return
-    setBusyKey(`connect:${target}`)
+    setBusyKey(isCheck ? `check:${target}` : `link:${target}`)
     setNotice(null)
     try {
       if (actionsProp) {
-        const created = await actionsProp.connect(target)
-        setInput('')
-        setSearchResult(null)
-        setExpandedId(created.status === 'active' ? null : created._id)
+        const result = await actionsProp.link(target)
+        if (!isCheck) {
+          setInput('')
+          setSearchResult(null)
+        }
+        setExpandedId(result.status === 'verified' ? null : result.domainId)
         setNotice({
-          tone: created.status === 'active' ? 'emerald' : 'amber',
+          tone: result.status === 'verified' ? 'emerald' : 'amber',
           text:
-            created.status === 'active'
-              ? `${created.hostname} is live`
-              : `${created.hostname} added — add DNS records below`,
+            result.status === 'verified'
+              ? `${result.domain} is verified`
+              : `${result.domain} is unverified — add DNS records below`,
         })
-        actionsProp.notify?.(`Added ${created.hostname}`, 'success')
+        actionsProp.notify?.(
+          result.status === 'verified' ? `${result.domain} verified` : `Linked ${result.domain}`,
+          result.status === 'verified' ? 'success' : 'neutral',
+        )
       } else if (mcp && resolvedAppId) {
-        await mcp.callTool('domains_connect', { appId: resolvedAppId, domain: target })
-        setInput('')
+        await mcp.callTool('v2_domains_link', { appId: resolvedAppId, domain: target })
+        if (!isCheck) setInput('')
       }
     } catch (err) {
       setNotice({ tone: 'error', text: errorMessage(err) })
@@ -292,55 +195,11 @@ export function DomainsView({
 
   const handleSubmit = () => {
     if (!input.trim() || busyKey) return
-    if (directConnectMode && typed.hostname) {
-      void handleConnect(typed.hostname)
+    if (directLinkMode && typed.hostname) {
+      void handleLink(typed.hostname)
       return
     }
     void handleSearch()
-  }
-
-  const handleRefresh = async (domainId?: string, syncConvex = false) => {
-    if (busyKey) return
-    setBusyKey(domainId ? `refresh:${domainId}` : 'refresh:all')
-    setNotice(null)
-    try {
-      if (actionsProp) {
-        const res = await actionsProp.refresh(domainId, syncConvex)
-        const activeCount = res.domains.filter((d) => d.status === 'active').length
-        setNotice({
-          tone: activeCount === res.domains.length ? 'emerald' : 'amber',
-          text: `${activeCount} of ${res.domains.length} active`,
-        })
-        actionsProp.notify?.('Domains refreshed', 'success')
-      } else if (mcp && resolvedAppId) {
-        await mcp.callTool('domains_refresh', {
-          appId: resolvedAppId,
-          ...(domainId ? { domainId } : {}),
-          ...(syncConvex ? { syncConvex: true } : {}),
-        })
-      }
-    } catch (err) {
-      setNotice({ tone: 'error', text: errorMessage(err) })
-    } finally {
-      setBusyKey(null)
-    }
-  }
-
-  const handleSetPrimary = async (domainId: string) => {
-    if (busyKey) return
-    setBusyKey(`primary:${domainId}`)
-    try {
-      if (actionsProp) {
-        await actionsProp.setPrimary(domainId)
-        actionsProp.notify?.('Primary domain updated', 'success')
-      } else if (mcp && resolvedAppId) {
-        await mcp.callTool('domains_setPrimary', { appId: resolvedAppId, domainId })
-      }
-    } catch (err) {
-      setNotice({ tone: 'error', text: errorMessage(err) })
-    } finally {
-      setBusyKey(null)
-    }
   }
 
   const handleRemove = async (domainId: string, hostname: string) => {
@@ -349,10 +208,10 @@ export function DomainsView({
     setNotice(null)
     try {
       if (actionsProp) {
-        await actionsProp.remove(domainId)
+        await actionsProp.remove(domainId, hostname)
         actionsProp.notify?.(`Removed ${hostname}`, 'neutral')
       } else if (mcp && resolvedAppId) {
-        await mcp.callTool('domains_remove', { appId: resolvedAppId, domainId })
+        await mcp.callTool('v2_domains_remove', { appId: resolvedAppId, domain: hostname })
       }
     } catch (err) {
       setNotice({ tone: 'error', text: errorMessage(err) })
@@ -368,21 +227,9 @@ export function DomainsView({
           <span style={{ fontSize: 15, fontWeight: 650, color: 'var(--ds-ink)' }}>
             {appName ? `${appName} · Domains` : 'Domains'}
           </span>
-          {domains.length > 0 ? (
-            <button
-              type="button"
-              className="ds-btn ds-ghost-icon ds-icon-30"
-              aria-label="Refresh all domains"
-              disabled={busyKey !== null}
-              onClick={() => void handleRefresh()}
-            >
-              <Glyph name="refresh" size={14} />
-            </button>
-          ) : null}
         </div>
       ) : null}
 
-      {/* Single unified omnibox — Search to buy OR type any owned domain to connect */}
       <div className="ds-dom-bar">
         <Glyph name="search" size={15} color="var(--ds-ink-muted)" />
         <input
@@ -390,7 +237,7 @@ export function DomainsView({
           className="ds-dom-input"
           aria-label="Search or enter a domain"
           placeholder={
-            suggestedBase ? `${suggestedBase}.com or your domain` : 'Add or search a domain'
+            suggestedBase ? `${suggestedBase}.com or your domain` : 'Search or link a domain'
           }
           value={input}
           onChange={(e) => {
@@ -420,8 +267,8 @@ export function DomainsView({
           type="button"
           className="ds-btn ds-dom-submit"
           aria-label={
-            directConnectMode && typed.hostname
-              ? `Connect ${typed.hostname}`
+            directLinkMode && typed.hostname
+              ? `Link ${typed.hostname}`
               : 'Check domain availability'
           }
           disabled={!input.trim() || busyKey !== null}
@@ -429,16 +276,15 @@ export function DomainsView({
         >
           {busyKey === 'search'
             ? 'Checking…'
-            : directConnectMode
-              ? busyKey === `connect:${typed.hostname}`
-                ? 'Adding…'
-                : 'Connect'
+            : directLinkMode
+              ? busyKey === `link:${typed.hostname}`
+                ? 'Linking…'
+                : 'Link'
               : 'Search'}
         </button>
       </div>
 
-      {/* Contextual single-line helper: instant connect for apex domains OR 1-click app-slug search */}
-      {typed.hostname && !typed.isSubdomain && !alreadyConnectedTyped ? (
+      {typed.hostname && !typed.isSubdomain && !alreadyLinkedTyped ? (
         <div className="ds-dom-inline-action">
           <div className="ds-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
             <Glyph name="plug" size={13.5} color="var(--ds-ink-secondary)" />
@@ -449,14 +295,14 @@ export function DomainsView({
           <button
             type="button"
             className="ds-btn ds-dom-link-btn"
-            aria-label={`Connect existing ${typed.hostname}`}
+            aria-label={`Link ${typed.hostname}`}
             disabled={busyKey !== null}
-            onClick={() => void handleConnect(typed.hostname!)}
+            onClick={() => void handleLink(typed.hostname!)}
           >
-            {busyKey === `connect:${typed.hostname}` ? 'Connecting…' : 'Connect for free'}
+            {busyKey === `link:${typed.hostname}` ? 'Linking…' : 'Link domain'}
           </button>
         </div>
-      ) : !searchResult && suggestedBase && !directConnectMode ? (
+      ) : !searchResult && suggestedBase && !directLinkMode ? (
         <div className="ds-row-between" style={{ paddingInline: 2 }}>
           <button
             type="button"
@@ -467,11 +313,6 @@ export function DomainsView({
             <Glyph name="search" size={12} color="var(--ds-ink-muted)" />
             <span>Search {suggestedBase} domains</span>
           </button>
-          {rateLimit ? (
-            <span className="ds-tabular" style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-              {rateLimit.remaining}/{rateLimit.limit} left
-            </span>
-          ) : null}
         </div>
       ) : null}
 
@@ -479,40 +320,24 @@ export function DomainsView({
         <div role="status" className={`ds-dom-notice is-${notice.tone}`}>
           <span className={`ds-publish-dot is-${notice.tone}`} aria-hidden="true" />
           <span style={{ flex: 1, minWidth: 0 }}>{notice.text}</span>
-          {notice.url ? (
-            <button
-              type="button"
-              className="ds-btn ds-dom-link-btn"
-              onClick={() => openUrl(notice.url!)}
-            >
-              Checkout
-            </button>
-          ) : null}
         </div>
       ) : null}
 
-      {/* Data-driven Search Results (clean hairline list, zero nested boxes) */}
       {searchResult ? (
         <section aria-label="Domain search results" className="ds-dom-section">
           <div className="ds-row-between" style={{ paddingBottom: 4 }}>
             <span className="ds-eyebrow">Available &amp; Taken</span>
-            {rateLimit ? (
-              <span className="ds-tabular" style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-                {rateLimit.remaining}/{rateLimit.limit} left
-              </span>
-            ) : null}
           </div>
           <div className="ds-dom-list">
             {searchResult.results.map((opt) => {
-              const isConnected = connectedHostnames.has(opt.domain.toLowerCase())
+              const isLinked = linkedHostnames.has(opt.domain.toLowerCase())
               const isAvail = opt.available === 'available' || opt.available === 'premium'
-              const isBuying = busyKey === `buy:${opt.domain}`
-              const isConnecting = busyKey === `connect:${opt.domain}`
+              const isLinking = busyKey === `link:${opt.domain}`
               return (
                 <div key={opt.domain} className="ds-dom-row">
                   <div className="ds-row" style={{ gap: 9, minWidth: 0, flex: 1 }}>
                     <span
-                      className={`ds-publish-dot is-${isConnected ? 'blue' : isAvail ? 'emerald' : 'neutral'}`}
+                      className={`ds-publish-dot is-${isLinked ? 'blue' : isAvail ? 'emerald' : 'neutral'}`}
                       aria-hidden="true"
                     />
                     <span
@@ -520,14 +345,14 @@ export function DomainsView({
                       style={{
                         fontSize: 13.5,
                         fontWeight: isAvail ? 600 : 480,
-                        color: isAvail || isConnected ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
+                        color: isAvail || isLinked ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
                       }}
                     >
                       {opt.domain}
                     </span>
                   </div>
                   <div className="ds-row" style={{ gap: 10, flexShrink: 0 }}>
-                    {isConnected ? null : isAvail ? (
+                    {isLinked ? null : isAvail ? (
                       <span
                         className="ds-tabular"
                         style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}
@@ -537,29 +362,28 @@ export function DomainsView({
                     ) : (
                       <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>Taken</span>
                     )}
-                    {isConnected ? (
+                    {isLinked ? (
                       <span style={{ fontSize: 12, fontWeight: 580, color: 'var(--ds-emerald)' }}>
-                        Connected
+                        Linked
                       </span>
                     ) : isAvail ? (
                       <button
                         type="button"
                         className="ds-btn ds-dom-buy-btn"
-                        aria-label={`Buy and connect ${opt.domain}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleBuy(opt.domain, opt.priceCents)}
+                        aria-label={`Buy ${opt.domain} on Cloudflare`}
+                        onClick={() => openUrl(opt.buyUrl)}
                       >
-                        {isBuying ? 'Buying…' : 'Buy'}
+                        Buy on Cloudflare
                       </button>
                     ) : (
                       <button
                         type="button"
                         className="ds-btn ds-dom-link-btn"
-                        aria-label={`Connect ${opt.domain}`}
+                        aria-label={`Link ${opt.domain}`}
                         disabled={busyKey !== null}
-                        onClick={() => void handleConnect(opt.domain)}
+                        onClick={() => void handleLink(opt.domain)}
                       >
-                        {isConnecting ? 'Adding…' : 'Connect'}
+                        {isLinking ? 'Linking…' : 'Link'}
                       </button>
                     )}
                   </div>
@@ -570,29 +394,30 @@ export function DomainsView({
         </section>
       ) : null}
 
-      {/* Connected Domains — calm, flat hairline rows with progressive DNS disclosure */}
-      <section aria-label="Connected domains" className="ds-dom-section">
+      <section aria-label="Linked domains" className="ds-dom-section">
         {domains.length > 0 ? (
           <>
             <div className="ds-row-between" style={{ paddingBottom: 4 }}>
-              <span className="ds-eyebrow">Connected · {domains.length}</span>
+              <span className="ds-eyebrow">Linked · {domains.length}</span>
             </div>
             <div className="ds-dom-list">
               {domains.map((dom) => {
-                const isPending = dom.status === 'pending_dns' || dom.status === 'error'
-                const isOpen = expandedId === dom._id || isPending
-                const isRefreshing = busyKey === `refresh:${dom._id}` || busyKey === 'refresh:all'
+                const isUnverified = dom.status === 'unverified'
+                const isOpen = expandedId === dom.domainId || isUnverified
+                const isChecking = busyKey === `check:${dom.domain}`
                 return (
-                  <div key={dom._id} className="ds-dom-item">
+                  <div key={dom.domainId} className="ds-dom-item">
                     <div className="ds-dom-row">
                       <button
                         type="button"
                         className="ds-btn ds-dom-row-main"
                         aria-expanded={isOpen}
-                        onClick={() => setExpandedId((cur) => (cur === dom._id ? null : dom._id))}
+                        onClick={() =>
+                          setExpandedId((cur) => (cur === dom.domainId ? null : dom.domainId))
+                        }
                       >
                         <span
-                          className={`ds-publish-dot is-${dotTone(dom.status)}`}
+                          className={`ds-publish-dot is-${isUnverified ? 'amber' : 'emerald'}`}
                           aria-hidden="true"
                         />
                         <div className="ds-col" style={{ gap: 1, minWidth: 0, flex: 1 }}>
@@ -600,57 +425,46 @@ export function DomainsView({
                             className="ds-mono ds-truncate"
                             style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ds-ink)' }}
                           >
-                            {dom.hostname}
+                            {dom.domain}
                           </span>
                           <span
                             className="ds-truncate"
                             style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}
                           >
-                            {shortMeta(dom)}
+                            {isUnverified ? 'Convex · Unverified' : 'Convex · Verified'}
                           </span>
                         </div>
                       </button>
 
                       <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
-                        {isPending ? (
+                        {isUnverified ? (
                           <button
                             type="button"
                             className="ds-btn ds-dom-link-btn"
-                            aria-label={`Refresh ${dom.hostname}`}
+                            aria-label={`Verify ${dom.domain}`}
                             disabled={busyKey !== null}
-                            onClick={() => void handleRefresh(dom._id, false)}
+                            onClick={() => void handleLink(dom.domain, true)}
                           >
-                            {isRefreshing ? 'Checking…' : 'Refresh'}
+                            {isChecking ? 'Checking…' : 'Check status'}
                           </button>
                         ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="ds-btn ds-ghost-icon ds-icon-30"
-                              aria-label={`Refresh ${dom.hostname}`}
-                              disabled={busyKey !== null}
-                              onClick={() => void handleRefresh(dom._id, false)}
-                            >
-                              <Glyph name="refresh" size={13.5} />
-                            </button>
-                            <button
-                              type="button"
-                              className="ds-btn ds-ghost-icon ds-icon-30"
-                              aria-label={`Open ${dom.hostname}`}
-                              onClick={() => openUrl(dom.url)}
-                            >
-                              <Glyph name="external" size={13.5} />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            className="ds-btn ds-ghost-icon ds-icon-30"
+                            aria-label={`Open ${dom.domain}`}
+                            onClick={() => openUrl(dom.url)}
+                          >
+                            <Glyph name="external" size={13.5} />
+                          </button>
                         )}
                       </div>
                     </div>
 
                     {isOpen ? (
                       <div className="ds-dom-drawer">
-                        {dom.dnsRecords.length > 0 ? (
+                        {dom.records.length > 0 ? (
                           <div className="ds-dom-dns-table">
-                            {dom.dnsRecords.map((rec, idx) => (
+                            {dom.records.map((rec, idx) => (
                               <div
                                 key={`${rec.type}-${rec.name}-${idx}`}
                                 className="ds-dom-dns-line"
@@ -675,7 +489,7 @@ export function DomainsView({
                                 </span>
                                 <span
                                   className={`ds-publish-dot is-${rec.verified ? 'emerald' : 'amber'}`}
-                                  aria-label={rec.verified ? 'Verified' : 'Pending'}
+                                  aria-label={rec.verified ? 'Verified' : 'Unverified'}
                                 />
                                 <button
                                   type="button"
@@ -691,48 +505,22 @@ export function DomainsView({
                           </div>
                         ) : null}
 
-                        <div className="ds-row-between" style={{ gap: 8, paddingTop: 2 }}>
-                          <div className="ds-row" style={{ gap: 12, flexWrap: 'wrap' }}>
-                            {!dom.isPrimary ? (
-                              <button
-                                type="button"
-                                className="ds-btn ds-dom-text-action"
-                                disabled={busyKey !== null}
-                                onClick={() => void handleSetPrimary(dom._id)}
-                              >
-                                Set primary
-                              </button>
-                            ) : null}
-                            {dom.routingMode === 'gateway' && payload?.convexConnected ? (
-                              <button
-                                type="button"
-                                className="ds-btn ds-dom-text-action"
-                                disabled={busyKey !== null}
-                                onClick={() => void handleRefresh(dom._id, true)}
-                              >
-                                Sync to Convex
-                              </button>
-                            ) : null}
-                            {dom.checkoutUrl ? (
-                              <button
-                                type="button"
-                                className="ds-btn ds-dom-text-action"
-                                onClick={() => openUrl(dom.checkoutUrl!)}
-                              >
-                                Finish checkout
-                              </button>
-                            ) : null}
+                        {isUnverified ? (
+                          <div className="ds-row-between" style={{ gap: 8, paddingTop: 2 }}>
+                            <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                              Add these records at your DNS provider, then check status.
+                            </span>
+                            <button
+                              type="button"
+                              className="ds-btn ds-dom-text-action is-danger"
+                              aria-label={`Remove ${dom.domain}`}
+                              disabled={busyKey !== null}
+                              onClick={() => void handleRemove(dom.domainId, dom.domain)}
+                            >
+                              Remove
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            className="ds-btn ds-dom-text-action is-danger"
-                            aria-label={`Remove ${dom.hostname}`}
-                            disabled={busyKey !== null}
-                            onClick={() => void handleRemove(dom._id, dom.hostname)}
-                          >
-                            Remove
-                          </button>
-                        </div>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>

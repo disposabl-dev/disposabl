@@ -446,13 +446,13 @@ describe("disposabl native state machines end-to-end", () => {
     expect("viewer" in api).toBe(false);
     const overview = await t.query(internal.viewer.getOverview, {});
     expect(overview?.machines.map((m) => m.name).sort()).toEqual([
-      "appDomain",
       "deployment",
       "desktopRequest",
       "preview",
       "v2App",
       "v2ConnectionFlow",
       "v2Deployment",
+      "v2Domain",
       "v2Preview",
     ]);
   });

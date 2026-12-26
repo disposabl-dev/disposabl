@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### Custom domains with Cloudflare search and automatic DNS setup
+Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+
+Search available domains with live at-cost Cloudflare pricing, connect your Cloudflare account for one-step DNS setup and domain purchasing, or copy DNS records for any registrar.
+
+- Search domain availability instantly without needing to connect a registrar account, with direct Cloudflare purchase links.
+- Connect Cloudflare to automatically configure required DNS records, verify your custom domain, and keep your app URL updated once verified.
+- Link any existing domain idempotently to view its live verification status and required DNS records, with unverified domains safe to remove and verified domains locked against accidental deletion.
+
 ### App visibility, private invites, and public Showcase
 Platforms: Web, iOS, Android, Mac, CLI, MCP, API
 

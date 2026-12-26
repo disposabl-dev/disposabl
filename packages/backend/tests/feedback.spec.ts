@@ -109,47 +109,32 @@ describe("/api/feedback deployment-JWT relay", () => {
         convexProjectId: 101,
         convexSiteUrl: "https://cool-chef-123.convex.site",
       });
-      await ctx.db.insert("appDomains", {
+      await ctx.db.insert("v2Domains", {
         userId,
         appId,
         hostname: "orbit.example.com",
         apexDomain: "orbit.example.com",
         isApex: true,
-        routingMode: "gateway",
-        source: "external",
-        isPrimary: true,
-        verificationToken: "tok_active",
+        deploymentName: "cool-chef-123",
         state: {
-          kind: "active",
-          dnsRecords: [],
-          convexSyncStatus: "synced",
-          statusSummary: "Active",
+          kind: "verified",
           verifiedAt: Date.now(),
           lastCheckedAt: Date.now(),
         },
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
       });
-      await ctx.db.insert("appDomains", {
+      await ctx.db.insert("v2Domains", {
         userId,
         appId,
         hostname: "pending.example.com",
         apexDomain: "pending.example.com",
         isApex: false,
-        routingMode: "gateway",
-        source: "external",
-        isPrimary: false,
-        verificationToken: "tok_pending",
+        deploymentName: "cool-chef-123",
         state: {
-          kind: "pending_dns",
-          dnsRecords: [],
-          convexSyncStatus: "pending_verification",
-          statusSummary: "Pending",
+          kind: "unverified",
           lastCheckedAt: Date.now(),
           nextCheckAt: Date.now() + 60_000,
+          checkCount: 0,
         },
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
       });
       await ctx.db.insert("previews", {
         appId,
