@@ -44,10 +44,6 @@ export const settingsSecretItem = v.object({
   name: v.string(),
   target: secretTarget,
   category: secretCategory,
-  fingerprint: v.string(),
-  syncedGithubAt: v.optional(v.number()),
-  syncedConvexAt: v.optional(v.number()),
-  updatedAt: v.number(),
 });
 
 export const appSettingsPayload = v.object({
@@ -213,7 +209,7 @@ async function buildAppSettings(ctx: QueryCtx, userId: Id<"users">, appId: Id<"a
       apple: {
         enabled: appleEnabled,
         ...(appleAuth.servicesId ? { servicesId: appleAuth.servicesId } : {}),
-        usesAccountDefault: appleAuth.source === "account",
+        usesAccountDefault: false,
         ready: !appleMissingReason,
         ...(appleMissingReason ? { missingReason: appleMissingReason } : {}),
       },
@@ -227,13 +223,11 @@ async function buildAppSettings(ctx: QueryCtx, userId: Id<"users">, appId: Id<"a
       },
     },
     secrets: secretRows
-      .map(({ _id, _creationTime, name, target }) => ({
+      .map(({ _id, name, target }) => ({
         _id,
         name,
         target,
         category: classifySecret(name),
-        fingerprint: "",
-        updatedAt: Math.round(_creationTime),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   };
@@ -288,6 +282,8 @@ async function configureAuthImpl(
   const envChanges: Array<{ name: string; value: string | null }> = [];
   const nextSettings = { ...prev };
 
+  let clearAppGoogleAfterSync = false;
+
   if (input.provider === "apple") {
     nextSettings.appleEnabled = input.enabled;
     if (input.servicesId !== undefined || input.teamId !== undefined || input.keyId !== undefined || input.privateKey !== undefined) {
@@ -337,9 +333,13 @@ async function configureAuthImpl(
     if (input.enabled) {
       if (mode === "custom") {
         if (hasCustomInput) {
+          let fallbackSecret: string | undefined;
+          if (!input.clientSecret?.trim() && !input.clientSecretJson?.trim() && appCtx.appConn?.googleAuth) {
+            fallbackSecret = await unsealOrThrow(userId, SCOPES.appGoogleAuth(input.appId), appCtx.appConn.googleAuth.clientSecret, "app Google OAuth secret");
+          }
           const sealed = await sealGoogleAuth(userId, SCOPES.appGoogleAuth(input.appId), {
-            clientId: input.clientId,
-            clientSecret: input.clientSecret,
+            clientId: input.clientId?.trim() || appCtx.appConn?.googleAuth?.clientId,
+            clientSecret: input.clientSecret?.trim() || fallbackSecret,
             clientSecretJson: input.clientSecretJson,
           });
           await ctx.runMutation(internal.v2.connections.internal.patchApp, {
@@ -357,15 +357,13 @@ async function configureAuthImpl(
           { name: "AUTH_GOOGLE_CLIENT_SECRET", value: secret },
         );
       } else {
-        if (appCtx.appConn?.googleAuth) {
-          await ctx.runMutation(internal.v2.connections.internal.patchApp, { userId, appId: input.appId, googleAuth: null });
-        }
         ensure(appCtx.account?.googleAuth, "Save Google OAuth defaults in Account Connections or switch to app-specific credentials.", 400);
         const secret = await unsealOrThrow(userId, SCOPES.googleAuth, appCtx.account.googleAuth.clientSecret, "account Google OAuth secret");
         envChanges.push(
           { name: "AUTH_GOOGLE_CLIENT_ID", value: appCtx.account.googleAuth.clientId },
           { name: "AUTH_GOOGLE_CLIENT_SECRET", value: secret },
         );
+        clearAppGoogleAfterSync = Boolean(appCtx.appConn?.googleAuth);
       }
     } else {
       envChanges.push(
@@ -379,6 +377,10 @@ async function configureAuthImpl(
   if (shouldSync && envChanges.length) {
     await syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, envChanges);
     syncedConvex = true;
+  }
+
+  if (clearAppGoogleAfterSync) {
+    await ctx.runMutation(internal.v2.connections.internal.patchApp, { userId, appId: appCtx.app._id, googleAuth: null });
   }
 
   await ctx.runMutation(internal.apps.settings.patchAuthSettings, {

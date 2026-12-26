@@ -1038,27 +1038,13 @@
                         "system",
                         "custom"
                       ]
-                    },
-                    "fingerprint": {
-                      "type": "string"
-                    },
-                    "syncedGithubAt": {
-                      "type": "number"
-                    },
-                    "syncedConvexAt": {
-                      "type": "number"
-                    },
-                    "updatedAt": {
-                      "type": "number"
                     }
                   },
                   "required": [
                     "_id",
                     "name",
                     "target",
-                    "category",
-                    "fingerprint",
-                    "updatedAt"
+                    "category"
                   ],
                   "additionalProperties": false
                 }

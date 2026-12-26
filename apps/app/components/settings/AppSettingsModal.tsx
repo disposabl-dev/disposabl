@@ -20,7 +20,7 @@ import {
   type LiveAuthCheckResult,
   type SecretTarget,
 } from '../../lib/settingsData'
-import { formatRelativeTime, type AppItem } from '../../lib/types'
+import type { AppItem } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
@@ -720,10 +720,7 @@ function AppSettingsContent({
                 <div key={item._id} className="ds-settings-row">
                   <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
                     <span className="ds-settings-row-title ds-mono ds-truncate">{item.name}</span>
-                    <span className="ds-settings-row-sub ds-mono ds-tabular">
-                      {item.target} · ····{item.fingerprint.slice(0, 6)} ·{' '}
-                      {formatRelativeTime(item.updatedAt)}
-                    </span>
+                    <span className="ds-settings-row-sub ds-mono ds-tabular">{item.target}</span>
                   </div>
                   <button
                     type="button"
@@ -775,7 +772,7 @@ function AppSettingsContent({
                           {item.name}
                         </span>
                         <span className="ds-settings-row-sub ds-mono ds-tabular">
-                          {item.target} · ····{item.fingerprint.slice(0, 6)}
+                          {item.target}
                         </span>
                       </div>
                       <span className="ds-publish-pill is-neutral">{item.category}</span>
