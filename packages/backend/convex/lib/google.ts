@@ -87,6 +87,15 @@ export async function collectGoogleSecrets(
     for (const name of ANDROID_KS_VARS) gh.push([name, null]);
   }
 
+  if (hasAndroid && appConn?.androidPush) {
+    gh.push([
+      "GOOGLE_SERVICES_JSON",
+      appConn.androidPush.googleServicesJson
+        ? await unsealOrThrow(userId, SCOPES.appAndroidPush(app._id), appConn.androidPush.googleServicesJson, "Android google-services.json")
+        : null,
+    ]);
+  }
+
   if (app.features.includes("authentication") || appConn?.googleAuth || appConn?.googleAuthDisabled || opts.clearUnconfiguredAuth) {
     const auth = resolveGoogleAuth(app, account, appConn);
     if (auth.ready && auth.creds) {

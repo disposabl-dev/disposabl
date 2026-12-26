@@ -1,7 +1,7 @@
 import { defineMachine } from "@convex-dev/state-machines";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
-import schema, { cloudflareConnection, convexConnection, githubConnection } from "../schema";
+import schema, { cloudflareConnection, convexConnection, githubConnection, googleCloudConnection } from "../schema";
 
 export const CONNECTION_FLOW_TTL_MS = 10 * 60_000;
 
@@ -10,7 +10,7 @@ export const connectionFlowMachine = defineMachine(
   {
     name: "connectionFlow",
     table: "connectionFlows",
-    description: "Short-lived GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.",
+    description: "Short-lived GitHub, Convex, Cloudflare, or Google Cloud OAuth handshake from link generation through one-time claim and persistence.",
     events: {
       server: {
         START: { stateHash: v.string() },
@@ -20,6 +20,7 @@ export const connectionFlowMachine = defineMachine(
             v.object({ github: githubConnection }),
             v.object({ convex: convexConnection }),
             v.object({ cloudflare: cloudflareConnection }),
+            v.object({ googleCloud: googleCloudConnection }),
           ),
         },
         SUPERSEDE: {},
@@ -62,7 +63,13 @@ export const connectionFlowMachine = defineMachine(
       notExpired: (_ctx, { state }) => state.expiresAt > Date.now(),
       providerMatches: (_ctx, { row, event }) =>
         row.provider ===
-        ("github" in event.connection ? "github" : "convex" in event.connection ? "convex" : "cloudflare"),
+        ("github" in event.connection
+          ? "github"
+          : "convex" in event.connection
+            ? "convex"
+            : "cloudflare" in event.connection
+              ? "cloudflare"
+              : "googleCloud"),
     },
     effects: {
       start: async (_ctx, { event }) => ({ kind: "pending", stateHash: event.stateHash }),
@@ -76,6 +83,13 @@ export const connectionFlowMachine = defineMachine(
     },
     jobs: {
       resumePausedApps: async (ctx, { row }) => {
+        if (row.provider === "googleCloud") {
+          await ctx.runMutation(internal.notifications.internal.resumeAwaiting, {
+            userId: row.userId,
+            provider: "androidPush",
+          });
+          return;
+        }
         await ctx.runMutation(internal.apps.internal.resumePausedForUser, { userId: row.userId });
       },
     },

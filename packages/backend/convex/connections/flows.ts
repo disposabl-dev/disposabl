@@ -11,6 +11,7 @@ import {
   type EligibleInstallation,
 } from "../lib/github";
 import { verifyCloudflareCode } from "../lib/cloudflare";
+import { verifyGoogleCloudCode } from "../lib/googleCloud";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 
@@ -57,7 +58,7 @@ export function callback(provider: Provider) {
       if (provider === "github" && inst && !code && (setup === "update" || setup === "install")) {
         return new Response(null, { status: 302, headers: { ...headers, Location: githubAuthorizationUrl(`${state}.${id}`) } });
       }
-      ensure(code && code.length <= 512, `Invalid ${name} authorization code.`, 400);
+      ensure(code && code.length <= 2048, `Invalid ${name} authorization code.`, 400);
       const stateHash = await hashState(state);
       if (provider === "github" && !id) {
         const expiresAt = await ctx.runQuery(internal.connections.internal.checkPendingFlow, { provider, stateHash });
@@ -76,7 +77,9 @@ export function callback(provider: Provider) {
             ? { github: await verifyInstallation(code, userId, id) }
             : provider === "convex"
               ? { convex: await verifyTeam(code, userId) }
-              : { cloudflare: await verifyCloudflareCode(code, userId) },
+              : provider === "cloudflare"
+                ? { cloudflare: await verifyCloudflareCode(code, userId) }
+                : { googleCloud: await verifyGoogleCloudCode(code, userId) },
       });
       return text(`${name} connected. You may close this window.`);
     } catch (e) {

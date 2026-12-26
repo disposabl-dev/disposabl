@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { buildApnsSavePayload } from "./notifications.mjs";
 
 function parseFlags(tokens, allowed) {
   const result = {};
@@ -51,6 +52,7 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
         "",
         "Account Connections (configure once, reuse across all apps):",
         "  connect-apple  --key <AuthKey_*.p8> [--team <TEAM_ID>] [--key-id <ID>]",
+        "  connect-apns   --key <AuthKey_*.p8> [--team <TEAM_ID>] [--key-id <ID>] [--env <both|production|sandbox>]",
         "  connect-google [--file <client_secret.json>] [--client-id <ID> --client-secret <SECRET>]",
         "  connections    Show saved account-level Apple/Google sign-in defaults",
         "",
@@ -84,6 +86,10 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
       ...(file ? { privateKey: file.content, fileName: file.fileName } : {}),
     };
     return output(await callApi("connections/save", "POST", { appleAuth }));
+  }
+
+  if (sub === "connect-apns") {
+    return output(await callApi("connections/save", "POST", { apns: buildApnsSavePayload(rest) }));
   }
 
   if (sub === "connect-google") {
@@ -205,6 +211,6 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
   }
 
   throw new Error(
-    `Unknown auth subcommand "${sub}". Choose connect-apple, connect-google, connections, enable, disable or status.`,
+    `Unknown auth subcommand "${sub}". Choose connect-apple, connect-apns, connect-google, connections, enable, disable or status.`,
   );
 }

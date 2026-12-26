@@ -9,6 +9,7 @@ import { oauthProvider } from "../states";
 import {
   accountAppleAuthArg,
   accountView,
+  apnsArg,
   appAppleAuthArg,
   appleStoreArg,
   appView,
@@ -49,6 +50,7 @@ export const save = action({
     appleAuth: v.optional(accountAppleAuthArg),
     googleAuth: v.optional(googleAuthArg),
     apple: v.optional(appleStoreArg),
+    apns: v.optional(apnsArg),
     play: v.optional(v.object({ serviceAccount: v.string() })),
   },
   returns: accountView,

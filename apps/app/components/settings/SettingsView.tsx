@@ -14,8 +14,9 @@ import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
+import { ApnsCredentialsForm } from './ApnsCredentialsForm'
 
-export type SettingsFocusSection = 'overview' | 'apple' | 'google'
+export type SettingsFocusSection = 'overview' | 'apple' | 'google' | 'googleCloud' | 'apns'
 
 function LiveSettingsBody({
   initialSection = 'overview',
@@ -45,8 +46,17 @@ function LiveSettingsBody({
     : null
   const [appleOpen, setAppleOpen] = useState(initialSection === 'apple')
   const [googleOpen, setGoogleOpen] = useState(initialSection === 'google')
-  const [connectingProvider, setConnectingProvider] = useState<'github' | 'convex' | null>(null)
-  const [disconnectingCloudflare, setDisconnectingCloudflare] = useState(false)
+  const [apnsOpen, setApnsOpen] = useState(initialSection === 'apns')
+  const [connectingProvider, setConnectingProvider] = useState<
+    'github' | 'convex' | 'googleCloud' | null
+  >(null)
+  const [pendingGcFlow, setPendingGcFlow] = useState<{
+    url: string
+    prevConnectedAt?: number
+  } | null>(null)
+  const [disconnectingSlot, setDisconnectingSlot] = useState<'cloudflare' | 'googleCloud' | null>(
+    null,
+  )
 
   const [appleTeamId, setAppleTeamId] = useState('')
   const [appleKeyId, setAppleKeyId] = useState('')
@@ -63,6 +73,8 @@ function LiveSettingsBody({
 
   const savedApple = accountConn?.appleAuth ?? null
   const savedGoogle = accountConn?.googleAuth ?? null
+  const savedGoogleCloud = accountConn?.googleCloud ?? null
+  const savedApns = accountConn?.apns ?? null
 
   const openAppleEditor = () => {
     hapticSelection()
@@ -83,19 +95,20 @@ function LiveSettingsBody({
     setGoogleOpen((v) => !v)
   }
 
-  const handleConnectOauth = async (provider: 'github' | 'convex') => {
+  const handleConnectOauth = async (provider: 'github' | 'convex' | 'googleCloud') => {
     if (connectingProvider) return
     setConnectingProvider(provider)
     hapticSelection()
     try {
       const flow = await connectProvider(provider)
       if (flow?.url) {
+        if (provider === 'googleCloud')
+          setPendingGcFlow({ url: flow.url, prevConnectedAt: savedGoogleCloud?.connectedAt })
         await openExternalUrl(flow.url)
       } else {
-        showToast(
-          `Sign in first to connect ${provider === 'github' ? 'GitHub' : 'Convex'}`,
-          'neutral',
-        )
+        const label =
+          provider === 'github' ? 'GitHub' : provider === 'convex' ? 'Convex' : 'Google Cloud'
+        showToast(`Sign in first to connect ${label}`, 'neutral')
       }
     } catch (err) {
       showToast(settingsErrorMessage(err), 'error')
@@ -207,17 +220,18 @@ function LiveSettingsBody({
     }
   }
 
-  const handleDisconnectCloudflare = async () => {
-    if (disconnectingCloudflare) return
-    setDisconnectingCloudflare(true)
+  const handleDisconnectOauth = async (slot: 'cloudflare' | 'googleCloud') => {
+    if (disconnectingSlot) return
+    setDisconnectingSlot(slot)
     hapticSelection()
     try {
-      await disconnectSlot({ slot: 'cloudflare' })
-      showToast('Cloudflare disconnected', 'neutral')
+      await disconnectSlot({ slot })
+      if (slot === 'googleCloud') setPendingGcFlow(null)
+      showToast(`${slot === 'cloudflare' ? 'Cloudflare' : 'Google Cloud'} disconnected`, 'neutral')
     } catch (err) {
       showToast(settingsErrorMessage(err), 'error')
     } finally {
-      setDisconnectingCloudflare(false)
+      setDisconnectingSlot(null)
     }
   }
 
@@ -331,11 +345,11 @@ function LiveSettingsBody({
               <button
                 type="button"
                 className="ds-btn ds-secondary-pill ds-pill-sm"
-                disabled={disconnectingCloudflare}
+                disabled={disconnectingSlot === 'cloudflare'}
                 style={{ color: 'var(--ds-error)' }}
-                onClick={() => void handleDisconnectCloudflare()}
+                onClick={() => void handleDisconnectOauth('cloudflare')}
               >
-                {disconnectingCloudflare ? 'Disconnecting…' : 'Disconnect'}
+                {disconnectingSlot === 'cloudflare' ? 'Disconnecting…' : 'Disconnect'}
               </button>
             </div>
           ) : null}
@@ -572,6 +586,110 @@ function LiveSettingsBody({
                   </button>
                 </div>
               </div>
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      <section className="ds-col" style={{ gap: 8 }}>
+        <span className="ds-eyebrow">Push Notifications</span>
+        <div className="ds-settings-group">
+          <div className="ds-col" style={{ gap: 0 }}>
+            <div className="ds-settings-row">
+              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                <PlatformIcon platform="android" size={18} monochrome />
+                <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                  <span className="ds-settings-row-title">Google Cloud</span>
+                  <span className="ds-settings-row-sub">
+                    {savedGoogleCloud
+                      ? savedGoogleCloud.email
+                      : 'Android push provisioning via Firebase Cloud Messaging'}
+                  </span>
+                </div>
+              </div>
+              <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
+                {savedGoogleCloud ? (
+                  <button
+                    type="button"
+                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                    disabled={disconnectingSlot === 'googleCloud'}
+                    style={{ color: 'var(--ds-error)' }}
+                    onClick={() => void handleDisconnectOauth('googleCloud')}
+                  >
+                    {disconnectingSlot === 'googleCloud' ? 'Disconnecting…' : 'Disconnect'}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={`ds-btn ${savedGoogleCloud ? 'ds-secondary-pill' : 'ds-primary-pill'} ds-pill-sm`}
+                  disabled={connectingProvider === 'googleCloud'}
+                  onClick={() => void handleConnectOauth('googleCloud')}
+                >
+                  {connectingProvider === 'googleCloud'
+                    ? 'Opening…'
+                    : savedGoogleCloud
+                      ? 'Reconnect'
+                      : 'Connect'}
+                </button>
+              </div>
+            </div>
+            {pendingGcFlow && savedGoogleCloud?.connectedAt === pendingGcFlow.prevConnectedAt ? (
+              <div className="ds-settings-editor">
+                <span className="text-xs text-muted-foreground">
+                  If your browser blocked the new tab, open Google Cloud authorization directly:
+                </span>
+                <button
+                  type="button"
+                  className="ds-btn ds-primary-pill ds-pill-sm"
+                  style={{ alignSelf: 'flex-start' }}
+                  onClick={() => {
+                    hapticSelection()
+                    void openExternalUrl(pendingGcFlow.url)
+                  }}
+                >
+                  <span>Open Google Cloud OAuth</span>
+                  <Glyph name="external" size={13} />
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="ds-col" style={{ gap: 0 }}>
+            <div className="ds-settings-row">
+              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                <PlatformIcon platform="ios" size={18} monochrome />
+                <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                  <span className="ds-settings-row-title">Apple Push Notifications (APNs)</span>
+                  <span className="ds-settings-row-sub">
+                    {savedApns
+                      ? `Team ${savedApns.teamId}${savedApns.production ? ` · Prod ${savedApns.production.keyId}` : ''}${savedApns.sandbox ? ` · Sandbox ${savedApns.sandbox.keyId}` : ''}`
+                      : 'Team-scoped .p8 key for iOS push notifications'}
+                  </span>
+                </div>
+              </div>
+              <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
+                {savedApns ? <span className="ds-status-pill is-emerald">Saved</span> : null}
+                <button
+                  type="button"
+                  className="ds-btn ds-secondary-pill ds-pill-sm"
+                  aria-expanded={apnsOpen}
+                  onClick={() => {
+                    hapticSelection()
+                    setApnsOpen((v) => !v)
+                  }}
+                >
+                  {apnsOpen ? 'Hide' : savedApns ? 'Edit' : 'Configure'}
+                </button>
+              </div>
+            </div>
+            {apnsOpen ? (
+              <ApnsCredentialsForm
+                saved={savedApns}
+                onSaved={() => {
+                  setApnsOpen(false)
+                  showToast('APNs key saved', 'success')
+                }}
+              />
             ) : null}
           </div>
         </div>

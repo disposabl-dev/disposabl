@@ -9,23 +9,29 @@ import { connectionFlowMachine } from "../machines";
 import schema, {
   secretTarget,
   androidKeystore,
+  androidPushConnection,
   appleIosCert,
   appleMacosCert,
+  applePushConnection,
   cloudflareConnection,
   convexConnection,
   githubConnection,
   googleAuthConnection,
+  googleCloudConnection,
   playConnection,
 } from "../schema";
 import { oauthProvider } from "../states";
 import { readAccount } from "../lib/account";
 import {
+  apnsEnvironment,
   collectAppleSecrets,
   mergeAccountAppleAuth,
+  mergeApns,
   mergeAppAppleAuth,
   mergeAppleStore,
   resolveAppleAuth,
   sealAccountAppleAuth,
+  sealApns,
   sealAppAppleAuth,
   sealAppleStore,
 } from "../lib/apple";
@@ -35,10 +41,11 @@ import { defined, SCOPES, secretName, unsealOrThrow } from "../lib/crypto";
 import { primaryVerifiedDomain } from "../lib/domains";
 import { githubConnectionKey, githubFlowUrls, syncGithubSecrets, type SecretChange } from "../lib/github";
 import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogleAuth, sealPlayAccount } from "../lib/google";
+import { googleCloudConnectionKey, googleCloudFlowUrl } from "../lib/googleCloud";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
-const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple"] as const;
-const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
+const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleCloud", "googleAuth", "play", "appleAuth", "apple", "apns"] as const;
+const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore", "androidPush", "applePush"] as const;
 
 type FlowCtx = JobCtx<DataModel> & InternalCtx;
 type OAuthProvider = Infer<typeof oauthProvider>;
@@ -50,8 +57,10 @@ async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">
 }
 
 export const disconnectSlot = v.union(
-  v.literal("github"), v.literal("convex"), v.literal("cloudflare"), v.literal("appleAuth"), v.literal("googleAuth"),
-  v.literal("apple"), v.literal("appleIosCert"), v.literal("appleMacosCert"), v.literal("play"),
+  v.literal("github"), v.literal("convex"), v.literal("cloudflare"), v.literal("googleCloud"),
+  v.literal("appleAuth"), v.literal("googleAuth"),
+  v.literal("apple"), v.literal("appleIosCert"), v.literal("appleMacosCert"),
+  v.literal("apns"), v.literal("apnsProduction"), v.literal("apnsSandbox"), v.literal("play"),
 );
 
 export const certArg = v.object({ p12: v.string(), password: v.string() });
@@ -59,17 +68,32 @@ export const googleAuthArg = v.object({ clientId: v.optional(v.string()), client
 export const accountAppleAuthArg = v.object({ teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()), fileName: v.optional(v.string()) });
 export const appAppleAuthArg = v.object({ servicesId: v.optional(v.string()), teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()), fileName: v.optional(v.string()) });
 export const appleStoreArg = v.object({ issuerId: v.optional(v.string()), keyId: v.optional(v.string()), apiKey: v.optional(v.string()), fileName: v.optional(v.string()), iosCert: v.optional(certArg), macosCert: v.optional(certArg) });
+export const apnsKeyArg = v.object({ keyId: v.optional(v.string()), privateKey: v.optional(v.string()), fileName: v.optional(v.string()) });
+export const apnsArg = v.object({
+  teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()), fileName: v.optional(v.string()),
+  environment: v.optional(apnsEnvironment), production: v.optional(apnsKeyArg), sandbox: v.optional(apnsKeyArg),
+});
 export const keystoreArg = v.object({ alias: v.string(), base64: v.string(), password: v.string() });
 
 export const accountView = v.object({
   github: v.union(v.object({ owner: v.string(), login: v.string() }), v.null()),
   convex: v.union(v.object({ teamId: v.number(), teamSlug: v.string() }), v.null()),
   cloudflare: v.union(v.object({ accountId: v.string(), accountName: v.string() }), v.null()),
+  googleCloud: v.union(v.object({ email: v.string(), scopes: v.array(v.string()), connectedAt: v.number() }), v.null()),
   appleAuth: v.union(v.object({ teamId: v.string(), keyId: v.string() }), v.null()),
   googleAuth: v.union(v.object({ clientId: v.string() }), v.null()),
   apple: v.union(v.object({ issuerId: v.string(), keyId: v.string(), iosCert: v.optional(v.object({ sha1: v.string(), expiresAt: v.number() })), macosCert: v.optional(v.object({ identity: v.string(), expiresAt: v.number() })) }), v.null()),
+  apns: v.union(v.object({ teamId: v.string(), production: v.optional(v.object({ keyId: v.string() })), sandbox: v.optional(v.object({ keyId: v.string() })) }), v.null()),
   play: v.union(v.object({ clientEmail: v.string() }), v.null()),
 });
+
+export const androidPushView = v.object({
+  projectId: v.string(), projectNumber: v.string(), androidAppId: v.string(), packageName: v.string(), hasGoogleServicesJson: v.boolean(),
+});
+
+export function presentAndroidPush(conn: Doc<"appConnections">["androidPush"]): Infer<typeof androidPushView> | null {
+  return conn ? { projectId: conn.projectId, projectNumber: conn.projectNumber, androidAppId: conn.androidAppId, packageName: conn.packageName, hasGoogleServicesJson: Boolean(conn.googleServicesJson) } : null;
+}
 
 export const appView = v.object({
   appId: v.id("apps"),
@@ -78,6 +102,8 @@ export const appView = v.object({
   googleAuth: v.object({ ready: v.boolean(), source: v.union(v.literal("app"), v.literal("account"), v.null()), clientId: v.optional(v.string()) }),
   apple: v.object({ ready: v.boolean(), testflightReady: v.boolean(), notarizationReady: v.boolean() }),
   play: v.object({ ready: v.boolean(), keystoreAlias: v.optional(v.string()) }),
+  androidPush: v.optional(v.union(androidPushView, v.null())),
+  applePush: v.optional(v.union(applePushConnection, v.null())),
   secrets: v.array(v.object({ _id: v.id("appSecrets"), name: v.string(), target: secretTarget })),
 });
 
@@ -89,6 +115,8 @@ export const syncView = v.object({
 });
 
 const applePatchArg = v.object({ issuerId: v.optional(v.string()), keyId: v.optional(v.string()), apiKey: v.optional(v.string()), iosCert: v.optional(appleIosCert), macosCert: v.optional(appleMacosCert) });
+const apnsKeyPatchArg = v.object({ keyId: v.optional(v.string()), privateKey: v.optional(v.string()) });
+const apnsPatchArg = v.object({ teamId: v.optional(v.string()), production: v.optional(apnsKeyPatchArg), sandbox: v.optional(apnsKeyPatchArg) });
 const appleAuthPatchArg = v.object({ teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()) });
 const appAppleAuthPatchArg = v.object({ servicesId: v.optional(v.string()), teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()) });
 
@@ -102,11 +130,12 @@ function slotPatch<K extends string>(updates: Partial<Record<K, unknown>>, keys:
 }
 
 export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accountView> {
-  const { github, convex, cloudflare, appleAuth, googleAuth, apple, play } = s ?? {};
+  const { github, convex, cloudflare, googleCloud, appleAuth, googleAuth, apple, apns, play } = s ?? {};
   return {
     github: github ? { owner: github.owner, login: github.member.login } : null,
     convex: convex ? { teamId: convex.teamId, teamSlug: convex.teamSlug } : null,
     cloudflare: cloudflare ? { accountId: cloudflare.accountId, accountName: cloudflare.accountName } : null,
+    googleCloud: googleCloud ? { email: googleCloud.email, scopes: googleCloud.scopes, connectedAt: googleCloud.connectedAt } : null,
     appleAuth: appleAuth ? { teamId: appleAuth.teamId, keyId: appleAuth.keyId } : null,
     googleAuth: googleAuth ? { clientId: googleAuth.clientId } : null,
     apple: apple
@@ -117,6 +146,7 @@ export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accou
           macosCert: apple.macosCert && { identity: apple.macosCert.identity, expiresAt: apple.macosCert.expiresAt },
         }) as NonNullable<Infer<typeof accountView>["apple"]>)
       : null,
+    apns: apns ? (defined({ teamId: apns.teamId, production: apns.production && { keyId: apns.production.keyId }, sandbox: apns.sandbox && { keyId: apns.sandbox.keyId } }) as NonNullable<Infer<typeof accountView>["apns"]>) : null,
     play: play ? { clientEmail: play.clientEmail } : null,
   };
 }
@@ -254,18 +284,21 @@ export const patchAccount = internalMutation({
     github: v.optional(v.union(githubConnection, v.null())),
     convex: v.optional(v.union(convexConnection, v.null())),
     cloudflare: v.optional(v.union(cloudflareConnection, v.null())),
+    googleCloud: v.optional(v.union(googleCloudConnection, v.null())),
     appleAuth: v.optional(v.union(appleAuthPatchArg, v.null())),
     googleAuth: v.optional(v.union(googleAuthConnection, v.null())),
     apple: v.optional(v.union(applePatchArg, v.null())),
+    apns: v.optional(v.union(apnsPatchArg, v.null())),
     play: v.optional(v.union(playConnection, v.null())),
   },
   returns: v.null(),
-  handler: async (ctx, { userId, apple, appleAuth, ...rest }) => {
+  handler: async (ctx, { userId, apple, apns, appleAuth, ...rest }) => {
     const existing = await readAccount(ctx, userId);
     const patch = slotPatch({
       ...rest,
       ...(appleAuth !== undefined ? { appleAuth: appleAuth === null ? null : mergeAccountAppleAuth(existing?.appleAuth, appleAuth) } : {}),
       ...(apple !== undefined ? { apple: apple === null ? null : mergeAppleStore(existing?.apple, apple) } : {}),
+      ...(apns !== undefined ? { apns: apns === null ? null : mergeApns(existing?.apns, apns) } : {}),
     }, ACCOUNT_SLOTS);
     if (!Object.keys(patch).length) return null;
     if (existing) await ctx.db.patch("connections", existing._id, patch);
@@ -283,6 +316,8 @@ export const patchApp = internalMutation({
     googleAuth: v.optional(v.union(googleAuthConnection, v.null())),
     googleAuthDisabled: v.optional(v.union(v.boolean(), v.null())),
     androidKeystore: v.optional(v.union(androidKeystore, v.null())),
+    androidPush: v.optional(v.union(androidPushConnection, v.null())),
+    applePush: v.optional(v.union(applePushConnection, v.null())),
   },
   returns: v.null(),
   handler: async (ctx, { userId, appId, appleAuth, ...rest }) => {
@@ -350,6 +385,19 @@ export const updateCloudflareTokens = internalMutation({
   },
 });
 
+export const updateGoogleCloudTokens = internalMutation({
+  args: { userId: v.id("users"), subject: v.string(), expectedAccessToken: v.string(), accessToken: v.string(), refreshToken: v.optional(v.string()), expiresAt: v.optional(v.number()) },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, subject, expectedAccessToken, accessToken, refreshToken, expiresAt }) => {
+    const saved = await readAccount(ctx, userId);
+    if (saved?.googleCloud?.subject !== subject || saved.googleCloud.accessToken !== expectedAccessToken) return false;
+    await ctx.db.patch("connections", saved._id, {
+      googleCloud: { ...saved.googleCloud, accessToken, ...(refreshToken !== undefined ? { refreshToken } : {}), ...(expiresAt !== undefined ? { expiresAt } : {}) },
+    });
+    return true;
+  },
+});
+
 export const writeAppSecrets = internalMutation({
   args: { userId: v.id("users"), appId: v.id("apps"), rows: v.array(v.object({ name: v.string(), value: v.union(v.string(), v.null()), target: v.optional(secretTarget) })) },
   returns: v.null(),
@@ -387,7 +435,9 @@ export const createFlow = internalMutation({
         ? githubConnectionKey(account?.github)
         : provider === "convex"
           ? convexConnectionKey(account?.convex)
-          : cloudflareConnectionKey(account?.cloudflare);
+          : provider === "cloudflare"
+            ? cloudflareConnectionKey(account?.cloudflare)
+            : googleCloudConnectionKey(account?.googleCloud);
     ensure(current === expected, "Connections changed. Retry connection.");
     await supersedeFlows(ctx, userId, provider);
     return (await connectionFlowMachine.create(ctx, { userId, provider }, { type: "START", stateHash })).id;
@@ -412,13 +462,20 @@ export const saveFlow = internalMutation({
       v.object({ github: githubConnection }),
       v.object({ convex: convexConnection }),
       v.object({ cloudflare: cloudflareConnection }),
+      v.object({ googleCloud: googleCloudConnection }),
     ),
   },
   returns: v.null(),
   handler: async (ctx, { flowId, connection }) => {
     const flow = await ctx.db.get("connectionFlows", flowId);
     const provider: OAuthProvider =
-      "github" in connection ? "github" : "convex" in connection ? "convex" : "cloudflare";
+      "github" in connection
+        ? "github"
+        : "convex" in connection
+          ? "convex"
+          : "cloudflare" in connection
+            ? "cloudflare"
+            : "googleCloud";
     ensure(flow && flow.provider === provider && flow.state.kind === "claimed" && (await ctx.db.get("users", flow.userId)), EXPIRED_MSG);
     ensure((await connectionFlowMachine.trySend(ctx, flowId, { type: "COMPLETE", connection })).status === "done", EXPIRED_MSG);
     return null;
@@ -462,6 +519,8 @@ export const getApp = platform.internalQuery({
       googleAuth: { ready: googleAuth.ready, source: googleAuth.source, ...(googleAuth.clientId ? { clientId: googleAuth.clientId } : {}) },
       apple: { ready: Boolean(account?.apple), testflightReady: Boolean(account?.apple?.iosCert), notarizationReady: Boolean(account?.apple?.macosCert) },
       play: { ready: Boolean(account?.play), ...(appConn?.androidKeystore ? { keystoreAlias: appConn.androidKeystore.alias } : {}) },
+      androidPush: presentAndroidPush(appConn?.androidPush),
+      applePush: appConn?.applePush ?? null,
       secrets: secrets.map(({ _id, name, target }) => ({ _id, name, target })).sort((a, b) => a.name.localeCompare(b.name)),
     };
   },
@@ -469,7 +528,7 @@ export const getApp = platform.internalQuery({
 
 export const startFlow = platform.internalAction({
   platforms: true,
-  description: "Start a private GitHub, Convex, or Cloudflare OAuth connection flow and return its authorization link.",
+  description: "Start a private GitHub, Convex, Cloudflare, or Google Cloud OAuth connection flow and return its authorization link.",
   args: { userId: v.id("users"), provider: oauthProvider },
   returns: v.object({ url: v.string(), fallbackUrl: v.optional(v.string()) }),
   handler: async (ctx, { userId, provider }) => {
@@ -479,52 +538,70 @@ export const startFlow = platform.internalAction({
         ? githubConnectionKey(account?.github)
         : provider === "convex"
           ? convexConnectionKey(account?.convex)
-          : cloudflareConnectionKey(account?.cloudflare);
+          : provider === "cloudflare"
+            ? cloudflareConnectionKey(account?.cloudflare)
+            : googleCloudConnectionKey(account?.googleCloud);
     const state = crypto.randomUUID();
     await ctx.runMutation(internal.connections.internal.createFlow, { userId, provider, stateHash: await hashState(state), expected });
     return provider === "convex"
       ? convexFlowUrl(state)
       : provider === "cloudflare"
         ? cloudflareFlowUrl(state)
-        : githubFlowUrls(state);
+        : provider === "googleCloud"
+          ? googleCloudFlowUrl(state)
+          : githubFlowUrls(state);
   },
 });
 
 export const save = platform.internalAction({
   platforms: true,
-  description: "Save or update account-level Apple Sign-In, Google Sign-In, App Store Connect / macOS notarization certs, or Google Play credentials.",
+  description: "Save or update account-level Apple Sign-In, Google Sign-In, App Store Connect / macOS certs, Apple Push (APNs), or Google Play credentials.",
   args: {
     userId: v.id("users"),
     appleAuth: v.optional(accountAppleAuthArg),
     googleAuth: v.optional(googleAuthArg),
     apple: v.optional(appleStoreArg),
+    apns: v.optional(apnsArg),
     play: v.optional(v.object({ serviceAccount: v.string() })),
   },
   returns: accountView,
-  handler: async (ctx, { userId, appleAuth, googleAuth, apple, play }): Promise<Infer<typeof accountView>> => {
+  handler: async (ctx, { userId, appleAuth, googleAuth, apple, apns, play }): Promise<Infer<typeof accountView>> => {
     const patch = defined({
       appleAuth: appleAuth ? await sealAccountAppleAuth(userId, appleAuth) : undefined,
       googleAuth: googleAuth ? await sealGoogleAuth(userId, SCOPES.googleAuth, googleAuth) : undefined,
       apple: apple ? await sealAppleStore(ctx, userId, apple) : undefined,
+      apns: apns ? await sealApns(userId, apns) : undefined,
       play: play ? await sealPlayAccount(userId, play.serviceAccount) : undefined,
     });
-    if (Object.keys(patch).length) await ctx.runMutation(internal.connections.internal.patchAccount, { userId, ...patch });
+    if (Object.keys(patch).length) {
+      await ctx.runMutation(internal.connections.internal.patchAccount, { userId, ...patch });
+      if (patch.apns || patch.apple) {
+        await ctx.runMutation(internal.notifications.internal.resumeAwaiting, { userId, provider: "applePush" });
+      }
+    }
     return presentAccount(await ctx.runQuery(internal.connections.internal.getAccountRow, { userId }));
   },
 });
 
 export const disconnect = platform.internalMutation({
   platforms: true,
-  description: "Disconnect an account-level connection or Apple signing certificate.",
+  description: "Disconnect an account-level connection, Apple signing certificate, or APNs environment key.",
   args: { userId: v.id("users"), slot: disconnectSlot },
   returns: v.null(),
   handler: async (ctx, { userId, slot }) => {
     const saved = await readAccount(ctx, userId);
-    if (slot === "github" || slot === "convex" || slot === "cloudflare") await supersedeFlows(ctx, userId, slot);
+    if (slot === "github" || slot === "convex" || slot === "cloudflare" || slot === "googleCloud") {
+      await supersedeFlows(ctx, userId, slot);
+    }
     if (!saved) return null;
     const certKey = slot === "appleIosCert" ? "iosCert" : slot === "appleMacosCert" ? "macosCert" : null;
     if (certKey) {
       if (saved.apple?.[certKey]) await ctx.db.patch("connections", saved._id, { apple: { ...saved.apple, [certKey]: undefined } });
+    } else if (slot === "apnsProduction" || slot === "apnsSandbox") {
+      if (saved.apns) {
+        const next = { ...saved.apns, [slot === "apnsProduction" ? "production" : "sandbox"]: undefined };
+        await ctx.db.patch("connections", saved._id, { apns: next.production || next.sandbox ? next : undefined });
+      }
     } else {
       await ctx.db.patch("connections", saved._id, { [slot]: undefined });
     }

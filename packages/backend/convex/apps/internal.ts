@@ -18,7 +18,7 @@ import {
   sanitizeSvgIcon,
   validateIconBytes,
 } from "../lib/core";
-import { appMachine, deploymentMachine, domainMachine, previewMachine } from "../machines";
+import { appMachine, deploymentMachine, domainMachine, notificationProviderMachine, previewMachine } from "../machines";
 import schema, { secretTarget, androidKeystore } from "../schema";
 import {
   appAccessLevel,
@@ -724,6 +724,12 @@ export const purgeRecords = internalMutation({
 
     const appConns = await ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).collect();
     for (const c of appConns) await ctx.db.delete("appConnections", c._id);
+
+    const notifProviders = await ctx.db
+      .query("notificationProviders")
+      .withIndex("by_app_and_provider", (q) => q.eq("appId", appId))
+      .collect();
+    for (const np of notifProviders) await notificationProviderMachine.purge(ctx, np._id, { force: true });
 
     const domains = await ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).take(25);
     for (const dom of domains) {

@@ -69,6 +69,8 @@ type Env = {
   readonly GITHUB_CLIENT_SECRET: string | undefined;
   readonly GITHUB_TOKEN: string | undefined;
   readonly GITHUB_WEBHOOK_SECRET: string | undefined;
+  readonly GOOGLE_CLOUD_OAUTH_CLIENT_ID: string | undefined;
+  readonly GOOGLE_CLOUD_OAUTH_CLIENT_SECRET: string | undefined;
   readonly GOOGLE_PLAY_SERVICE_ACCOUNT: string | undefined;
   readonly OPENROUTER_API_KEY: string;
   readonly PARALLEL_API_KEY: string | undefined;
