@@ -38,7 +38,6 @@ import { appConvex, CONVEX_FREE_PROJECT_LIMIT, countConvexTeamProjects, deleteCo
 import { appGithub, checkGithubRepoExists, deleteGithubRepo, verifyGithubAccess } from "../lib/github";
 import { sealAndroidKeystore } from "../lib/google";
 import {
-  appVisibilityOf,
   getOwnedApp,
   normalizeInviteEmail,
   resolveAppAccess,
@@ -314,7 +313,7 @@ export async function presentApp(
     ...(isOwner ? { packageName: defaultPackageName(githubOwner, app.state.slug) } : {}),
     platforms: app.platforms,
     features: app.features,
-    visibility: appVisibilityOf(app),
+    visibility: app.visibility,
     access,
     status: app.state.kind,
     ...(github ? { github } : {}),
@@ -514,7 +513,7 @@ export const applyUpdate = internalMutation({
 
     const patch: Partial<Pick<Doc<"apps">, "name" | "platforms" | "features" | "visibility" | "iconStorageId">> = {};
     if (name !== undefined) patch.name = validateAppName(name);
-    if (visibility !== undefined && visibility !== appVisibilityOf(app)) patch.visibility = visibility;
+    if (visibility !== undefined && visibility !== app.visibility) patch.visibility = visibility;
 
     let nextPlatforms = app.platforms;
     if (platforms !== undefined) {

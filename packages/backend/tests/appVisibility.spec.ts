@@ -112,7 +112,7 @@ async function seedReadyApp(
       name: opts.name ?? "Orbit Notes",
       platforms: ["web", "ios", "android"],
       features: ["authentication"],
-      ...(opts.visibility ? { visibility: opts.visibility } : {}),
+      visibility: opts.visibility ?? "private",
       state:
         opts.stateKind === "creating_github"
           ? {
@@ -665,5 +665,63 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
           .collect(),
       ),
     ).toEqual([]);
+  });
+
+  test("visibility is required in the apps schema and defaults to private on startCreate", async () => {
+    vi.useFakeTimers();
+    try {
+      const { t } = setupTest();
+      const ownerId = await t.run((ctx) =>
+        ctx.db.insert("users", { provider: "google", verifiedEmail: "owner@example.com" }),
+      );
+      const cxToken = await sealSecret(ownerId, "convex:42", "team:acme|token");
+      await t.run((ctx) =>
+        ctx.db.insert("connections", {
+          userId: ownerId,
+          github: { owner: "acme-org", installationId: "101", member: { id: 7, login: "owner" } },
+          convex: { teamId: 42, teamSlug: "acme", accessToken: cxToken },
+        }),
+      );
+
+      const owner = t.withIdentity({ subject: ownerId });
+      const defaultApp = await owner.mutation(api.apps.index.startCreate, { name: "Default Private" });
+      expect(defaultApp.visibility).toBe("private");
+      const storedDefault = await t.run((ctx) => ctx.db.get("apps", defaultApp.appId));
+      expect(storedDefault?.visibility).toBe("private");
+
+      const unlistedApp = await owner.mutation(api.apps.index.startCreate, {
+        name: "Explicit Unlisted",
+        visibility: "unlisted",
+      });
+      expect(unlistedApp.visibility).toBe("unlisted");
+      const storedUnlisted = await t.run((ctx) => ctx.db.get("apps", unlistedApp.appId));
+      expect(storedUnlisted?.visibility).toBe("unlisted");
+
+      // Direct insert without visibility is rejected by Convex schema validation
+      await expect(
+        t.run((ctx) =>
+          ctx.db.insert("apps", {
+            userId: ownerId,
+            idempotencyKey: "missing-visibility",
+            name: "No Visibility",
+            platforms: ["web"],
+            features: [],
+            state: {
+              kind: "creating_github",
+              slug: "no-visibility",
+              slugAttempt: 1,
+              githubOwner: "acme-org",
+              githubInstallationId: "101",
+              convexTeamId: 42,
+              retryCount: 0,
+              opSeq: 1,
+              deadlineAt: Date.now() + 60_000,
+            },
+          } as unknown as Parameters<typeof ctx.db.insert<"apps">>[1]),
+        ),
+      ).rejects.toThrow(/visibility/i);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

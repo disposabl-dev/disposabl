@@ -95,6 +95,7 @@ async function seedUserAndApps(
       name: "Orbit V2",
       platforms: ["web"],
       features: [],
+      visibility: "private",
       state: {
         kind: "ready",
         slug: "orbit-v2",

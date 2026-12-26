@@ -50,7 +50,7 @@ function ShareAppModalContent({
   onClose: () => void
 }) {
   const { showToast } = useWorkspace()
-  const [visibility, setVisibility] = useState<AppVisibility>(app.visibility ?? 'private')
+  const [visibility, setVisibility] = useState<AppVisibility>(app.visibility)
   const [savingVisibility, setSavingVisibility] = useState(false)
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<AppMemberRole>('read')
@@ -59,7 +59,7 @@ function ShareAppModalContent({
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (app.visibility) setVisibility(app.visibility)
+    setVisibility(app.visibility)
   }, [app.visibility])
 
   const currentVisibility = visibility

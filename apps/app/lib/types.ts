@@ -51,7 +51,7 @@ export type AppItem = {
   features?: Array<'authentication'>
   githubOwner?: string
   githubRepoName?: string
-  visibility?: AppVisibility
+  visibility: AppVisibility
   access?: AppAccessLevel
   _creationTime: number
   deployments: AppDeployment[]
