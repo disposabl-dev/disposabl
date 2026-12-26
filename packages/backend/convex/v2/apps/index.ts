@@ -138,8 +138,7 @@ export const getBySlug = query({
   handler: async (ctx, { slug }): Promise<V2AppSummary | null> => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
-    const app = await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first();
-    return app?.userId === userId ? presentV2AppSummary(ctx, app, "owner") : null;
+    return ctx.runQuery(internal.v2.apps.internal.getBySlug, { userId, slug });
   },
 });
 

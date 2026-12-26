@@ -315,6 +315,11 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
     expect(readEntry.app.packageName).toBeUndefined();
     expect(readEntry.previewCount).toBe(0);
     expect(readEntry.deployments.map((d) => d.platform).sort()).toEqual(["ios", "web"]);
+    const readerBySlug = await reader.query(api.v2.apps.index.getBySlug, { slug: readEntry.app.slug });
+    expect(readerBySlug?.app.access).toBe("read");
+    expect(readerBySlug?.app.github).toBeUndefined();
+    expect(readerBySlug?.deployments.map((d) => d.platform).sort()).toEqual(["ios", "web"]);
+    expect(await stranger.query(api.v2.apps.index.getBySlug, { slug: readEntry.app.slug })).toBeNull();
     expect(await reader.query(api.v2.previews.index.list, { appId })).toEqual([]);
     expect(await reader.query(api.v2.apps.index.listMembers, { appId })).toEqual([]);
     await expect(
@@ -330,6 +335,9 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
     expect(writeEntry.app.convex).toBeUndefined();
     expect(writeEntry.app.packageName).toBeUndefined();
     expect(writeEntry.deployments.map((d) => d.platform).sort()).toEqual(["android", "ios", "web"]);
+    const writerBySlug = await writer.query(api.v2.apps.index.getBySlug, { slug: writeEntry.app.slug });
+    expect(writerBySlug?.app.access).toBe("write");
+    expect(writerBySlug?.deployments.map((d) => d.platform).sort()).toEqual(["android", "ios", "web"]);
 
     const writerPreviews = await writer.query(api.v2.previews.index.list, { appId });
     expect(writerPreviews).toHaveLength(1);

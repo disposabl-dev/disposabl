@@ -179,6 +179,26 @@ function detectRasterMime(bytes: Uint8Array): "image/png" | "image/jpeg" | "imag
   return null;
 }
 
+export function validateIconBytes(
+  bytes: Uint8Array<ArrayBuffer>,
+  declaredContentType?: string,
+): { bytes: Uint8Array<ArrayBuffer>; contentType: string } {
+  ensure(bytes.byteLength > 0 && bytes.byteLength <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
+  const detected = detectRasterMime(bytes);
+  if (detected) return { bytes, contentType: detected };
+
+  const declared = declaredContentType?.split(";", 1)[0].trim().toLowerCase() ?? "";
+  if (!declared || declared === "image/svg+xml") {
+    const cleanSvg = sanitizeSvgIcon(new TextDecoder().decode(bytes));
+    const encoded = new TextEncoder().encode(cleanSvg);
+    const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+    out.set(encoded);
+    return { bytes: out, contentType: "image/svg+xml" };
+  }
+
+  throw new HttpError("App icon must be a valid PNG, JPEG, WebP, or SVG image.", 400);
+}
+
 export function parseIconDataUrl(raw: string): { bytes: Uint8Array<ArrayBuffer>; contentType: string } {
   const match = DATA_URL_RE.exec(raw.trim());
   ensure(match, "App icon data URL must be a base64 PNG, JPEG, WebP, or SVG image.", 400);
@@ -194,17 +214,5 @@ export function parseIconDataUrl(raw: string): { bytes: Uint8Array<ArrayBuffer>;
   }
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  ensure(bytes.byteLength > 0 && bytes.byteLength <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
-
-  if (declared === "image/svg+xml") {
-    const cleanSvg = sanitizeSvgIcon(new TextDecoder().decode(bytes));
-    const encoded = new TextEncoder().encode(cleanSvg);
-    const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
-    out.set(encoded);
-    return { bytes: out, contentType: "image/svg+xml" };
-  }
-
-  const detected = detectRasterMime(bytes);
-  ensure(detected, "App icon must be a valid PNG, JPEG, WebP, or SVG image.", 400);
-  return { bytes, contentType: detected };
+  return validateIconBytes(bytes, declared);
 }

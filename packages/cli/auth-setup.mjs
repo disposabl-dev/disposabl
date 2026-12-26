@@ -120,6 +120,14 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
 
     let body;
     if (provider === "apple") {
+      if (sub === "enable") {
+        const account = await callApi("v2/connections/get", "GET", {});
+        if (!account?.appleAuth) {
+          throw new Error(
+            `No account-level Sign in with Apple key saved. Run \`${bin} auth connect-apple --key <AuthKey_*.p8> --team <TEAM_ID>\` first.`,
+          );
+        }
+      }
       body = {
         appId,
         appleAuth:
@@ -133,22 +141,53 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
     } else {
       const file = opts["--file"] ? readLocalFile(opts["--file"]) : null;
       const hasCustom = !opts["--account"] && Boolean(file || opts["--client-id"] || opts["--client-secret"]);
-      body = {
-        appId,
-        googleAuthDisabled: false,
-        googleAuth: hasCustom
-          ? {
-              ...(file ? { clientSecretJson: file.content } : {}),
-              ...(opts["--client-id"] ? { clientId: opts["--client-id"] } : {}),
-              ...(opts["--client-secret"] ? { clientSecret: opts["--client-secret"] } : {}),
-            }
-          : null,
-        sync,
-      };
+      if (hasCustom) {
+        body = {
+          appId,
+          googleAuthDisabled: false,
+          googleAuth: {
+            ...(file ? { clientSecretJson: file.content } : {}),
+            ...(opts["--client-id"] ? { clientId: opts["--client-id"] } : {}),
+            ...(opts["--client-secret"] ? { clientSecret: opts["--client-secret"] } : {}),
+          },
+          sync,
+        };
+      } else if (opts["--account"]) {
+        const account = await callApi("v2/connections/get", "GET", {});
+        if (!account?.googleAuth) {
+          throw new Error(
+            `No account-level Google OAuth client saved. Run \`${bin} auth connect-google\` first, or pass --file / --client-id and --client-secret.`,
+          );
+        }
+        body = { appId, googleAuthDisabled: false, googleAuth: null, sync };
+      } else {
+        // Run sequentially so CLI key rotation never races across parallel requests.
+        const current = await callApi("v2/connections/getApp", "GET", { appId });
+        const account = await callApi("v2/connections/get", "GET", {});
+        if (current?.googleAuth?.source === "app") {
+          body = { appId, googleAuthDisabled: false, sync };
+        } else if (account?.googleAuth) {
+          body = { appId, googleAuthDisabled: false, googleAuth: null, sync };
+        } else {
+          throw new Error(
+            `No Google OAuth credentials configured for this app or account. Run \`${bin} auth connect-google\` or pass --file / --client-id and --client-secret.`,
+          );
+        }
+      }
     }
 
     const result = await callApi("v2/connections/setApp", "POST", body);
     const settings = await callApi("v2/connections/getApp", "GET", { appId });
+    if (sub === "enable") {
+      const ready = provider === "apple" ? settings?.appleAuth?.ready : settings?.googleAuth?.ready;
+      if (!ready) {
+        throw new Error(
+          provider === "apple"
+            ? "Sign in with Apple is still incomplete. Provide --services-id and ensure account Apple Sign-In credentials are saved."
+            : "Sign in with Google is still incomplete. Configure account Google OAuth or pass --file / --client-id and --client-secret.",
+        );
+      }
+    }
     return output({ ...result, ...settings });
   }
 

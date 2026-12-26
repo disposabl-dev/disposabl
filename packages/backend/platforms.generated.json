@@ -5097,7 +5097,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "Look up one of your owned v2 apps by slug along with its latest production deployments.",
+      "description": "Look up one of your v2 apps (owned or invited) by slug along with its latest production deployments.",
       "platforms": {
         "api": true,
         "mcp": true

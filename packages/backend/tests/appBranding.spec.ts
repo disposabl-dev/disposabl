@@ -201,7 +201,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     expect(afterWebp.iconUrl).toBeTruthy();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", pngIconId))).toBeNull();
 
-    // 4. Update icon via uploaded iconStorageId
+    // 4. Update icon via uploaded iconStorageId (JPEG + sanitized SVG + rejects unsafe SVG / bogus bytes)
     const uploadedIconId = await t.run(async (ctx) =>
       ctx.storage.store(new Blob([JPEG_BYTES], { type: "image/jpeg" })),
     );
@@ -210,6 +210,36 @@ describe("app branding, icons, package names, and artifact filenames", () => {
       iconStorageId: uploadedIconId,
     });
     expect(afterUpload.iconUrl).toBeTruthy();
+
+    const unsafeSvgId = await t.run(async (ctx) =>
+      ctx.storage.store(
+        new Blob(['<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>'], { type: "image/svg+xml" }),
+      ),
+    );
+    await expect(
+      authed.action(api.v2.apps.index.update, { appId, iconStorageId: unsafeSvgId }),
+    ).rejects.toThrow(/cannot contain scripts/i);
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", unsafeSvgId))).toBeNull();
+
+    const spoofedPngId = await t.run(async (ctx) =>
+      ctx.storage.store(new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" })),
+    );
+    await expect(
+      authed.action(api.v2.apps.index.update, { appId, iconStorageId: spoofedPngId }),
+    ).rejects.toThrow(/valid PNG, JPEG, WebP, or SVG/i);
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", spoofedPngId))).toBeNull();
+
+    const rawSvgForStartCreate = await t.run(async (ctx) =>
+      ctx.storage.store(new Blob(['<svg viewBox="0 0 10 10"></svg>'], { type: "image/svg+xml" })),
+    );
+    await expect(
+      authed.mutation(api.v2.apps.index.startCreate, { name: "Raw Svg App", iconStorageId: rawSvgForStartCreate }),
+    ).rejects.toThrow(/sanitized/i);
+
+    // Gateway alias keeps gateway/index:resolve working alongside v2/gateway:resolve
+    expect(await t.query(api.gateway.index.resolve, { hostname: "snowglobe-3d.disposabl.xyz" })).toEqual({
+      origin: "https://snowglobe-prod.convex.site",
+    });
 
     // 5. Android native build upload URL uses real app name with spaces: "SnowGlobe 3D.apk"
     const now = Date.now();

@@ -18,6 +18,7 @@ import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
 import { copyText, hapticNotification, hapticSelection } from '../../lib/native'
 import {
+  classifyAppSecret,
   extractGoogleFromJson,
   getDemoAppSettingsPayload,
   maskClientId,
@@ -871,7 +872,12 @@ function LiveAppSettingsModalBody({
     )
   }
 
-  const origin = app.url ?? `https://${app.slug}.disposabl.xyz`
+  let oauthOrigin = app.url ?? `https://${app.slug}.disposabl.xyz`
+  try {
+    oauthOrigin = new URL(v2Conn.callbacks.appleReturnUrl).origin
+  } catch {
+    // fall back to app origin
+  }
   const payload: AppSettingsPayload = {
     app: {
       _id: app._id,
@@ -882,7 +888,7 @@ function LiveAppSettingsModalBody({
       githubRepoName: app.githubRepoName ?? app.slug,
       platforms: app.platforms,
       hasAuthentication: Boolean(app.features?.includes('authentication')),
-      oauthOrigin: origin,
+      oauthOrigin,
       usesConvexSiteCallback: v2Conn.callbacks.appleDomain.endsWith('.convex.site'),
     },
     callbacks: v2Conn.callbacks,
@@ -919,7 +925,7 @@ function LiveAppSettingsModalBody({
       _id: String(s._id),
       name: s.name,
       target: s.target,
-      category: 'custom' as const,
+      category: classifyAppSecret(s.name),
     })),
   }
 

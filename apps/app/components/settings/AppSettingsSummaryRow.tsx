@@ -1,7 +1,7 @@
 import { useQuery } from 'convex/react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
-import { getDemoAppSettingsPayload } from '../../lib/settingsData'
+import { classifyAppSecret, getDemoAppSettingsPayload } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph } from '../design/Icons'
@@ -87,7 +87,8 @@ function LiveAppSettingsSummaryRow({
       summary={{
         appleOn: Boolean(live?.appleAuth.ready),
         googleOn: Boolean(live?.googleAuth.ready),
-        customSecretsCount: live?.secrets.length ?? 0,
+        customSecretsCount:
+          live?.secrets.filter((s) => classifyAppSecret(s.name) === 'custom').length ?? 0,
       }}
       onOpenSettings={onOpenSettings}
     />

@@ -18,6 +18,7 @@ import type * as features from "../features.js";
 import type * as feedback from "../feedback.js";
 import type * as files from "../files.js";
 import type * as functions from "../functions.js";
+import type * as gateway_index from "../gateway/index.js";
 import type * as http from "../http.js";
 import type * as lib_domains from "../lib/domains.js";
 import type * as machines from "../machines.js";
@@ -84,6 +85,7 @@ declare const fullApi: ApiFromModules<{
   feedback: typeof feedback;
   files: typeof files;
   functions: typeof functions;
+  "gateway/index": typeof gateway_index;
   http: typeof http;
   "lib/domains": typeof lib_domains;
   machines: typeof machines;

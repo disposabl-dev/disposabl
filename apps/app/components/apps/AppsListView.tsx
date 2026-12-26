@@ -1,7 +1,7 @@
 import { useMcpApp } from '@disposabl/kit/client/mcp'
 import { platform as currentPlatform } from 'one'
 import type { ReactNode } from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
 import {
   formatRelativeTime,
@@ -45,7 +45,11 @@ export type AppsListViewItem = {
   deployments?: AppsListDeploymentSummary[]
 }
 
-type AppDetailPayload = { app: AppsListViewItem; deployments: AppsListDeploymentSummary[] }
+type AppDetailPayload = {
+  app: AppsListViewItem
+  deployments: AppsListDeploymentSummary[]
+  deploymentsLoaded?: boolean
+}
 
 type McpV2App = {
   appId: string
@@ -164,7 +168,12 @@ function InlineAppDetail({
         <h1 className="ds-modal-title">{app.name}</h1>
       </div>
       <div className="ds-row-list">
-        {!deployments.length ? (
+        {detail.deploymentsLoaded === false ? (
+          <div className="ds-row" style={{ gap: 8, padding: '16px 4px' }}>
+            <DisposablInlineLoader />
+            <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)' }}>Loading builds…</span>
+          </div>
+        ) : !deployments.length ? (
           <div style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '16px 4px' }}>
             No builds yet.
           </div>
@@ -248,28 +257,41 @@ export function AppsListView<T extends AppsListViewItem>({
   const mcp = useMcpApp<McpV2Summary[] | McpV2Summary | McpV2App>()
   const [mcpApps, setMcpApps] = useState<AppsListViewItem[] | null>(null)
   const [mcpDetail, setMcpDetail] = useState<AppDetailPayload | null>(null)
+  const hydratedSlugRef = useRef<string | null>(null)
   const [query, setQuery] = useState('')
   const [platformFilter, setPlatformFilter] = useState<PlatformKey | 'all'>('all')
 
   useEffect(() => {
     if (!mcp) return
     if (Array.isArray(mcp.data) && mcp.data.every(isV2Summary)) {
+      hydratedSlugRef.current = null
       setMcpApps(
         mcp.data.map((entry) => toViewItem(entry.app, entry.deployments, entry.lastActivityAt)),
       )
       setMcpDetail(null)
     } else if (isV2Summary(mcp.data)) {
       const app = toViewItem(mcp.data.app, mcp.data.deployments, mcp.data.lastActivityAt)
-      setMcpDetail({ app, deployments: mcp.data.deployments })
+      hydratedSlugRef.current = app.slug
+      setMcpDetail({ app, deployments: mcp.data.deployments, deploymentsLoaded: true })
       setMcpApps((prev) =>
         prev ? prev.map((item) => (item._id === app._id ? { ...item, ...app } : item)) : prev,
       )
     } else if (isV2App(mcp.data)) {
       const app = toViewItem(mcp.data)
-      setMcpDetail((prev) => ({
-        app,
-        deployments: prev?.app._id === app._id ? prev.deployments : [],
-      }))
+      const needsHydrate = hydratedSlugRef.current !== app.slug
+      setMcpDetail((prev) =>
+        prev?.app._id === app._id && prev.deploymentsLoaded
+          ? { app, deployments: prev.deployments, deploymentsLoaded: true }
+          : { app, deployments: [], deploymentsLoaded: !needsHydrate },
+      )
+      if (needsHydrate) {
+        hydratedSlugRef.current = app.slug
+        void mcp.callTool('v2_apps_getBySlug', { slug: app.slug }).catch(() => {
+          setMcpDetail((prev) =>
+            prev?.app._id === app._id ? { ...prev, deploymentsLoaded: true } : prev,
+          )
+        })
+      }
     }
   }, [mcp?.data])
 
