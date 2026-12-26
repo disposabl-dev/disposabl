@@ -10,6 +10,14 @@ Enable push notifications per app with automatic platform checks, account-level 
 - Connect Google Cloud once for Android push and save your Apple Push key securely for iOS push.
 - Enable notifications from App Settings or the CLI: web-only apps turn on immediately, mobile apps report every missing requirement at once with direct Google Cloud connection links and secure Apple Push setup, and connected accounts automatically provision Android and Apple push identifiers with checkpointed retry handling.
 
+### Built-in charts, smooth expanding sections, and upgraded design docs
+Platforms: Web, iOS, Android, Mac
+
+Added portable bar, line, donut, and activity heatmap charts, smoother height reveal transitions on expanding panels, subtle status text transitions, and updated agent design guides.
+
+- Added interactive bar, line, donut, and activity heatmap charts with keyboard and touch inspection that adapt cleanly to light mode, dark mode, and right-to-left layouts.
+- Upgraded accordion and collapsible sections with smooth height transitions and synced the latest variant-first and right-to-left design rules into the agent guides.
+
 ### Larger mobile touch targets for sign-in and modal controls
 Platforms: Web, iOS, Android, Mac
 
