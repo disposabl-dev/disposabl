@@ -10,6 +10,7 @@ import { registerGoogleOauth } from "@convex-dev/auth/components/google/test";
 import { registerUsername } from "@convex-dev/auth/components/username/test";
 import { registerCore, sessionIdentity } from "@convex-dev/auth/test";
 import { register as registerMcp } from "@convex-dev/mcp/test";
+import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { register as registerWorkflow } from "@convex-dev/workflow/test";
 import filesSchema from "@disposabl/kit/server/files/schema.js";
@@ -59,6 +60,7 @@ function setupTest() {
   registerAppleOauth(t);
   registerUsername(t);
   registerMcp(t);
+  rateLimiterTest.register(t);
   registerStateMachines(t);
   t.registerComponent("files", filesSchema, filesModules);
   t.registerComponent("publishing", publishingSchema, publishingModules);
@@ -238,27 +240,6 @@ describe("v2/users & agentV2 GDPR erasure", () => {
           readyAt: Date.now(),
         },
       });
-      await ctx.db.insert("appDomains", {
-        userId,
-        appId: vApp,
-        hostname: "victim-v2.example.com",
-        apexDomain: "example.com",
-        isApex: false,
-        routingMode: "gateway",
-        source: "external",
-        isPrimary: true,
-        verificationToken: "tok-victim",
-        state: {
-          kind: "active",
-          dnsRecords: [],
-          convexSyncStatus: "synced",
-          statusSummary: "Active",
-          verifiedAt: Date.now(),
-          lastCheckedAt: Date.now(),
-        },
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
       await ctx.db.insert("v2AppMembers", {
         appId: vApp,
         email: "guest@example.com",
@@ -297,15 +278,22 @@ describe("v2/users & agentV2 GDPR erasure", () => {
       });
       await ctx.db.insert("v2Connections", { userId });
       await ctx.db.patch("users", userId, { storeToken: "tok-1" });
-      await ctx.db.insert("domainSearchRateLimits", {
+      await ctx.db.insert("v2Domains", {
         userId,
-        windowTimestamps: [Date.now()],
-        dayKey: "2026-12-24",
-        dayCount: 1,
-        updatedAt: Date.now(),
+        appId: vApp,
+        hostname: "victim.example.com",
+        apexDomain: "victim.example.com",
+        isApex: true,
+        deploymentName: "victim-dep-123",
+        state: {
+          kind: "verified",
+          verifiedAt: Date.now(),
+          lastCheckedAt: Date.now(),
+        },
       });
       return { victimV2AppId: vApp, otherV2AppId: oApp };
     });
+    await t.mutation(internal.v2.domains.internal.consumeSearchQuota, { userId });
 
     // Seed an agentV2 thread with checkpoint + journal blobs for userId and another thread for otherUserId
     const sent = await authed.mutation(api.v2.agent.index.sendMessage, { message: "hello v2" });
@@ -352,11 +340,6 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     expect(await t.run((ctx) => ctx.db.system.get("_storage", iconBlobId))).toBeNull();
     expect(
       await t.run((ctx) =>
-        ctx.db.query("appDomains").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
-      ),
-    ).toEqual([]);
-    expect(
-      await t.run((ctx) =>
         ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ),
     ).toEqual([]);
@@ -364,7 +347,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     expect(
       await t.run((ctx) =>
         ctx.db
-          .query("domainSearchRateLimits")
+          .query("v2Domains")
           .withIndex("by_userId", (q) => q.eq("userId", userId))
           .collect(),
       ),

@@ -18,7 +18,7 @@ import {
   sanitizeSvgIcon,
   validateIconBytes,
 } from "../lib/core";
-import { appDomain, v2App, v2Deployment, v2Preview } from "../../machines";
+import { v2App, v2Deployment, v2Domain, v2Preview } from "../../machines";
 import schema, { secretTarget, v2AndroidKeystore } from "../../schema";
 import {
   appAccessLevel,
@@ -732,8 +732,10 @@ export const purgeRecords = internalMutation({
     const appConns = await ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).collect();
     for (const c of appConns) await ctx.db.delete("v2AppConnections", c._id);
 
-    const domains = await ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).take(25);
-    for (const dom of domains) await appDomain.purge(ctx, dom._id, { force: true });
+    const domains = await ctx.db.query("v2Domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).take(25);
+    for (const dom of domains) {
+      await v2Domain.purge(ctx, dom._id, { force: true });
+    }
     if (domains.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
 
     if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {

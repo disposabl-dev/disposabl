@@ -1,19 +1,15 @@
 import { ModalClose } from '../ui/modal-close'
-import { useAction, useMutation, useQuery } from 'convex/react'
+import { useAction, useQuery } from 'convex/react'
 import { Dialog, SafeArea, Scroll } from 'one/ui'
 import { useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
 import {
-  demoBuyDomain,
-  demoConnectDomain,
-  demoRefreshDomains,
+  demoLinkDomain,
   demoRemoveDomain,
   demoSearchDomains,
-  demoSetPrimaryDomain,
   getDemoDomainsPayload,
   type AppDomainsListPayload,
-  type DomainRoutingMode,
 } from '../../lib/domainsData'
 import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
 import type { AppItem } from '../../lib/types'
@@ -26,17 +22,11 @@ function DomainsSheetFrame({
   open,
   onOpenChange,
   app,
-  payload,
-  onRefreshAll,
-  refreshing,
   children,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   app: AppItem
-  payload: AppDomainsListPayload | null | undefined
-  onRefreshAll: () => void
-  refreshing: boolean
   children: React.ReactNode
 }) {
   return (
@@ -78,20 +68,7 @@ function DomainsSheetFrame({
                   </span>
                 </div>
               </div>
-              <div className="ds-row" style={{ gap: 8 }}>
-                {(payload?.domains.length ?? 0) > 0 ? (
-                  <button
-                    type="button"
-                    className="ds-btn ds-icon-circle-sm"
-                    aria-label="Refresh all domains"
-                    disabled={refreshing}
-                    onClick={onRefreshAll}
-                  >
-                    <Glyph name="refresh" size={16} />
-                  </button>
-                ) : null}
-                <ModalClose onClose={() => onOpenChange(false)} label="Close domains" />
-              </div>
+              <ModalClose onClose={() => onOpenChange(false)} label="Close domains" />
             </div>
 
             <Scroll style={{ flex: 1, minHeight: 0 }} keyboardDismissMode="interactive">
@@ -117,37 +94,18 @@ function LiveDomainsModal({
 }) {
   const { showToast } = useWorkspace()
   const appId = app._id as Id<'v2Apps'>
-  const payload = useQuery(api.domains.index.list, { appId }) as
+  const payload = useQuery(api.v2.domains.index.list, { appId }) as
     AppDomainsListPayload | null | undefined
-  const searchAction = useAction(api.domains.index.search)
-  const connectAction = useAction(api.domains.index.connect)
-  const buyAction = useAction(api.domains.index.buy)
-  const refreshAction = useAction(api.domains.index.refresh)
-  const setPrimaryMutation = useMutation(api.domains.index.setPrimary)
-  const removeAction = useAction(api.domains.index.remove)
-  const [refreshing, setRefreshing] = useState(false)
+  const searchAction = useAction(api.v2.domains.index.search)
+  const linkAction = useAction(api.v2.domains.index.link)
+  const removeAction = useAction(api.v2.domains.index.remove)
 
   const actions = useMemo(
     () => ({
       search: (query: string) => searchAction({ query }),
-      connect: (domain: string, routingMode?: DomainRoutingMode) =>
-        connectAction({ appId, domain, ...(routingMode ? { routingMode } : {}) }),
-      buy: (domain: string, maxPriceCents?: number, routingMode?: DomainRoutingMode) =>
-        buyAction({
-          appId,
-          domain,
-          ...(maxPriceCents !== undefined ? { maxPriceCents } : {}),
-          ...(routingMode ? { routingMode } : {}),
-        }),
-      refresh: (domainId?: string, syncConvex?: boolean) =>
-        refreshAction({
-          appId,
-          ...(domainId ? { domainId: domainId as Id<'appDomains'> } : {}),
-          ...(syncConvex ? { syncConvex: true } : {}),
-        }),
-      setPrimary: (domainId: string) =>
-        setPrimaryMutation({ appId, domainId: domainId as Id<'appDomains'> }),
-      remove: (domainId: string) => removeAction({ appId, domainId: domainId as Id<'appDomains'> }),
+      link: (domain: string) => linkAction({ appId, domain }),
+      remove: (domainId: string, domain: string) =>
+        removeAction({ appId, domainId: domainId as Id<'v2Domains'>, domain }),
       copyText: async (text: string) => {
         await copyText(text)
         hapticSelection()
@@ -155,35 +113,11 @@ function LiveDomainsModal({
       openUrl: (url: string) => openExternalUrl(url),
       notify: (msg: string, tone?: 'success' | 'neutral' | 'error') => showToast(msg, tone),
     }),
-    [
-      appId,
-      buyAction,
-      connectAction,
-      refreshAction,
-      removeAction,
-      searchAction,
-      setPrimaryMutation,
-      showToast,
-    ],
+    [appId, linkAction, removeAction, searchAction, showToast],
   )
 
   return (
-    <DomainsSheetFrame
-      open={open}
-      onOpenChange={onOpenChange}
-      app={app}
-      payload={payload}
-      refreshing={refreshing}
-      onRefreshAll={() => {
-        if (refreshing) return
-        setRefreshing(true)
-        void actions
-          .refresh()
-          .then(() => showToast('Domains refreshed', 'success'))
-          .catch(() => showToast('Refresh failed', 'error'))
-          .finally(() => setRefreshing(false))
-      }}
-    >
+    <DomainsSheetFrame open={open} onOpenChange={onOpenChange} app={app}>
       <DomainsView appName={app.name} appSlug={app.slug} data={payload} actions={actions} />
     </DomainsSheetFrame>
   )
@@ -200,7 +134,6 @@ function DemoDomainsModal({
 }) {
   const { showToast } = useWorkspace()
   const [tick, setTick] = useState(0)
-  const [refreshing, setRefreshing] = useState(false)
   const payload = useMemo(() => {
     void tick
     return getDemoDomainsPayload(app._id, app.slug)
@@ -213,24 +146,10 @@ function DemoDomainsModal({
         setTick((n) => n + 1)
         return res
       },
-      connect: async (domain: string, routingMode?: DomainRoutingMode) => {
-        const res = demoConnectDomain(app._id, app.slug, domain, routingMode ?? 'gateway')
+      link: async (domain: string) => {
+        const res = demoLinkDomain(app._id, app.slug, domain)
         setTick((n) => n + 1)
         return res
-      },
-      buy: async (domain: string, maxPriceCents?: number) => {
-        const res = demoBuyDomain(app._id, app.slug, domain, maxPriceCents ?? 1408)
-        setTick((n) => n + 1)
-        return res
-      },
-      refresh: async (domainId?: string) => {
-        const res = demoRefreshDomains(app._id, app.slug, domainId)
-        setTick((n) => n + 1)
-        return res
-      },
-      setPrimary: async (domainId: string) => {
-        demoSetPrimaryDomain(app._id, domainId)
-        setTick((n) => n + 1)
       },
       remove: async (domainId: string) => {
         demoRemoveDomain(app._id, domainId)
@@ -247,20 +166,7 @@ function DemoDomainsModal({
   )
 
   return (
-    <DomainsSheetFrame
-      open={open}
-      onOpenChange={onOpenChange}
-      app={app}
-      payload={payload}
-      refreshing={refreshing}
-      onRefreshAll={() => {
-        setRefreshing(true)
-        void actions.refresh().finally(() => {
-          setRefreshing(false)
-          showToast('Domains refreshed', 'success')
-        })
-      }}
-    >
+    <DomainsSheetFrame open={open} onOpenChange={onOpenChange} app={app}>
       <DomainsView appName={app.name} appSlug={app.slug} data={payload} actions={actions} />
     </DomainsSheetFrame>
   )
@@ -276,7 +182,7 @@ export function DomainsModal({
   app: AppItem
 }) {
   const { isDemo, isAuthenticated } = useWorkspace()
-  if (!isDemo) {
+  if ((app.access ?? 'owner') !== 'owner') {
     return null
   }
   if (

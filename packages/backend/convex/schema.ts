@@ -3,18 +3,16 @@ import { feedbackTables } from "@disposabl/kit/server/feedback";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
-  appDomainState,
   appFeature,
   appMemberRole,
   appVisibility,
   connectionFlowState,
   deploymentType,
-  domainRoutingMode,
-  domainSource,
   oauthProvider,
   platform,
   v2AppState,
   v2DeploymentState,
+  v2DomainState,
   v2PreviewState,
 } from "./states";
 
@@ -30,6 +28,13 @@ export const v2Github = v.object({
   refreshToken: v.optional(sealed),
 });
 export const v2Convex = v.object({ teamId: v.number(), teamSlug: v.string(), accessToken: sealed });
+export const v2Cloudflare = v.object({
+  accountId: v.string(),
+  accountName: v.string(),
+  accessToken: sealed,
+  refreshToken: v.optional(sealed),
+  expiresAt: v.optional(v.number()),
+});
 export const v2AppleAuth = v.object({ teamId: v.string(), keyId: v.string(), privateKey: sealed });
 export const v2AppAppleAuth = v.object({
   servicesId: v.string(),
@@ -47,33 +52,6 @@ export const v2AndroidKeystore = v.object({ alias: v.string(), keystore: sealed 
 export default defineSchema({
   ...authTables,
   ...feedbackTables,
-
-  appDomains: defineTable({
-    userId: v.id("users"),
-    appId: v.id("v2Apps"),
-    hostname: v.string(),
-    apexDomain: v.string(),
-    isApex: v.boolean(),
-    routingMode: domainRoutingMode,
-    source: domainSource,
-    isPrimary: v.boolean(),
-    verificationToken: v.string(),
-    state: appDomainState,
-    createdAt: v.number(),
-    updatedAt: v.number(),
-  })
-    .index("by_userId", ["userId"])
-    .index("by_hostname", ["hostname"])
-    .index("by_appId_and_hostname", ["appId", "hostname"])
-    .index("by_state_nextCheckAt", ["state.kind", "state.nextCheckAt"]),
-
-  domainSearchRateLimits: defineTable({
-    userId: v.id("users"),
-    windowTimestamps: v.array(v.number()),
-    dayKey: v.string(),
-    dayCount: v.number(),
-    updatedAt: v.number(),
-  }).index("by_userId", ["userId"]),
 
   // === V2 ===
   v2Apps: defineTable({
@@ -111,6 +89,7 @@ export default defineSchema({
     userId: v.id("users"),
     github: v.optional(v2Github),
     convex: v.optional(v2Convex),
+    cloudflare: v.optional(v2Cloudflare),
     appleAuth: v.optional(v2AppleAuth),
     googleAuth: v.optional(v2GoogleAuth),
     apple: v.optional(v2Apple),
@@ -169,4 +148,18 @@ export default defineSchema({
     .index("by_target", ["appId", "previewId", "platform", "state.runId"])
     .index("by_target_and_status", ["appId", "previewId", "platform", "type", "state.kind", "state.runId"])
     .index("by_state_staleAt", ["state.kind", "state.staleAt"]),
+
+  v2Domains: defineTable({
+    userId: v.id("users"),
+    appId: v.id("v2Apps"),
+    hostname: v.string(),
+    apexDomain: v.string(),
+    isApex: v.boolean(),
+    deploymentName: v.string(),
+    state: v2DomainState,
+  })
+    .index("by_appId_and_hostname", ["appId", "hostname"])
+    .index("by_hostname", ["hostname"])
+    .index("by_userId", ["userId"])
+    .index("by_state_nextCheckAt", ["state.kind", "state.nextCheckAt"]),
 });

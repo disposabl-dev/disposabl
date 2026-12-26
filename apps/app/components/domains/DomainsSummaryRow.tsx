@@ -4,7 +4,6 @@ import type { Id } from '../../../../packages/backend/convex/_generated/dataMode
 import {
   domainStatusMeta,
   getDemoDomainsPayload,
-  routingLabel,
   type AppDomainsListPayload,
 } from '../../lib/domainsData'
 import type { AppItem } from '../../lib/types'
@@ -21,24 +20,23 @@ function SummaryContent({
   onOpenDomains: () => void
 }) {
   const domains = payload?.domains ?? []
-  const primary = domains.find((d) => d.isPrimary) ?? domains[0]
-  const pendingCount = domains.filter((d) => d.status === 'pending_dns').length
-  const errorCount = domains.filter((d) => d.status === 'error').length
+  const primary = domains.find((d) => d.status === 'verified') ?? domains[0]
+  const unverifiedCount = domains.filter((d) => d.status === 'unverified').length
   const statusMeta = primary ? domainStatusMeta(primary.status) : null
 
-  const headline = primary ? primary.hostname : 'Custom Domain'
+  const headline = primary ? primary.domain : 'Custom Domain'
   const subline = primary
     ? domains.length > 1
-      ? `${domains.length} domains${pendingCount > 0 ? ` · ${pendingCount} pending DNS` : ''}`
-      : primary.status === 'active'
-        ? `${routingLabel(primary.routingMode)} · Live`
-        : primary.statusSummary
-    : 'Buy or connect for free'
+      ? `${domains.length} domains${unverifiedCount > 0 ? ` · ${unverifiedCount} unverified` : ''}`
+      : primary.status === 'verified'
+        ? 'Convex · Verified'
+        : 'Add DNS records to verify'
+    : 'Search or link a domain'
 
   return (
     <button
       type="button"
-      className={`ds-btn ds-publish-summary${errorCount > 0 ? ' is-action' : pendingCount > 0 && !primary ? ' is-review' : ''}`}
+      className={`ds-btn ds-publish-summary${unverifiedCount > 0 && !primary ? ' is-review' : ''}`}
       aria-label={`Manage custom domains for ${app.name}`}
       onClick={onOpenDomains}
     >
@@ -47,13 +45,7 @@ function SummaryContent({
           <Glyph
             name="globe"
             size={14}
-            color={
-              primary?.status === 'active'
-                ? 'var(--ds-emerald)'
-                : primary?.status === 'error'
-                  ? 'var(--ds-error)'
-                  : 'var(--ds-ink-secondary)'
-            }
+            color={primary?.status === 'verified' ? 'var(--ds-emerald)' : 'var(--ds-ink-secondary)'}
           />
           <span
             className={`ds-truncate${primary ? ' ds-mono' : ''}`}
@@ -89,7 +81,7 @@ function LiveDomainsSummaryRow({
   app: AppItem
   onOpenDomains: () => void
 }) {
-  const live = useQuery(api.domains.index.list, { appId: app._id as Id<'v2Apps'> })
+  const live = useQuery(api.v2.domains.index.list, { appId: app._id as Id<'v2Apps'> })
   return (
     <SummaryContent
       app={app}
@@ -110,7 +102,7 @@ export function DomainsSummaryRow({
   isAuthenticated: boolean
   onOpenDomains: () => void
 }) {
-  if (!isDemo || (app.access ?? 'owner') !== 'owner') {
+  if ((app.access ?? 'owner') !== 'owner') {
     return null
   }
   if (

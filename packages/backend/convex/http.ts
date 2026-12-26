@@ -19,7 +19,7 @@ const http = createHttpRouter(
     registerRoutes(http);
     http.route({ path: "/webhooks/github", method: "POST", handler: workflowEvent });
     http.route({ path: feedbackRelayPath, method: "POST", handler: relayFeedback });
-    for (const provider of ["github", "convex"] as const) {
+    for (const provider of ["github", "convex", "cloudflare"] as const) {
       http.route({ path: callbackPath(provider), method: "GET", handler: callback(provider) });
     }
   },

@@ -112,7 +112,14 @@ function AppSettingsContent({
   onClose: () => void
   showDangerZone?: boolean
 }) {
-  const { openConnectionsModal, openPublishSheet, deleteApp, selectApp, showToast } = useWorkspace()
+  const {
+    openConnectionsModal,
+    openDomainsSheet,
+    openPublishSheet,
+    deleteApp,
+    selectApp,
+    showToast,
+  } = useWorkspace()
 
   const [tab, setTab] = useState<SettingsTab>('secrets')
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -755,6 +762,17 @@ function AppSettingsContent({
           </div>
 
           <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill ds-pill-sm"
+              onClick={() => {
+                onClose()
+                openDomainsSheet({ app })
+              }}
+            >
+              <Glyph name="globe" size={14} />
+              <span>Custom domains</span>
+            </button>
             {app.platforms.includes('ios') || app.platforms.includes('android') ? (
               <button
                 type="button"

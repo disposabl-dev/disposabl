@@ -116,47 +116,32 @@ describe("/api/feedback deployment-JWT relay", () => {
           readyAt: now,
         },
       });
-      await ctx.db.insert("appDomains", {
+      await ctx.db.insert("v2Domains", {
         userId,
         appId,
         hostname: "orbit.example.com",
         apexDomain: "orbit.example.com",
         isApex: true,
-        routingMode: "gateway",
-        source: "external",
-        isPrimary: true,
-        verificationToken: "tok_active",
+        deploymentName: "cool-chef-123",
         state: {
-          kind: "active",
-          dnsRecords: [],
-          convexSyncStatus: "synced",
-          statusSummary: "Active",
+          kind: "verified",
           verifiedAt: now,
           lastCheckedAt: now,
         },
-        createdAt: now,
-        updatedAt: now,
       });
-      await ctx.db.insert("appDomains", {
+      await ctx.db.insert("v2Domains", {
         userId,
         appId,
         hostname: "pending.example.com",
         apexDomain: "pending.example.com",
         isApex: false,
-        routingMode: "gateway",
-        source: "external",
-        isPrimary: false,
-        verificationToken: "tok_pending",
+        deploymentName: "cool-chef-123",
         state: {
-          kind: "pending_dns",
-          dnsRecords: [],
-          convexSyncStatus: "pending_verification",
-          statusSummary: "Pending",
+          kind: "unverified",
           lastCheckedAt: now,
           nextCheckAt: now + 60_000,
+          checkCount: 0,
         },
-        createdAt: now,
-        updatedAt: now,
       });
       await ctx.db.insert("v2Previews", {
         appId,
@@ -200,6 +185,48 @@ describe("/api/feedback deployment-JWT relay", () => {
           readyAt: now,
         },
       });
+      const v2AppId = await ctx.db.insert("v2Apps", {
+        userId,
+        idempotencyKey: "k-v2-fb-1",
+        name: "Orbit V2",
+        platforms: ["web"],
+        features: [],
+        state: {
+          kind: "ready",
+          slug: "orbit-v2",
+          github: { owner: "acme", repoName: "orbit-v2", repositoryId: 780, installationId: "9003" },
+          convex: {
+            teamId: 1,
+            projectId: 104,
+            deploymentName: "v2-orbit-999",
+            siteUrl: "https://v2-orbit-999.convex.site",
+          },
+          readyAt: Date.now(),
+        },
+      });
+      await ctx.db.insert("v2Domains", {
+        userId,
+        appId: v2AppId,
+        hostname: "app.orbitv2.io",
+        apexDomain: "orbitv2.io",
+        isApex: false,
+        deploymentName: "v2-orbit-999",
+        state: { kind: "verified", verifiedAt: Date.now(), lastCheckedAt: Date.now() },
+      });
+      await ctx.db.insert("v2Domains", {
+        userId,
+        appId: v2AppId,
+        hostname: "staging.orbitv2.io",
+        apexDomain: "orbitv2.io",
+        isApex: false,
+        deploymentName: "v2-orbit-999",
+        state: {
+          kind: "unverified",
+          lastCheckedAt: Date.now(),
+          nextCheckAt: Date.now() + 60_000,
+          checkCount: 0,
+        },
+      });
       return { appId, dupAppId };
     });
     expect(appId).toBeTruthy();
@@ -235,6 +262,22 @@ describe("/api/feedback deployment-JWT relay", () => {
         "https://orbit.disposabl.xyz/api/feedback",
         "https://orbit.example.com/api/feedback",
         "https://www.orbit.example.com/api/feedback",
+      ],
+    });
+
+    expect(
+      await t.query(internal.v2.feedbackRelay.resolveTarget, {
+        issuer: "https://v2-orbit-999.convex.cloud",
+      }),
+    ).toEqual({
+      githubOwner: "acme",
+      githubRepoName: "orbit-v2",
+      githubRepositoryId: 780,
+      installationId: "9003",
+      expectedAudiences: [
+        "https://v2-orbit-999.convex.site/api/feedback",
+        "https://orbit-v2.disposabl.xyz/api/feedback",
+        "https://app.orbitv2.io/api/feedback",
       ],
     });
 

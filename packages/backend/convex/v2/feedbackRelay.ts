@@ -114,11 +114,11 @@ export const resolveTarget = internalQuery({
       const gh = app.state.github;
       const [installationId, domains] = await Promise.all([
         resolveInstallationId(ctx, app.userId, gh),
-        ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id)).collect(),
+        ctx.db.query("v2Domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id)).collect(),
       ]);
       const selfSite = normalizeIssuerOrigin(env.CONVEX_SITE_URL);
       const customOrigins = domains
-        .filter((d) => d.state.kind === "active")
+        .filter((d) => d.state.kind === "verified")
         .flatMap((d) => [`https://${d.hostname}`, ...(d.isApex ? [`https://www.${d.hostname}`] : [])]);
       return {
         githubOwner: gh.owner,

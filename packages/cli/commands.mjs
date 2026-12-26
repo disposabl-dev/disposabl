@@ -78,10 +78,16 @@ function buildTree(operations) {
   return root;
 }
 
+const isStringUnion = (s) => {
+  const branches = Array.isArray(s?.anyOf) ? s.anyOf : Array.isArray(s?.oneOf) ? s.oneOf : null;
+  return Boolean(branches?.length && branches.every((b) => b && b.type === "string"));
+};
+
 const schemaTypeLabel = (s) =>
   !s || typeof s !== "object" ? "json"
     : s.const !== undefined ? JSON.stringify(s.const)
     : Array.isArray(s.enum) ? s.enum.join("|")
+    : isStringUnion(s) ? "string"
     : s.type === "array" ? `${schemaTypeLabel(s.items)}[]`
     : s.type || "json";
 
@@ -144,7 +150,7 @@ function coerceScalar(raw, schema, flag) {
     if (!schema.enum.includes(raw)) throw new Error(`Invalid value for ${flag}: choose from ${schema.enum.join(", ")}.`);
     return raw;
   }
-  if (schema.type === "string") return raw;
+  if (schema.type === "string" || isStringUnion(schema)) return raw;
   if (schema.type === "number" || schema.type === "integer") {
     const n = Number(raw);
     if (!Number.isFinite(n) || !raw.trim()) throw new Error(`Invalid number for ${flag}: "${raw}".`);

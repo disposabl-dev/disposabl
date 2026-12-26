@@ -10,6 +10,7 @@ import {
   verifyInstallation,
   type EligibleInstallation,
 } from "../lib/github";
+import { verifyCloudflareCode } from "../lib/cloudflare";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 
@@ -73,7 +74,9 @@ export function callback(provider: Provider) {
         connection:
           provider === "github"
             ? { github: await verifyInstallation(code, userId, id) }
-            : { convex: await verifyTeam(code, userId) },
+            : provider === "convex"
+              ? { convex: await verifyTeam(code, userId) }
+              : { cloudflare: await verifyCloudflareCode(code, userId) },
       });
       return text(`${name} connected. You may close this window.`);
     } catch (e) {

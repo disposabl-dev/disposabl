@@ -548,12 +548,23 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
       t.action(api.files.getFile, { fileId: "private_chat_upload", appId: pubReady.appId }),
     ).rejects.toThrow("Build unavailable.");
 
-    // Deleting an app purges all of its v2AppMembers rows
+    // Deleting an app purges all of its v2AppMembers and v2Domains rows
     await owner.mutation(api.v2.apps.index.inviteMember, {
       appId: unlisted.appId,
       email: "fan@example.com",
       role: "read",
     });
+    await t.run((ctx) =>
+      ctx.db.insert("v2Domains", {
+        userId: ownerId,
+        appId: unlisted.appId,
+        hostname: "unlisted.example.com",
+        apexDomain: "example.com",
+        isApex: false,
+        deploymentName: "unlisted-dep",
+        state: { kind: "verified", verifiedAt: Date.now(), lastCheckedAt: Date.now() },
+      }),
+    );
     expect(await owner.query(api.v2.apps.index.listMembers, { appId: unlisted.appId })).toHaveLength(1);
     const { deleteSeq } = await t.mutation(internal.v2.apps.internal.beginDelete, {
       userId: ownerId,
@@ -570,6 +581,14 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
         ctx.db
           .query("v2AppMembers")
           .withIndex("by_appId_and_email", (q) => q.eq("appId", unlisted.appId))
+          .collect(),
+      ),
+    ).toEqual([]);
+    expect(
+      await t.run((ctx) =>
+        ctx.db
+          .query("v2Domains")
+          .withIndex("by_appId_and_hostname", (q) => q.eq("appId", unlisted.appId))
           .collect(),
       ),
     ).toEqual([]);

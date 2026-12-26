@@ -338,6 +338,18 @@ export function AppDetailView({
                       </Menu.ItemIcon>
                       <span>App settings</span>
                     </Menu.Item>
+                    <Menu.Item
+                      className="ds-menu-item"
+                      onClick={() => {
+                        hapticSelection()
+                        openDomainsSheet({ app })
+                      }}
+                    >
+                      <Menu.ItemIcon ios={{ name: 'globe' }}>
+                        <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
+                      </Menu.ItemIcon>
+                      <span>Custom domains</span>
+                    </Menu.Item>
                     {hasMobileStores ? (
                       <Menu.Item
                         className="ds-menu-item"
@@ -554,6 +566,18 @@ export function AppDetailView({
                     <Glyph name="settings" size={14} color="var(--ds-ink-secondary)" />
                   </Menu.ItemIcon>
                   <span>App settings</span>
+                </Menu.Item>
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    hapticSelection()
+                    openDomainsSheet({ app })
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'globe' }}>
+                    <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>Custom domains</span>
                 </Menu.Item>
                 {canInstallNearby ? (
                   <Menu.Item

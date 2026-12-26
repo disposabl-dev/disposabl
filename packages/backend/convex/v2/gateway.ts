@@ -51,24 +51,6 @@ export const resolve = query({
       return origin ? { origin } : null;
     }
 
-    const normalized = hostname.trim().toLowerCase().replace(/\.+$/, "");
-    if (!normalized || !normalized.includes(".")) return null;
-    const directDomain = await ctx.db
-      .query("appDomains")
-      .withIndex("by_hostname", (q) => q.eq("hostname", normalized))
-      .first();
-    const matchedDomain =
-      directDomain?.state.kind === "active"
-        ? directDomain
-        : normalized.startsWith("www.")
-          ? await ctx.db
-              .query("appDomains")
-              .withIndex("by_hostname", (q) => q.eq("hostname", normalized.slice(4)))
-              .first()
-          : null;
-    if (!matchedDomain || matchedDomain.state.kind !== "active") return null;
-    const app = await ctx.db.get("v2Apps", matchedDomain.appId);
-    const origin = app?.state.kind === "ready" ? convexSiteOrigin(app.state.convex.siteUrl) : undefined;
-    return origin ? { origin } : null;
+    return null;
   },
 });

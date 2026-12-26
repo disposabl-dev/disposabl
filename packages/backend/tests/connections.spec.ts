@@ -60,6 +60,8 @@ describe("GitHub and Convex OAuth connection flows", () => {
       CONVEX_OAUTH_CLIENT_SECRET: "cx-client-secret",
       GITHUB_CLIENT_ID: "gh-client-id",
       GITHUB_CLIENT_SECRET: "gh-client-secret",
+      CLOUDFLARE_OAUTH_CLIENT_ID: "cf-client-id",
+      CLOUDFLARE_OAUTH_CLIENT_SECRET: "cf-client-secret",
       CONNECTIONS_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
     })) {
       savedEnv[key] = process.env[key];
@@ -79,6 +81,65 @@ describe("GitHub and Convex OAuth connection flows", () => {
   test("callback paths match registered /webhooks/connections/:provider routes", () => {
     expect(callbackPath("convex")).toBe("/webhooks/connections/convex");
     expect(callbackPath("github")).toBe("/webhooks/connections/github");
+    expect(callbackPath("cloudflare")).toBe("/webhooks/connections/cloudflare");
+  });
+
+  test("Cloudflare startFlow + callback use /webhooks/connections/cloudflare, save account connection, and disconnect cleanly", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+
+    const flow = await authed.action(api.v2.connections.index.startFlow, { provider: "cloudflare" });
+    const authUrl = new URL(flow.url);
+    expect(authUrl.origin + authUrl.pathname).toBe("https://dash.cloudflare.com/oauth2/auth");
+    expect(authUrl.searchParams.get("redirect_uri")).toBe(`${TEST_SITE_URL}/webhooks/connections/cloudflare`);
+    expect(authUrl.searchParams.get("client_id")).toBe("cf-client-id");
+    expect(authUrl.searchParams.get("scope")).toContain("registrar-domains.read");
+    expect(authUrl.searchParams.get("scope")).toContain("dns.write");
+    expect(authUrl.searchParams.get("scope")).toContain("offline_access");
+    const state = authUrl.searchParams.get("state")!;
+    expect(state).toMatch(/^[\da-f-]{36}$/);
+
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://dash.cloudflare.com/oauth2/token") {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("authorization")).toBe(`Basic ${btoa("cf-client-id:cf-client-secret")}`);
+        return jsonResponse({
+          access_token: "cf_access_1",
+          refresh_token: "cf_refresh_1",
+          expires_in: 3600,
+        });
+      }
+      if (url.startsWith("https://api.cloudflare.com/client/v4/accounts")) {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("authorization")).toBe("Bearer cf_access_1");
+        return jsonResponse({
+          success: true,
+          errors: [],
+          messages: [],
+          result: [{ id: "cf-acct-999", name: "Acme Cloudflare" }],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const res = await t.fetch(`/webhooks/connections/cloudflare?code=cf-code-1&state=${state}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Cloudflare connected");
+
+    const view = await authed.query(api.v2.connections.index.get, {});
+    expect(view.cloudflare).toEqual({ accountId: "cf-acct-999", accountName: "Acme Cloudflare" });
+
+    const saved = await t.run((ctx) =>
+      ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
+    );
+    expect(saved?.cloudflare?.accountId).toBe("cf-acct-999");
+    expect(saved?.cloudflare?.refreshToken).toBeTruthy();
+
+    await authed.mutation(api.v2.connections.index.disconnect, { slot: "cloudflare" });
+    const afterDisconnect = await authed.query(api.v2.connections.index.get, {});
+    expect(afterDisconnect.cloudflare).toBeNull();
   });
 
   test("Convex startFlow + callback use /webhooks/connections/convex and save team connection", async () => {
