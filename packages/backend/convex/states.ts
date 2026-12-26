@@ -321,6 +321,45 @@ const v2AppTargetMeta = {
   convexTeamId: v.number(),
 };
 
+const v2AppRetryWaitState = v.object({
+  kind: v.literal("retry_wait"),
+  ...v2AppTargetMeta,
+  resumeStage: v2AppStage,
+  github: v.optional(v2AppGithub),
+  convex: v.optional(v2AppConvex),
+  convexAttemptedAt: v.optional(v.number()),
+  convexPendingProjectId: v.optional(v.number()),
+  retryCount: v.number(),
+  opSeq: v.number(),
+  errorCode: v2AppErrorCode,
+  errorMessage: v.string(),
+  nextRetryAt: v.number(),
+});
+
+const v2AppNeedsAttentionState = v.object({
+  kind: v.literal("needs_attention"),
+  ...v2AppTargetMeta,
+  resumeStage: v2AppStage,
+  github: v.optional(v2AppGithub),
+  convex: v.optional(v2AppConvex),
+  convexAttemptedAt: v.optional(v.number()),
+  convexPendingProjectId: v.optional(v.number()),
+  opSeq: v.number(),
+  errorCode: v2AppErrorCode,
+  errorMessage: v.string(),
+  pausedAt: v.number(),
+});
+
+const v2AppReadyState = v.object({
+  kind: v.literal("ready"),
+  slug: v.string(),
+  github: v2AppGithub,
+  convex: v2AppConvex,
+  readyAt: v.number(),
+});
+
+const v2AppDeleteRestore = v.union(v2AppReadyState, v2AppRetryWaitState, v2AppNeedsAttentionState);
+
 export const v2AppState = v.union(
   v.object({
     kind: v.literal("creating_github"),
@@ -349,40 +388,9 @@ export const v2AppState = v.union(
     opSeq: v.number(),
     deadlineAt: v.number(),
   }),
-  v.object({
-    kind: v.literal("retry_wait"),
-    ...v2AppTargetMeta,
-    resumeStage: v2AppStage,
-    github: v.optional(v2AppGithub),
-    convex: v.optional(v2AppConvex),
-    convexAttemptedAt: v.optional(v.number()),
-    convexPendingProjectId: v.optional(v.number()),
-    retryCount: v.number(),
-    opSeq: v.number(),
-    errorCode: v2AppErrorCode,
-    errorMessage: v.string(),
-    nextRetryAt: v.number(),
-  }),
-  v.object({
-    kind: v.literal("needs_attention"),
-    ...v2AppTargetMeta,
-    resumeStage: v2AppStage,
-    github: v.optional(v2AppGithub),
-    convex: v.optional(v2AppConvex),
-    convexAttemptedAt: v.optional(v.number()),
-    convexPendingProjectId: v.optional(v.number()),
-    opSeq: v.number(),
-    errorCode: v2AppErrorCode,
-    errorMessage: v.string(),
-    pausedAt: v.number(),
-  }),
-  v.object({
-    kind: v.literal("ready"),
-    slug: v.string(),
-    github: v2AppGithub,
-    convex: v2AppConvex,
-    readyAt: v.number(),
-  }),
+  v2AppRetryWaitState,
+  v2AppNeedsAttentionState,
+  v2AppReadyState,
   v.object({
     kind: v.literal("deleting"),
     slug: v.string(),
@@ -391,6 +399,8 @@ export const v2AppState = v.union(
     github: v.optional(v2AppGithub),
     convexProjectId: v.optional(v.number()),
     convexTeamId: v.optional(v.number()),
+    deleteSeq: v.number(),
+    restore: v.optional(v2AppDeleteRestore),
     deletingAt: v.number(),
   }),
 );

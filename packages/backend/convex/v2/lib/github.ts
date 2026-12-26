@@ -285,6 +285,7 @@ export async function deleteGithubRepo(
   repoName: string,
   repositoryId: number,
   saveTokens: SaveTokens,
+  onBeforeDelete?: () => Promise<void>,
 ): Promise<boolean> {
   const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
   ensure(appId && key, "GitHub App credentials are missing.", 503);
@@ -374,6 +375,7 @@ export async function deleteGithubRepo(
     `${conn.owner}/${repoName} is now owned by ${lookup.owner.login}.`,
   );
 
+  await onBeforeDelete?.();
   try {
     await installClient.rest.repos.delete({ owner: lookup.owner.login, repo: lookup.name });
     return true;

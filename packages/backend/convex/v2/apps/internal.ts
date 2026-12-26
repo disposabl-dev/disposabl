@@ -411,31 +411,111 @@ export const ensureAndroidKeystore = internalMutation({
   },
 });
 
-export const checkpointDelete = internalMutation({
-  args: { userId: v.id("users"), appId: v.id("v2Apps"), githubDeleted: v.boolean() },
-  returns: v.null(),
-  handler: async (ctx, { userId, appId, githubDeleted }) => {
+export const beginDelete = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
+  returns: v.object({
+    deleteSeq: v.number(),
+    github: v.optional(v2AppGithub),
+    convexProjectId: v.optional(v.number()),
+    account: v.union(schema.doc("v2Connections"), v.null()),
+  }),
+  handler: async (ctx, { userId, appId }) => {
     const app = await ctx.db.get("v2Apps", appId);
-    if (!app || app.userId !== userId) return null;
-    if (app.state.kind === "deleting") {
-      if (githubDeleted && !app.state.githubDeleted) {
-        await v2App.trySend(ctx, appId, { type: "MARK_GITHUB_DELETED" });
-      }
-      return null;
+    ensure(app && app.userId === userId, "App not found.", 404);
+    ensure(
+      app.state.kind === "ready" || app.state.kind === "needs_attention" || app.state.kind === "retry_wait" || app.state.kind === "deleting",
+      "App provisioning is currently in progress. Wait a moment for it to finish or pause before deleting.",
+      409,
+    );
+
+    const account = await ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
+    const gh = app.state.kind === "deleting" ? (app.state.githubDeleted ? undefined : app.state.github) : appGithub(app);
+    const cx = appConvex(app);
+    const cxProjectId =
+      app.state.kind === "deleting"
+        ? app.state.convexProjectId
+        : (cx?.projectId ?? ("convexPendingProjectId" in app.state ? app.state.convexPendingProjectId : undefined));
+    const cxTeamId =
+      app.state.kind === "deleting"
+        ? app.state.convexTeamId
+        : (cx?.teamId ?? ("convexTeamId" in app.state ? app.state.convexTeamId : undefined));
+
+    if (gh) {
+      ensure(
+        account?.github && account.github.owner.toLowerCase() === gh.owner.toLowerCase(),
+        `Connect GitHub account ${gh.owner} via v2/connections/startFlow to delete this app.`,
+        400,
+      );
     }
-    if (app.state.kind === "ready" || app.state.kind === "needs_attention" || app.state.kind === "retry_wait") {
-      await v2App.trySend(ctx, appId, { type: "START_DELETE", githubDeleted });
+    if (cxProjectId !== undefined) {
+      ensure(
+        account?.convex && (cxTeamId === undefined || account.convex.teamId === cxTeamId),
+        "Connect the Convex team that owns this project via v2/connections/startFlow to delete this app.",
+        400,
+      );
     }
-    return null;
+
+    const res =
+      app.state.kind === "deleting"
+        ? await v2App.trySend(ctx, appId, { type: "CLAIM_DELETE" })
+        : await v2App.trySend(ctx, appId, { type: "START_DELETE" });
+    ensure(res.status === "done", "App provisioning state changed. Retry delete.", 409);
+
+    const claimed = await ctx.db.get("v2Apps", appId);
+    ensure(claimed && claimed.state.kind === "deleting", "App deletion state changed. Retry delete.", 409);
+    return {
+      deleteSeq: claimed.state.deleteSeq,
+      ...(!claimed.state.githubDeleted && claimed.state.github ? { github: claimed.state.github } : {}),
+      ...(claimed.state.convexProjectId !== undefined ? { convexProjectId: claimed.state.convexProjectId } : {}),
+      account,
+    };
+  },
+});
+
+export const commitDelete = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId, deleteSeq }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId || app.state.kind !== "deleting") return false;
+    const res = await v2App.trySend(ctx, appId, { type: "COMMIT_DELETE", deleteSeq });
+    return res.status === "done";
+  },
+});
+
+export const markGithubDeleted = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId || app.state.kind !== "deleting") return false;
+    const res = await v2App.trySend(ctx, appId, { type: "MARK_GITHUB_DELETED" });
+    return res.status === "done";
+  },
+});
+
+export const abortDelete = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId, deleteSeq }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId || app.state.kind !== "deleting") return false;
+    const res = await v2App.trySend(ctx, appId, { type: "ABORT_DELETE", deleteSeq });
+    return res.status === "done";
   },
 });
 
 export const purgeRecords = internalMutation({
-  args: { userId: v.id("users"), appId: v.id("v2Apps") },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
   returns: v.object({ done: v.boolean(), deletedDeployments: v.number(), deletedPreviews: v.number(), deletedFiles: v.number() }),
-  handler: async (ctx, { userId, appId }) => {
+  handler: async (ctx, { userId, appId, deleteSeq }) => {
     const app = await ctx.db.get("v2Apps", appId);
     if (!app || app.userId !== userId) return { done: true, deletedDeployments: 0, deletedPreviews: 0, deletedFiles: 0 };
+    ensure(
+      app.state.kind === "deleting" && app.state.deleteSeq === deleteSeq,
+      "App deletion state changed. Retry delete.",
+      409,
+    );
 
     const deployments = await ctx.db.query("v2Deployments").withIndex("by_commit", (q) => q.eq("appId", appId)).take(25);
     const fileIds: string[] = [];
@@ -717,72 +797,66 @@ const remove = platform.internalAction({
   args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: deleteAppResult,
   handler: async (ctx, { userId, appId }): Promise<DeleteAppResult> => {
-    const data: { app: Doc<"v2Apps">; account: Doc<"v2Connections"> | null } | null = await ctx.runQuery(
-      internal.v2.apps.internal.getWorkerContext,
-      { appId },
-    );
-    ensure(data && data.app.userId === userId, "App not found.", 404);
-    const { app, account } = data;
-    ensure(
-      app.state.kind === "ready" || app.state.kind === "needs_attention" || app.state.kind === "retry_wait" || app.state.kind === "deleting",
-      "App provisioning is currently in progress. Wait a moment for it to finish or pause before deleting.",
-      409,
-    );
+    const claim: {
+      deleteSeq: number;
+      github?: Infer<typeof v2AppGithub>;
+      convexProjectId?: number;
+      account: Doc<"v2Connections"> | null;
+    } = await ctx.runMutation(internal.v2.apps.internal.beginDelete, { userId, appId });
 
-    const gh = app.state.kind === "deleting" ? (app.state.githubDeleted ? undefined : app.state.github) : appGithub(app);
-    const cx = appConvex(app);
-    const cxProjectId =
-      app.state.kind === "deleting"
-        ? app.state.convexProjectId
-        : (cx?.projectId ?? ("convexPendingProjectId" in app.state ? app.state.convexPendingProjectId : undefined));
-    const cxTeamId =
-      app.state.kind === "deleting"
-        ? app.state.convexTeamId
-        : (cx?.teamId ?? ("convexTeamId" in app.state ? app.state.convexTeamId : undefined));
-
-    if (gh) {
-      ensure(
-        account?.github && account.github.owner.toLowerCase() === gh.owner.toLowerCase(),
-        `Connect GitHub account ${gh.owner} via v2/connections/startFlow to delete this app.`,
-        400,
-      );
-    }
-    if (cxProjectId !== undefined) {
-      ensure(
-        account?.convex && (cxTeamId === undefined || account.convex.teamId === cxTeamId),
-        "Connect the Convex team that owns this project via v2/connections/startFlow to delete this app.",
-        400,
-      );
-    }
-
-    // Freeze retry_wait timer before remote calls so AUTO_RETRY cannot race with deletion.
-    if (app.state.kind === "retry_wait") {
-      await ctx.runMutation(internal.v2.apps.internal.checkpointDelete, { userId, appId, githubDeleted: gh === undefined });
-    }
+    let remoteMutated = false;
+    const onBeforeDelete = async () => {
+      const committed = await ctx.runMutation(internal.v2.apps.internal.commitDelete, {
+        userId,
+        appId,
+        deleteSeq: claim.deleteSeq,
+      });
+      ensure(committed, "App deletion state changed. Retry delete.", 409);
+      remoteMutated = true;
+    };
 
     let deletedGithubRepo = false;
-    if (gh && account?.github) {
-      deletedGithubRepo = await deleteGithubRepo(userId, account.github, gh.repoName, gh.repositoryId, async (tokens) => {
-        await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
+    let deletedConvexProject = false;
+    try {
+      if (claim.github && claim.account?.github) {
+        deletedGithubRepo = await deleteGithubRepo(
           userId,
-          installationId: account.github!.installationId,
-          ...tokens,
-        });
-      });
-      // Checkpoint confirmed GitHub deletion before deleting Convex so retries skip GitHub on selected-repo scopes.
-      await ctx.runMutation(internal.v2.apps.internal.checkpointDelete, { userId, appId, githubDeleted: true });
-    }
+          claim.account.github,
+          claim.github.repoName,
+          claim.github.repositoryId,
+          async (tokens) => {
+            await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
+              userId,
+              installationId: claim.account!.github!.installationId,
+              ...tokens,
+            });
+          },
+          onBeforeDelete,
+        );
+        remoteMutated = true;
+        // Checkpoint confirmed GitHub deletion before deleting Convex so retries skip GitHub on selected-repo scopes.
+        await ctx.runMutation(internal.v2.apps.internal.markGithubDeleted, { userId, appId });
+      }
 
-    const deletedConvexProject =
-      cxProjectId !== undefined && account?.convex
-        ? await deleteConvexProject(userId, account.convex, cxProjectId)
-        : false;
+      if (claim.convexProjectId !== undefined && claim.account?.convex) {
+        deletedConvexProject = await deleteConvexProject(userId, claim.account.convex, claim.convexProjectId, onBeforeDelete);
+      }
+    } catch (err) {
+      if (!remoteMutated) {
+        await ctx.runMutation(internal.v2.apps.internal.abortDelete, { userId, appId, deleteSeq: claim.deleteSeq }).catch(() => {});
+      }
+      throw err;
+    }
 
     let deletedDeployments = 0;
     let deletedPreviews = 0;
     let deletedFiles = 0;
     for (;;) {
-      const batch = await ctx.runMutation(internal.v2.apps.internal.purgeRecords, { userId, appId });
+      const batch = await ctx.runMutation(internal.v2.apps.internal.purgeRecords, {
+        userId,
+        appId,
+        deleteSeq: claim.deleteSeq,
+      });
       deletedDeployments += batch.deletedDeployments;
       deletedPreviews += batch.deletedPreviews;
       deletedFiles += batch.deletedFiles;

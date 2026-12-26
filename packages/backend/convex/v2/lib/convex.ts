@@ -291,9 +291,11 @@ export async function deleteConvexProject(
   userId: Id<"users">,
   conn: NonNullable<Doc<"v2Connections">["convex"]>,
   projectId: number,
+  onBeforeDelete?: () => Promise<void>,
 ): Promise<boolean> {
   const tokenRes = await verifyConvexToken(userId, conn);
   if (!tokenRes.ok) throw new ConvexError(`[${tokenRes.errorCode}] ${tokenRes.message}`);
+  await onBeforeDelete?.();
   const res = await fetch(`${API}/v1/projects/${projectId}/delete`, {
     method: "POST",
     headers: { Authorization: `Bearer ${tokenRes.data}` },

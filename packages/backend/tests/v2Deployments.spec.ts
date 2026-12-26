@@ -634,4 +634,118 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       origin: "https://prev-arch.convex.site",
     });
   });
+
+  test("v2/apps delete fences atomic claim, restores retry_wait checkpoint on pre-delete failure, and keeps deleting once remote delete is sent", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+    const cxToken = await sealSecret(userId, "convex:42", "team:acme-team|secret-token");
+
+    const retryAppId = await t.run(async (ctx) => {
+      await ctx.db.insert("v2Connections", {
+        userId,
+        github: { owner: "acme-org", installationId: "101", member: { id: 7, login: "alice" } },
+        convex: { teamId: 42, teamSlug: "acme-team", accessToken: cxToken },
+      });
+      return ctx.db.insert("v2Apps", {
+        userId,
+        idempotencyKey: "retry-del-1",
+        name: "Retryable",
+        platforms: ["web"],
+        features: [],
+        state: {
+          kind: "retry_wait",
+          slug: "retryable",
+          slugAttempt: 1,
+          githubOwner: "acme-org",
+          githubInstallationId: "101",
+          convexTeamId: 42,
+          resumeStage: "creating_convex",
+          github: { owner: "acme-org", installationId: "101", repoName: "retryable", repositoryId: 7777 },
+          retryCount: 1,
+          opSeq: 2,
+          errorCode: "convex_error",
+          errorMessage: "Convex busy",
+          nextRetryAt: Date.now() + 60_000,
+        },
+      });
+    });
+
+    let repoAccessible = false;
+    let deleteFailsWith502 = true;
+    let deleteCalls = 0;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.github.com/app/installations/101") {
+        return jsonRes(
+          { id: 101, app_slug: "disposabl-dev", suspended_at: null, repository_selection: "selected", account: { type: "Organization", login: "acme-org" } },
+          200,
+          url,
+        );
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === "https://api.github.com/repositories/7777") {
+        return repoAccessible
+          ? jsonRes({ id: 7777, name: "retryable", owner: { login: "acme-org" } }, 200, url)
+          : jsonRes({ message: "Not Found" }, 404, url);
+      }
+      if (url === "https://api.github.com/repos/acme-org/retryable" && init?.method === "DELETE") {
+        deleteCalls++;
+        if (deleteFailsWith502) return jsonRes({ message: "Bad Gateway" }, 502, url);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+    }) as typeof fetch;
+
+    // 1. Pre-delete rejection (selected-repo 404) MUST restore retry_wait so setup/resume stays recoverable!
+    await expect(authed.action(api.v2.apps.index.delete, { appId: retryAppId })).rejects.toThrow(/selected-repositories scope/i);
+    const restored = await authed.query(api.v2.apps.index.get, { appId: retryAppId });
+    expect(restored?.status).toBe("retry_wait");
+    expect(restored?.github?.repositoryId).toBe(7777);
+    expect(deleteCalls).toBe(0);
+
+    // 2. Active provisioning state cannot be claimed or purged
+    const activeAppId = await t.run((ctx) =>
+      ctx.db.insert("v2Apps", {
+        userId,
+        idempotencyKey: "active-del-1",
+        name: "Active",
+        platforms: ["web"],
+        features: [],
+        state: {
+          kind: "creating_convex",
+          slug: "active-app",
+          github: { owner: "acme-org", installationId: "101", repoName: "active-app", repositoryId: 8888 },
+          convexTeamId: 42,
+          retryCount: 0,
+          opSeq: 2,
+          deadlineAt: Date.now() + 60_000,
+        },
+      }),
+    );
+    await expect(authed.action(api.v2.apps.index.delete, { appId: activeAppId })).rejects.toThrow(/currently in progress/i);
+    await expect(
+      t.mutation(internal.v2.apps.internal.purgeRecords, { userId, appId: activeAppId, deleteSeq: 1 }),
+    ).rejects.toThrow(/deletion state changed/i);
+
+    // 3. Once DELETE /repos/... is actually sent and hits 502 (may have committed remotely), keep deleting checkpoint!
+    repoAccessible = true;
+    await expect(authed.action(api.v2.apps.index.delete, { appId: retryAppId })).rejects.toThrow(/retryable|502|deleting repository/i);
+    expect(deleteCalls).toBe(1);
+    const stuckDeleting = await t.run((ctx) => ctx.db.get("v2Apps", retryAppId));
+    expect(stuckDeleting?.state.kind).toBe("deleting");
+    if (stuckDeleting?.state.kind === "deleting") {
+      expect(stuckDeleting.state.restore).toBeUndefined();
+      expect(stuckDeleting.state.githubDeleted).toBe(false);
+    }
+
+    // 4. Retrying delete succeeds and purges the app
+    deleteFailsWith502 = false;
+    const deleted = await authed.action(api.v2.apps.index.delete, { appId: retryAppId });
+    expect(deleted).toMatchObject({ appId: retryAppId, deletedGithubRepo: true, deletedConvexProject: false });
+    expect(await authed.query(api.v2.apps.index.get, { appId: retryAppId })).toBeNull();
+  });
 });
