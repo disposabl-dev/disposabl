@@ -333,12 +333,14 @@ async function configureAuthImpl(
     if (input.enabled) {
       if (mode === "custom") {
         if (hasCustomInput) {
-          let fallbackSecret: string | undefined;
-          if (!input.clientSecret?.trim() && !input.clientSecretJson?.trim() && appCtx.appConn?.googleAuth) {
-            fallbackSecret = await unsealOrThrow(userId, SCOPES.appGoogleAuth(input.appId), appCtx.appConn.googleAuth.clientSecret, "app Google OAuth secret");
-          }
+          const hasJson = Boolean(input.clientSecretJson?.trim());
+          const saved = !hasJson ? appCtx.appConn?.googleAuth : undefined;
+          const fallbackSecret =
+            !input.clientSecret?.trim() && saved
+              ? await unsealOrThrow(userId, SCOPES.appGoogleAuth(input.appId), saved.clientSecret, "app Google OAuth secret")
+              : undefined;
           const sealed = await sealGoogleAuth(userId, SCOPES.appGoogleAuth(input.appId), {
-            clientId: input.clientId?.trim() || appCtx.appConn?.googleAuth?.clientId,
+            clientId: input.clientId?.trim() || saved?.clientId,
             clientSecret: input.clientSecret?.trim() || fallbackSecret,
             clientSecretJson: input.clientSecretJson,
           });
