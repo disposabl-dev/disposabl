@@ -15,7 +15,7 @@
     "verify:proof": "bun scripts/verify-proof.ts"
   },
   "devDependencies": {
-    "@disposabl/kit": "^1.14.1",
+    "@disposabl/kit": "^1.15.0",
     "@e2e-dev/html-reporter": "^0.0.4",
     "@e2e-dev/web": "^0.17.2",
     "convex": "^1.52.0",
@@ -24,7 +24,6 @@
   },
   "patchedDependencies": {
     "@convex-dev/auth@2.1.0": "patches/convex-auth.patch",
-    "@convex-dev/static-hosting@0.2.2": "patches/convex-static-hosting-preview.patch",
-    "@disposabl/kit@1.14.0": "patches/@disposabl%2Fkit@1.14.0.patch"
+    "@convex-dev/static-hosting@0.2.2": "patches/convex-static-hosting-preview.patch"
   }
 }
