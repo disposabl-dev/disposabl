@@ -291,7 +291,7 @@ export function AppDetailView({
                     hapticSelection()
                     openShareSheet({ app })
                   }}
-                  style={{ minHeight: 38, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
+                  style={{ minHeight: 44, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
                 >
                   <Glyph name="share" size={14} />
                   <span>Share</span>
@@ -456,7 +456,7 @@ export function AppDetailView({
                     hapticSelection()
                     showToast('Link copied', 'success')
                   }}
-                  style={{ minHeight: 38, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
+                  style={{ minHeight: 44, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
                 >
                   <Glyph name="copy" size={14} />
                   <span>Copy link</span>
@@ -510,7 +510,7 @@ export function AppDetailView({
                 hapticSelection()
                 openShareSheet({ app })
               }}
-              style={{ minHeight: 32, padding: '0 10px', fontSize: 12.5, borderRadius: 9 }}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12.5, borderRadius: 9 }}
             >
               <Glyph name="share" size={13} />
               <span>Share</span>
@@ -919,7 +919,7 @@ export function AppDetailView({
                       className="ds-btn ds-secondary-pill"
                       disabled={resumingPreviewId === prev._id}
                       onClick={() => void handleResumePreview(prev)}
-                      style={{ minHeight: 30, padding: '0 10px', fontSize: 12, borderRadius: 8 }}
+                      style={{ minHeight: 44, padding: '0 12px', fontSize: 12, borderRadius: 8 }}
                     >
                       {resumingPreviewId === prev._id ? 'Resuming…' : 'Resume'}
                     </button>

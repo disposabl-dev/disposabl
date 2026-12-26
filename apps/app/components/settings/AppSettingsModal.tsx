@@ -968,7 +968,7 @@ function LiveV2AppSettingsModalBody({
       apple: {
         enabled: v2Conn.appleAuth.ready,
         ...(v2Conn.appleAuth.servicesId ? { servicesId: v2Conn.appleAuth.servicesId } : {}),
-        usesAccountDefault: v2Conn.appleAuth.source === 'account',
+        usesAccountDefault: false,
         ready: v2Conn.appleAuth.ready,
         ...(!v2Conn.appleAuth.ready
           ? { missingReason: 'Configure Apple sign-in credentials to enable.' }
@@ -1000,27 +1000,69 @@ function LiveV2AppSettingsModalBody({
       liveMode
       actions={{
         configureAuth: async (args) => {
+          if (args.provider === 'apple') {
+            const res = await setAppConn({
+              appId,
+              appleAuth: args.enabled
+                ? { ...(args.servicesId ? { servicesId: args.servicesId } : {}) }
+                : null,
+              sync: true,
+            })
+            return { syncedVars: res.synced?.convexSynced ?? [] }
+          }
+
+          if (!args.enabled) {
+            const res = await setAppConn({
+              appId,
+              googleAuthDisabled: true,
+              googleAuth: null,
+              sync: true,
+            })
+            return { syncedVars: res.synced?.convexSynced ?? [] }
+          }
+
+          if (args.googleMode === 'custom') {
+            const clientId = args.clientId?.trim() || undefined
+            const clientSecret = args.clientSecret?.trim() || undefined
+            const clientSecretJson = args.clientSecretJson?.trim() || undefined
+            const hasSavedCustom = v2Conn.googleAuth.source === 'app'
+            const unchangedSavedCustom =
+              hasSavedCustom &&
+              !clientSecret &&
+              !clientSecretJson &&
+              (!clientId || clientId === v2Conn.googleAuth.clientId)
+
+            if (unchangedSavedCustom) {
+              const res = await setAppConn({ appId, googleAuthDisabled: false, sync: true })
+              return { syncedVars: res.synced?.convexSynced ?? [] }
+            }
+            if (!clientSecretJson && (!clientId || !clientSecret)) {
+              throw new Error(
+                'Enter both a Google OAuth Client ID and Client Secret (or upload client_secret.json).',
+              )
+            }
+            const res = await setAppConn({
+              appId,
+              googleAuthDisabled: false,
+              googleAuth: {
+                ...(clientId ? { clientId } : {}),
+                ...(clientSecret ? { clientSecret } : {}),
+                ...(clientSecretJson ? { clientSecretJson } : {}),
+              },
+              sync: true,
+            })
+            return { syncedVars: res.synced?.convexSynced ?? [] }
+          }
+
+          if (!account.googleAuth) {
+            throw new Error(
+              'Save Google OAuth defaults in Account Connections or switch to app-specific credentials.',
+            )
+          }
           const res = await setAppConn({
             appId,
-            ...(args.provider === 'apple'
-              ? {
-                  appleAuth: args.enabled
-                    ? { ...(args.servicesId ? { servicesId: args.servicesId } : {}) }
-                    : null,
-                }
-              : {
-                  googleAuthDisabled: !args.enabled,
-                  googleAuth:
-                    args.enabled && args.googleMode === 'custom'
-                      ? {
-                          ...(args.clientId ? { clientId: args.clientId } : {}),
-                          ...(args.clientSecret ? { clientSecret: args.clientSecret } : {}),
-                          ...(args.clientSecretJson
-                            ? { clientSecretJson: args.clientSecretJson }
-                            : {}),
-                        }
-                      : null,
-                }),
+            googleAuthDisabled: false,
+            googleAuth: null,
             sync: true,
           })
           return { syncedVars: res.synced?.convexSynced ?? [] }

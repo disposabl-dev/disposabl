@@ -54,7 +54,7 @@ export function sanitizeReturnTo(raw: string | null | undefined): string | undef
 function readStoredReturnTo(): string | undefined {
   if (typeof window === 'undefined') return undefined
   try {
-    const raw = window.sessionStorage.getItem(RETURN_TO_STORAGE_KEY)
+    const raw = window.localStorage.getItem(RETURN_TO_STORAGE_KEY)
     if (!raw) return undefined
     const parsed = JSON.parse(raw) as { path?: unknown; ts?: unknown }
     if (
@@ -62,7 +62,7 @@ function readStoredReturnTo(): string | undefined {
       typeof parsed?.ts !== 'number' ||
       Date.now() - parsed.ts > RETURN_TO_TTL_MS
     ) {
-      window.sessionStorage.removeItem(RETURN_TO_STORAGE_KEY)
+      window.localStorage.removeItem(RETURN_TO_STORAGE_KEY)
       return undefined
     }
     return sanitizeReturnTo(parsed.path)
@@ -75,12 +75,12 @@ function writeStoredReturnTo(value: string | undefined) {
   if (typeof window === 'undefined') return
   try {
     if (value) {
-      window.sessionStorage.setItem(
+      window.localStorage.setItem(
         RETURN_TO_STORAGE_KEY,
         JSON.stringify({ path: value, ts: Date.now() }),
       )
     } else {
-      window.sessionStorage.removeItem(RETURN_TO_STORAGE_KEY)
+      window.localStorage.removeItem(RETURN_TO_STORAGE_KEY)
     }
   } catch {
     // Ignore storage quota / private browsing errors.
