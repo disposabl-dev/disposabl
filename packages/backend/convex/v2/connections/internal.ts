@@ -164,10 +164,8 @@ async function runAppSync(
 
   const ghChanges: SecretChange[] = Array.from(gh, ([name, value]) => ({ name, value }));
   const cxChanges: SecretChange[] = Array.from(cx, ([name, value]) => ({ name, value }));
-  const [githubSynced, convexSynced] = await Promise.all([
-    syncGithubSecrets(ctx, app, account, ghChanges),
-    syncConvexEnvVars(userId, app, account, secrets, cxChanges),
-  ]);
+  const githubSynced = await syncGithubSecrets(ctx, app, account, ghChanges);
+  const convexSynced = await syncConvexEnvVars(userId, app, account, secrets, cxChanges);
   const synced = new Set([...githubSynced, ...convexSynced]);
   return {
     githubSynced,
@@ -464,10 +462,8 @@ export const setSecret = platform.internalAction({
     if (!(sync ?? true)) return { name, target, syncedGithub: false, syncedConvex: false };
     const appCtx: AppContext | null = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId });
     ensure(appCtx, "App not found.", 404);
-    const [ghSynced, cxSynced] = await Promise.all([
-      syncGithubSecrets(ctx, appCtx.app, appCtx.account, target !== "convex" ? [{ name, value }] : []),
-      syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, target !== "github" ? [{ name, value }] : []),
-    ]);
+    const ghSynced = await syncGithubSecrets(ctx, appCtx.app, appCtx.account, target !== "convex" ? [{ name, value }] : []);
+    const cxSynced = await syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, target !== "github" ? [{ name, value }] : []);
     return { name, target, syncedGithub: ghSynced.includes(name), syncedConvex: cxSynced.includes(name) };
   },
 });
@@ -484,10 +480,8 @@ export const removeSecret = platform.internalAction({
     const existing = appCtx.secrets.find((s) => s.name === name);
     if (!existing) return { removed: false };
     if (syncRemote) {
-      await Promise.all([
-        syncGithubSecrets(ctx, appCtx.app, appCtx.account, existing.target !== "convex" ? [{ name, value: null }] : []),
-        syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, existing.target !== "github" && name !== "CONVEX_DEPLOY_KEY" ? [{ name, value: null }] : []),
-      ]);
+      await syncGithubSecrets(ctx, appCtx.app, appCtx.account, existing.target !== "convex" ? [{ name, value: null }] : []);
+      await syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, existing.target !== "github" && name !== "CONVEX_DEPLOY_KEY" ? [{ name, value: null }] : []);
     }
     await ctx.runMutation(internal.v2.connections.internal.writeAppSecrets, { userId, appId, rows: [{ name, value: null }] });
     return { removed: true };
