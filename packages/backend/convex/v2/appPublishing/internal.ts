@@ -20,6 +20,7 @@ export const storePublishView = v.object({
   ready: v.boolean(),
   storeCredentialsReady: v.boolean(),
   testingReady: v.boolean(),
+  certExpiresAt: v.union(v.number(), v.null()),
   missing: v.array(v2PublishMissingRequirement),
   message: v.string(),
   checkedAt: v.union(v.number(), v.null()),
@@ -54,6 +55,7 @@ function evaluateStoreCredentials(
   ready: boolean;
   storeCredentialsReady: boolean;
   testingReady: boolean;
+  certExpiresAt: number | null;
   missing: PublishMissingRequirement[];
   message: string;
 } {
@@ -61,7 +63,8 @@ function evaluateStoreCredentials(
     const apple = account?.apple;
     const hasApiKey = Boolean(apple);
     const hasIosCert = Boolean(apple?.iosCert);
-    const certExpired = Boolean(apple?.iosCert && apple.iosCert.expiresAt <= now);
+    const certExpiresAt = apple?.iosCert?.expiresAt ?? null;
+    const certExpired = Boolean(certExpiresAt !== null && certExpiresAt <= now);
     const missing: PublishMissingRequirement[] = [];
     if (!hasApiKey) {
       missing.push("apple_api_key", "apple_ios_cert");
@@ -73,11 +76,11 @@ function evaluateStoreCredentials(
 
     const testingReady = hasApiKey && hasIosCert && !certExpired;
     const message = !hasApiKey
-      ? "Connect Apple App Store (API key and iOS Distribution certificate) in Connections to enable TestFlight and App Store publishing."
+      ? "Connect your Apple App Store Connect API key and iOS Distribution certificate (.p12) via v2/connections/save (apple + apple.iosCert) to enable TestFlight and App Store publishing."
       : !hasIosCert
-        ? "Upload an iOS Distribution certificate (.p12) in Connections to enable TestFlight before publishing to the App Store."
+        ? "Upload an iOS Distribution certificate (.p12) via v2/connections/save (apple.iosCert) to enable TestFlight before publishing to the App Store."
         : certExpired
-          ? "Your iOS Distribution certificate has expired. Upload a new .p12 certificate in Connections to enable TestFlight and App Store publishing."
+          ? "Your iOS Distribution certificate has expired. Upload a new .p12 certificate via v2/connections/save (apple.iosCert) to enable TestFlight and App Store publishing."
           : "Apple App Store Connect and TestFlight credentials are connected.";
 
     return {
@@ -86,6 +89,7 @@ function evaluateStoreCredentials(
       ready: missing.length === 0,
       storeCredentialsReady: hasApiKey,
       testingReady,
+      certExpiresAt,
       missing,
       message,
     };
@@ -100,11 +104,11 @@ function evaluateStoreCredentials(
   const testingReady = hasServiceAccount && hasKeystore;
   const message =
     !hasServiceAccount && !hasKeystore
-      ? "Connect Google Play (Service Account and Android upload keystore) in Connections to enable Play Testing and Google Play publishing."
+      ? "Connect your Google Play Service Account via v2/connections/save (play) and add an Android upload keystore for this app via v2/connections/setApp (androidKeystore) to enable Play Testing and Google Play publishing."
       : !hasServiceAccount
-        ? "Connect your Google Play Service Account in Connections to enable Google Play publishing."
+        ? "Connect your Google Play Service Account via v2/connections/save (play) to enable Google Play publishing."
         : !hasKeystore
-          ? "Add an Android upload keystore in App Connections to enable Google Play Testing before publishing to Google Play."
+          ? "Add an Android upload keystore for this app via v2/connections/setApp (androidKeystore) to enable Google Play Testing before publishing to Google Play."
           : "Google Play Service Account and Android upload keystore are connected.";
 
   return {
@@ -113,6 +117,7 @@ function evaluateStoreCredentials(
     ready: missing.length === 0,
     storeCredentialsReady: hasServiceAccount,
     testingReady,
+    certExpiresAt: null,
     missing,
     message,
   };
@@ -153,8 +158,8 @@ function summarizeStores(stores: StorePublishView[]): {
     ready: false,
     missingStores: blocked.map((s) => s.store),
     message: bothNeedStoreConnect
-      ? "Connect Apple App Store and Google Play in Connections to enable TestFlight, Play Testing, and store publishing."
-      : "Complete Apple App Store and Google Play credential setup in Connections before publishing.",
+      ? "Connect Apple App Store and Google Play via v2/connections/save (and configure an Android upload keystore via v2/connections/setApp) to enable TestFlight, Play Testing, and store publishing."
+      : "Complete Apple App Store and Google Play credential setup (v2/connections/save and v2/connections/setApp) before publishing.",
   };
 }
 

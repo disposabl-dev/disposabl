@@ -3335,6 +3335,16 @@
                     "testingReady": {
                       "type": "boolean"
                     },
+                    "certExpiresAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "missing": {
                       "type": "array",
                       "items": {
@@ -3369,6 +3379,7 @@
                     "ready",
                     "storeCredentialsReady",
                     "testingReady",
+                    "certExpiresAt",
                     "missing",
                     "message",
                     "checkedAt"
@@ -3491,6 +3502,16 @@
                 "testingReady": {
                   "type": "boolean"
                 },
+                "certExpiresAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "missing": {
                   "type": "array",
                   "items": {
@@ -3525,6 +3546,7 @@
                 "ready",
                 "storeCredentialsReady",
                 "testingReady",
+                "certExpiresAt",
                 "missing",
                 "message",
                 "checkedAt"

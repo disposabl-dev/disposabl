@@ -140,6 +140,7 @@ describe("v2/appPublishing state machine and credential readiness", () => {
       ready: false,
       storeCredentialsReady: false,
       testingReady: false,
+      certExpiresAt: null,
       missing: ["apple_api_key", "apple_ios_cert"],
     });
 
@@ -197,13 +198,14 @@ describe("v2/appPublishing state machine and credential readiness", () => {
     expect(step3.message).toMatch(/expired/i);
 
     // 4. Valid iOS cert -> transitions missing_credentials -> ready
+    const validExpiresAt = Date.now() + 86_400_000;
     await t.run((ctx) =>
       ctx.db.patch("v2Connections", connId, {
         apple: {
           issuerId: "issuer-1",
           keyId: "KEY1234567",
           apiKey: "sealed-key",
-          iosCert: { sha1: "cafebabe", expiresAt: Date.now() + 86_400_000, p12: "sealed-p12" },
+          iosCert: { sha1: "cafebabe", expiresAt: validExpiresAt, p12: "sealed-p12" },
         },
       }),
     );
@@ -216,6 +218,7 @@ describe("v2/appPublishing state machine and credential readiness", () => {
       ready: true,
       storeCredentialsReady: true,
       testingReady: true,
+      certExpiresAt: validExpiresAt,
       missing: [],
     });
 
