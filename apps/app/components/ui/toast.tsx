@@ -23,7 +23,7 @@ export function Toast({ className, ...props }: ComponentProps<typeof OneToast.Ro
   return (
     <OneToast.Root
       className={partClassName(
-        'relative z-30 flex w-full origin-bottom items-start gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-lg outline-none transition-[transform,opacity,margin] duration-200 ease-out starting:translate-y-2 starting:scale-[0.97] starting:opacity-0 data-[ending-style]:translate-y-2 data-[ending-style]:opacity-0 data-[swiping]:transition-none data-[type=error]:border-destructive/40 motion-reduce:transition-none',
+        'relative z-30 flex w-full origin-bottom items-start gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-lg outline-none transition-[transform,translate,scale,opacity,margin] duration-200 ease-out starting:translate-y-2 starting:scale-[0.97] starting:opacity-0 data-[ending-style]:translate-y-2 data-[ending-style]:opacity-0 data-[swiping]:transition-none data-[type=error]:border-destructive/40 motion-reduce:transition-none',
         className,
       )}
       {...props}

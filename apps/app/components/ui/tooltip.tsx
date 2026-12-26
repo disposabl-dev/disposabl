@@ -27,7 +27,7 @@ export function TooltipContent({
     <OneTooltip.Popup
       sideOffset={sideOffset}
       className={partClassName(
-        'z-50 max-w-xs origin-bottom rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground shadow-md outline-none transition-[opacity,transform] duration-150 ease-out starting:scale-[0.96] starting:opacity-0 data-[closed]:scale-[0.96] data-[closed]:opacity-0 data-[closed]:duration-[100ms] data-[instant]:duration-0 data-[side=bottom]:origin-top data-[side=inline-end]:origin-left data-[side=inline-start]:origin-right data-[side=top]:origin-bottom motion-reduce:transition-none',
+        'z-50 max-w-xs origin-bottom rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground shadow-md outline-none transition-[opacity,scale,transform] duration-150 ease-out starting:scale-[0.96] starting:opacity-0 data-[closed]:scale-[0.96] data-[closed]:opacity-0 data-[closed]:duration-[100ms] data-[instant]:duration-0 data-[side=bottom]:origin-top data-[side=inline-end]:origin-left data-[side=inline-start]:origin-right data-[side=top]:origin-bottom motion-reduce:transition-none',
         className,
       )}
       {...props}

@@ -1,22 +1,27 @@
 import { One } from 'one'
 import { Button as OneButton } from 'one/ui'
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-} from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { cn, partClassName } from '../../lib/utils'
 import { buttonVariants, type ButtonSize, type ButtonVariant } from './button'
 
-function holdDurationClass(durationMs: number): string {
-  if (durationMs <= 700) return 'data-[holding]:duration-[600ms]'
-  if (durationMs <= 900) return 'data-[holding]:duration-[800ms]'
-  if (durationMs <= 1100) return 'data-[holding]:duration-1000'
-  if (durationMs <= 1350) return 'data-[holding]:duration-[1200ms]'
-  if (durationMs <= 1750) return 'data-[holding]:duration-[1500ms]'
-  return 'data-[holding]:duration-[2000ms]'
+const HOLD_DURATION_CLASSES = {
+  600: 'data-[holding]:duration-[600ms]',
+  800: 'data-[holding]:duration-[800ms]',
+  1000: 'data-[holding]:duration-1000',
+  1200: 'data-[holding]:duration-[1200ms]',
+  1500: 'data-[holding]:duration-[1500ms]',
+  2000: 'data-[holding]:duration-[2000ms]',
+} as const
+
+export type HoldDurationMs = keyof typeof HOLD_DURATION_CLASSES
+
+const SUPPORTED_HOLD_DURATIONS: readonly HoldDurationMs[] = [600, 800, 1000, 1200, 1500, 2000]
+
+function resolveHoldDuration(durationMs: HoldDurationMs): HoldDurationMs {
+  if (durationMs in HOLD_DURATION_CLASSES) return durationMs
+  return SUPPORTED_HOLD_DURATIONS.reduce((closest, candidate) =>
+    Math.abs(candidate - durationMs) < Math.abs(closest - durationMs) ? candidate : closest,
+  )
 }
 
 type OneButtonProps = ComponentProps<typeof OneButton>
@@ -27,8 +32,10 @@ type ButtonBlurEvent = Parameters<NonNullable<OneButtonProps['onBlur']>>[0]
 export type HoldButtonProps = Omit<OneButtonProps, 'size' | 'onClick'> & {
   /** Action invoked once the user holds the button for the full duration. */
   onConfirm: () => void | Promise<void>
+  /** Optional callback invoked if `onConfirm` throws or returns a rejected promise. */
+  onError?: (error: unknown) => void
   /** Required hold duration in milliseconds (defaults to 1200ms). */
-  durationMs?: number
+  durationMs?: HoldDurationMs
   /** Optional text shown while the user is holding. */
   holdingLabel?: string
   /** Optional text shown briefly after confirmation fires. */
@@ -39,6 +46,7 @@ export type HoldButtonProps = Omit<OneButtonProps, 'size' | 'onClick'> & {
 
 export function HoldButton({
   onConfirm,
+  onError,
   durationMs = 1200,
   holdingLabel,
   confirmedLabel,
@@ -61,6 +69,9 @@ export function HoldButton({
   const [pending, setPending] = useState(false)
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
+  const disabledRef = useRef(Boolean(disabled))
+  const resolvedDurationMs = resolveHoldDuration(durationMs)
 
   const clearTimers = useCallback(() => {
     if (holdTimerRef.current) {
@@ -73,7 +84,13 @@ export function HoldButton({
     }
   }, [])
 
-  useEffect(() => clearTimers, [clearTimers])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      clearTimers()
+    }
+  }, [clearTimers])
 
   const cancelHold = useCallback(() => {
     if (holdTimerRef.current) {
@@ -82,6 +99,11 @@ export function HoldButton({
     }
     setHolding(false)
   }, [])
+
+  useEffect(() => {
+    disabledRef.current = Boolean(disabled)
+    if (disabled) cancelHold()
+  }, [disabled, cancelHold])
 
   const startHold = useCallback(() => {
     if (disabled || pending || holdTimerRef.current) return
@@ -94,27 +116,47 @@ export function HoldButton({
     }
     holdTimerRef.current = setTimeout(() => {
       holdTimerRef.current = null
+      if (!mountedRef.current || disabledRef.current) return
       setHolding(false)
-      setConfirmed(true)
       try {
         One.Haptics.notification('warning')
       } catch {
         // Haptics are unavailable on web/desktop targets.
       }
-      const result = onConfirm()
-      if (result && typeof (result as Promise<void>).then === 'function') {
-        setPending(true)
-        void (result as Promise<void>).finally(() => {
-          setPending(false)
-        })
-      }
-      if (resetTimerRef.current) clearTimeout(resetTimerRef.current)
-      resetTimerRef.current = setTimeout(() => {
-        setConfirmed(false)
-        resetTimerRef.current = null
-      }, 1400)
-    }, durationMs)
-  }, [disabled, durationMs, onConfirm, pending])
+      void (async () => {
+        try {
+          const result = onConfirm()
+          if (result && typeof (result as Promise<void>).then === 'function') {
+            if (mountedRef.current) setPending(true)
+            await result
+            if (mountedRef.current) setPending(false)
+          }
+          if (!mountedRef.current) return
+          setConfirmed(true)
+          if (resetTimerRef.current) clearTimeout(resetTimerRef.current)
+          resetTimerRef.current = setTimeout(() => {
+            if (mountedRef.current) setConfirmed(false)
+            resetTimerRef.current = null
+          }, 1400)
+        } catch (error) {
+          if (resetTimerRef.current) {
+            clearTimeout(resetTimerRef.current)
+            resetTimerRef.current = null
+          }
+          if (mountedRef.current) {
+            setPending(false)
+            setConfirmed(false)
+          }
+          try {
+            One.Haptics.notification('error')
+          } catch {
+            // Haptics are unavailable on web/desktop targets.
+          }
+          onError?.(error)
+        }
+      })()
+    }, resolvedDurationMs)
+  }, [disabled, onConfirm, onError, pending, resolvedDurationMs])
 
   function handlePointerDown(event: ButtonPointerEvent) {
     onPointerDown?.(event)
@@ -122,10 +164,7 @@ export function HoldButton({
     startHold()
   }
 
-  function handlePointerEnd(
-    handler: OneButtonProps['onPointerUp'],
-    event: ButtonPointerEvent,
-  ) {
+  function handlePointerEnd(handler: OneButtonProps['onPointerUp'], event: ButtonPointerEvent) {
     handler?.(event)
     cancelHold()
   }
@@ -152,11 +191,7 @@ export function HoldButton({
   }
 
   const label =
-    confirmed && confirmedLabel
-      ? confirmedLabel
-      : holding && holdingLabel
-        ? holdingLabel
-        : children
+    confirmed && confirmedLabel ? confirmedLabel : holding && holdingLabel ? holdingLabel : children
 
   return (
     <OneButton
@@ -174,7 +209,7 @@ export function HoldButton({
       className={partClassName(
         cn(
           buttonVariants({ variant, size }),
-          'relative overflow-hidden touch-none',
+          'relative overflow-hidden touch-none motion-reduce:data-[holding]:ring-2 motion-reduce:data-[holding]:ring-ring motion-reduce:data-[holding]:ring-offset-2 motion-reduce:data-[holding]:ring-offset-background',
           confirmed && 'animate-pulse-confirm',
         ),
         className,
@@ -185,8 +220,8 @@ export function HoldButton({
         aria-hidden="true"
         data-holding={holding ? '' : undefined}
         className={cn(
-          'pointer-events-none absolute inset-0 origin-left scale-x-0 bg-current/20 transition-transform duration-150 ease-out data-[holding]:scale-x-100 data-[holding]:ease-linear',
-          holdDurationClass(durationMs),
+          'pointer-events-none absolute inset-0 origin-left scale-x-0 bg-current/20 transition-transform duration-150 ease-out data-[holding]:scale-x-100 data-[holding]:ease-linear motion-reduce:scale-x-100 motion-reduce:opacity-0 motion-reduce:transition-none motion-reduce:data-[holding]:opacity-100',
+          HOLD_DURATION_CLASSES[resolvedDurationMs],
         )}
       />
       <span className="relative z-10 inline-flex items-center gap-2">{label}</span>

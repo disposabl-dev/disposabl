@@ -227,12 +227,7 @@ export function PublishMediaPanel({
           ) : null}
         </div>
       </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={uploading || deleting}
-        onClick={onRemove}
-      >
+      <Button variant="ghost" size="sm" disabled={uploading || deleting} onClick={onRemove}>
         Remove
       </Button>
     </div>
@@ -244,12 +239,7 @@ export function PublishMediaPanel({
       <div className="ds-publish-card">
         <div className="ds-row-between" style={{ gap: 8 }}>
           <span className="ds-publish-section-title">Upload screenshots</span>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={loading || uploading}
-            onClick={onRefresh}
-          >
+          <Button variant="secondary" size="sm" disabled={loading || uploading} onClick={onRefresh}>
             Refresh
           </Button>
         </div>

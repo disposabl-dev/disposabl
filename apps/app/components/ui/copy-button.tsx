@@ -83,7 +83,10 @@ export function CopyButton({
       )}
       {...props}
     >
-      <span className="relative flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">
+      <span
+        className="relative flex h-4 w-4 shrink-0 items-center justify-center"
+        aria-hidden="true"
+      >
         {copied ? (
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
             <path

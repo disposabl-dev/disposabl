@@ -262,12 +262,7 @@ export function PublishListingPanel({
             />
           </div>
           <div className="ds-row" style={{ gap: 8 }}>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={loading || saving}
-              onClick={onRefresh}
-            >
+            <Button variant="secondary" size="sm" disabled={loading || saving} onClick={onRefresh}>
               Refresh
             </Button>
             <Button

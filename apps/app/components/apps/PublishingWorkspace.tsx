@@ -624,7 +624,9 @@ function StorePipelineCard({
             {config ? (
               <Badge
                 variant="secondary"
-                className={BADGE_TONE_CLASS[badgeToneFromStatus(releaseStatusInfo?.tone ?? 'neutral')]}
+                className={
+                  BADGE_TONE_CLASS[badgeToneFromStatus(releaseStatusInfo?.tone ?? 'neutral')]
+                }
               >
                 {latestRelease?.status === 'rolling_out' && latestRelease.rolloutPercent
                   ? `${latestRelease.rolloutPaused ? 'Paused' : 'Rollout'} ${latestRelease.rolloutPercent}%`
@@ -1187,7 +1189,10 @@ function StorePipelineCard({
           </div>
 
           {/* Merged Store Listing, Media & Activity right on the same Publishing page */}
-          <Accordion multiple className="overflow-hidden rounded-xl border border-border bg-card px-4">
+          <Accordion
+            multiple
+            className="overflow-hidden rounded-xl border border-border bg-card px-4"
+          >
             <AccordionItem value="listing">
               <AccordionTrigger>Store listing</AccordionTrigger>
               <AccordionContent>
@@ -1242,9 +1247,7 @@ function StorePipelineCard({
                             }}
                           >
                             <div className="ds-col" style={{ gap: 1, minWidth: 0 }}>
-                              <span style={{ fontSize: 12.5, fontWeight: 560 }}>
-                                {page.title}
-                              </span>
+                              <span style={{ fontSize: 12.5, fontWeight: 560 }}>{page.title}</span>
                               <span
                                 className="ds-mono ds-truncate"
                                 style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
@@ -1382,9 +1385,7 @@ function StorePipelineCard({
                             />
                             <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
                               <div className="ds-row-between" style={{ gap: 8 }}>
-                                <span style={{ fontSize: 12.5, fontWeight: 560 }}>
-                                  {ev.title}
-                                </span>
+                                <span style={{ fontSize: 12.5, fontWeight: 560 }}>{ev.title}</span>
                                 <span
                                   className="ds-tabular"
                                   style={{
@@ -1503,11 +1504,9 @@ function StorePipelineCard({
                 <AccordionTrigger>Email notifications</AccordionTrigger>
                 <AccordionContent>
                   <div className="ds-col" style={{ gap: 8 }}>
-                    <span
-                      style={{ fontSize: 12, color: 'var(--ds-ink-muted)', lineHeight: 1.45 }}
-                    >
-                      Add this address under Play Console → Users and permissions → Email
-                      recipients to auto-capture rejections and live notices.
+                    <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)', lineHeight: 1.45 }}>
+                      Add this address under Play Console → Users and permissions → Email recipients
+                      to auto-capture rejections and live notices.
                     </span>
                     <div className="ds-row-between" style={{ gap: 8 }}>
                       <span className="ds-mono ds-truncate" style={{ fontSize: 11.5 }}>

@@ -16,7 +16,7 @@ export function AlertDialogContent({
       <OneAlertDialog.Backdrop className="fixed inset-0 bg-[light-dark(rgba(16,26,50,0.4),rgba(1,7,22,0.68))] opacity-100 transition-opacity duration-150 ease-out starting:opacity-0 data-[closed]:opacity-0 motion-reduce:transition-none" />
       <OneAlertDialog.Popup
         className={partClassName(
-          'relative z-10 flex w-[min(420px,100%)] flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl outline-none transition-[opacity,transform] duration-150 ease-out starting:scale-[0.97] starting:opacity-0 data-[closed]:scale-[0.97] data-[closed]:opacity-0 motion-reduce:transition-none',
+          'relative z-10 flex w-[min(420px,100%)] flex-col gap-4 rounded-xl border border-border bg-card p-6 text-card-foreground shadow-xl outline-none transition-[opacity,scale,transform] duration-150 ease-out starting:scale-[0.97] starting:opacity-0 data-[closed]:scale-[0.97] data-[closed]:opacity-0 motion-reduce:transition-none',
           className,
         )}
         {...props}

@@ -189,7 +189,9 @@ html.t_dark,
     z-index: 0;
   }
 
-  [data-toast-deck]:not([data-expanded]) [data-toast-index]:not([data-toast-index='0']) [data-behind] {
+  [data-toast-deck]:not([data-expanded])
+    [data-toast-index]:not([data-toast-index='0'])
+    [data-behind] {
     opacity: 0;
   }
 }

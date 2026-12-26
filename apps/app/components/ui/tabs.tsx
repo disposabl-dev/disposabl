@@ -1,6 +1,17 @@
 import { Tabs as OneTabs } from 'one/ui'
-import { Children, isValidElement, type ComponentProps } from 'react'
+import { Children, Fragment, isValidElement, type ComponentProps, type ReactNode } from 'react'
 import { partClassName } from '../../lib/utils'
+
+function hasTabsIndicator(children: ReactNode): boolean {
+  return Children.toArray(children).some((child) => {
+    if (!isValidElement(child)) return false
+    if (child.type === TabsIndicator || child.type === OneTabs.Indicator) return true
+    if (child.type === Fragment) {
+      return hasTabsIndicator((child.props as { children?: ReactNode }).children)
+    }
+    return false
+  })
+}
 
 export function Tabs({ className, ...props }: ComponentProps<typeof OneTabs.Root>) {
   return (
@@ -20,10 +31,7 @@ export type TabsListProps = ComponentProps<typeof OneTabs.List> & {
 }
 
 export function TabsList({ className, children, indicator = true, ...props }: TabsListProps) {
-  const hasExplicitIndicator = Children.toArray(children).some(
-    (child) =>
-      isValidElement(child) && (child.type === TabsIndicator || child.type === OneTabs.Indicator),
-  )
+  const hasExplicitIndicator = hasTabsIndicator(children)
 
   return (
     <OneTabs.List
