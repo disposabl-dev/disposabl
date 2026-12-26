@@ -124,7 +124,13 @@ export function DomainsView({
       setMcpList((prev) =>
         prev
           ? { ...prev, domains: [d, ...prev.domains.filter((x) => x.domainId !== d.domainId)] }
-          : prev,
+          : {
+              appId: d.appId,
+              appSlug: '',
+              defaultUrl: '',
+              convexConnected: true,
+              domains: [d],
+            },
       )
       setLiveRecordsByDomain((prev) => {
         const key = d.domain.toLowerCase()
