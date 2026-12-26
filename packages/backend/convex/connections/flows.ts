@@ -9,7 +9,8 @@ import { checkGithub, githubAuthorizationUrl, githubInstallationUrl, listEligibl
 import { connectionFlow } from "../machines";
 import { convex, github } from "../schema";
 import { oauthProvider } from "../states";
-import { fromLibConvex, fromLibGithub } from "../v2/connections/parse";
+import { fromLibConvex } from "../v2/lib/convex";
+import { fromLibGithub } from "../v2/lib/github";
 import { connectionKey, getConnections } from "./internal";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
@@ -118,7 +119,7 @@ export function callback(provider: Provider) {
       if (provider === "github" && !id) {
         const expiresAt =
           (await ctx.runQuery(internal.connections.flows.checkPending, { provider, stateHash })) ??
-          (await ctx.runQuery(internal.v2.connections.db.checkPendingFlow, { provider, stateHash }));
+          (await ctx.runQuery(internal.v2.connections.internal.checkPendingFlow, { provider, stateHash }));
         ensure(expiresAt !== null && expiresAt > Date.now(), EXPIRED_MSG);
         const eligible = await listEligibleInstallations(code);
         if (eligible.length === 0) {
@@ -126,10 +127,10 @@ export function callback(provider: Provider) {
         }
         return renderGithubPicker(state, eligible);
       }
-      const isV2 = (await ctx.runQuery(internal.v2.connections.db.checkPendingFlow, { provider, stateHash })) !== null;
+      const isV2 = (await ctx.runQuery(internal.v2.connections.internal.checkPendingFlow, { provider, stateHash })) !== null;
       if (isV2) {
-        const { flowId, userId } = await ctx.runMutation(internal.v2.connections.db.claimFlow, { provider, stateHash });
-        await ctx.runMutation(internal.v2.connections.db.saveFlow, {
+        const { flowId, userId } = await ctx.runMutation(internal.v2.connections.internal.claimFlow, { provider, stateHash });
+        await ctx.runMutation(internal.v2.connections.internal.saveFlow, {
           flowId,
           connection:
             provider === "github"

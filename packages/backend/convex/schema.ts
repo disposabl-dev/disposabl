@@ -63,7 +63,13 @@ export const v2Github = v.object({
   refreshToken: v.optional(sealed),
 });
 export const v2Convex = v.object({ teamId: v.number(), teamSlug: v.string(), accessToken: sealed });
-export const v2AppleAuth = v.object({ teamId: v.string(), keyId: v.string(), defaultServicesId: v.optional(v.string()), privateKey: sealed });
+export const v2AppleAuth = v.object({ teamId: v.string(), keyId: v.string(), privateKey: sealed });
+export const v2AppAppleAuth = v.object({
+  servicesId: v.string(),
+  teamId: v.optional(v.string()),
+  keyId: v.optional(v.string()),
+  privateKey: v.optional(sealed),
+});
 export const v2GoogleAuth = v.object({ clientId: v.string(), clientSecret: sealed });
 export const v2AppleIosCert = v.object({ sha1: v.string(), expiresAt: v.number(), p12: sealed });
 export const v2AppleMacosCert = v.object({ identity: v.string(), expiresAt: v.number(), p12: sealed });
@@ -249,7 +255,7 @@ export default defineSchema({
 
   v2AppConnections: defineTable({
     appId: v.id("apps"),
-    appleServicesId: v.optional(v.string()),
+    appleAuth: v.optional(v2AppAppleAuth),
     googleAuth: v.optional(v2GoogleAuth),
     androidKeystore: v.optional(v2AndroidKeystore),
   }).index("by_appId", ["appId"]),

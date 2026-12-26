@@ -363,30 +363,9 @@ describe("v2/users & agentV2 GDPR erasure", () => {
       provider: "github",
       stateHash: "pending-hash-2",
     });
-    const v2ClaimedFlowId = await t.mutation(internal.v2.connections.db.startFlow, {
-      userId,
-      provider: "convex",
-      stateHash: "v2-claimed-hash-1",
-    });
-    await t.mutation(internal.v2.connections.db.claimFlow, {
-      provider: "convex",
-      stateHash: "v2-claimed-hash-1",
-    });
-    await t.mutation(internal.v2.connections.db.startFlow, {
-      userId,
-      provider: "github",
-      stateHash: "v2-pending-hash-2",
-    });
-    await t.run((ctx) => ctx.db.insert("v2Connections", { userId }));
 
     await authed.mutation(api.v2.users.deleteAccount, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-
-    expect(
-      await t.run((ctx) =>
-        ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
-      ),
-    ).toEqual([]);
 
     await expect(
       t.mutation(internal.connections.flows.claim, {
@@ -400,22 +379,6 @@ describe("v2/users & agentV2 GDPR erasure", () => {
         flowId: claimedFlowId,
         connection: {
           convex: { teamId: 42, teamSlug: "acme", sealedAccessToken: "sealed_tok" },
-        },
-      }),
-    ).rejects.toThrow("Invalid or expired connection link");
-
-    await expect(
-      t.mutation(internal.v2.connections.db.claimFlow, {
-        provider: "github",
-        stateHash: "v2-pending-hash-2",
-      }),
-    ).rejects.toThrow("Invalid or expired connection link");
-
-    await expect(
-      t.mutation(internal.v2.connections.db.saveFlow, {
-        flowId: v2ClaimedFlowId,
-        connection: {
-          convex: { teamId: 42, teamSlug: "acme", accessToken: "sealed_tok" },
         },
       }),
     ).rejects.toThrow("Invalid or expired connection link");

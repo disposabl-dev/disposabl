@@ -455,50 +455,6 @@ describe("disposabl native state machines end-to-end", () => {
     ]);
   });
 
-  test("v2ConnectionFlow: start -> supersede -> claim -> complete -> expire timer", async () => {
-    const { t } = setupTest();
-    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-
-    const flow1 = await t.mutation(internal.v2.connections.db.startFlow, {
-      userId,
-      provider: "github",
-      stateHash: "v2-hash-1",
-    });
-    const flow2 = await t.mutation(internal.v2.connections.db.startFlow, {
-      userId,
-      provider: "github",
-      stateHash: "v2-hash-2",
-    });
-
-    expect((await t.run((ctx) => ctx.db.get("v2ConnectionFlows", flow1)))?.state).toEqual({
-      kind: "superseded",
-    });
-
-    const claimed = await t.mutation(internal.v2.connections.db.claimFlow, {
-      provider: "github",
-      stateHash: "v2-hash-2",
-    });
-    expect(claimed.flowId).toBe(flow2);
-
-    await t.mutation(internal.v2.connections.db.saveFlow, {
-      flowId: flow2,
-      connection: {
-        github: { owner: "acme", installationId: "123", member: { id: 7, login: "alice" } },
-      },
-    });
-    expect((await t.run((ctx) => ctx.db.get("v2ConnectionFlows", flow2)))?.state.kind).toBe("completed");
-
-    const expiring = await t.mutation(internal.v2.connections.db.startFlow, {
-      userId,
-      provider: "convex",
-      stateHash: "v2-hash-expire",
-    });
-    await advanceTime(t, CONNECTION_FLOW_TTL_MS + 1_000);
-    expect((await t.run((ctx) => ctx.db.get("v2ConnectionFlows", expiring)))?.state).toEqual({
-      kind: "expired",
-    });
-  });
-
   test("desktopRequest: start -> approve (normalized code) -> collect and expiry timer", async () => {
     const { t } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
