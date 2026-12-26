@@ -5,7 +5,7 @@
     "": {
       "name": "disposabl-starter",
       "devDependencies": {
-        "@disposabl/kit": "^1.14.0",
+        "@disposabl/kit": "^1.14.1",
         "@e2e-dev/html-reporter": "^0.0.4",
         "@e2e-dev/web": "^0.17.2",
         "convex": "^1.52.0",
@@ -17,7 +17,7 @@
       "name": "app",
       "dependencies": {
         "@convex-dev/auth": "2.1.0",
-        "@disposabl/kit": "^1.14.0",
+        "@disposabl/kit": "^1.14.1",
         "@tailwindcss/postcss": "^4.3.5",
         "clsx": "^2.1.1",
         "convex": "^1.52.0",
@@ -43,7 +43,7 @@
         "@convex-dev/static-hosting": "0.2.2",
         "@convex-dev/workflow": "0.5.1",
         "@convex-dev/workpool": "0.5.1",
-        "@disposabl/kit": "^1.14.0",
+        "@disposabl/kit": "^1.14.1",
         "@octokit/auth-app": "^8.3.1",
         "@octokit/webhooks-methods": "^6.0.0",
         "@openrouter/ai-sdk-provider": "3.1.0",
@@ -138,7 +138,7 @@
 
     "@disposabl/cli": ["@disposabl/cli@workspace:packages/cli"],
 
-    "@disposabl/kit": ["@disposabl/kit@1.14.0", "", { "dependencies": { "@convex-dev/eslint-plugin": "^6.0.1", "@convex-dev/mcp": "0.1.0", "@convex-dev/state-machines": "0.2.1", "@convex-dev/static-hosting": "0.2.2", "@eslint/js": "^10.0.1", "@modelcontextprotocol/ext-apps": "^2.2.0", "@typescript-eslint/eslint-plugin": "^8.77.0", "@typescript-eslint/parser": "^8.77.0", "autumn-js": "1.6.183", "aws4fetch": "^1.0.20", "eslint": "^10.16.0", "globals": "^17.15.1", "jose": "5.10.0" }, "peerDependencies": { "@convex-dev/auth": "^2.1.0", "convex": "^1.52.0", "react": "^19.0.0", "react-dom": "^19.0.0" }, "bin": { "disposabl-kit": "bin.mjs" } }, "sha512-qQzaIZqx4m/1tYktzrtDfta5TInZl4N4umgY8SYjPnxvc717SG8uxd0zWtdki8Gqw2R2VsVvjSh83mZJXr12gQ=="],
+    "@disposabl/kit": ["@disposabl/kit@1.14.1", "", { "dependencies": { "@convex-dev/eslint-plugin": "^6.0.1", "@convex-dev/mcp": "0.1.0", "@convex-dev/state-machines": "0.2.1", "@convex-dev/static-hosting": "0.2.2", "@eslint/js": "^10.0.1", "@modelcontextprotocol/ext-apps": "^2.2.0", "@typescript-eslint/eslint-plugin": "^8.77.0", "@typescript-eslint/parser": "^8.77.0", "autumn-js": "1.6.183", "aws4fetch": "^1.0.20", "eslint": "^10.16.0", "globals": "^17.15.1", "jose": "5.10.0" }, "peerDependencies": { "@convex-dev/auth": "^2.1.0", "convex": "^1.52.0", "react": "^19.0.0", "react-dom": "^19.0.0" }, "bin": { "disposabl-kit": "bin.mjs" } }, "sha512-2rt0fzghsdWXZ6y/mAaFeGkyJ7nIDnfNsKBJt5DTX35cTjCI/u/7Z+qwD5IMRI+c5il4/6iefwLAOEEpppywbw=="],
 
     "@e2e-dev/core": ["@e2e-dev/core@0.26.1", "", { "dependencies": { "@napi-rs/image": "1.16.0", "pixelmatch": "8.0.0", "zod": "4.6.7" }, "peerDependencies": { "ai": "^7.0.0" }, "optionalPeers": ["ai"] }, "sha512-A8S8T9yhthJiVSVGq02iS3Ipf1XLD3n7xtO7WJ4wfYojbb9DQt5XWPZ/zWarCo6m5sX2wqnyANaRJlg9vfmsCQ=="],
 
