@@ -152,7 +152,7 @@ function LivePublishSummaryRow({
   app: AppItem
   onOpenPublish: (initialStore?: StoreKind) => void
 }) {
-  const live = useQuery(api.publishing.index.getSummary, { appId: app._id as Id<'apps'> })
+  const live = useQuery(api.publishing.index.getSummary, { appId: app._id as Id<'v2Apps'> })
   return (
     <SummaryContent
       app={app}

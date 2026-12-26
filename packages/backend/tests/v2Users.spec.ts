@@ -224,31 +224,11 @@ describe("v2/users & agentV2 GDPR erasure", () => {
       ctx.storage.store(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" })),
     );
     const { victimV2AppId, otherV2AppId } = await t.run(async (ctx) => {
-      const victimAppId = await ctx.db.insert("apps", {
-        userId,
-        name: "My App",
-        slug: "my-app",
-        iconStorageId: iconBlobId,
-        platforms: ["web"],
-        githubOwner: "acme",
-        githubRepoName: "my-app",
-        githubRepositoryId: 101,
-        convexProjectId: 202,
-      });
-      await ctx.db.insert("apps", {
-        userId: otherUserId,
-        name: "Other App",
-        slug: "other-app",
-        platforms: ["web"],
-        githubOwner: "acme",
-        githubRepoName: "other-app",
-        githubRepositoryId: 102,
-        convexProjectId: 203,
-      });
       const vApp = await ctx.db.insert("v2Apps", {
         userId,
         idempotencyKey: "k-victim",
         name: "Victim V2",
+        iconStorageId: iconBlobId,
         platforms: ["web"],
         features: [],
         visibility: "private",
@@ -300,7 +280,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
       await ctx.db.patch("users", userId, { storeToken: "tok-1" });
       await ctx.db.insert("v2Domains", {
         userId,
-        appId: victimAppId,
+        appId: vApp,
         hostname: "victim.example.com",
         apexDomain: "victim.example.com",
         isApex: true,
@@ -358,11 +338,6 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     expect(await t.query(components.mcp.grants.list, { userId })).toEqual([]);
     expect(await t.run((ctx) => ctx.db.get("users", userId))).toBeNull();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", iconBlobId))).toBeNull();
-    expect(
-      await t.run((ctx) =>
-        ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
-      ),
-    ).toEqual([]);
     expect(
       await t.run((ctx) =>
         ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),

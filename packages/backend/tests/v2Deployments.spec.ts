@@ -10,7 +10,7 @@ import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import publishingSchema from "../convex/components/publishing/schema";
 import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
-import { sealSecret } from "../convex/lib/core";
+import { sealSecret } from "../convex/v2/lib/core";
 import schema from "../convex/schema";
 import { V2_DEPLOYMENT_STALE_TIMEOUT_MS } from "../convex/v2/deployments/machine";
 import { V2_PREVIEW_ARCHIVE_MS, V2_PREVIEW_PAUSE_RETRY_DELAYS_MS } from "../convex/v2/previews/machine";
@@ -183,7 +183,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       workflow_ref: "acme-org/nova/.github/workflows/pipeline.yml@refs/heads/main",
       sha: "aaa111",
     });
-    const uploads = await ghActions.mutation(api.deployments.index.generateUploadUrls, { platform: "ios", includeSimulator: true });
+    const uploads = await ghActions.mutation(api.v2.deployments.index.generateUploadUrls, { platform: "ios", includeSimulator: true });
     expect(uploads.map((u) => u.extension)).toEqual(["ipa", "sim.zip"]);
 
     await t.mutation(internal.v2.deployments.internal.reportJob, {
@@ -219,7 +219,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
         status: "building",
       },
     });
-    expect(await t.query(api.gateway.index.resolve, { hostname: "nova--feat-cards-42.disposabl.xyz" })).toBeNull();
+    expect(await t.query(api.v2.gateway.resolve, { hostname: "nova--feat-cards-42.disposabl.xyz" })).toBeNull();
 
     await t.mutation(internal.v2.deployments.internal.reportJob, {
       event: {
@@ -244,17 +244,17 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(previews[0].deployments[0].url).toBe("https://nova--feat-cards-42.disposabl.xyz");
 
     // Gateway resolves both full hostname and --pr-42 shorthand
-    expect(await t.query(api.gateway.index.resolve, { hostname: "nova--feat-cards-42.disposabl.xyz" })).toEqual({
+    expect(await t.query(api.v2.gateway.resolve, { hostname: "nova--feat-cards-42.disposabl.xyz" })).toEqual({
       origin: "https://preview-42.convex.site",
     });
-    expect(await t.query(api.gateway.index.resolve, { hostname: "nova--pr-42.disposabl.xyz" })).toEqual({
+    expect(await t.query(api.v2.gateway.resolve, { hostname: "nova--pr-42.disposabl.xyz" })).toEqual({
       origin: "https://preview-42.convex.site",
     });
 
     // Feedback relay resolves both production v2App and preview v2Preview
-    const prodFeedback = await t.query(internal.deployments.feedback.resolveTarget, { issuer: "https://nova-prod.convex.cloud" });
+    const prodFeedback = await t.query(internal.v2.feedbackRelay.resolveTarget, { issuer: "https://nova-prod.convex.cloud" });
     expect(prodFeedback?.githubRepositoryId).toBe(repoId);
-    const prevFeedback = await t.query(internal.deployments.feedback.resolveTarget, { issuer: "https://preview-42.convex.cloud" });
+    const prevFeedback = await t.query(internal.v2.feedbackRelay.resolveTarget, { issuer: "https://preview-42.convex.cloud" });
     expect(prevFeedback?.githubRepositoryId).toBe(repoId);
 
     // 5. Stale timeout -> error, followed by late completion webhook -> recovers to success!
@@ -487,6 +487,32 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(iosDep?.type).toBe("ota");
     expect(iosDep?.url).toBe(`${TEST_SITE_URL}/download?file=b2_file_1&app=${appId}`);
 
+    // 2b. OTA-only push where skipped native finishes AFTER OTA (and vice versa): skipped native must NEVER shadow OTA!
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c3-ota-first", runId: 3021, createdAt: 4_100, updatedAt: 4_100, platforms: ["ios"], type: "ota", status: "success" },
+    });
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c3-ota-first", runId: 3021, createdAt: 4_100, updatedAt: 4_200, platforms: ["ios"], type: "native", status: "skipped" },
+    });
+    const iosAfterSkippedNative = (await authed.query(api.v2.deployments.index.list, { appId })).find((d) => d.platform === "ios");
+    expect(iosAfterSkippedNative?.commitSha).toBe("c3-ota-first");
+    expect(iosAfterSkippedNative?.type).toBe("ota");
+    expect(iosAfterSkippedNative?.status).toBe("success");
+    expect(iosAfterSkippedNative?.url).toBe(`${TEST_SITE_URL}/download?file=b2_file_1&app=${appId}`);
+
+    // Same-run skipped native arriving BEFORE building OTA: building OTA wins and preserves native IPA link
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c3-skip-first", runId: 3022, createdAt: 4_300, updatedAt: 4_300, platforms: ["ios"], type: "native", status: "skipped" },
+    });
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c3-skip-first", runId: 3022, createdAt: 4_300, updatedAt: 4_400, platforms: ["ios"], type: "ota", status: "building" },
+    });
+    const iosMidOta = (await authed.query(api.v2.deployments.index.list, { appId })).find((d) => d.platform === "ios");
+    expect(iosMidOta?.commitSha).toBe("c3-skip-first");
+    expect(iosMidOta?.type).toBe("ota");
+    expect(iosMidOta?.status).toBe("building");
+    expect(iosMidOta?.url).toBe(`${TEST_SITE_URL}/download?file=b2_file_1&app=${appId}`);
+
     // 3. Removing Android mid-build must STILL complete the already-in-flight build row
     await t.mutation(internal.v2.deployments.internal.reportJob, {
       event: { repositoryId: repoId, installationId: "101", commitSha: "c4", runId: 303, createdAt: 5_000, updatedAt: 5_000, platforms: ["android"], type: "native", status: "building" },
@@ -514,7 +540,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
         github: { ...conn!.github!, installationId: "999" },
       });
     });
-    const target = await t.query(internal.deployments.feedback.resolveTarget, { issuer: "https://edge-prod.convex.cloud" });
+    const target = await t.query(internal.v2.feedbackRelay.resolveTarget, { issuer: "https://edge-prod.convex.cloud" });
     expect(target?.installationId).toBe("999");
   });
 
@@ -670,15 +696,15 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     const pausedRow = await t.run((ctx) => ctx.db.get("v2Previews", live.preview.previewId));
     expect(pausedRow?.state.kind).toBe("archived");
 
-    expect(await t.query(api.gateway.index.resolve, { hostname: "arch--feat-99.disposabl.xyz" })).toBeNull();
-    expect(await t.query(internal.deployments.feedback.resolveTarget, { issuer: "https://prev-arch.convex.cloud" })).toBeNull();
+    expect(await t.query(api.v2.gateway.resolve, { hostname: "arch--feat-99.disposabl.xyz" })).toBeNull();
+    expect(await t.query(internal.v2.feedbackRelay.resolveTarget, { issuer: "https://prev-arch.convex.cloud" })).toBeNull();
 
     // Calling resume verifies project ownership, unpauses Convex, and restores published with a fresh 14-day window
     const resumed = await authed.action(api.v2.previews.index.resume, { previewId: live.preview.previewId });
     expect(unpauseCalls).toBe(1);
     expect(resumed.preview.status).toBe("published");
     expect(resumed.preview.archiveAt).toBeGreaterThan(Date.now());
-    expect(await t.query(api.gateway.index.resolve, { hostname: "arch--feat-99.disposabl.xyz" })).toEqual({
+    expect(await t.query(api.v2.gateway.resolve, { hostname: "arch--feat-99.disposabl.xyz" })).toEqual({
       origin: "https://prev-arch.convex.site",
     });
 

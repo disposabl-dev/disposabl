@@ -501,11 +501,7 @@ function WorkspaceProviderInner({
           : null
       if (!routeKey) return
       const isOwner = (targetApp?.access ?? 'owner') === 'owner'
-      const allowedSection: AppSection = !isOwner
-        ? 'details'
-        : section === 'publish' && targetApp?.isV2
-          ? 'details'
-          : section
+      const allowedSection: AppSection = !isOwner ? 'details' : section
       setSettingsPageOpen(false)
       setWebLandingOpen(false)
       setAppSettingsSheet(null)
@@ -556,11 +552,7 @@ function WorkspaceProviderInner({
         const match = findAppByKey(apps, route.appSlug)
         if (match) {
           const isOwner = (match.access ?? 'owner') === 'owner'
-          const safeSection: AppSection = !isOwner
-            ? 'details'
-            : route.appSection === 'publish' && match.isV2
-              ? 'details'
-              : route.appSection
+          const safeSection: AppSection = !isOwner ? 'details' : route.appSection
           setSelectedAppSlug(appRouteKey(match))
           setActiveTabState('apps')
           setAppSection(safeSection)
@@ -658,11 +650,7 @@ function WorkspaceProviderInner({
     if (!match) return
     setPendingAppRoute(null)
     const isOwner = (match.access ?? 'owner') === 'owner'
-    const safeSection: AppSection = !isOwner
-      ? 'details'
-      : pendingAppRoute.section === 'publish' && match.isV2
-        ? 'details'
-        : pendingAppRoute.section
+    const safeSection: AppSection = !isOwner ? 'details' : pendingAppRoute.section
     setSelectedAppSlug(appRouteKey(match))
     setAppSection(safeSection)
     if (safeSection === 'publish') {

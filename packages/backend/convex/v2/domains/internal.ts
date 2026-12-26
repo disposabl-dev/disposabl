@@ -4,9 +4,9 @@ import { components, internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { env, internalAction, type ActionCtx, type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { internalMutation, internalQuery, platform } from "../../functions";
-import { appOrigin, ensure } from "../../lib/core";
+import { appOrigin, ensure } from "../lib/core";
 import { v2Domain } from "../../machines";
-import schema, { v2AppId } from "../../schema";
+import schema from "../../schema";
 import { v2DomainDnsRecord } from "../../states";
 import { readAccount } from "../lib/account";
 import {
@@ -27,7 +27,6 @@ import {
   validateConvexCustomDomains,
   verifyConvexToken,
 } from "../lib/convex";
-import type { AnyAppId } from "../lib/crypto";
 import {
   buildConvexDnsRecords,
   buildSearchCandidates,
@@ -69,20 +68,9 @@ export async function resetUserDomainSearchLimit(
   await domainRateLimiter.reset(ctx, "domainSearchUser", { key: userId });
 }
 
-type AnyApp = Doc<"apps"> | Doc<"v2Apps">;
-
-async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: AnyAppId): Promise<AnyApp | null> {
-  const v2Id = ctx.db.normalizeId("v2Apps", appId);
-  if (v2Id) {
-    const app = await ctx.db.get("v2Apps", v2Id);
-    return app?.userId === userId ? app : null;
-  }
-  const v1Id = ctx.db.normalizeId("apps", appId);
-  if (v1Id) {
-    const app = await ctx.db.get("apps", v1Id);
-    return app?.userId === userId ? app : null;
-  }
-  return null;
+async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"v2Apps">): Promise<Doc<"v2Apps"> | null> {
+  const app = await ctx.db.get("v2Apps", appId);
+  return app?.userId === userId ? app : null;
 }
 
 export const domainSearchOptionValidator = v.object({
@@ -112,7 +100,7 @@ export const searchResultValidator = v.object({
 
 export const presentedDomainValidator = v.object({
   domainId: v.id("v2Domains"),
-  appId: v2AppId,
+  appId: v.id("v2Apps"),
   domain: v.string(),
   apexDomain: v.string(),
   isApex: v.boolean(),
@@ -126,7 +114,7 @@ export const presentedDomainValidator = v.object({
 });
 
 export const listResultValidator = v.object({
-  appId: v2AppId,
+  appId: v.id("v2Apps"),
   appSlug: v.string(),
   defaultUrl: v.string(),
   convexConnected: v.boolean(),
@@ -204,7 +192,7 @@ const primaryVerifiedRefValidator = v.union(
 
 async function findOtherPrimaryVerified(
   ctx: QueryCtx,
-  appId: AnyAppId,
+  appId: Id<"v2Apps">,
   excludeHostname: string,
 ): Promise<{ hostname: string; verifiedAt: number } | null> {
   const rows = await ctx.db
@@ -254,10 +242,10 @@ export const consumeSearchQuota = internalMutation({
 });
 
 export const getLinkContext = internalQuery({
-  args: { userId: v.id("users"), appId: v2AppId, hostname: v.string() },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), hostname: v.string() },
   returns: v.union(
     v.object({
-      app: v.union(schema.doc("apps"), schema.doc("v2Apps")),
+      app: schema.doc("v2Apps"),
       account: v.union(schema.doc("v2Connections"), v.null()),
       existing: v.union(schema.doc("v2Domains"), v.null()),
       conflictOtherApp: v.boolean(),
@@ -289,7 +277,7 @@ export const getLinkContext = internalQuery({
 export const getRemoveContext = internalQuery({
   args: {
     userId: v.id("users"),
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     hostname: v.optional(v.string()),
     domainId: v.optional(v.id("v2Domains")),
   },
@@ -348,7 +336,7 @@ export const getScheduledContext = internalQuery({
 export const upsertLinkState = internalMutation({
   args: {
     userId: v.id("users"),
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     hostname: v.string(),
     apexDomain: v.string(),
     isApex: v.boolean(),
@@ -448,7 +436,7 @@ export const markVerifiedIfUnverified = internalMutation({
 });
 
 export const purgeUnverifiedDomain = internalMutation({
-  args: { userId: v.id("users"), appId: v2AppId, domainId: v.id("v2Domains") },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), domainId: v.id("v2Domains") },
   returns: v.boolean(),
   handler: async (ctx, { userId, appId, domainId }) => {
     const doc = await ctx.db.get("v2Domains", domainId);
@@ -577,7 +565,7 @@ async function resolveCloudflareSession(
 export async function listAppDomainsView(
   ctx: QueryCtx,
   userId: Id<"users">,
-  appId: AnyAppId,
+  appId: Id<"v2Apps">,
 ): Promise<DomainsListResult | null> {
   const app = await getOwnedApp(ctx, userId, appId);
   if (!app) return null;
@@ -585,7 +573,7 @@ export async function listAppDomainsView(
     ctx.db.query("v2Domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
     readAccount(ctx, userId),
   ]);
-  const appSlug = "state" in app ? app.state.slug : app.slug;
+  const appSlug = app.state.slug;
   const domains = rows
     .map((row) => presentDomain(row))
     .sort(
@@ -686,7 +674,7 @@ export async function searchDomainsImpl(
 export async function linkDomainImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
-  appId: AnyAppId,
+  appId: Id<"v2Apps">,
   rawDomain: string,
 ): Promise<PresentedDomain> {
   const hostname = normalizeDomain(rawDomain);
@@ -813,7 +801,7 @@ export async function linkDomainImpl(
 export async function buyDomainImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
-  appId: AnyAppId,
+  appId: Id<"v2Apps">,
   rawDomain: string,
   opts?: { maxPriceCents?: number; autoRenew?: boolean },
 ): Promise<BuyDomainResult> {
@@ -953,7 +941,7 @@ export async function buyDomainImpl(
 export async function removeDomainImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
-  appId: AnyAppId,
+  appId: Id<"v2Apps">,
   opts: { domain?: string; domainId?: Id<"v2Domains"> },
 ): Promise<Infer<typeof removeResultValidator>> {
   const hostname = opts.domain !== undefined ? normalizeDomain(opts.domain) : undefined;
@@ -1037,7 +1025,7 @@ export const list = platform.internalQuery({
     description: "Search available domains on Cloudflare and link custom domains to your Convex deployment.",
   },
   description: "List custom domains, verification status, and required Convex DNS records for an app.",
-  args: { userId: v.id("users"), appId: v2AppId },
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: v.union(listResultValidator, v.null()),
   handler: (ctx, { userId, appId }) => listAppDomainsView(ctx, userId, appId),
 });
@@ -1063,7 +1051,7 @@ export const link = platform.internalAction({
     "Idempotently link a custom domain to an app's Convex deployment (or check live verification status), auto-configure DNS if Cloudflare OAuth is connected, update CONVEX_SITE_URL when verified, and return required DNS records.",
   args: {
     userId: v.id("users"),
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     domain: v.string(),
   },
   returns: presentedDomainValidator,
@@ -1076,7 +1064,7 @@ export const buy = platform.internalAction({
     "Purchase an available domain at-cost via your connected Cloudflare OAuth account (after checking Convex Pro eligibility), link it to your app's Convex deployment, and auto-configure DNS records.",
   args: {
     userId: v.id("users"),
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     domain: v.string(),
     maxPriceCents: v.optional(v.number()),
     autoRenew: v.optional(v.boolean()),
@@ -1093,7 +1081,7 @@ export const remove = platform.internalAction({
     "Delete an unverified custom domain from an app and Convex. Verified domains cannot be deleted.",
   args: {
     userId: v.id("users"),
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     domain: v.optional(v.string()),
     domainId: v.optional(v.id("v2Domains")),
   },

@@ -257,28 +257,28 @@ Archived previews stay archived.
   `building` when it starts. GitHub keeps the full timing and attempt history.
 - Web and `native-<platform>` use type `native`. A shared `ota (ios android)`
   job creates one `ota` record per listed platform. Keep these job names in
-  sync with [the event handler](convex/deployments/github.ts).
+  sync with [the event handler](convex/v2/deployments/github.ts).
 - A successful publish records `success`. Failures record `error` with the failed
   step name when available. Build-only web jobs, cancellations and blocked jobs
   are `skipped`. Native and OTA jobs require a production web deployment. On
   OTA-only pushes, unused native jobs are skipped while the latest OTA record
   resolves its download link from the most recent successful native build.
 
-The signed-in owner can call `client.query(api.previews.index.get, { previewId })`
-or `client.query(api.apps.index.get, { appId })`. Each result contains
+The signed-in owner can call `client.query(api.v2.previews.index.get, { previewId })`
+or `client.query(api.v2.apps.index.getBySlug, { slug })`. Each result contains
 the `preview` or `app` and one latest deployment per platform. App results
 contain production deployments only.
 
 ### `.disposabl.xyz` app and preview domains
 
-Each provisioned app stores its production `convexSiteUrl` (`https://<deployment>.convex.site`)
-and exposes a branded `https://<slug>.disposabl.xyz` origin on `apps` queries and
+Each provisioned app stores its production `convex.siteUrl` (`https://<deployment>.convex.site`)
+and exposes a branded `https://<slug>.disposabl.xyz` origin on `v2Apps` queries and
 production `web`/`api`/`mcp` deployments. Each preview records a deterministic
 `hostname` (`<appSlug>--<previewSlug>.disposabl.xyz`, truncated with a hash when
 the combined label exceeds 63 DNS characters) and brands `.convex.site` preview
 deployment URLs to that origin.
 
-The public `gateway/index:resolve` query accepts `{ hostname }` and returns
+The public `v2/gateway:resolve` query accepts `{ hostname }` and returns
 `{ origin: "https://<deployment>.convex.site" }` for matching apps and previews
 (or `null` for unknown or non-`.convex.site` targets) so the `*.disposabl.xyz`
 gateway can route traffic without exposing raw deployment URLs.

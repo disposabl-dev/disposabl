@@ -3,6 +3,44 @@ import type { AppItem } from './types'
 export type SecretTarget = 'github' | 'convex' | 'both'
 export type SecretCategory = 'auth' | 'system' | 'custom'
 
+const SYSTEM_APP_SECRETS = new Set([
+  'CONVEX_DEPLOY_KEY',
+  'CONVEX_DEPLOY_KEY_PREVIEW',
+  'OTA_SIGNING_KEY_PEM',
+  'OTA_PUBLIC_KEY_PEM',
+  'DISPOSABL_FEEDBACK_KEY',
+  'APP_STORE_CONNECT_ISSUER_ID',
+  'APP_STORE_CONNECT_KEY_ID',
+  'APP_STORE_CONNECT_PRIVATE_KEY',
+  'APP_STORE_ISSUER_ID',
+  'APP_STORE_KEY_ID',
+  'APP_STORE_PRIVATE_KEY',
+  'IOS_DISTRIBUTION_P12_BASE64',
+  'IOS_DISTRIBUTION_P12_PASSWORD',
+  'MACOS_DEVELOPER_ID_P12_BASE64',
+  'MACOS_DEVELOPER_ID_P12_PASSWORD',
+  'MACOS_SIGNING_IDENTITY',
+  'ANDROID_KEYSTORE_BASE64',
+  'ANDROID_KEYSTORE_PASSWORD',
+  'ANDROID_KEY_ALIAS',
+  'GOOGLE_PLAY_SERVICE_ACCOUNT',
+])
+
+const AUTH_APP_SECRETS = new Set([
+  'AUTH_APPLE_CLIENT_ID',
+  'AUTH_APPLE_TEAM_ID',
+  'AUTH_APPLE_KEY_ID',
+  'AUTH_APPLE_PRIVATE_KEY',
+  'AUTH_GOOGLE_CLIENT_ID',
+  'AUTH_GOOGLE_CLIENT_SECRET',
+])
+
+export function classifyAppSecret(name: string): SecretCategory {
+  if (SYSTEM_APP_SECRETS.has(name)) return 'system'
+  if (AUTH_APP_SECRETS.has(name)) return 'auth'
+  return 'custom'
+}
+
 export type AppSettingsSecretItem = {
   _id: string
   name: string
@@ -44,6 +82,7 @@ export type AppSettingsPayload = {
       enabled: boolean
       servicesId?: string
       usesAccountDefault: boolean
+      hasAppKey?: boolean
       ready: boolean
       missingReason?: string
     }
@@ -57,15 +96,6 @@ export type AppSettingsPayload = {
     }
   }
   secrets: AppSettingsSecretItem[]
-}
-
-export type LiveAuthCheckResult = {
-  ok: boolean
-  enabled: boolean
-  google: boolean
-  apple: boolean
-  site?: string
-  error?: string
 }
 
 export type AccountAuthDetails = {

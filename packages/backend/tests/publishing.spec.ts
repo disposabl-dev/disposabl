@@ -213,15 +213,20 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const appId = await t.run((ctx) =>
-      ctx.db.insert("apps", {
+      ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "pub-apple-1",
         name: "Disposabl",
-        slug: "disposabl",
         platforms: ["web", "ios", "android"],
-        githubOwner: "disposabl-dev",
-        githubRepoName: "disposabl",
-        githubRepositoryId: 12345,
-        convexProjectId: 67890,
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "disposabl",
+          github: { owner: "disposabl-dev", installationId: "1", repoName: "disposabl", repositoryId: 12345 },
+          convex: { teamId: 1, projectId: 67890, deploymentName: "disposabl-apple", siteUrl: "https://disposabl-apple.convex.site" },
+          readyAt: Date.now(),
+        },
       }),
     );
 
@@ -412,15 +417,20 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const appId = await t.run((ctx) =>
-      ctx.db.insert("apps", {
+      ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "pub-play-1",
         name: "Disposabl",
-        slug: "disposabl",
         platforms: ["web", "android"],
-        githubOwner: "disposabl-dev",
-        githubRepoName: "disposabl",
-        githubRepositoryId: 54321,
-        convexProjectId: 98765,
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "disposabl",
+          github: { owner: "disposabl-dev", installationId: "1", repoName: "disposabl", repositoryId: 54321 },
+          convex: { teamId: 1, projectId: 98765, deploymentName: "disposabl-play", siteUrl: "https://disposabl-play.convex.site" },
+          readyAt: Date.now(),
+        },
       }),
     );
 
@@ -542,7 +552,20 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     expect(nowLive.status).toBe("live");
 
     // Verify purge cleans up publishing records cleanly on app delete
-    await t.mutation(internal.apps.internal.purgeRecords, { userId, appId });
+    await t.run(async (ctx) => {
+      const conn = await ctx.db
+        .query("v2Connections")
+        .withIndex("by_userId", (q) => q.eq("userId", userId))
+        .unique();
+      const patch = {
+        github: { owner: "disposabl-dev", installationId: "1", member: { id: 1, login: "disposabl-dev" } },
+        convex: { teamId: 1, teamSlug: "disposabl-dev", accessToken: "sealed" },
+      };
+      if (conn) await ctx.db.patch("v2Connections", conn._id, patch);
+      else await ctx.db.insert("v2Connections", { userId, ...patch });
+    });
+    const { deleteSeq } = await t.mutation(internal.v2.apps.internal.beginDelete, { userId, appId });
+    await t.mutation(internal.v2.apps.internal.purgeRecords, { userId, appId, deleteSeq });
     const afterPurge = await authed.query(api.publishing.index.getDetails, { appId });
     expect(afterPurge).toBeNull();
   });
@@ -699,15 +722,20 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const appId = await t.run((ctx) =>
-      ctx.db.insert("apps", {
+      ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "pub-aso-1",
         name: "Disposabl",
-        slug: "disposabl",
         platforms: ["web", "ios", "android"],
-        githubOwner: "disposabl-dev",
-        githubRepoName: "disposabl",
-        githubRepositoryId: 77777,
-        convexProjectId: 88888,
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "disposabl",
+          github: { owner: "disposabl-dev", installationId: "1", repoName: "disposabl", repositoryId: 77777 },
+          convex: { teamId: 1, projectId: 88888, deploymentName: "disposabl-aso", siteUrl: "https://disposabl-aso.convex.site" },
+          readyAt: Date.now(),
+        },
       }),
     );
 
@@ -1094,15 +1122,20 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const appId = await t.run((ctx) =>
-      ctx.db.insert("apps", {
+      ctx.db.insert("v2Apps", {
         userId,
+        idempotencyKey: "pub-email-1",
         name: "Disposabl",
-        slug: "disposabl",
         platforms: ["web", "android"],
-        githubOwner: "disposabl-dev",
-        githubRepoName: "disposabl",
-        githubRepositoryId: 111,
-        convexProjectId: 222,
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "disposabl",
+          github: { owner: "disposabl-dev", installationId: "1", repoName: "disposabl", repositoryId: 111 },
+          convex: { teamId: 1, projectId: 222, deploymentName: "disposabl-email", siteUrl: "https://disposabl-email.convex.site" },
+          readyAt: Date.now(),
+        },
       }),
     );
 

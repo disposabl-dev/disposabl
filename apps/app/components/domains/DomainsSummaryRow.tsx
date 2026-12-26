@@ -81,9 +81,7 @@ function LiveDomainsSummaryRow({
   app: AppItem
   onOpenDomains: () => void
 }) {
-  const live = useQuery(api.v2.domains.index.list, {
-    appId: app._id as Id<'apps'> | Id<'v2Apps'>,
-  })
+  const live = useQuery(api.v2.domains.index.list, { appId: app._id as Id<'v2Apps'> })
   return (
     <SummaryContent
       app={app}

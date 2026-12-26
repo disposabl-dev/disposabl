@@ -1,23 +1,27 @@
 import { useQuery } from 'convex/react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
-import { getDemoAppSettingsPayload, type AppSettingsPayload } from '../../lib/settingsData'
+import { classifyAppSecret, getDemoAppSettingsPayload } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph } from '../design/Icons'
 
+type SettingsSummaryState = {
+  appleOn: boolean
+  googleOn: boolean
+  customSecretsCount: number
+}
+
 function SummaryContent({
   app,
-  payload,
+  summary,
   onOpenSettings,
 }: {
   app: AppItem
-  payload: AppSettingsPayload | null | undefined
+  summary: SettingsSummaryState
   onOpenSettings: () => void
 }) {
-  const customSecretsCount = payload?.secrets.filter((s) => s.category === 'custom').length ?? 0
-  const appleOn = Boolean(payload?.auth.apple.enabled)
-  const googleOn = Boolean(payload?.auth.google.enabled)
+  const { appleOn, googleOn, customSecretsCount } = summary
 
   const parts: string[] = []
   if (appleOn) parts.push('Apple')
@@ -76,9 +80,19 @@ function LiveAppSettingsSummaryRow({
   app: AppItem
   onOpenSettings: () => void
 }) {
-  const live = useQuery(api.apps.settings.get, { appId: app._id as Id<'apps'> }) as
-    AppSettingsPayload | null | undefined
-  return <SummaryContent app={app} payload={live} onOpenSettings={onOpenSettings} />
+  const live = useQuery(api.v2.connections.index.getApp, { appId: app._id as Id<'v2Apps'> })
+  return (
+    <SummaryContent
+      app={app}
+      summary={{
+        appleOn: Boolean(live?.appleAuth.ready),
+        googleOn: Boolean(live?.googleAuth.ready),
+        customSecretsCount:
+          live?.secrets.filter((s) => classifyAppSecret(s.name) === 'custom').length ?? 0,
+      }}
+      onOpenSettings={onOpenSettings}
+    />
+  )
 }
 
 export function AppSettingsSummaryRow({
@@ -92,7 +106,7 @@ export function AppSettingsSummaryRow({
   isAuthenticated: boolean
   onOpenSettings: () => void
 }) {
-  if (app.isV2 || (app.access ?? 'owner') !== 'owner') {
+  if ((app.access ?? 'owner') !== 'owner') {
     return null
   }
   if (
@@ -104,10 +118,15 @@ export function AppSettingsSummaryRow({
   ) {
     return <LiveAppSettingsSummaryRow app={app} onOpenSettings={onOpenSettings} />
   }
+  const demo = getDemoAppSettingsPayload(app)
   return (
     <SummaryContent
       app={app}
-      payload={getDemoAppSettingsPayload(app)}
+      summary={{
+        appleOn: Boolean(demo.auth.apple.enabled),
+        googleOn: Boolean(demo.auth.google.enabled),
+        customSecretsCount: demo.secrets.filter((s) => s.category === 'custom').length,
+      }}
       onOpenSettings={onOpenSettings}
     />
   )

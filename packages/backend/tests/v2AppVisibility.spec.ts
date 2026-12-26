@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import publishingSchema from "../convex/components/publishing/schema";
-import { sealSecret } from "../convex/lib/core";
+import { collectAppleSecrets } from "../convex/v2/lib/apple";
+import { sealSecret } from "../convex/v2/lib/core";
+import { collectGoogleSecrets } from "../convex/v2/lib/google";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
@@ -315,6 +317,11 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
     expect(readEntry.app.packageName).toBeUndefined();
     expect(readEntry.previewCount).toBe(0);
     expect(readEntry.deployments.map((d) => d.platform).sort()).toEqual(["ios", "web"]);
+    const readerBySlug = await reader.query(api.v2.apps.index.getBySlug, { slug: readEntry.app.slug });
+    expect(readerBySlug?.app.access).toBe("read");
+    expect(readerBySlug?.app.github).toBeUndefined();
+    expect(readerBySlug?.deployments.map((d) => d.platform).sort()).toEqual(["ios", "web"]);
+    expect(await stranger.query(api.v2.apps.index.getBySlug, { slug: readEntry.app.slug })).toBeNull();
     expect(await reader.query(api.v2.previews.index.list, { appId })).toEqual([]);
     expect(await reader.query(api.v2.apps.index.listMembers, { appId })).toEqual([]);
     await expect(
@@ -330,6 +337,9 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
     expect(writeEntry.app.convex).toBeUndefined();
     expect(writeEntry.app.packageName).toBeUndefined();
     expect(writeEntry.deployments.map((d) => d.platform).sort()).toEqual(["android", "ios", "web"]);
+    const writerBySlug = await writer.query(api.v2.apps.index.getBySlug, { slug: writeEntry.app.slug });
+    expect(writerBySlug?.app.access).toBe("write");
+    expect(writerBySlug?.deployments.map((d) => d.platform).sort()).toEqual(["android", "ios", "web"]);
 
     const writerPreviews = await writer.query(api.v2.previews.index.list, { appId });
     expect(writerPreviews).toHaveLength(1);
@@ -428,7 +438,7 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
       `https://signed.example/${ownerId}/prev_ios_file`,
     );
 
-    // 10. Disabling Google Sign-In on a v2 app persists opt-out even when account default exists
+    // 10. Disabling Google & Apple Sign-In preserves saved app credentials and separates enabled state from stored keys
     await t.run(async (ctx) => {
       const conn = await ctx.db
         .query("v2Connections")
@@ -443,17 +453,98 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
         });
       }
     });
-    const beforeDisable = await owner.query(api.v2.connections.index.getApp, { appId });
-    expect(beforeDisable?.googleAuth.ready).toBe(true);
     await owner.action(api.v2.connections.index.setApp, {
       appId,
-      googleAuth: null,
+      googleAuth: { clientId: "app-google-client-id", clientSecret: "app-secret-value" },
+      appleAuth: {
+        servicesId: "dev.secret.auth",
+        teamId: "TEAM123456",
+        keyId: "KEY1234567",
+        privateKey: "-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----",
+      },
+      sync: false,
+    });
+    const beforeDisable = await owner.query(api.v2.connections.index.getApp, { appId });
+    expect(beforeDisable?.googleAuth).toEqual({
+      ready: true,
+      source: "app",
+      clientId: "app-google-client-id",
+    });
+    expect(beforeDisable?.appleAuth).toEqual({
+      ready: true,
+      source: "app",
+      servicesId: "dev.secret.auth",
+    });
+    await owner.action(api.v2.connections.index.setApp, {
+      appId,
       googleAuthDisabled: true,
+      appleAuthDisabled: true,
       sync: false,
     });
     const afterDisable = await owner.query(api.v2.connections.index.getApp, { appId });
-    expect(afterDisable?.googleAuth.ready).toBe(false);
-    expect(afterDisable?.googleAuth.source).toBeNull();
+    expect(afterDisable?.googleAuth).toEqual({
+      ready: false,
+      source: "app",
+      clientId: "app-google-client-id",
+    });
+    expect(afterDisable?.appleAuth).toEqual({
+      ready: false,
+      source: "app",
+      servicesId: "dev.secret.auth",
+    });
+    // Regular syncApp (clearUnconfiguredAuth: false) still clears AUTH_* vars when disabled
+    const disabledCtx = await t.query(internal.v2.connections.internal.getAppContext, { userId: ownerId, appId });
+    const disabledApple = await collectAppleSecrets(ownerId, disabledCtx!.app, disabledCtx!.account, disabledCtx!.appConn, {
+      iap: false,
+      clearUnconfiguredAuth: false,
+    });
+    expect(disabledApple.cx).toEqual([
+      ["AUTH_APPLE_CLIENT_ID", null],
+      ["AUTH_APPLE_TEAM_ID", null],
+      ["AUTH_APPLE_KEY_ID", null],
+      ["AUTH_APPLE_PRIVATE_KEY", null],
+    ]);
+    const disabledGoogle = await collectGoogleSecrets(ownerId, disabledCtx!.app, disabledCtx!.account, disabledCtx!.appConn, {
+      iap: false,
+      clearUnconfiguredAuth: false,
+      clearRemovedKeystore: false,
+    });
+    expect(disabledGoogle.cx).toEqual([
+      ["AUTH_GOOGLE_CLIENT_ID", null],
+      ["AUTH_GOOGLE_CLIENT_SECRET", null],
+    ]);
+    await owner.action(api.v2.connections.index.setApp, {
+      appId,
+      googleAuthDisabled: false,
+      appleAuthDisabled: false,
+      sync: false,
+    });
+    const afterReenable = await owner.query(api.v2.connections.index.getApp, { appId });
+    expect(afterReenable?.googleAuth.ready).toBe(true);
+    expect(afterReenable?.googleAuth.source).toBe("app");
+    expect(afterReenable?.appleAuth.ready).toBe(true);
+    expect(afterReenable?.appleAuth.source).toBe("app");
+    expect(afterReenable?.appleAuth.servicesId).toBe("dev.secret.auth");
+    const reenabledCtx = await t.query(internal.v2.connections.internal.getAppContext, { userId: ownerId, appId });
+    const reenabledApple = await collectAppleSecrets(ownerId, reenabledCtx!.app, reenabledCtx!.account, reenabledCtx!.appConn, {
+      iap: false,
+      clearUnconfiguredAuth: false,
+    });
+    expect(reenabledApple.cx.map(([k]) => k)).toEqual([
+      "AUTH_APPLE_CLIENT_ID",
+      "AUTH_APPLE_TEAM_ID",
+      "AUTH_APPLE_KEY_ID",
+      "AUTH_APPLE_PRIVATE_KEY",
+    ]);
+    const reenabledGoogle = await collectGoogleSecrets(ownerId, reenabledCtx!.app, reenabledCtx!.account, reenabledCtx!.appConn, {
+      iap: false,
+      clearUnconfiguredAuth: false,
+      clearRemovedKeystore: false,
+    });
+    expect(reenabledGoogle.cx).toEqual([
+      ["AUTH_GOOGLE_CLIENT_ID", "app-google-client-id"],
+      ["AUTH_GOOGLE_CLIENT_SECRET", "app-secret-value"],
+    ]);
 
     // 11. Removing member revokes access immediately
     await owner.mutation(api.v2.apps.index.removeMember, { appId, memberId: readerMember.memberId });

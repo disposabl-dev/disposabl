@@ -53,7 +53,6 @@ export type AppItem = {
   githubRepoName?: string
   visibility?: AppVisibility
   access?: AppAccessLevel
-  isV2?: boolean
   _creationTime: number
   deployments: AppDeployment[]
   activePreviewCount: number

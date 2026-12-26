@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import publishingSchema from "../convex/components/publishing/schema";
-import { sealSecret } from "../convex/lib/core";
+import { sealSecret } from "../convex/v2/lib/core";
 import { SEARCH_USER_LIMIT } from "../convex/v2/domains/internal";
 import { V2_DOMAIN_RECHECK_DELAYS_MS } from "../convex/v2/domains/machine";
 import { CLOUDFLARE_REGISTER_URL } from "../convex/v2/lib/cloudflare";
@@ -72,21 +72,23 @@ async function seedUserAndApps(
     withConvex?: boolean;
     withCloudflare?: boolean | { accountId: string; accountName?: string; accessToken: string; refreshToken?: string; expiresAt?: number };
   } = {},
-): Promise<{ userId: Id<"users">; v1AppId: Id<"apps">; v2AppId: Id<"v2Apps"> }> {
+): Promise<{ userId: Id<"users">; v1AppId: Id<"v2Apps">; v2AppId: Id<"v2Apps"> }> {
   const userId = await t.run(async (ctx) => ctx.db.insert("users", {}));
   const v1AppId = await t.run(async (ctx) =>
-    ctx.db.insert("apps", {
+    ctx.db.insert("v2Apps", {
       userId,
+      idempotencyKey: "domains-test-app",
       name: "SnowGlobe 3D",
-      slug: "snowglobe-3d",
       platforms: ["web", "ios", "android"],
-      githubOwner: "disposabl",
-      githubRepoName: "snowglobe-3d",
-      githubRepositoryId: 9001,
-      convexProjectId: 4242,
-      convexSiteUrl: "https://cool-chef-123.convex.site",
-      activePreviewCount: 0,
-      latestDeployments: [],
+      features: [],
+      visibility: "private",
+      state: {
+        kind: "ready",
+        slug: "snowglobe-3d",
+        github: { owner: "disposabl", installationId: "1", repoName: "snowglobe-3d", repositoryId: 9001 },
+        convex: { teamId: 77, projectId: 4242, deploymentName: "cool-chef-123", siteUrl: "https://cool-chef-123.convex.site" },
+        readyAt: Date.now(),
+      },
     }),
   );
   const v2AppId = await t.run(async (ctx) =>
@@ -1008,9 +1010,9 @@ describe("v2 domains backend workflows", () => {
     expect(connApp?.callbacks.googleRedirectUri).toBe("https://z.example.com/oauth/google/callback");
 
     const authed = t.withIdentity({ subject: userId });
-    const appSettings = await authed.query(api.apps.settings.get, { appId: v1AppId });
-    expect(appSettings?.callbacks.appleDomain).toBe("z.example.com");
-    expect(appSettings?.callbacks.googleRedirectUri).toBe("https://z.example.com/oauth/google/callback");
+    const publicConnApp = await authed.query(api.v2.connections.index.getApp, { appId: v1AppId });
+    expect(publicConnApp?.callbacks.appleDomain).toBe("z.example.com");
+    expect(publicConnApp?.callbacks.googleRedirectUri).toBe("https://z.example.com/oauth/google/callback");
   });
 
   test("remove fails closed on Convex lookup or delete failure and never deletes verified domains", async () => {

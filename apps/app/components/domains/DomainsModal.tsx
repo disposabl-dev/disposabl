@@ -93,7 +93,7 @@ function LiveDomainsModal({
   app: AppItem
 }) {
   const { showToast } = useWorkspace()
-  const appId = app._id as Id<'apps'> | Id<'v2Apps'>
+  const appId = app._id as Id<'v2Apps'>
   const payload = useQuery(api.v2.domains.index.list, { appId }) as
     AppDomainsListPayload | null | undefined
   const searchAction = useAction(api.v2.domains.index.search)

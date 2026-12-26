@@ -27,7 +27,6 @@ function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedde
       features: entry.app.features.filter((f): f is 'authentication' => f === 'authentication'),
       visibility: entry.app.visibility,
       access: entry.app.access,
-      isV2: true,
       _creationTime: entry.app.createdAt,
       deployments: entry.deployments.map((d) => ({
         _id: String(d._id),

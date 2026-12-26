@@ -6,7 +6,7 @@ import { BaseZones } from "cloudflare/resources/zones/zones";
 import { createClient } from "cloudflare/tree-shakable";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../../_generated/dataModel";
-import { credentials, ensure, HttpError, keyBytes, sealSecret, unsealSecret } from "../../lib/core";
+import { credentials, ensure, HttpError, keyBytes, sealSecret, unsealSecret } from "./core";
 import type { DnsRecord } from "./domains";
 
 export const CLOUDFLARE_REGISTER_URL = "https://dash.cloudflare.com/?to=/:account/domains/register";

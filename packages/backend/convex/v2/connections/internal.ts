@@ -4,12 +4,11 @@ import { internal } from "../../_generated/api";
 import type { DataModel, Doc, Id } from "../../_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "../../_generated/server";
 import { internalMutation, internalQuery, platform } from "../../functions";
-import { appOrigin, convexSiteOrigin, ensure, hashState, HttpError, sealSecret } from "../../lib/core";
+import { appOrigin, convexSiteOrigin, ensure, hashState, HttpError, sealSecret } from "../lib/core";
 import { v2ConnectionFlow } from "../../machines";
 import schema, {
   secretTarget,
   v2AndroidKeystore,
-  v2AppId,
   v2AppleIosCert,
   v2AppleMacosCert,
   v2Cloudflare,
@@ -32,32 +31,22 @@ import {
 } from "../lib/apple";
 import { cloudflareConnectionKey, cloudflareFlowUrl } from "../lib/cloudflare";
 import { appConvex, convexConnectionKey, convexFlowUrl, syncConvexEnvVars } from "../lib/convex";
-import { defined, SCOPES, secretName, unsealOrThrow, type AnyAppId } from "../lib/crypto";
+import { defined, SCOPES, secretName, unsealOrThrow } from "../lib/crypto";
 import { primaryVerifiedDomain } from "../lib/domains";
 import { githubConnectionKey, githubFlowUrls, syncGithubSecrets, type SecretChange } from "../lib/github";
 import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogleAuth, sealPlayAccount } from "../lib/google";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple"] as const;
-const APP_SLOTS = ["appleAuth", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
+const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
 
 type FlowCtx = JobCtx<DataModel> & InternalCtx;
 type OAuthProvider = Infer<typeof oauthProvider>;
-type AnyApp = Doc<"apps"> | Doc<"v2Apps">;
-type AppContext = { app: AnyApp; account: Doc<"v2Connections"> | null; appConn: Doc<"v2AppConnections"> | null; secrets: Doc<"v2AppSecrets">[] };
+type AppContext = { app: Doc<"v2Apps">; account: Doc<"v2Connections"> | null; appConn: Doc<"v2AppConnections"> | null; secrets: Doc<"v2AppSecrets">[] };
 
-async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: AnyAppId): Promise<AnyApp | null> {
-  const v2Id = ctx.db.normalizeId("v2Apps", appId);
-  if (v2Id) {
-    const app = await ctx.db.get("v2Apps", v2Id);
-    return app?.userId === userId ? app : null;
-  }
-  const v1Id = ctx.db.normalizeId("apps", appId);
-  if (v1Id) {
-    const app = await ctx.db.get("apps", v1Id);
-    return app?.userId === userId ? app : null;
-  }
-  return null;
+async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"v2Apps">): Promise<Doc<"v2Apps"> | null> {
+  const app = await ctx.db.get("v2Apps", appId);
+  return app?.userId === userId ? app : null;
 }
 
 export const disconnectSlot = v.union(
@@ -83,7 +72,7 @@ export const accountView = v.object({
 });
 
 export const appView = v.object({
-  appId: v2AppId,
+  appId: v.id("v2Apps"),
   callbacks: v.object({ appleDomain: v.string(), appleReturnUrl: v.string(), googleRedirectUri: v.string() }),
   appleAuth: v.object({ ready: v.boolean(), source: v.union(v.literal("app"), v.literal("account"), v.null()), servicesId: v.optional(v.string()) }),
   googleAuth: v.object({ ready: v.boolean(), source: v.union(v.literal("app"), v.literal("account"), v.null()), clientId: v.optional(v.string()) }),
@@ -188,13 +177,13 @@ async function pushIndependent(
 export async function runAppSync(
   ctx: ActionCtx,
   userId: Id<"users">,
-  appId: AnyAppId,
+  appId: Id<"v2Apps">,
   opts?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean; clearRemovedKeystore?: boolean },
 ): Promise<Infer<typeof syncView>> {
   const appCtx: AppContext | null = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId });
   ensure(appCtx, "App not found.", 404);
   const { app, account, appConn, secrets } = appCtx;
-  const iap = Boolean(opts?.includeIap) || ("state" in app && app.features.includes("payments"));
+  const iap = Boolean(opts?.includeIap) || app.features.includes("payments");
 
   const [appleSecrets, googleSecrets] = await Promise.all([
     collectAppleSecrets(userId, app, account, appConn, { iap, clearUnconfiguredAuth: Boolean(opts?.clearUnconfiguredAuth) }),
@@ -237,10 +226,10 @@ export const getAccountRow = internalQuery({
 });
 
 export const getAppContext = internalQuery({
-  args: { userId: v.id("users"), appId: v2AppId },
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: v.union(
     v.object({
-      app: v.union(schema.doc("apps"), schema.doc("v2Apps")),
+      app: schema.doc("v2Apps"),
       account: v.union(schema.doc("v2Connections"), v.null()),
       appConn: v.union(schema.doc("v2AppConnections"), v.null()),
       secrets: v.array(schema.doc("v2AppSecrets")),
@@ -288,8 +277,9 @@ export const patchAccount = internalMutation({
 export const patchApp = internalMutation({
   args: {
     userId: v.id("users"),
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     appleAuth: v.optional(v.union(appAppleAuthPatchArg, v.null())),
+    appleAuthDisabled: v.optional(v.union(v.boolean(), v.null())),
     googleAuth: v.optional(v.union(v2GoogleAuth, v.null())),
     googleAuthDisabled: v.optional(v.union(v.boolean(), v.null())),
     androidKeystore: v.optional(v.union(v2AndroidKeystore, v.null())),
@@ -361,7 +351,7 @@ export const updateCloudflareTokens = internalMutation({
 });
 
 export const writeAppSecrets = internalMutation({
-  args: { userId: v.id("users"), appId: v2AppId, rows: v.array(v.object({ name: v.string(), value: v.union(v.string(), v.null()), target: v.optional(secretTarget) })) },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), rows: v.array(v.object({ name: v.string(), value: v.union(v.string(), v.null()), target: v.optional(secretTarget) })) },
   returns: v.null(),
   handler: async (ctx, { userId, appId, rows }) => {
     ensure(await getOwnedApp(ctx, userId, appId), "App not found.", 404);
@@ -448,7 +438,7 @@ export const get = platform.internalQuery({
 export const getApp = platform.internalQuery({
   platforms: true,
   description: "View an app's Sign in with Apple, Sign in with Google, store readiness, OAuth callbacks, and custom secrets.",
-  args: { userId: v.id("users"), appId: v2AppId },
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: v.union(appView, v.null()),
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
@@ -462,8 +452,7 @@ export const getApp = platform.internalQuery({
     const verifiedDomain = primaryVerifiedDomain(domains);
     const origin = verifiedDomain
       ? `https://${verifiedDomain.hostname}`
-      : (convexSiteOrigin("state" in app ? appConvex(app)?.siteUrl : app.convexSiteUrl) ??
-        appOrigin("state" in app ? app.state.slug : app.slug));
+      : (convexSiteOrigin(appConvex(app)?.siteUrl) ?? appOrigin(app.state.slug));
     const appleAuth = resolveAppleAuth(app, account, appConn);
     const googleAuth = resolveGoogleAuth(app, account, appConn);
     return {
@@ -548,33 +537,43 @@ export const setApp = platform.internalAction({
   description: "Configure or clear per-app Sign in with Apple, Sign in with Google, or Android upload keystore, and optionally sync to GitHub and Convex.",
   args: {
     userId: v.id("users"),
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     appleAuth: v.optional(v.union(appAppleAuthArg, v.null())),
+    appleAuthDisabled: v.optional(v.boolean()),
     googleAuth: v.optional(v.union(googleAuthArg, v.null())),
     googleAuthDisabled: v.optional(v.boolean()),
     androidKeystore: v.optional(v.union(keystoreArg, v.null())),
     sync: v.optional(v.boolean()),
   },
-  returns: v.object({ appId: v2AppId, synced: v.optional(syncView) }),
-  handler: async (ctx, { userId, appId, appleAuth, googleAuth, googleAuthDisabled, androidKeystore, sync }): Promise<{ appId: AnyAppId; synced?: Infer<typeof syncView> }> => {
+  returns: v.object({ appId: v.id("v2Apps"), synced: v.optional(syncView) }),
+  handler: async (ctx, { userId, appId, appleAuth, appleAuthDisabled, googleAuth, googleAuthDisabled, androidKeystore, sync }): Promise<{ appId: Id<"v2Apps">; synced?: Infer<typeof syncView> }> => {
     ensure(await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId }), "App not found.", 404);
     const [aAuth, gAuth, ks] = await Promise.all([
       nullable(appleAuth, (input) => sealAppAppleAuth(userId, appId, input)),
       nullable(googleAuth, (input) => sealGoogleAuth(userId, SCOPES.appGoogleAuth(appId), input)),
       nullable(androidKeystore, (input) => sealAndroidKeystore(userId, appId, input)),
     ]);
+    const aDisabled =
+      appleAuthDisabled !== undefined ? (appleAuthDisabled ? true : null) : aAuth !== undefined ? null : undefined;
     const gDisabled =
       googleAuthDisabled !== undefined ? (googleAuthDisabled ? true : null) : gAuth ? null : undefined;
     await ctx.runMutation(internal.v2.connections.internal.patchApp, {
       userId,
       appId,
-      ...defined({ appleAuth: aAuth, googleAuth: gAuth, googleAuthDisabled: gDisabled, androidKeystore: ks }),
+      ...defined({
+        appleAuth: aAuth,
+        appleAuthDisabled: aDisabled,
+        googleAuth: gAuth,
+        googleAuthDisabled: gDisabled,
+        androidKeystore: ks,
+      }),
     });
     return sync
       ? {
           appId,
           synced: await runAppSync(ctx, userId, appId, {
-            clearUnconfiguredAuth: aAuth === null || gAuth === null || googleAuthDisabled === true,
+            clearUnconfiguredAuth:
+              aAuth === null || appleAuthDisabled === true || gAuth === null || googleAuthDisabled === true,
             clearRemovedKeystore: ks === null,
           }),
         }
@@ -585,7 +584,7 @@ export const setApp = platform.internalAction({
 export const setSecret = platform.internalAction({
   platforms: true,
   description: "Store a custom app secret and optionally sync it to GitHub Actions and/or Convex.",
-  args: { userId: v.id("users"), appId: v2AppId, name: v.string(), value: v.string(), target: secretTarget, sync: v.optional(v.boolean()) },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), name: v.string(), value: v.string(), target: secretTarget, sync: v.optional(v.boolean()) },
   returns: v.object({ name: v.string(), target: secretTarget, syncedGithub: v.boolean(), syncedConvex: v.boolean() }),
   handler: async (ctx, { userId, appId, name: rawName, value, target, sync }): Promise<{ name: string; target: Infer<typeof secretTarget>; syncedGithub: boolean; syncedConvex: boolean }> => {
     const name = secretName(rawName);
@@ -611,7 +610,7 @@ export const setSecret = platform.internalAction({
 export const removeSecret = platform.internalAction({
   platforms: true,
   description: "Delete a custom app secret locally and optionally remove it from GitHub Actions and Convex.",
-  args: { userId: v.id("users"), appId: v2AppId, name: v.string(), syncRemote: v.optional(v.boolean()) },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), name: v.string(), syncRemote: v.optional(v.boolean()) },
   returns: v.object({ removed: v.boolean() }),
   handler: async (ctx, { userId, appId, name: rawName, syncRemote }): Promise<{ removed: boolean }> => {
     const name = secretName(rawName);
@@ -631,7 +630,7 @@ export const removeSecret = platform.internalAction({
 export const syncApp = platform.internalAction({
   platforms: true,
   description: "Sync an app's store signing certs, notarization, Sign in with Apple/Google, IAP credentials, and custom secrets to GitHub Actions and Convex.",
-  args: { userId: v.id("users"), appId: v2AppId, includeIap: v.optional(v.boolean()) },
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), includeIap: v.optional(v.boolean()) },
   returns: syncView,
   handler: (ctx, { userId, appId, includeIap }) => runAppSync(ctx, userId, appId, { includeIap }),
 });

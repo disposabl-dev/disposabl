@@ -109,7 +109,7 @@ export function AppDetailView({
   const canInstallNearby =
     IS_MACOS && (app.platforms.includes('ios') || app.platforms.includes('android'))
   const hasMobileStores =
-    isOwner && !app.isV2 && (app.platforms.includes('ios') || app.platforms.includes('android'))
+    isOwner && (app.platforms.includes('ios') || app.platforms.includes('android'))
   const visiblePreviews = canWrite ? activeAppPreviews : []
   const showPreviewControls = canWrite && (visiblePreviews.length > 5 || Boolean(previewSearch))
 
@@ -338,20 +338,18 @@ export function AppDetailView({
                       </Menu.ItemIcon>
                       <span>App settings</span>
                     </Menu.Item>
-                    {!app.isV2 ? (
-                      <Menu.Item
-                        className="ds-menu-item"
-                        onClick={() => {
-                          hapticSelection()
-                          openDomainsSheet({ app })
-                        }}
-                      >
-                        <Menu.ItemIcon ios={{ name: 'globe' }}>
-                          <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
-                        </Menu.ItemIcon>
-                        <span>Custom domains</span>
-                      </Menu.Item>
-                    ) : null}
+                    <Menu.Item
+                      className="ds-menu-item"
+                      onClick={() => {
+                        hapticSelection()
+                        openDomainsSheet({ app })
+                      }}
+                    >
+                      <Menu.ItemIcon ios={{ name: 'globe' }}>
+                        <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
+                      </Menu.ItemIcon>
+                      <span>Custom domains</span>
+                    </Menu.Item>
                     {hasMobileStores ? (
                       <Menu.Item
                         className="ds-menu-item"
@@ -569,20 +567,18 @@ export function AppDetailView({
                   </Menu.ItemIcon>
                   <span>App settings</span>
                 </Menu.Item>
-                {!app.isV2 ? (
-                  <Menu.Item
-                    className="ds-menu-item"
-                    onClick={() => {
-                      hapticSelection()
-                      openDomainsSheet({ app })
-                    }}
-                  >
-                    <Menu.ItemIcon ios={{ name: 'globe' }}>
-                      <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
-                    </Menu.ItemIcon>
-                    <span>Custom domains</span>
-                  </Menu.Item>
-                ) : null}
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    hapticSelection()
+                    openDomainsSheet({ app })
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'globe' }}>
+                    <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>Custom domains</span>
+                </Menu.Item>
                 {canInstallNearby ? (
                   <Menu.Item
                     className="ds-menu-item"
@@ -913,7 +909,7 @@ export function AppDetailView({
                 </button>
 
                 <div className="ds-row" style={{ gap: 2, flexShrink: 0 }}>
-                  {prev.status === 'archived' && app.isV2 ? (
+                  {prev.status === 'archived' ? (
                     <button
                       type="button"
                       className="ds-btn ds-secondary-pill"

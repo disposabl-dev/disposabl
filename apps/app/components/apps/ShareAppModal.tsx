@@ -390,7 +390,6 @@ export function ShareAppModal({
     !isDemo &&
     isAuthenticated &&
     canUseLiveConvex() &&
-    Boolean(app.isV2) &&
     !app._id.startsWith('sample_') &&
     !app._id.startsWith('local_')
 

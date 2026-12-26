@@ -63,7 +63,7 @@ What Proof v2 emits into `.verify/`:
 - `.verify/poster.png` + `.verify/video-sheet.png` — 6-frame motion summary for 1-glance inspection.
 - `.verify/proof.json` — SHA-bound `disposabl.proof.v2` manifest with deterministic `ProofContract`, SHA-256 locked claims (`held | broken | needs_human | unverified`), `stepTrace` with action-effect checks, `networkErrors`, `serverErrors`, anti-tampering scan, artifact SHA-256 digests, and calibrated `confidence` score + merge tier (`auto_merge | auto_fix | human_review`).
 
-## 5. Inspect Visually & Attach to Preview / PR (Zero-Duplication Layer 1 → Layer 2)
+## 5. Inspect Visually & Post to PR (Zero-Duplication Layer 1 → Layer 2)
 
 Open `.verify/video-sheet.png`, `.verify/poster.png`, `.verify/proof.json`, and key PNGs via `read_file`. Once verified:
 
@@ -74,7 +74,6 @@ bun scripts/verify-proof.ts --base origin/main \
   --preview-url "<previewUrl>" \
   --pr <prNumber> \
   --summary "What changed and what was verified" \
-  --attach-preview "<appId>:<previewSlug>" \
   --post-pr
 ```
 

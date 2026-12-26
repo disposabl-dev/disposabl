@@ -5,14 +5,15 @@ import { internal } from "../../_generated/api";
 import { action, query } from "../../_generated/server";
 import { mutation } from "../../functions";
 import { appMemberRole } from "../../states";
+import { MAX_APP_ICON_BYTES } from "../lib/core";
 import { resolveAppAccess } from "./access";
 import {
   createActionFields,
-  createAppFields,
   deleteAppResult,
   preflightActionFields,
   presentV2App,
   presentV2AppSummary,
+  startCreateFields,
   updateAppFields,
   v2AppMemberView,
   v2AppPreflightResult,
@@ -27,8 +28,17 @@ import {
   type V2PublicAppResult,
 } from "./internal";
 
+export const createIconUploadUrl = mutation({
+  args: {},
+  returns: v.object({ uploadUrl: v.string(), maxBytes: v.number() }),
+  handler: async (ctx) => {
+    await requireUserId(ctx);
+    return { uploadUrl: await ctx.storage.generateUploadUrl(), maxBytes: MAX_APP_ICON_BYTES };
+  },
+});
+
 export const startCreate = mutation({
-  args: createAppFields,
+  args: startCreateFields,
   returns: v2AppView,
   handler: async (ctx, args): Promise<V2AppView> =>
     ctx.runMutation(internal.v2.apps.internal.startCreate, { ...args, userId: await requireUserId(ctx) }),
@@ -128,8 +138,7 @@ export const getBySlug = query({
   handler: async (ctx, { slug }): Promise<V2AppSummary | null> => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
-    const app = await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first();
-    return app?.userId === userId ? presentV2AppSummary(ctx, app, "owner") : null;
+    return ctx.runQuery(internal.v2.apps.internal.getBySlug, { userId, slug });
   },
 });
 

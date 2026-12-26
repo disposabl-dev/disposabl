@@ -3,7 +3,7 @@ import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { internalAction, type QueryCtx } from "../../_generated/server";
 import { internalMutation, internalQuery, platform } from "../../functions";
-import { brandDeployment, ensure, HttpError } from "../../lib/core";
+import { brandDeployment, ensure, HttpError } from "../lib/core";
 import { v2Preview } from "../../machines";
 import schema from "../../schema";
 import { resolveAppAccess } from "../apps/access";

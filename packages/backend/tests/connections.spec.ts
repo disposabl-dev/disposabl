@@ -5,7 +5,7 @@ import { v } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../convex/_generated/api";
 import { GITHUB_APP_NAME } from "../convex/constants";
-import { callbackPath } from "../convex/lib/core";
+import { callbackPath } from "../convex/v2/lib/core";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");

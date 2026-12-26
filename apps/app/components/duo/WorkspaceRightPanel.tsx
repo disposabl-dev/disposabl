@@ -481,7 +481,7 @@ export function WorkspaceRightPanel({
         onChange={(next) => openAppSection(activeApp, next)}
       />
 
-      {appSection === 'publish' && (activeApp.access ?? 'owner') === 'owner' && !activeApp.isV2 ? (
+      {appSection === 'publish' && (activeApp.access ?? 'owner') === 'owner' ? (
         <PublishingWorkspace app={activeApp} hideHeader onBack={closePublishSheet} />
       ) : appSection === 'settings' && (activeApp.access ?? 'owner') === 'owner' ? (
         <Scroll

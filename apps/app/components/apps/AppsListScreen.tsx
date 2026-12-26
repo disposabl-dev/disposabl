@@ -59,7 +59,7 @@ export function AppsListScreen() {
 
   if (!isSplit && selectedApp) {
     const isOwner = (selectedApp.access ?? 'owner') === 'owner'
-    if (appSection === 'publish' && isOwner && !selectedApp.isV2) {
+    if (appSection === 'publish' && isOwner) {
       return (
         <PublishingWorkspace
           app={selectedApp}
@@ -131,9 +131,7 @@ export function AppsListScreen() {
           ? (app, row) => {
               const isOwner = (app.access ?? 'owner') === 'owner'
               const hasStores =
-                isOwner &&
-                !app.isV2 &&
-                (app.platforms.includes('ios') || app.platforms.includes('android'))
+                isOwner && (app.platforms.includes('ios') || app.platforms.includes('android'))
               const iosDep = app.deployments?.find((d) => d.platform === 'ios')
               const androidDep = app.deployments?.find((d) => d.platform === 'android')
               return (

@@ -1,20 +1,16 @@
 import { ConvexError } from "convex/values";
 import { internal } from "../../_generated/api";
-import type { Id } from "../../_generated/dataModel";
-import { env, httpAction, type ActionCtx } from "../../_generated/server";
-import { checkConvex, convexConnectionUrl, verifyTeam } from "../../lib/convex";
-import { ensure, hashState, HttpError, providers, type Provider } from "../../lib/core";
+import { env, httpAction } from "../../_generated/server";
+import { verifyTeam } from "../lib/convex";
+import { ensure, hashState, HttpError, providers, type Provider } from "../lib/core";
 import {
-  checkGithub,
   githubAuthorizationUrl,
   githubInstallationUrl,
   listEligibleInstallations,
   verifyInstallation,
   type EligibleInstallation,
-} from "../../lib/github";
+} from "../lib/github";
 import { verifyCloudflareCode } from "../lib/cloudflare";
-import { convexConnectionKey } from "../lib/convex";
-import { githubConnectionKey } from "../lib/github";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 
@@ -89,29 +85,4 @@ export function callback(provider: Provider) {
       return text(`Couldn’t connect to ${name}. Please try again.`, 502);
     }
   });
-}
-
-export async function requireConnections(ctx: ActionCtx, userId: Id<"users">) {
-  const saved = await ctx.runQuery(internal.v2.connections.internal.getAccountRow, { userId });
-  async function connect(provider: Provider): Promise<never> {
-    const state = crypto.randomUUID();
-    const link =
-      provider === "convex"
-        ? `Connect your personal or shared Convex team at ${convexConnectionUrl(state)}`
-        : `Connect your GitHub account or organization at ${githubAuthorizationUrl(state)}\nNeed to install the app on a new account or organization? Use ${githubInstallationUrl(state)}`;
-    const expected = provider === "github" ? githubConnectionKey(saved?.github) : convexConnectionKey(saved?.convex);
-    await ctx.runMutation(internal.v2.connections.internal.createFlow, { userId, provider, stateHash: await hashState(state), expected });
-    throw new ConvexError(`Only open your own private connection link. Do not share it.\n${link}`);
-  }
-  const ghConn = saved?.github ?? (await connect("github"));
-  const cxConn = saved?.convex ?? (await connect("convex"));
-  const [gh, cx] = await Promise.all([
-    checkGithub(userId, ghConn, (t) =>
-      ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, { userId, installationId: ghConn.installationId, ...t }).then(() => {}),
-    ),
-    checkConvex(userId, cxConn),
-  ]);
-  if (!gh) return connect("github");
-  if (!cx) return connect("convex");
-  return { github: ghConn, teamId: cxConn.teamId, ...gh, ...cx };
 }

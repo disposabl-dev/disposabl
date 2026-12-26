@@ -1,6 +1,7 @@
+import type { InternalCtx, JobCtx } from "@convex-dev/state-machines";
 import { ConvexError, v, type Infer } from "convex/values";
 import { components, internal } from "../../_generated/api";
-import type { Doc, Id } from "../../_generated/dataModel";
+import type { DataModel, Doc, Id } from "../../_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "../../_generated/server";
 import { internalMutation, internalQuery, platform } from "../../functions";
 import {
@@ -11,9 +12,12 @@ import {
   ensure,
   HttpError,
   MAX_APP_ICON_BYTES,
+  MAX_APP_ICON_SVG_BYTES,
   MAX_DNS_LABEL,
+  parseIconDataUrl,
   sanitizeSvgIcon,
-} from "../../lib/core";
+  validateIconBytes,
+} from "../lib/core";
 import { v2App, v2Deployment, v2Domain, v2Preview } from "../../machines";
 import schema, { secretTarget, v2AndroidKeystore } from "../../schema";
 import {
@@ -34,6 +38,7 @@ import { appGithub, checkGithubRepoExists, deleteGithubRepo, verifyGithubAccess 
 import { sealAndroidKeystore } from "../lib/google";
 import {
   appVisibilityOf,
+  getOwnedApp,
   normalizeInviteEmail,
   resolveAppAccess,
   resolveVerifiedUserEmail,
@@ -43,18 +48,23 @@ import {
 const WAIT_TIMEOUT_MS = 25_000;
 const MAX_APP_MEMBERS = 50;
 
-export const createAppFields = {
+export const startCreateFields = {
   name: v.string(),
   platforms: v.optional(v.array(platformValidator)),
   features: v.optional(v.array(appFeature)),
   visibility: v.optional(appVisibility),
-  iconStorageId: v.optional(v.id("_storage")),
   idempotencyKey: v.optional(v.string()),
+};
+
+export const createAppFields = {
+  ...startCreateFields,
+  iconStorageId: v.optional(v.id("_storage")),
 };
 
 export const createActionFields = {
   ...createAppFields,
   iconSvg: v.optional(v.string()),
+  iconDataUrl: v.optional(v.string()),
   wait: v.optional(v.boolean()),
 };
 
@@ -64,6 +74,7 @@ export const preflightActionFields = {
   features: v.optional(v.array(appFeature)),
   iconStorageId: v.optional(v.id("_storage")),
   iconSvg: v.optional(v.string()),
+  iconDataUrl: v.optional(v.string()),
 };
 
 export const v2AppPreflightResult = v.object({
@@ -114,6 +125,7 @@ export const updateAppFields = {
   visibility: v.optional(appVisibility),
   iconStorageId: v.optional(v.id("_storage")),
   iconSvg: v.optional(v.string()),
+  iconDataUrl: v.optional(v.string()),
   clearIcon: v.optional(v.boolean()),
 };
 
@@ -236,7 +248,27 @@ async function validateIcon(ctx: QueryCtx, iconStorageId: Id<"_storage">) {
   ensure(meta, "Uploaded app icon not found.", 400);
   ensure(meta.size <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
   const contentType = meta.contentType?.split(";", 1)[0].trim().toLowerCase() ?? "";
-  ensure(!contentType || ALLOWED_APP_ICON_TYPES.has(contentType), "App icon must be a PNG, JPEG, WebP, or SVG image.", 400);
+  ensure(ALLOWED_APP_ICON_TYPES.has(contentType), "App icon must be a PNG, JPEG, WebP, or SVG image.", 400);
+  if (contentType === "image/svg+xml") {
+    ensure(meta.size <= MAX_APP_ICON_SVG_BYTES, "App icon SVG must be 64 KB or smaller.", 400);
+  }
+}
+
+async function inspectUploadedIcon(
+  ctx: ActionCtx,
+  storageId: Id<"_storage">,
+  opts: { clone: boolean },
+): Promise<{ storageId: Id<"_storage">; createdBlobId?: Id<"_storage"> }> {
+  const blob = await ctx.storage.get(storageId);
+  ensure(blob, "Uploaded app icon not found.", 400);
+  ensure(blob.size <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const parsed = validateIconBytes(bytes, blob.type);
+  if (!opts.clone) return { storageId };
+  // Always write validated/sanitized bytes into a fresh app-owned blob and never delete
+  // caller-supplied storageIds (Convex _storage IDs are not user-scoped).
+  const cleanId = await ctx.storage.store(new Blob([parsed.bytes], { type: parsed.contentType }));
+  return { storageId: cleanId, createdBlobId: cleanId };
 }
 
 export async function allocateSlug(ctx: QueryCtx, name: string, from = 1): Promise<{ slug: string; attempt: number } | null> {
@@ -244,11 +276,8 @@ export async function allocateSlug(ctx: QueryCtx, name: string, from = 1): Promi
   for (let n = from; n <= 99; n++) {
     const sfx = n === 1 ? "" : `-${n}`;
     const slug = (base.slice(0, MAX_DNS_LABEL - sfx.length).replace(/-+$/, "") || "app") + sfx;
-    const [v2Hit, v1Hit] = await Promise.all([
-      ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first(),
-      ctx.db.query("apps").withIndex("by_slug", (q) => q.eq("slug", slug)).first(),
-    ]);
-    if (!v2Hit && !v1Hit) {
+    const hit = await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first();
+    if (!hit) {
       return { slug, attempt: n };
     }
   }
@@ -303,6 +332,33 @@ function normalizeFeatures(raw?: Infer<typeof appFeature>[]): Infer<typeof appFe
 
 // --- Internal Helpers (Workers & Auto-Resume) ---
 
+export const getOwned = internalQuery({
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
+  returns: v.union(
+    v.object({
+      _id: v.id("v2Apps"),
+      name: v.string(),
+      slug: v.string(),
+      iconStorageId: v.optional(v.id("_storage")),
+      convexProjectId: v.optional(v.number()),
+      convexSiteUrl: v.optional(v.string()),
+    }),
+    v.null(),
+  ),
+  handler: async (ctx, { userId, appId }) => {
+    const app = await getOwnedApp(ctx, userId, appId);
+    if (!app) return null;
+    const cx = appConvex(app);
+    return {
+      _id: app._id,
+      name: app.name,
+      slug: app.state.slug,
+      ...(app.iconStorageId ? { iconStorageId: app.iconStorageId } : {}),
+      ...(cx ? { convexProjectId: cx.projectId, convexSiteUrl: cx.siteUrl } : {}),
+    };
+  },
+});
+
 export const getWorkerContext = internalQuery({
   args: { appId: v.id("v2Apps") },
   returns: v.union(
@@ -330,24 +386,15 @@ export const usedProviderIds = internalQuery({
   args: { userId: v.id("users") },
   returns: v.object({ githubRepositoryIds: v.array(v.number()), convexProjectIds: v.array(v.number()) }),
   handler: async (ctx, { userId }) => {
-    const [v2Apps, v1Apps] = await Promise.all([
-      ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect(),
-      ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
-    ]);
-    const githubRepositoryIds = [
-      ...v2Apps.flatMap((a) => {
-        const gh = appGithub(a);
-        return gh ? [gh.repositoryId] : [];
-      }),
-      ...v1Apps.map((a) => a.githubRepositoryId),
-    ];
-    const convexProjectIds = [
-      ...v2Apps.flatMap((a) => {
-        const cx = appConvex(a);
-        return cx ? [cx.projectId] : [];
-      }),
-      ...v1Apps.map((a) => a.convexProjectId),
-    ];
+    const v2Apps = await ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect();
+    const githubRepositoryIds = v2Apps.flatMap((a) => {
+      const gh = appGithub(a);
+      return gh ? [gh.repositoryId] : [];
+    });
+    const convexProjectIds = v2Apps.flatMap((a) => {
+      const cx = appConvex(a);
+      return cx ? [cx.projectId] : [];
+    });
     return { githubRepositoryIds, convexProjectIds };
   },
 });
@@ -687,8 +734,17 @@ export const purgeRecords = internalMutation({
 
 // --- Platform-Exposed Operations ---
 
+export const createIconUploadUrl = platform.internalMutation({
+  platforms: true,
+  description: "Get a one-time upload URL for uploading an app icon (PNG, JPEG, WebP, or SVG).",
+  args: { userId: v.id("users") },
+  returns: v.object({ uploadUrl: v.string(), maxBytes: v.number() }),
+  handler: async (ctx) => ({ uploadUrl: await ctx.storage.generateUploadUrl(), maxBytes: MAX_APP_ICON_BYTES }),
+});
+
 export const get = platform.internalQuery({
   platforms: true,
+  ui: "components/apps/AppsListView",
   description: "Inspect a v2 app's status, endpoints, and (for owners) provisioning details.",
   args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: v.union(v2AppView, v.null()),
@@ -703,17 +759,28 @@ export const get = platform.internalQuery({
 
 export const getBySlug = platform.internalQuery({
   platforms: true,
-  description: "Look up one of your owned v2 apps by slug along with its latest production deployments.",
+  ui: "components/apps/AppsListView",
+  description: "Look up one of your v2 apps (owned or invited) by slug along with its latest production deployments.",
   args: { userId: v.id("users"), slug: v.string() },
   returns: v.union(v2AppSummary, v.null()),
   handler: async (ctx, { userId, slug }) => {
     const app = await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first();
-    return app?.userId === userId ? presentV2AppSummary(ctx, app, "owner") : null;
+    if (!app) return null;
+    const access = await resolveAppAccess(ctx, app, userId);
+    if (access.kind === "owner" || access.kind === "write" || (access.kind === "read" && access.member)) {
+      return presentV2AppSummary(ctx, app, access.kind);
+    }
+    return null;
   },
 });
 
 export const list = platform.internalQuery({
   platforms: true,
+  ui: {
+    component: "components/apps/AppsListView",
+    title: "Disposabl Apps",
+    description: "Interactive list of your Disposabl apps and production deployments.",
+  },
   description: "List your v2 apps (owned and invited) with their latest production deployments and preview counts.",
   args: { userId: v.id("users") },
   returns: v.array(v2AppSummary),
@@ -824,67 +891,86 @@ export const removeMember = platform.internalMutation({
   },
 });
 
+async function startCreateImpl(
+  ctx: JobCtx<DataModel> & InternalCtx,
+  input: {
+    userId: Id<"users">;
+    name: string;
+    platforms?: Array<Infer<typeof platformValidator>>;
+    features?: Array<Infer<typeof appFeature>>;
+    visibility?: Infer<typeof appVisibility>;
+    iconStorageId?: Id<"_storage">;
+    idempotencyKey?: string;
+  },
+): Promise<V2AppView> {
+  const name = validateAppName(input.name);
+  ensure(await ctx.db.get("users", input.userId), "Account unavailable.", 404);
+
+  const idempotencyKey = input.idempotencyKey?.trim() || crypto.randomUUID();
+  if (input.idempotencyKey?.trim()) {
+    const existing = await ctx.db
+      .query("v2Apps")
+      .withIndex("by_userId_and_idempotencyKey", (q) => q.eq("userId", input.userId).eq("idempotencyKey", idempotencyKey))
+      .first();
+    if (existing) return presentV2App(ctx, existing);
+  }
+
+  const account = await ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", input.userId)).unique();
+  ensure(
+    account?.github,
+    "GitHub is not connected. Call v2/connections/startFlow with provider=\"github\" first.",
+    400,
+  );
+  ensure(
+    account?.convex,
+    "Convex is not connected. Call v2/connections/startFlow with provider=\"convex\" first.",
+    400,
+  );
+
+  if (input.iconStorageId) await validateIcon(ctx, input.iconStorageId);
+
+  const allocated = await allocateSlug(ctx, name, 1);
+  ensure(allocated, `Could not allocate a unique slug for "${name}". Choose a different app name.`, 409);
+
+  const platforms = [...new Set(["web" as const, ...(input.platforms ?? [])])];
+  const features = normalizeFeatures(input.features);
+
+  const created = await v2App.create(
+    ctx,
+    {
+      userId: input.userId,
+      idempotencyKey,
+      name,
+      ...(input.iconStorageId ? { iconStorageId: input.iconStorageId } : {}),
+      platforms,
+      features,
+      visibility: input.visibility ?? "private",
+    },
+    {
+      type: "START",
+      slug: allocated.slug,
+      githubOwner: account.github.owner,
+      githubInstallationId: account.github.installationId,
+      convexTeamId: account.convex.teamId,
+    },
+  );
+  const row = await ctx.db.get("v2Apps", created.id);
+  ensure(row, "Failed to read newly created app.", 500);
+  return presentV2App(ctx, row);
+}
+
 export const startCreate = platform.internalMutation({
   platforms: true,
   description: "Start resumable creation of a v2 app (reserves slug immediately and provisions GitHub, Convex, and secrets asynchronously).",
+  args: { userId: v.id("users"), ...startCreateFields },
+  returns: v2AppView,
+  handler: (ctx, input): Promise<V2AppView> => startCreateImpl(ctx, input),
+});
+
+export const startCreateVerified = internalMutation({
   args: { userId: v.id("users"), ...createAppFields },
   returns: v2AppView,
-  handler: async (ctx, input): Promise<V2AppView> => {
-    const name = validateAppName(input.name);
-    ensure(await ctx.db.get("users", input.userId), "Account unavailable.", 404);
-
-    const idempotencyKey = input.idempotencyKey?.trim() || crypto.randomUUID();
-    if (input.idempotencyKey?.trim()) {
-      const existing = await ctx.db
-        .query("v2Apps")
-        .withIndex("by_userId_and_idempotencyKey", (q) => q.eq("userId", input.userId).eq("idempotencyKey", idempotencyKey))
-        .first();
-      if (existing) return presentV2App(ctx, existing);
-    }
-
-    const account = await ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", input.userId)).unique();
-    ensure(
-      account?.github,
-      "GitHub is not connected. Call v2/connections/startFlow with provider=\"github\" first.",
-      400,
-    );
-    ensure(
-      account?.convex,
-      "Convex is not connected. Call v2/connections/startFlow with provider=\"convex\" first.",
-      400,
-    );
-
-    if (input.iconStorageId) await validateIcon(ctx, input.iconStorageId);
-
-    const allocated = await allocateSlug(ctx, name, 1);
-    ensure(allocated, `Could not allocate a unique slug for "${name}". Choose a different app name.`, 409);
-
-    const platforms = [...new Set(["web" as const, ...(input.platforms ?? [])])];
-    const features = normalizeFeatures(input.features);
-
-    const created = await v2App.create(
-      ctx,
-      {
-        userId: input.userId,
-        idempotencyKey,
-        name,
-        ...(input.iconStorageId ? { iconStorageId: input.iconStorageId } : {}),
-        platforms,
-        features,
-        visibility: input.visibility ?? "private",
-      },
-      {
-        type: "START",
-        slug: allocated.slug,
-        githubOwner: account.github.owner,
-        githubInstallationId: account.github.installationId,
-        convexTeamId: account.convex.teamId,
-      },
-    );
-    const row = await ctx.db.get("v2Apps", created.id);
-    ensure(row, "Failed to read newly created app.", 500);
-    return presentV2App(ctx, row);
-  },
+  handler: (ctx, input): Promise<V2AppView> => startCreateImpl(ctx, input),
 });
 
 export const retryCreate = platform.internalMutation({
@@ -983,10 +1069,11 @@ export const getPreflightContext = internalQuery({
     }
 
     if (iconStorageId !== undefined) {
-      try {
-        await validateIcon(ctx, iconStorageId);
-      } catch (err) {
-        inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid app icon.") });
+      const meta = await ctx.db.system.get("_storage", iconStorageId);
+      if (!meta) {
+        inputIssues.push({ errorCode: "invalid_input", message: "Uploaded app icon not found." });
+      } else if (meta.size > MAX_APP_ICON_BYTES) {
+        inputIssues.push({ errorCode: "invalid_input", message: "App icon must be 5 MB or smaller." });
       }
     }
 
@@ -1009,6 +1096,7 @@ async function runPreflight(
     features?: Array<Infer<typeof appFeature>>;
     iconStorageId?: Id<"_storage">;
     iconSvg?: string;
+    iconDataUrl?: string;
     idempotencyKey?: string;
   },
   opts: { advisory: boolean },
@@ -1016,7 +1104,7 @@ async function runPreflight(
   | { existingApp: V2AppView }
   | {
       existingApp: null;
-      cleanSvg?: string;
+      inlineIcon?: { bytes: Uint8Array<ArrayBuffer>; contentType: string };
       githubTransient: boolean;
       convexTransient: boolean;
       result: V2AppPreflightResult;
@@ -1031,12 +1119,30 @@ async function runPreflight(
   if (pre.existingApp) return { existingApp: pre.existingApp };
 
   const inputIssues = [...pre.inputIssues];
-  let cleanSvg: string | undefined;
-  if (!input.iconStorageId && input.iconSvg !== undefined) {
+  let inlineIcon: { bytes: Uint8Array<ArrayBuffer>; contentType: string } | undefined;
+  if (input.iconStorageId && inputIssues.length === 0) {
     try {
-      cleanSvg = sanitizeSvgIcon(input.iconSvg);
+      await inspectUploadedIcon(ctx, input.iconStorageId, { clone: false });
     } catch (err) {
-      inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid SVG icon.") });
+      inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid app icon.") });
+    }
+  } else if (!input.iconStorageId) {
+    if (input.iconDataUrl !== undefined) {
+      try {
+        inlineIcon = parseIconDataUrl(input.iconDataUrl);
+      } catch (err) {
+        inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid icon image.") });
+      }
+    } else if (input.iconSvg !== undefined) {
+      try {
+        const cleanSvg = sanitizeSvgIcon(input.iconSvg);
+        const encoded = new TextEncoder().encode(cleanSvg);
+        const bytes = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+        bytes.set(encoded);
+        inlineIcon = { bytes, contentType: "image/svg+xml" };
+      } catch (err) {
+        inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid SVG icon.") });
+      }
     }
   }
 
@@ -1176,7 +1282,7 @@ async function runPreflight(
 
   return {
     existingApp: null,
-    ...(cleanSvg !== undefined ? { cleanSvg } : {}),
+    ...(inlineIcon !== undefined ? { inlineIcon } : {}),
     githubTransient: ghCheck.transient,
     convexTransient: cxCheck.transient,
     result: {
@@ -1238,11 +1344,11 @@ export const preflight = platform.internalAction({
 
 export const create = platform.internalAction({
   platforms: true,
-  description: "Create a v2 app with optional inline SVG logo and wait for GitHub, Convex, and secret provisioning to finish.",
+  description: "Create a v2 app with optional logo (iconStorageId, iconDataUrl, or iconSvg) and wait for GitHub, Convex, and secret provisioning to finish.",
   args: { userId: v.id("users"), ...createActionFields },
   returns: v2AppView,
-  handler: async (ctx, { iconSvg, wait = true, ...fields }): Promise<V2AppView> => {
-    const gate = await runPreflight(ctx, { ...fields, iconSvg }, { advisory: false });
+  handler: async (ctx, { iconSvg, iconDataUrl, wait = true, ...fields }): Promise<V2AppView> => {
+    const gate = await runPreflight(ctx, { ...fields, iconSvg, iconDataUrl }, { advisory: false });
     if (gate.existingApp) return wait ? waitForCreate(ctx, fields.userId, gate.existingApp) : gate.existingApp;
 
     const failures: Array<{ errorCode: string; message: string }> = [];
@@ -1268,25 +1374,29 @@ export const create = platform.internalAction({
       throw new ConvexError(failures.map((f) => `[${f.errorCode}] ${f.message}`).join(" "));
     }
 
-    let iconStorageId = fields.iconStorageId;
-    let uploadedSvgId: Id<"_storage"> | undefined;
-    if (!iconStorageId && gate.cleanSvg !== undefined) {
-      uploadedSvgId = await ctx.storage.store(new Blob([gate.cleanSvg], { type: "image/svg+xml" }));
-      iconStorageId = uploadedSvgId;
+    let iconStorageId: Id<"_storage"> | undefined;
+    let uploadedIconId: Id<"_storage"> | undefined;
+    if (fields.iconStorageId) {
+      const checked = await inspectUploadedIcon(ctx, fields.iconStorageId, { clone: true });
+      iconStorageId = checked.storageId;
+      uploadedIconId = checked.createdBlobId;
+    } else if (gate.inlineIcon !== undefined) {
+      uploadedIconId = await ctx.storage.store(new Blob([gate.inlineIcon.bytes], { type: gate.inlineIcon.contentType }));
+      iconStorageId = uploadedIconId;
     }
 
     let view: V2AppView;
     try {
-      view = await ctx.runMutation(internal.v2.apps.internal.startCreate, {
+      view = await ctx.runMutation(internal.v2.apps.internal.startCreateVerified, {
         ...fields,
         ...(iconStorageId ? { iconStorageId } : {}),
       });
     } catch (err) {
-      if (uploadedSvgId) await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId }).catch(() => {});
+      if (uploadedIconId) await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedIconId }).catch(() => {});
       throw err;
     }
-    if (uploadedSvgId) {
-      await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId, appId: view.appId }).catch(() => {});
+    if (uploadedIconId) {
+      await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedIconId, appId: view.appId }).catch(() => {});
     }
 
     return wait ? waitForCreate(ctx, fields.userId, view) : view;
@@ -1295,16 +1405,28 @@ export const create = platform.internalAction({
 
 export const update = platform.internalAction({
   platforms: true,
-  description: "Update a v2 app's name, visibility, platforms, features, or logo; automatically provisions a permanent Android upload keystore if Android is added.",
+  description: "Update a v2 app's name, visibility, platforms, features, or logo (iconStorageId, iconDataUrl, iconSvg, or clearIcon); automatically provisions a permanent Android upload keystore if Android is added.",
   args: { userId: v.id("users"), ...updateAppFields },
   returns: v2AppView,
-  handler: async (ctx, { userId, appId, name, platforms, features, visibility, iconStorageId, iconSvg, clearIcon }): Promise<V2AppView> => {
-    let nextIconId = iconStorageId;
-    let uploadedSvgId: Id<"_storage"> | undefined;
-    if (!clearIcon && !nextIconId && iconSvg !== undefined) {
-      const cleanSvg = sanitizeSvgIcon(iconSvg);
-      uploadedSvgId = await ctx.storage.store(new Blob([cleanSvg], { type: "image/svg+xml" }));
-      nextIconId = uploadedSvgId;
+  handler: async (ctx, { userId, appId, name, platforms, features, visibility, iconStorageId, iconSvg, iconDataUrl, clearIcon }): Promise<V2AppView> => {
+    const owned = await ctx.runQuery(internal.v2.apps.internal.getOwned, { userId, appId });
+    ensure(owned, "App not found.", 404);
+    let nextIconId: Id<"_storage"> | undefined;
+    let uploadedIconId: Id<"_storage"> | undefined;
+    if (!clearIcon) {
+      if (iconStorageId && iconStorageId !== owned.iconStorageId) {
+        const checked = await inspectUploadedIcon(ctx, iconStorageId, { clone: true });
+        nextIconId = checked.storageId;
+        uploadedIconId = checked.createdBlobId;
+      } else if (!iconStorageId && iconDataUrl !== undefined) {
+        const parsed = parseIconDataUrl(iconDataUrl);
+        uploadedIconId = await ctx.storage.store(new Blob([parsed.bytes], { type: parsed.contentType }));
+        nextIconId = uploadedIconId;
+      } else if (!iconStorageId && iconSvg !== undefined) {
+        const cleanSvg = sanitizeSvgIcon(iconSvg);
+        uploadedIconId = await ctx.storage.store(new Blob([cleanSvg], { type: "image/svg+xml" }));
+        nextIconId = uploadedIconId;
+      }
     }
 
     let res: { ready: boolean; needAndroidKeystore: boolean };
@@ -1320,17 +1442,17 @@ export const update = platform.internalAction({
         ...(clearIcon !== undefined ? { clearIcon } : {}),
       });
     } catch (err) {
-      if (uploadedSvgId) await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId }).catch(() => {});
+      if (uploadedIconId) await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedIconId }).catch(() => {});
       throw err;
     }
-    if (uploadedSvgId) {
-      await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId, appId }).catch(() => {});
+    if (uploadedIconId) {
+      await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedIconId, appId }).catch(() => {});
     }
 
     let createdKeystore = false;
     if (res.needAndroidKeystore) {
       const generated: { androidKeystore?: { alias: string; base64: string; password: string } } = await ctx.runAction(
-        internal.lib.secretsNode.generateAppKeys,
+        internal.v2.lib.secretsNode.generateAppKeys,
         { ota: false, androidKeystore: true },
       );
       if (generated.androidKeystore) {

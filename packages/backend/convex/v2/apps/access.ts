@@ -2,7 +2,7 @@ import type { Infer } from "convex/values";
 import { components } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
-import { ensure } from "../../lib/core";
+import { ensure } from "../lib/core";
 import type { appAccessLevel, appMemberRole, appVisibility } from "../../states";
 
 export type AppVisibility = Infer<typeof appVisibility>;
@@ -19,6 +19,15 @@ export function normalizeInviteEmail(raw: string): string {
 
 export function appVisibilityOf(app: Pick<Doc<"v2Apps">, "visibility">): AppVisibility {
   return app.visibility ?? "private";
+}
+
+export async function getOwnedApp(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  appId: Id<"v2Apps">,
+): Promise<Doc<"v2Apps"> | null> {
+  const app = await ctx.db.get("v2Apps", appId);
+  return app && app.userId === userId && app.state.kind !== "deleting" ? app : null;
 }
 
 export async function resolveVerifiedUserEmail(ctx: QueryCtx, userId: Id<"users">): Promise<string | null> {

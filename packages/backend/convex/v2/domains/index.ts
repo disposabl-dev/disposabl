@@ -2,7 +2,6 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { v } from "convex/values";
 import { action, query } from "../../_generated/server";
-import { v2AppId } from "../../schema";
 import {
   buyDomainImpl,
   buyResultValidator,
@@ -17,7 +16,7 @@ import {
 } from "./internal";
 
 export const list = query({
-  args: { appId: v2AppId },
+  args: { appId: v.id("v2Apps") },
   returns: v.union(listResultValidator, v.null()),
   handler: async (ctx, { appId }) => {
     const userId = await getAuthUserId(ctx);
@@ -32,7 +31,7 @@ export const search = action({
 });
 
 export const link = action({
-  args: { appId: v2AppId, domain: v.string() },
+  args: { appId: v.id("v2Apps"), domain: v.string() },
   returns: presentedDomainValidator,
   handler: async (ctx, { appId, domain }) =>
     linkDomainImpl(ctx, await requireUserId(ctx), appId, domain),
@@ -40,7 +39,7 @@ export const link = action({
 
 export const buy = action({
   args: {
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     domain: v.string(),
     maxPriceCents: v.optional(v.number()),
     autoRenew: v.optional(v.boolean()),
@@ -52,7 +51,7 @@ export const buy = action({
 
 export const remove = action({
   args: {
-    appId: v2AppId,
+    appId: v.id("v2Apps"),
     domain: v.optional(v.string()),
     domainId: v.optional(v.id("v2Domains")),
   },
