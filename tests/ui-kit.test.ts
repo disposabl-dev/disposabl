@@ -98,6 +98,32 @@ describe('Disposabl UI primitives & theme contract', () => {
     expect(holdButtonSrc).toContain('motion-reduce:group-data-[holding]/hold:scale-100')
     const modalCloseSrc = readFileSync(resolve(UI_DIR, 'modal-close.tsx'), 'utf8')
     expect(modalCloseSrc).toContain('h-11 w-11 min-h-11 min-w-11')
+    expect(modalCloseSrc).toContain('export function ModalCloseSpacer()')
+    const modalCloseIosSrc = readFileSync(resolve(UI_DIR, 'modal-close.ios.tsx'), 'utf8')
+    expect(modalCloseIosSrc).toContain('width: 44, height: 44')
+    expect(modalCloseIosSrc).toContain('export function ModalCloseSpacer()')
+    const modalCloseAndroidSrc = readFileSync(resolve(UI_DIR, 'modal-close.android.tsx'), 'utf8')
+    expect(modalCloseAndroidSrc).toContain('export function ModalCloseSpacer()')
+    const modalCloseMacSrc = readFileSync(resolve(UI_DIR, 'modal-close.macos.tsx'), 'utf8')
+    expect(modalCloseMacSrc).toContain('export function ModalCloseSpacer()')
+    const nativeAuthDialogSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/auth/NativeAuthDialog.tsx'),
+      'utf8',
+    )
+    expect(nativeAuthDialogSrc).toContain('<ModalCloseSpacer />')
+    expect(nativeAuthDialogSrc).not.toContain('sm:min-h-0')
+    const mobileSettingsSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/settings/MobileSettingsSheet.tsx'),
+      'utf8',
+    )
+    expect(mobileSettingsSrc).toContain('<ModalCloseSpacer />')
+    expect(mobileSettingsSrc).toContain('sm:min-h-[72px]')
+    expect(mobileSettingsSrc).toContain('sm:min-h-12')
+    const paymentsPanelSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/payments/PaymentsPanel.tsx'),
+      'utf8',
+    )
+    expect(paymentsPanelSrc).not.toContain('sm:min-h-0')
     const authFormSrc = readFileSync(
       resolve(ROOT, 'apps/app/components/auth/AuthForm.tsx'),
       'utf8',

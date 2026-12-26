@@ -275,18 +275,24 @@ function PaymentsPanelContent({
           {store && (
             <div className="flex flex-col items-center gap-2 pt-1 text-center">
               {storeEnabled && (
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void restore()}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="min-h-11"
+                  disabled={busy}
+                  onClick={() => void restore()}
+                >
                   Restore purchases
                 </Button>
               )}
               <p className="m-0 text-[11px] leading-relaxed text-muted-foreground">
                 Auto-renews monthly unless canceled 24h before renewal in store account settings.
               </p>
-              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
                 <Button
                   variant="link"
                   size="sm"
-                  className="min-h-11 px-1.5 text-[11px] text-muted-foreground sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
+                  className="min-h-11 px-1.5 text-[11px] text-muted-foreground"
                   onClick={() => openLegal('/legal/terms-of-use')}
                 >
                   Terms of Use
@@ -295,7 +301,7 @@ function PaymentsPanelContent({
                 <Button
                   variant="link"
                   size="sm"
-                  className="min-h-11 px-1.5 text-[11px] text-muted-foreground sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
+                  className="min-h-11 px-1.5 text-[11px] text-muted-foreground"
                   onClick={() => openLegal('/legal/privacy')}
                 >
                   Privacy Policy

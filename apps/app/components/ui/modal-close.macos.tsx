@@ -14,3 +14,7 @@ export function ModalClose({ onClose, label = 'Close' }: { onClose: () => void; 
     />
   )
 }
+
+export function ModalCloseSpacer() {
+  return <span className="w-8 shrink-0" aria-hidden="true" />
+}
