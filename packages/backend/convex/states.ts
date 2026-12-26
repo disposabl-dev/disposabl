@@ -35,18 +35,18 @@ export const connectionFlowState = v.union(
   v.object({ kind: v.literal("expired") }),
 );
 
-// === V2 Domains ===
-export const v2DomainDnsRecordType = v.union(v.literal("CNAME"), v.literal("TXT"));
+// === Domains ===
+export const domainDnsRecordType = v.union(v.literal("CNAME"), v.literal("TXT"));
 
-export const v2DomainDnsRecord = v.object({
-  type: v2DomainDnsRecordType,
+export const domainDnsRecord = v.object({
+  type: domainDnsRecordType,
   name: v.string(),
   host: v.string(),
   value: v.string(),
   verified: v.boolean(),
 });
 
-export const v2DomainState = v.union(
+export const domainState = v.union(
   v.object({
     kind: v.literal("unverified"),
     lastCheckedAt: v.number(),
@@ -60,33 +60,33 @@ export const v2DomainState = v.union(
   }),
 );
 
-// === V2 Apps ===
+// === Apps ===
 export const appFeature = v.union(v.literal("authentication"), v.literal("payments"));
 export const appVisibility = v.union(v.literal("private"), v.literal("unlisted"), v.literal("public"));
 export const appMemberRole = v.union(v.literal("read"), v.literal("write"));
 export const appAccessLevel = v.union(v.literal("owner"), v.literal("write"), v.literal("read"));
 
-export const v2AppGithub = v.object({
+export const appGithubInfo = v.object({
   owner: v.string(),
   installationId: v.string(),
   repoName: v.string(),
   repositoryId: v.number(),
 });
 
-export const v2AppConvex = v.object({
+export const appConvexInfo = v.object({
   teamId: v.number(),
   projectId: v.number(),
   deploymentName: v.string(),
   siteUrl: v.string(),
 });
 
-export const v2AppStage = v.union(
+export const appStage = v.union(
   v.literal("creating_github"),
   v.literal("creating_convex"),
   v.literal("syncing_secrets"),
 );
 
-export const v2AppErrorCode = v.union(
+export const appErrorCode = v.union(
   v.literal("github_auth_revoked"),
   v.literal("github_permission_denied"),
   v.literal("github_rate_limited"),
@@ -100,7 +100,7 @@ export const v2AppErrorCode = v.union(
   v.literal("timeout"),
 );
 
-const v2AppTargetMeta = {
+const appTargetMeta = {
   slug: v.string(),
   slugAttempt: v.number(),
   githubOwner: v.string(),
@@ -108,49 +108,49 @@ const v2AppTargetMeta = {
   convexTeamId: v.number(),
 };
 
-const v2AppRetryWaitState = v.object({
+const appRetryWaitState = v.object({
   kind: v.literal("retry_wait"),
-  ...v2AppTargetMeta,
-  resumeStage: v2AppStage,
-  github: v.optional(v2AppGithub),
-  convex: v.optional(v2AppConvex),
+  ...appTargetMeta,
+  resumeStage: appStage,
+  github: v.optional(appGithubInfo),
+  convex: v.optional(appConvexInfo),
   convexAttemptedAt: v.optional(v.number()),
   convexPendingProjectId: v.optional(v.number()),
   retryCount: v.number(),
   opSeq: v.number(),
-  errorCode: v2AppErrorCode,
+  errorCode: appErrorCode,
   errorMessage: v.string(),
   nextRetryAt: v.number(),
 });
 
-const v2AppNeedsAttentionState = v.object({
+const appNeedsAttentionState = v.object({
   kind: v.literal("needs_attention"),
-  ...v2AppTargetMeta,
-  resumeStage: v2AppStage,
-  github: v.optional(v2AppGithub),
-  convex: v.optional(v2AppConvex),
+  ...appTargetMeta,
+  resumeStage: appStage,
+  github: v.optional(appGithubInfo),
+  convex: v.optional(appConvexInfo),
   convexAttemptedAt: v.optional(v.number()),
   convexPendingProjectId: v.optional(v.number()),
   opSeq: v.number(),
-  errorCode: v2AppErrorCode,
+  errorCode: appErrorCode,
   errorMessage: v.string(),
   pausedAt: v.number(),
 });
 
-const v2AppReadyState = v.object({
+const appReadyState = v.object({
   kind: v.literal("ready"),
   slug: v.string(),
-  github: v2AppGithub,
-  convex: v2AppConvex,
+  github: appGithubInfo,
+  convex: appConvexInfo,
   readyAt: v.number(),
 });
 
-const v2AppDeleteRestore = v.union(v2AppReadyState, v2AppRetryWaitState, v2AppNeedsAttentionState);
+const appDeleteRestore = v.union(appReadyState, appRetryWaitState, appNeedsAttentionState);
 
-export const v2AppState = v.union(
+export const appState = v.union(
   v.object({
     kind: v.literal("creating_github"),
-    ...v2AppTargetMeta,
+    ...appTargetMeta,
     retryCount: v.number(),
     opSeq: v.number(),
     deadlineAt: v.number(),
@@ -158,7 +158,7 @@ export const v2AppState = v.union(
   v.object({
     kind: v.literal("creating_convex"),
     slug: v.string(),
-    github: v2AppGithub,
+    github: appGithubInfo,
     convexTeamId: v.number(),
     convexAttemptedAt: v.optional(v.number()),
     convexPendingProjectId: v.optional(v.number()),
@@ -169,31 +169,31 @@ export const v2AppState = v.union(
   v.object({
     kind: v.literal("syncing_secrets"),
     slug: v.string(),
-    github: v2AppGithub,
-    convex: v2AppConvex,
+    github: appGithubInfo,
+    convex: appConvexInfo,
     retryCount: v.number(),
     opSeq: v.number(),
     deadlineAt: v.number(),
   }),
-  v2AppRetryWaitState,
-  v2AppNeedsAttentionState,
-  v2AppReadyState,
+  appRetryWaitState,
+  appNeedsAttentionState,
+  appReadyState,
   v.object({
     kind: v.literal("deleting"),
     slug: v.string(),
     githubOwner: v.string(),
     githubDeleted: v.boolean(),
-    github: v.optional(v2AppGithub),
+    github: v.optional(appGithubInfo),
     convexProjectId: v.optional(v.number()),
     convexTeamId: v.optional(v.number()),
     deleteSeq: v.number(),
-    restore: v.optional(v2AppDeleteRestore),
+    restore: v.optional(appDeleteRestore),
     deletingAt: v.number(),
   }),
 );
 
-// === V2 Previews & Deployments ===
-export const v2PreviewState = v.union(
+// === Previews & Deployments ===
+export const previewState = v.union(
   v.object({ kind: v.literal("pending") }),
   v.object({
     kind: v.literal("published"),
@@ -215,30 +215,30 @@ export const v2PreviewState = v.union(
   }),
 );
 
-export const v2DeploymentArtifact = v.object({
+export const deploymentArtifact = v.object({
   fileId: v.string(),
   name: v.string(),
 });
 
-const v2RunMeta = {
+const runMeta = {
   runId: v.number(),
   updatedAt: v.number(),
 };
 
-export const v2DeploymentState = v.union(
-  v.object({ kind: v.literal("pending"), ...v2RunMeta, staleAt: v.number() }),
+export const deploymentState = v.union(
+  v.object({ kind: v.literal("pending"), ...runMeta, staleAt: v.number() }),
   v.object({
     kind: v.literal("building"),
-    ...v2RunMeta,
-    artifacts: v.optional(v.array(v2DeploymentArtifact)),
+    ...runMeta,
+    artifacts: v.optional(v.array(deploymentArtifact)),
     staleAt: v.number(),
   }),
   v.object({
     kind: v.literal("success"),
-    ...v2RunMeta,
+    ...runMeta,
     url: v.optional(v.string()),
-    artifacts: v.optional(v.array(v2DeploymentArtifact)),
+    artifacts: v.optional(v.array(deploymentArtifact)),
   }),
-  v.object({ kind: v.literal("error"), ...v2RunMeta, errorMessage: v.string() }),
-  v.object({ kind: v.literal("skipped"), ...v2RunMeta }),
+  v.object({ kind: v.literal("error"), ...runMeta, errorMessage: v.string() }),
+  v.object({ kind: v.literal("skipped"), ...runMeta }),
 );

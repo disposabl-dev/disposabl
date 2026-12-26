@@ -1069,7 +1069,7 @@ export function AccountPanel({
 }) {
   const emailAccount = useQuery(api.account)
   const state = useAccount(api as unknown as AuthApi, {
-    deleteAccount: backendApi.v2.users.deleteAccount,
+    deleteAccount: backendApi.users.deleteAccount,
   })
   const [revealIdentity, setRevealIdentity] = useState(false)
   const label = emailAccount?.label ?? state.account?.label

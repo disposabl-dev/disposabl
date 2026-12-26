@@ -36,7 +36,7 @@ function SummaryContent({
   return (
     <button
       type="button"
-      className={`ds-btn ds-publish-summary${unverifiedCount > 0 && !primary ? ' is-review' : ''}`}
+      className={`ds-btn ds-summary-row${unverifiedCount > 0 && !primary ? ' is-review' : ''}`}
       aria-label={`Manage custom domains for ${app.name}`}
       onClick={onOpenDomains}
     >
@@ -64,9 +64,9 @@ function SummaryContent({
 
       <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
         {statusMeta ? (
-          <span className={`ds-publish-pill is-${statusMeta.tone}`}>{statusMeta.label}</span>
+          <span className={`ds-status-pill is-${statusMeta.tone}`}>{statusMeta.label}</span>
         ) : (
-          <span className="ds-publish-pill is-neutral">Add</span>
+          <span className="ds-status-pill is-neutral">Add</span>
         )}
         <Glyph name="chevron-right" size={14} color="var(--ds-ink-muted)" />
       </div>
@@ -81,7 +81,7 @@ function LiveDomainsSummaryRow({
   app: AppItem
   onOpenDomains: () => void
 }) {
-  const live = useQuery(api.v2.domains.index.list, { appId: app._id as Id<'v2Apps'> })
+  const live = useQuery(api.domains.index.list, { appId: app._id as Id<'apps'> })
   return (
     <SummaryContent
       app={app}

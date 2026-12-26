@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-27
+
+### Streamlined workspace and shorter CLI commands
+Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+
+Removed the store publishing workspace to keep app details and settings focused, and shortened CLI commands so managing apps, previews, domains, and connections takes fewer words.
+
+- **Cleaner app workspace:** App navigation now focuses on Details and Secrets & Settings without unused store-publishing screens.
+- **Shorter CLI and API commands:** Manage apps, previews, domains, and connections directly from top-level commands instead of nested versioned paths.
+
 ## 2026-12-26
 
 ### Built-in image generation, automatic preview archival, and CLI account checks

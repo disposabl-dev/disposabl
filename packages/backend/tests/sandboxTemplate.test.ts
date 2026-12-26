@@ -10,8 +10,8 @@ import {
   TEMPLATE_PEACH_KEY_FILE,
   TEMPLATE_SCRUB_CMD,
   waitForBoatTemplateReady,
-} from "../convex/v2/agent/sandbox";
-import { TOOLCHAIN_SYNC_KEY_FILE, TOOLCHAIN_SYNC_PATH } from "../convex/v2/agent/toolchainSync";
+} from "../convex/agent/sandbox";
+import { TOOLCHAIN_SYNC_KEY_FILE, TOOLCHAIN_SYNC_PATH } from "../convex/agent/toolchainSync";
 
 function assertValidBash(script: string) {
   const res = Bun.spawnSync(["bash", "-n"], {
@@ -121,7 +121,7 @@ describe("sandbox template refresh", () => {
   });
 
   test("refreshBoatTemplate never calls boat.refresh during readiness polling", () => {
-    const source = readFileSync(resolve(import.meta.dir, "../convex/v2/agent/sandbox.ts"), "utf8");
+    const source = readFileSync(resolve(import.meta.dir, "../convex/agent/sandbox.ts"), "utf8");
     const start = source.indexOf("export const refreshBoatTemplate = internalAction(");
     const end = source.indexOf("export const cleanupCubicleTemplate = internalAction(");
     expect(start).toBeGreaterThan(-1);
@@ -325,7 +325,7 @@ describe("Cubicle template cleanup & refresh scrub safety", () => {
     expect(scheduled).toEqual([
       {
         delayMs: 30_000,
-        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        fn: internal.agent.sandbox.cleanupCubicleTemplate,
         args: { boxId: "box-tmpl-1", deleteBox: false, attempt: 1 },
       },
     ]);
@@ -356,7 +356,7 @@ describe("Cubicle template cleanup & refresh scrub safety", () => {
     expect(scheduled).toEqual([
       {
         delayMs: 90_000,
-        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        fn: internal.agent.sandbox.cleanupCubicleTemplate,
         args: { boxId: "box-tmpl-1", deleteBox: false, attempt: 3 },
       },
     ]);
@@ -400,7 +400,7 @@ describe("Cubicle template cleanup & refresh scrub safety", () => {
     expect(scheduled.filter((s) => s.delayMs === 30_000)).toEqual([
       {
         delayMs: 30_000,
-        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        fn: internal.agent.sandbox.cleanupCubicleTemplate,
         args: { boxId: "box-tmpl-1", deleteBox: false },
       },
     ]);
@@ -418,7 +418,7 @@ describe("Cubicle template cleanup & refresh scrub safety", () => {
     expect(scheduled.filter((s) => s.delayMs === 30_000)).toEqual([
       {
         delayMs: 30_000,
-        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        fn: internal.agent.sandbox.cleanupCubicleTemplate,
         args: { boxId: "box-tmpl-1", deleteBox: false },
       },
     ]);
@@ -436,7 +436,7 @@ describe("Cubicle template cleanup & refresh scrub safety", () => {
     expect(scheduled.filter((s) => s.delayMs === 30_000)).toEqual([
       {
         delayMs: 30_000,
-        fn: internal.v2.agent.sandbox.cleanupCubicleTemplate,
+        fn: internal.agent.sandbox.cleanupCubicleTemplate,
         args: { boxId: "box-tmpl-1", deleteBox: false },
       },
     ]);

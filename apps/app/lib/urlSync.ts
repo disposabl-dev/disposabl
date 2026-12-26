@@ -1,7 +1,7 @@
 import type { TabId } from './types'
 
 export type InstallQueryTarget = 'ios' | 'android'
-export type AppSection = 'details' | 'settings' | 'publish'
+export type AppSection = 'details' | 'settings'
 
 export function appShareUrl(appId: string): string {
   return `https://www.disposabl.dev/apps/${encodeURIComponent(appId)}`
@@ -9,7 +9,7 @@ export function appShareUrl(appId: string): string {
 
 export function extractAppIdFromPath(pathname: string): string | null {
   const clean = pathname.replace(/\/+$/, '') || '/'
-  const match = /^\/apps\/([^/]+)(?:\/(?:publish|settings))?$/i.exec(clean)
+  const match = /^\/apps\/([^/]+)(?:\/settings)?$/i.exec(clean)
   if (!match?.[1]) return null
   try {
     return decodeURIComponent(match[1])
@@ -28,7 +28,6 @@ export function readInitialRoute(): {
   appSlug: string | null
   appSection: AppSection
   installTarget: InstallQueryTarget | null
-  publishView: boolean
   demoRequested: boolean
 } {
   return {
@@ -37,7 +36,6 @@ export function readInitialRoute(): {
     appSlug: null,
     appSection: 'details',
     installTarget: null,
-    publishView: false,
     demoRequested: false,
   }
 }
@@ -45,7 +43,7 @@ export function readInitialRoute(): {
 export function syncRouteUrl(
   _tab: TabId,
   _appSlug: string | null,
-  _section: AppSection | boolean = 'details',
+  _section: AppSection = 'details',
 ) {
   // No-op on native platforms.
 }

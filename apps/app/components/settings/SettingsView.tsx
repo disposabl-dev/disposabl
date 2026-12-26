@@ -36,9 +36,9 @@ function LiveSettingsBody({
     showToast,
   } = useWorkspace()
   const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
-  const accountConn = useQuery(api.v2.connections.index.get, isAuthenticated ? {} : 'skip')
-  const saveConnection = useAction(api.v2.connections.index.save)
-  const disconnectSlot = useMutation(api.v2.connections.index.disconnect)
+  const accountConn = useQuery(api.connections.index.get, isAuthenticated ? {} : 'skip')
+  const saveConnection = useAction(api.connections.index.save)
+  const disconnectSlot = useMutation(api.connections.index.disconnect)
 
   const activePlanName = activePlan
     ? (plans.find((p) => p.id === activePlan)?.name ?? activePlan)
@@ -359,7 +359,7 @@ function LiveSettingsBody({
                 </div>
               </div>
               <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
-                {savedApple ? <span className="ds-publish-pill is-live">Saved</span> : null}
+                {savedApple ? <span className="ds-status-pill is-emerald">Saved</span> : null}
                 <button
                   type="button"
                   className="ds-btn ds-secondary-pill ds-pill-sm"
@@ -471,7 +471,7 @@ function LiveSettingsBody({
                 </div>
               </div>
               <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
-                {savedGoogle ? <span className="ds-publish-pill is-live">Saved</span> : null}
+                {savedGoogle ? <span className="ds-status-pill is-emerald">Saved</span> : null}
                 <button
                   type="button"
                   className="ds-btn ds-secondary-pill ds-pill-sm"
@@ -578,7 +578,7 @@ function LiveSettingsBody({
       </section>
 
       <section className="ds-col" style={{ gap: 8 }}>
-        <span className="ds-eyebrow">Store Publishing</span>
+        <span className="ds-eyebrow">Native Signing &amp; Delivery</span>
         <div className="ds-settings-group">
           <div className="ds-settings-row">
             <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
@@ -588,11 +588,11 @@ function LiveSettingsBody({
                 <span className="ds-settings-row-sub">
                   {accountConn?.apple
                     ? `Issuer ${accountConn.apple.issuerId.slice(0, 8)}…${accountConn.apple.macosCert ? ' · macOS signing ready' : ''}`
-                    : 'Configure inside any app’s Publish to Stores flow'}
+                    : 'Configure via CLI (disposabl connections save)'}
                 </span>
               </div>
             </div>
-            <span className={`ds-publish-pill ${accountConn?.apple ? 'is-live' : 'is-neutral'}`}>
+            <span className={`ds-status-pill ${accountConn?.apple ? 'is-emerald' : 'is-neutral'}`}>
               {accountConn?.apple ? 'Connected' : 'Not set'}
             </span>
           </div>
@@ -605,11 +605,11 @@ function LiveSettingsBody({
                 <span className="ds-settings-row-sub">
                   {accountConn?.play
                     ? accountConn.play.clientEmail
-                    : 'Configure inside any app’s Publish to Stores flow'}
+                    : 'Configure via CLI (disposabl connections save)'}
                 </span>
               </div>
             </div>
-            <span className={`ds-publish-pill ${accountConn?.play ? 'is-live' : 'is-neutral'}`}>
+            <span className={`ds-status-pill ${accountConn?.play ? 'is-emerald' : 'is-neutral'}`}>
               {accountConn?.play ? 'Connected' : 'Not set'}
             </span>
           </div>
@@ -751,7 +751,9 @@ export function SettingsView({
                   </span>
                 </div>
               </div>
-              <span className={`ds-publish-pill ${connections.github ? 'is-live' : 'is-neutral'}`}>
+              <span
+                className={`ds-status-pill ${connections.github ? 'is-emerald' : 'is-neutral'}`}
+              >
                 {connections.github ? 'Connected' : 'Connect'}
               </span>
             </div>
@@ -767,7 +769,9 @@ export function SettingsView({
                   </span>
                 </div>
               </div>
-              <span className={`ds-publish-pill ${connections.convex ? 'is-live' : 'is-neutral'}`}>
+              <span
+                className={`ds-status-pill ${connections.convex ? 'is-emerald' : 'is-neutral'}`}
+              >
                 {connections.convex ? 'Connected' : 'Connect'}
               </span>
             </div>
@@ -858,7 +862,7 @@ export function SettingsView({
         </section>
 
         <section className="ds-col" style={{ gap: 8 }}>
-          <span className="ds-eyebrow">Store Publishing</span>
+          <span className="ds-eyebrow">Native Signing &amp; Delivery</span>
           <div className="ds-settings-group">
             <div className="ds-settings-row">
               <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
@@ -866,11 +870,11 @@ export function SettingsView({
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">App Store Connect</span>
                   <span className="ds-settings-row-sub">
-                    Configure inside any app’s Publish to Stores flow
+                    Configure via CLI (disposabl connections save)
                   </span>
                 </div>
               </div>
-              <span className="ds-publish-pill is-neutral">Not set</span>
+              <span className="ds-status-pill is-neutral">Not set</span>
             </div>
             <div className="ds-settings-row">
               <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
@@ -878,11 +882,11 @@ export function SettingsView({
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Google Play Console</span>
                   <span className="ds-settings-row-sub">
-                    Configure inside any app’s Publish to Stores flow
+                    Configure via CLI (disposabl connections save)
                   </span>
                 </div>
               </div>
-              <span className="ds-publish-pill is-neutral">Not set</span>
+              <span className="ds-status-pill is-neutral">Not set</span>
             </div>
           </div>
         </section>

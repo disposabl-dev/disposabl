@@ -16,2692 +16,8 @@
   },
   "operations": [
     {
-      "path": "feedback/createUploadUrlForAgent",
-      "name": "feedback_createUploadUrlForAgent",
-      "kind": "mutation",
-      "method": "POST",
-      "destructive": false,
-      "description": "Get a one-time upload URL for attaching a file to a bug or feedback report.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "uploadUrl": {
-            "type": "string"
-          },
-          "maxBytes": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "uploadUrl",
-          "maxBytes"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "feedback/report",
-      "name": "feedback_report",
-      "kind": "mutation",
-      "method": "POST",
-      "destructive": false,
-      "description": "Submit a bug report or feedback with optional attachments.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "enum": [
-              "bug",
-              "feedback"
-            ]
-          },
-          "title": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "source": {
-            "enum": [
-              "human",
-              "agent",
-              "runtime"
-            ]
-          },
-          "platform": {
-            "type": "string"
-          },
-          "context": {
-            "type": "string"
-          },
-          "fingerprint": {
-            "type": "string"
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "storageId": {
-                  "type": "string",
-                  "description": "ID of a document in \"_storage\""
-                },
-                "filename": {
-                  "type": "string"
-                },
-                "contentType": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "storageId",
-                "filename"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "kind",
-          "message"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "accepted": {
-            "const": true
-          },
-          "reportId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "accepted",
-          "reportId"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "payments/balance",
-      "name": "payments_balance",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Read your current subscription, remaining credits, and available catalog products from Autumn.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "credits": {
-            "type": "number"
-          },
-          "plan": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "source": {
-            "anyOf": [
-              {
-                "enum": [
-                  "apple",
-                  "google"
-                ]
-              },
-              {
-                "const": "web"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "sandbox": {
-            "type": "boolean"
-          },
-          "apple": {
-            "type": "boolean"
-          },
-          "google": {
-            "type": "boolean"
-          },
-          "products": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "kind": {
-                  "enum": [
-                    "subscription",
-                    "topup"
-                  ]
-                },
-                "name": {
-                  "type": "string"
-                },
-                "tagline": {
-                  "type": "string"
-                },
-                "dollars": {
-                  "type": "number"
-                },
-                "credits": {
-                  "type": "number"
-                },
-                "interval": {
-                  "enum": [
-                    "month",
-                    "year"
-                  ]
-                }
-              },
-              "required": [
-                "id",
-                "kind",
-                "name",
-                "tagline",
-                "dollars",
-                "credits"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "credits",
-          "plan",
-          "source",
-          "sandbox",
-          "apple",
-          "google",
-          "products"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "payments/checkout",
-      "name": "payments_checkout",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Create a hosted Stripe browser checkout link via Autumn for a subscription or credit top-up (defaults to the first catalog plan when productId is omitted).",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "productId": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string"
-          },
-          "productId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "productId"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "payments/portal",
-      "name": "payments_portal",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Create a hosted Stripe customer billing portal link via Autumn to manage an active web subscription.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/cancelForUser",
-      "name": "publishing_index_cancelForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Cancel an in-review App Store submission.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "releaseId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "releaseId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "appId": {
-            "type": "string"
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "identifier": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "buildNumber": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "preparing",
-              "submitted",
-              "reviewing",
-              "additional_review",
-              "approved",
-              "rolling_out",
-              "live",
-              "rejected",
-              "canceled",
-              "failed"
-            ]
-          },
-          "rawStoreStatus": {
-            "type": "string"
-          },
-          "storeVersionId": {
-            "type": "string"
-          },
-          "reviewSubmissionId": {
-            "type": "string"
-          },
-          "phasedReleaseId": {
-            "type": "string"
-          },
-          "autoPublish": {
-            "type": "boolean"
-          },
-          "rolloutMode": {
-            "enum": [
-              "full",
-              "phased",
-              "staged_10"
-            ]
-          },
-          "rolloutPercent": {
-            "type": "number"
-          },
-          "rolloutPaused": {
-            "type": "boolean"
-          },
-          "whatsNew": {
-            "type": "string"
-          },
-          "reviewNotes": {
-            "type": "string"
-          },
-          "lastComment": {
-            "type": "string"
-          },
-          "lastCommentSource": {
-            "enum": [
-              "apple_webhook",
-              "apple_api",
-              "play_api",
-              "play_reporting",
-              "resend_email",
-              "user_action"
-            ]
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "errorMessage": {
-            "type": "string"
-          },
-          "submittedAt": {
-            "type": "number"
-          },
-          "reviewStartedAt": {
-            "type": "number"
-          },
-          "approvedAt": {
-            "type": "number"
-          },
-          "liveAt": {
-            "type": "number"
-          },
-          "updatedAt": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "appId",
-          "store",
-          "identifier",
-          "versionName",
-          "buildNumber",
-          "status",
-          "autoPublish",
-          "rolloutMode",
-          "updatedAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/configureForUser",
-      "name": "publishing_index_configureForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Bind an app to App Store Connect or Google Play and auto-configure Apple webhooks and Play notification email.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "identifier": {
-            "type": "string"
-          },
-          "autoPublish": {
-            "type": "boolean"
-          },
-          "rolloutMode": {
-            "enum": [
-              "full",
-              "phased",
-              "staged_10"
-            ]
-          },
-          "playTrackSource": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "store",
-          "identifier"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "identifier": {
-            "type": "string"
-          },
-          "externalAppId": {
-            "type": "string"
-          },
-          "storeAppName": {
-            "type": "string"
-          },
-          "autoPublish": {
-            "type": "boolean"
-          },
-          "rolloutMode": {
-            "enum": [
-              "full",
-              "phased",
-              "staged_10"
-            ]
-          },
-          "webhookActive": {
-            "type": "boolean"
-          },
-          "webhookWarning": {
-            "type": "string"
-          },
-          "playTrackSource": {
-            "type": "string"
-          },
-          "playReportingAvailable": {
-            "type": "boolean"
-          },
-          "playManagedPublishingDetected": {
-            "type": "boolean"
-          },
-          "notificationEmail": {
-            "type": "string"
-          },
-          "lastEmailReceivedAt": {
-            "type": "number"
-          },
-          "lastLiveVersionName": {
-            "type": "string"
-          },
-          "lastLiveBuildNumber": {
-            "type": "string"
-          },
-          "lastSyncedAt": {
-            "type": "number"
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "updatedAt": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "store",
-          "identifier",
-          "autoPublish",
-          "rolloutMode",
-          "webhookActive",
-          "consoleUrl",
-          "updatedAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/createAssetUploadUrl",
-      "name": "publishing_index_createAssetUploadUrl",
-      "kind": "mutation",
-      "method": "POST",
-      "destructive": false,
-      "description": "Get a one-time upload URL for staging store screenshots or App Preview videos before uploading to Apple or Google Play.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "uploadUrl": {
-            "type": "string"
-          },
-          "maxBytes": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "uploadUrl",
-          "maxBytes"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/deleteMediaAssetForUser",
-      "name": "publishing_index_deleteMediaAssetForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Delete a screenshot or App Preview video from App Store Connect, or an image (or image set) from Google Play.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "kind": {
-            "enum": [
-              "screenshot",
-              "preview"
-            ]
-          },
-          "assetId": {
-            "type": "string"
-          },
-          "imageType": {
-            "type": "string"
-          },
-          "locale": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "store"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "deleted": {
-            "type": "boolean"
-          },
-          "assetId": {
-            "type": "string"
-          },
-          "imageType": {
-            "type": "string"
-          },
-          "clearedAll": {
-            "type": "boolean"
-          },
-          "changesNotSentForReview": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "store",
-          "deleted"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/getDetailsForUser",
-      "name": "publishing_index_getDetailsForUser",
-      "kind": "query",
-      "method": "GET",
-      "destructive": false,
-      "description": "Inspect App Store and Google Play publishing setup, active releases, and status history for an app.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "configs": {
-                "type": "object",
-                "properties": {
-                  "apple": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "store": {
-                            "enum": [
-                              "apple",
-                              "play"
-                            ]
-                          },
-                          "identifier": {
-                            "type": "string"
-                          },
-                          "externalAppId": {
-                            "type": "string"
-                          },
-                          "storeAppName": {
-                            "type": "string"
-                          },
-                          "autoPublish": {
-                            "type": "boolean"
-                          },
-                          "rolloutMode": {
-                            "enum": [
-                              "full",
-                              "phased",
-                              "staged_10"
-                            ]
-                          },
-                          "webhookActive": {
-                            "type": "boolean"
-                          },
-                          "webhookWarning": {
-                            "type": "string"
-                          },
-                          "playTrackSource": {
-                            "type": "string"
-                          },
-                          "playReportingAvailable": {
-                            "type": "boolean"
-                          },
-                          "playManagedPublishingDetected": {
-                            "type": "boolean"
-                          },
-                          "notificationEmail": {
-                            "type": "string"
-                          },
-                          "lastEmailReceivedAt": {
-                            "type": "number"
-                          },
-                          "lastLiveVersionName": {
-                            "type": "string"
-                          },
-                          "lastLiveBuildNumber": {
-                            "type": "string"
-                          },
-                          "lastSyncedAt": {
-                            "type": "number"
-                          },
-                          "consoleUrl": {
-                            "type": "string"
-                          },
-                          "updatedAt": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "store",
-                          "identifier",
-                          "autoPublish",
-                          "rolloutMode",
-                          "webhookActive",
-                          "consoleUrl",
-                          "updatedAt"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "play": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "store": {
-                            "enum": [
-                              "apple",
-                              "play"
-                            ]
-                          },
-                          "identifier": {
-                            "type": "string"
-                          },
-                          "externalAppId": {
-                            "type": "string"
-                          },
-                          "storeAppName": {
-                            "type": "string"
-                          },
-                          "autoPublish": {
-                            "type": "boolean"
-                          },
-                          "rolloutMode": {
-                            "enum": [
-                              "full",
-                              "phased",
-                              "staged_10"
-                            ]
-                          },
-                          "webhookActive": {
-                            "type": "boolean"
-                          },
-                          "webhookWarning": {
-                            "type": "string"
-                          },
-                          "playTrackSource": {
-                            "type": "string"
-                          },
-                          "playReportingAvailable": {
-                            "type": "boolean"
-                          },
-                          "playManagedPublishingDetected": {
-                            "type": "boolean"
-                          },
-                          "notificationEmail": {
-                            "type": "string"
-                          },
-                          "lastEmailReceivedAt": {
-                            "type": "number"
-                          },
-                          "lastLiveVersionName": {
-                            "type": "string"
-                          },
-                          "lastLiveBuildNumber": {
-                            "type": "string"
-                          },
-                          "lastSyncedAt": {
-                            "type": "number"
-                          },
-                          "consoleUrl": {
-                            "type": "string"
-                          },
-                          "updatedAt": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "store",
-                          "identifier",
-                          "autoPublish",
-                          "rolloutMode",
-                          "webhookActive",
-                          "consoleUrl",
-                          "updatedAt"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "apple",
-                  "play"
-                ],
-                "additionalProperties": false
-              },
-              "releases": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "appId": {
-                      "type": "string"
-                    },
-                    "store": {
-                      "enum": [
-                        "apple",
-                        "play"
-                      ]
-                    },
-                    "identifier": {
-                      "type": "string"
-                    },
-                    "versionName": {
-                      "type": "string"
-                    },
-                    "buildNumber": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "enum": [
-                        "preparing",
-                        "submitted",
-                        "reviewing",
-                        "additional_review",
-                        "approved",
-                        "rolling_out",
-                        "live",
-                        "rejected",
-                        "canceled",
-                        "failed"
-                      ]
-                    },
-                    "rawStoreStatus": {
-                      "type": "string"
-                    },
-                    "storeVersionId": {
-                      "type": "string"
-                    },
-                    "reviewSubmissionId": {
-                      "type": "string"
-                    },
-                    "phasedReleaseId": {
-                      "type": "string"
-                    },
-                    "autoPublish": {
-                      "type": "boolean"
-                    },
-                    "rolloutMode": {
-                      "enum": [
-                        "full",
-                        "phased",
-                        "staged_10"
-                      ]
-                    },
-                    "rolloutPercent": {
-                      "type": "number"
-                    },
-                    "rolloutPaused": {
-                      "type": "boolean"
-                    },
-                    "whatsNew": {
-                      "type": "string"
-                    },
-                    "reviewNotes": {
-                      "type": "string"
-                    },
-                    "lastComment": {
-                      "type": "string"
-                    },
-                    "lastCommentSource": {
-                      "enum": [
-                        "apple_webhook",
-                        "apple_api",
-                        "play_api",
-                        "play_reporting",
-                        "resend_email",
-                        "user_action"
-                      ]
-                    },
-                    "consoleUrl": {
-                      "type": "string"
-                    },
-                    "errorMessage": {
-                      "type": "string"
-                    },
-                    "submittedAt": {
-                      "type": "number"
-                    },
-                    "reviewStartedAt": {
-                      "type": "number"
-                    },
-                    "approvedAt": {
-                      "type": "number"
-                    },
-                    "liveAt": {
-                      "type": "number"
-                    },
-                    "updatedAt": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "appId",
-                    "store",
-                    "identifier",
-                    "versionName",
-                    "buildNumber",
-                    "status",
-                    "autoPublish",
-                    "rolloutMode",
-                    "updatedAt"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "events": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "releaseId": {
-                      "type": "string"
-                    },
-                    "store": {
-                      "enum": [
-                        "apple",
-                        "play"
-                      ]
-                    },
-                    "ts": {
-                      "type": "number"
-                    },
-                    "fromStatus": {
-                      "enum": [
-                        "preparing",
-                        "submitted",
-                        "reviewing",
-                        "additional_review",
-                        "approved",
-                        "rolling_out",
-                        "live",
-                        "rejected",
-                        "canceled",
-                        "failed"
-                      ]
-                    },
-                    "toStatus": {
-                      "enum": [
-                        "preparing",
-                        "submitted",
-                        "reviewing",
-                        "additional_review",
-                        "approved",
-                        "rolling_out",
-                        "live",
-                        "rejected",
-                        "canceled",
-                        "failed"
-                      ]
-                    },
-                    "rawStoreStatus": {
-                      "type": "string"
-                    },
-                    "source": {
-                      "enum": [
-                        "apple_webhook",
-                        "apple_api",
-                        "play_api",
-                        "play_reporting",
-                        "resend_email",
-                        "user_action"
-                      ]
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "comment": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "releaseId",
-                    "store",
-                    "ts",
-                    "toStatus",
-                    "source",
-                    "title"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "inboxEmails": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "emailId": {
-                      "type": "string"
-                    },
-                    "store": {
-                      "enum": [
-                        "apple",
-                        "play"
-                      ]
-                    },
-                    "from": {
-                      "type": "string"
-                    },
-                    "subject": {
-                      "type": "string"
-                    },
-                    "snippet": {
-                      "type": "string"
-                    },
-                    "bodyText": {
-                      "type": "string"
-                    },
-                    "matchedStatus": {
-                      "enum": [
-                        "preparing",
-                        "submitted",
-                        "reviewing",
-                        "additional_review",
-                        "approved",
-                        "rolling_out",
-                        "live",
-                        "rejected",
-                        "canceled",
-                        "failed"
-                      ]
-                    },
-                    "receivedAt": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "from",
-                    "subject",
-                    "snippet",
-                    "receivedAt"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "inboundReady": {
-                "type": "boolean"
-              },
-              "inboundDomain": {
-                "type": "string"
-              },
-              "connections": {
-                "type": "object",
-                "properties": {
-                  "apple": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "issuerId": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "issuerId"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "play": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "clientEmail": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "clientEmail"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "apple",
-                  "play"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "configs",
-              "releases",
-              "events",
-              "inboxEmails",
-              "inboundReady",
-              "connections"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "null"
-          }
-        ]
-      }
-    },
-    {
-      "path": "publishing/index/getInboxEmailForUser",
-      "name": "publishing_index_getInboxEmailForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Fetch the full plain-text body of a store notification email (loading and caching it from Resend if previously truncated).",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "emailId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "emailId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "emailId": {
-            "type": "string"
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "from": {
-            "type": "string"
-          },
-          "subject": {
-            "type": "string"
-          },
-          "snippet": {
-            "type": "string"
-          },
-          "bodyText": {
-            "type": "string"
-          },
-          "matchedStatus": {
-            "enum": [
-              "preparing",
-              "submitted",
-              "reviewing",
-              "additional_review",
-              "approved",
-              "rolling_out",
-              "live",
-              "rejected",
-              "canceled",
-              "failed"
-            ]
-          },
-          "receivedAt": {
-            "type": "number"
-          },
-          "fetchedFromResend": {
-            "type": "boolean"
-          },
-          "fetchError": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "from",
-          "subject",
-          "snippet",
-          "receivedAt",
-          "fetchedFromResend"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/goLiveForUser",
-      "name": "publishing_index_goLiveForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Trigger manual go-live for an approved App Store or Google Play release.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "releaseId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "releaseId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "appId": {
-            "type": "string"
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "identifier": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "buildNumber": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "preparing",
-              "submitted",
-              "reviewing",
-              "additional_review",
-              "approved",
-              "rolling_out",
-              "live",
-              "rejected",
-              "canceled",
-              "failed"
-            ]
-          },
-          "rawStoreStatus": {
-            "type": "string"
-          },
-          "storeVersionId": {
-            "type": "string"
-          },
-          "reviewSubmissionId": {
-            "type": "string"
-          },
-          "phasedReleaseId": {
-            "type": "string"
-          },
-          "autoPublish": {
-            "type": "boolean"
-          },
-          "rolloutMode": {
-            "enum": [
-              "full",
-              "phased",
-              "staged_10"
-            ]
-          },
-          "rolloutPercent": {
-            "type": "number"
-          },
-          "rolloutPaused": {
-            "type": "boolean"
-          },
-          "whatsNew": {
-            "type": "string"
-          },
-          "reviewNotes": {
-            "type": "string"
-          },
-          "lastComment": {
-            "type": "string"
-          },
-          "lastCommentSource": {
-            "enum": [
-              "apple_webhook",
-              "apple_api",
-              "play_api",
-              "play_reporting",
-              "resend_email",
-              "user_action"
-            ]
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "errorMessage": {
-            "type": "string"
-          },
-          "submittedAt": {
-            "type": "number"
-          },
-          "reviewStartedAt": {
-            "type": "number"
-          },
-          "approvedAt": {
-            "type": "number"
-          },
-          "liveAt": {
-            "type": "number"
-          },
-          "updatedAt": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "appId",
-          "store",
-          "identifier",
-          "versionName",
-          "buildNumber",
-          "status",
-          "autoPublish",
-          "rolloutMode",
-          "updatedAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/inspectListingForUser",
-      "name": "publishing_index_inspectListingForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Inspect live App Store Connect or Google Play store listing metadata, tracks, screenshot sets, and preview sets.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "locale": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "store"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {}
-    },
-    {
-      "path": "publishing/index/listBuildsForUser",
-      "name": "publishing_index_listBuildsForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "List TestFlight and Google Play Testing builds ready for store submission.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          }
-        },
-        "required": [
-          "appId",
-          "store"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "builds": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "versionName": {
-                  "type": "string"
-                },
-                "buildNumber": {
-                  "type": "string"
-                },
-                "track": {
-                  "type": "string"
-                },
-                "state": {
-                  "type": "string"
-                },
-                "uploadedDate": {
-                  "type": "string"
-                },
-                "ready": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "id",
-                "versionName",
-                "buildNumber",
-                "track",
-                "state",
-                "ready"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "liveVersionName": {
-            "type": "string"
-          },
-          "liveBuildNumber": {
-            "type": "string"
-          },
-          "reportingAvailable": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "builds"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/publishForUser",
-      "name": "publishing_index_publishForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Promote a TestFlight or Google Play Testing build directly to App Store or Google Play production review.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "buildId": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "buildNumber": {
-            "type": "string"
-          },
-          "whatsNew": {
-            "type": "string"
-          },
-          "reviewNotes": {
-            "type": "string"
-          },
-          "locale": {
-            "type": "string"
-          },
-          "autoPublish": {
-            "type": "boolean"
-          },
-          "rolloutMode": {
-            "enum": [
-              "full",
-              "phased",
-              "staged_10"
-            ]
-          },
-          "replaceInReview": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "appId",
-          "store",
-          "versionName",
-          "buildNumber"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "appId": {
-            "type": "string"
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "identifier": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "buildNumber": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "preparing",
-              "submitted",
-              "reviewing",
-              "additional_review",
-              "approved",
-              "rolling_out",
-              "live",
-              "rejected",
-              "canceled",
-              "failed"
-            ]
-          },
-          "rawStoreStatus": {
-            "type": "string"
-          },
-          "storeVersionId": {
-            "type": "string"
-          },
-          "reviewSubmissionId": {
-            "type": "string"
-          },
-          "phasedReleaseId": {
-            "type": "string"
-          },
-          "autoPublish": {
-            "type": "boolean"
-          },
-          "rolloutMode": {
-            "enum": [
-              "full",
-              "phased",
-              "staged_10"
-            ]
-          },
-          "rolloutPercent": {
-            "type": "number"
-          },
-          "rolloutPaused": {
-            "type": "boolean"
-          },
-          "whatsNew": {
-            "type": "string"
-          },
-          "reviewNotes": {
-            "type": "string"
-          },
-          "lastComment": {
-            "type": "string"
-          },
-          "lastCommentSource": {
-            "enum": [
-              "apple_webhook",
-              "apple_api",
-              "play_api",
-              "play_reporting",
-              "resend_email",
-              "user_action"
-            ]
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "errorMessage": {
-            "type": "string"
-          },
-          "submittedAt": {
-            "type": "number"
-          },
-          "reviewStartedAt": {
-            "type": "number"
-          },
-          "approvedAt": {
-            "type": "number"
-          },
-          "liveAt": {
-            "type": "number"
-          },
-          "updatedAt": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "appId",
-          "store",
-          "identifier",
-          "versionName",
-          "buildNumber",
-          "status",
-          "autoPublish",
-          "rolloutMode",
-          "updatedAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/syncAllForUser",
-      "name": "publishing_index_syncAllForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Reconcile the live status of the latest release on each configured store for an app.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          }
-        },
-        "required": [
-          "appId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "synced": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "appId": {
-                  "type": "string"
-                },
-                "store": {
-                  "enum": [
-                    "apple",
-                    "play"
-                  ]
-                },
-                "identifier": {
-                  "type": "string"
-                },
-                "versionName": {
-                  "type": "string"
-                },
-                "buildNumber": {
-                  "type": "string"
-                },
-                "status": {
-                  "enum": [
-                    "preparing",
-                    "submitted",
-                    "reviewing",
-                    "additional_review",
-                    "approved",
-                    "rolling_out",
-                    "live",
-                    "rejected",
-                    "canceled",
-                    "failed"
-                  ]
-                },
-                "rawStoreStatus": {
-                  "type": "string"
-                },
-                "storeVersionId": {
-                  "type": "string"
-                },
-                "reviewSubmissionId": {
-                  "type": "string"
-                },
-                "phasedReleaseId": {
-                  "type": "string"
-                },
-                "autoPublish": {
-                  "type": "boolean"
-                },
-                "rolloutMode": {
-                  "enum": [
-                    "full",
-                    "phased",
-                    "staged_10"
-                  ]
-                },
-                "rolloutPercent": {
-                  "type": "number"
-                },
-                "rolloutPaused": {
-                  "type": "boolean"
-                },
-                "whatsNew": {
-                  "type": "string"
-                },
-                "reviewNotes": {
-                  "type": "string"
-                },
-                "lastComment": {
-                  "type": "string"
-                },
-                "lastCommentSource": {
-                  "enum": [
-                    "apple_webhook",
-                    "apple_api",
-                    "play_api",
-                    "play_reporting",
-                    "resend_email",
-                    "user_action"
-                  ]
-                },
-                "consoleUrl": {
-                  "type": "string"
-                },
-                "errorMessage": {
-                  "type": "string"
-                },
-                "submittedAt": {
-                  "type": "number"
-                },
-                "reviewStartedAt": {
-                  "type": "number"
-                },
-                "approvedAt": {
-                  "type": "number"
-                },
-                "liveAt": {
-                  "type": "number"
-                },
-                "updatedAt": {
-                  "type": "number"
-                }
-              },
-              "required": [
-                "id",
-                "appId",
-                "store",
-                "identifier",
-                "versionName",
-                "buildNumber",
-                "status",
-                "autoPublish",
-                "rolloutMode",
-                "updatedAt"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "releaseId": {
-                  "type": "string"
-                },
-                "store": {
-                  "enum": [
-                    "apple",
-                    "play"
-                  ]
-                },
-                "error": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "releaseId",
-                "store",
-                "error"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "synced",
-          "errors"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/syncForUser",
-      "name": "publishing_index_syncForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Reconcile the live status of an App Store or Google Play release.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "releaseId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "releaseId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "appId": {
-            "type": "string"
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "identifier": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "buildNumber": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "preparing",
-              "submitted",
-              "reviewing",
-              "additional_review",
-              "approved",
-              "rolling_out",
-              "live",
-              "rejected",
-              "canceled",
-              "failed"
-            ]
-          },
-          "rawStoreStatus": {
-            "type": "string"
-          },
-          "storeVersionId": {
-            "type": "string"
-          },
-          "reviewSubmissionId": {
-            "type": "string"
-          },
-          "phasedReleaseId": {
-            "type": "string"
-          },
-          "autoPublish": {
-            "type": "boolean"
-          },
-          "rolloutMode": {
-            "enum": [
-              "full",
-              "phased",
-              "staged_10"
-            ]
-          },
-          "rolloutPercent": {
-            "type": "number"
-          },
-          "rolloutPaused": {
-            "type": "boolean"
-          },
-          "whatsNew": {
-            "type": "string"
-          },
-          "reviewNotes": {
-            "type": "string"
-          },
-          "lastComment": {
-            "type": "string"
-          },
-          "lastCommentSource": {
-            "enum": [
-              "apple_webhook",
-              "apple_api",
-              "play_api",
-              "play_reporting",
-              "resend_email",
-              "user_action"
-            ]
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "errorMessage": {
-            "type": "string"
-          },
-          "submittedAt": {
-            "type": "number"
-          },
-          "reviewStartedAt": {
-            "type": "number"
-          },
-          "approvedAt": {
-            "type": "number"
-          },
-          "liveAt": {
-            "type": "number"
-          },
-          "updatedAt": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "appId",
-          "store",
-          "identifier",
-          "versionName",
-          "buildNumber",
-          "status",
-          "autoPublish",
-          "rolloutMode",
-          "updatedAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/updateListingForUser",
-      "name": "publishing_index_updateListingForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, default language, and review details.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "locale": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "subtitle": {
-            "type": "string"
-          },
-          "promotionalText": {
-            "type": "string"
-          },
-          "shortDescription": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "keywords": {
-            "type": "string"
-          },
-          "whatsNew": {
-            "type": "string"
-          },
-          "supportUrl": {
-            "type": "string"
-          },
-          "marketingUrl": {
-            "type": "string"
-          },
-          "privacyPolicyUrl": {
-            "type": "string"
-          },
-          "videoUrl": {
-            "type": "string"
-          },
-          "defaultLanguage": {
-            "type": "string"
-          },
-          "track": {
-            "type": "string"
-          },
-          "versionCode": {
-            "type": "string"
-          },
-          "primaryCategory": {
-            "type": "string"
-          },
-          "secondaryCategory": {
-            "type": "string"
-          },
-          "copyright": {
-            "type": "string"
-          },
-          "reviewNotes": {
-            "type": "string"
-          },
-          "demoAccountName": {
-            "type": "string"
-          },
-          "demoAccountPassword": {
-            "type": "string"
-          },
-          "demoAccountRequired": {
-            "type": "boolean"
-          },
-          "contactFirstName": {
-            "type": "string"
-          },
-          "contactLastName": {
-            "type": "string"
-          },
-          "contactEmail": {
-            "type": "string"
-          },
-          "contactPhone": {
-            "type": "string"
-          },
-          "contactWebsite": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "store"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "locale": {
-            "type": "string"
-          },
-          "updatedFields": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "storeVersionId": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "changesNotSentForReview": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "store",
-          "locale",
-          "updatedFields",
-          "consoleUrl"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/index/updateRolloutForUser",
-      "name": "publishing_index_updateRolloutForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Expand, complete, pause, or resume a phased App Store or Google Play rollout.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "releaseId": {
-            "type": "string"
-          },
-          "action": {
-            "enum": [
-              "expand",
-              "complete",
-              "pause",
-              "resume"
-            ]
-          },
-          "percent": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "appId",
-          "releaseId",
-          "action"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "appId": {
-            "type": "string"
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "identifier": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "buildNumber": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "preparing",
-              "submitted",
-              "reviewing",
-              "additional_review",
-              "approved",
-              "rolling_out",
-              "live",
-              "rejected",
-              "canceled",
-              "failed"
-            ]
-          },
-          "rawStoreStatus": {
-            "type": "string"
-          },
-          "storeVersionId": {
-            "type": "string"
-          },
-          "reviewSubmissionId": {
-            "type": "string"
-          },
-          "phasedReleaseId": {
-            "type": "string"
-          },
-          "autoPublish": {
-            "type": "boolean"
-          },
-          "rolloutMode": {
-            "enum": [
-              "full",
-              "phased",
-              "staged_10"
-            ]
-          },
-          "rolloutPercent": {
-            "type": "number"
-          },
-          "rolloutPaused": {
-            "type": "boolean"
-          },
-          "whatsNew": {
-            "type": "string"
-          },
-          "reviewNotes": {
-            "type": "string"
-          },
-          "lastComment": {
-            "type": "string"
-          },
-          "lastCommentSource": {
-            "enum": [
-              "apple_webhook",
-              "apple_api",
-              "play_api",
-              "play_reporting",
-              "resend_email",
-              "user_action"
-            ]
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "errorMessage": {
-            "type": "string"
-          },
-          "submittedAt": {
-            "type": "number"
-          },
-          "reviewStartedAt": {
-            "type": "number"
-          },
-          "approvedAt": {
-            "type": "number"
-          },
-          "liveAt": {
-            "type": "number"
-          },
-          "updatedAt": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "appId",
-          "store",
-          "identifier",
-          "versionName",
-          "buildNumber",
-          "status",
-          "autoPublish",
-          "rolloutMode",
-          "updatedAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/media/uploadScreenshotsForUser",
-      "name": "publishing_media_uploadScreenshotsForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Upload staged screenshots (including iPhone Duo, iPhone 6.9\", Android phone, or Play feature graphic) to App Store Connect or Google Play.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "displayType": {
-            "type": "string"
-          },
-          "locale": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "replace": {
-            "type": "boolean"
-          },
-          "assets": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "storageId": {
-                  "type": "string",
-                  "description": "ID of a document in \"_storage\""
-                },
-                "fileName": {
-                  "type": "string"
-                },
-                "contentType": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "storageId",
-                "fileName"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "appId",
-          "store",
-          "displayType",
-          "assets"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "store": {
-            "enum": [
-              "apple",
-              "play"
-            ]
-          },
-          "locale": {
-            "type": "string"
-          },
-          "displayType": {
-            "type": "string"
-          },
-          "uploadedCount": {
-            "type": "number"
-          },
-          "deletedCount": {
-            "type": "number"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "storeVersionId": {
-            "type": "string"
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "changesNotSentForReview": {
-            "type": "boolean"
-          },
-          "assets": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "fileName": {
-                  "type": "string"
-                },
-                "state": {
-                  "type": "string"
-                },
-                "sha256": {
-                  "type": "string"
-                },
-                "errors": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              },
-              "required": [
-                "id",
-                "fileName"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "store",
-          "locale",
-          "displayType",
-          "uploadedCount",
-          "consoleUrl",
-          "assets"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "publishing/media/uploadVideoForUser",
-      "name": "publishing_media_uploadVideoForUser",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Upload a staged App Preview video (.mp4/.mov/.m4v) to App Store Connect.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "appId": {
-            "type": "string",
-            "description": "ID of a document in \"v2Apps\""
-          },
-          "previewType": {
-            "type": "string"
-          },
-          "locale": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "previewFrameTimeCode": {
-            "type": "string"
-          },
-          "replace": {
-            "type": "boolean"
-          },
-          "storageId": {
-            "type": "string",
-            "description": "ID of a document in \"_storage\""
-          },
-          "fileName": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "appId",
-          "previewType",
-          "storageId",
-          "fileName"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "store": {
-            "const": "apple"
-          },
-          "locale": {
-            "type": "string"
-          },
-          "previewType": {
-            "type": "string"
-          },
-          "versionName": {
-            "type": "string"
-          },
-          "storeVersionId": {
-            "type": "string"
-          },
-          "deletedCount": {
-            "type": "number"
-          },
-          "consoleUrl": {
-            "type": "string"
-          },
-          "asset": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "fileName": {
-                "type": "string"
-              },
-              "state": {
-                "type": "string"
-              },
-              "errors": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "id",
-              "fileName",
-              "state"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "required": [
-          "store",
-          "locale",
-          "previewType",
-          "versionName",
-          "storeVersionId",
-          "deletedCount",
-          "consoleUrl",
-          "asset"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "v2/agent/getMessages",
-      "name": "v2_agent_getMessages",
+      "path": "agent/getMessages",
+      "name": "agent_getMessages",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -3071,8 +387,8 @@
       }
     },
     {
-      "path": "v2/agent/getStatus",
-      "name": "v2_agent_getStatus",
+      "path": "agent/getStatus",
+      "name": "agent_getStatus",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -3138,8 +454,8 @@
       }
     },
     {
-      "path": "v2/agent/sendMessage",
-      "name": "v2_agent_sendMessage",
+      "path": "agent/sendMessage",
+      "name": "agent_sendMessage",
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
@@ -3217,8 +533,8 @@
       }
     },
     {
-      "path": "v2/agent/stopMessage",
-      "name": "v2_agent_stopMessage",
+      "path": "agent/stopMessage",
+      "name": "agent_stopMessage",
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
@@ -3241,8 +557,8 @@
       }
     },
     {
-      "path": "v2/apps/create",
-      "name": "v2_apps_create",
+      "path": "apps/create",
+      "name": "apps_create",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -3317,7 +633,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "name": {
             "type": "string"
@@ -3491,8 +807,8 @@
       }
     },
     {
-      "path": "v2/apps/createIconUploadUrl",
-      "name": "v2_apps_createIconUploadUrl",
+      "path": "apps/createIconUploadUrl",
+      "name": "apps_createIconUploadUrl",
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
@@ -3524,8 +840,8 @@
       }
     },
     {
-      "path": "v2/apps/delete",
-      "name": "v2_apps_delete",
+      "path": "apps/delete",
+      "name": "apps_delete",
       "kind": "action",
       "method": "DELETE",
       "destructive": true,
@@ -3539,7 +855,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           }
         },
         "required": [
@@ -3552,7 +868,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "deletedGithubRepo": {
             "type": "boolean"
@@ -3582,8 +898,8 @@
       }
     },
     {
-      "path": "v2/apps/get",
-      "name": "v2_apps_get",
+      "path": "apps/get",
+      "name": "apps_get",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -3601,7 +917,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           }
         },
         "required": [
@@ -3616,7 +932,7 @@
             "properties": {
               "appId": {
                 "type": "string",
-                "description": "ID of a document in \"v2Apps\""
+                "description": "ID of a document in \"apps\""
               },
               "name": {
                 "type": "string"
@@ -3795,8 +1111,8 @@
       }
     },
     {
-      "path": "v2/apps/getBySlug",
-      "name": "v2_apps_getBySlug",
+      "path": "apps/getBySlug",
+      "name": "apps_getBySlug",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -3831,7 +1147,7 @@
                 "properties": {
                   "appId": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Apps\""
+                    "description": "ID of a document in \"apps\""
                   },
                   "name": {
                     "type": "string"
@@ -4010,15 +1326,15 @@
                   "properties": {
                     "_id": {
                       "type": "string",
-                      "description": "ID of a document in \"v2Deployments\""
+                      "description": "ID of a document in \"deployments\""
                     },
                     "appId": {
                       "type": "string",
-                      "description": "ID of a document in \"v2Apps\""
+                      "description": "ID of a document in \"apps\""
                     },
                     "previewId": {
                       "type": "string",
-                      "description": "ID of a document in \"v2Previews\""
+                      "description": "ID of a document in \"previews\""
                     },
                     "platform": {
                       "enum": [
@@ -4127,8 +1443,8 @@
       }
     },
     {
-      "path": "v2/apps/inviteMember",
-      "name": "v2_apps_inviteMember",
+      "path": "apps/inviteMember",
+      "name": "apps_inviteMember",
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
@@ -4142,7 +1458,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "email": {
             "type": "string"
@@ -4166,11 +1482,11 @@
         "properties": {
           "memberId": {
             "type": "string",
-            "description": "ID of a document in \"v2AppMembers\""
+            "description": "ID of a document in \"appMembers\""
           },
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "email": {
             "type": "string"
@@ -4196,8 +1512,8 @@
       }
     },
     {
-      "path": "v2/apps/list",
-      "name": "v2_apps_list",
+      "path": "apps/list",
+      "name": "apps_list",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -4227,7 +1543,7 @@
               "properties": {
                 "appId": {
                   "type": "string",
-                  "description": "ID of a document in \"v2Apps\""
+                  "description": "ID of a document in \"apps\""
                 },
                 "name": {
                   "type": "string"
@@ -4406,15 +1722,15 @@
                 "properties": {
                   "_id": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Deployments\""
+                    "description": "ID of a document in \"deployments\""
                   },
                   "appId": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Apps\""
+                    "description": "ID of a document in \"apps\""
                   },
                   "previewId": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Previews\""
+                    "description": "ID of a document in \"previews\""
                   },
                   "platform": {
                     "enum": [
@@ -4519,8 +1835,8 @@
       }
     },
     {
-      "path": "v2/apps/listMembers",
-      "name": "v2_apps_listMembers",
+      "path": "apps/listMembers",
+      "name": "apps_listMembers",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -4534,7 +1850,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           }
         },
         "required": [
@@ -4549,11 +1865,11 @@
           "properties": {
             "memberId": {
               "type": "string",
-              "description": "ID of a document in \"v2AppMembers\""
+              "description": "ID of a document in \"appMembers\""
             },
             "appId": {
               "type": "string",
-              "description": "ID of a document in \"v2Apps\""
+              "description": "ID of a document in \"apps\""
             },
             "email": {
               "type": "string"
@@ -4580,8 +1896,8 @@
       }
     },
     {
-      "path": "v2/apps/preflight",
-      "name": "v2_apps_preflight",
+      "path": "apps/preflight",
+      "name": "apps_preflight",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -4796,8 +2112,8 @@
       }
     },
     {
-      "path": "v2/apps/removeMember",
-      "name": "v2_apps_removeMember",
+      "path": "apps/removeMember",
+      "name": "apps_removeMember",
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
@@ -4811,11 +2127,11 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "memberId": {
             "type": "string",
-            "description": "ID of a document in \"v2AppMembers\""
+            "description": "ID of a document in \"appMembers\""
           }
         },
         "required": [
@@ -4838,8 +2154,8 @@
       }
     },
     {
-      "path": "v2/apps/retryCreate",
-      "name": "v2_apps_retryCreate",
+      "path": "apps/retryCreate",
+      "name": "apps_retryCreate",
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
@@ -4853,7 +2169,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           }
         },
         "required": [
@@ -4866,7 +2182,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "name": {
             "type": "string"
@@ -5040,8 +2356,8 @@
       }
     },
     {
-      "path": "v2/apps/startCreate",
-      "name": "v2_apps_startCreate",
+      "path": "apps/startCreate",
+      "name": "apps_startCreate",
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
@@ -5103,7 +2419,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "name": {
             "type": "string"
@@ -5277,8 +2593,8 @@
       }
     },
     {
-      "path": "v2/apps/update",
-      "name": "v2_apps_update",
+      "path": "apps/update",
+      "name": "apps_update",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -5292,7 +2608,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "name": {
             "type": "string"
@@ -5354,7 +2670,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "name": {
             "type": "string"
@@ -5528,8 +2844,8 @@
       }
     },
     {
-      "path": "v2/canvas/heartbeat",
-      "name": "v2_canvas_heartbeat",
+      "path": "canvas/heartbeat",
+      "name": "canvas_heartbeat",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -5565,8 +2881,8 @@
       }
     },
     {
-      "path": "v2/canvas/start",
-      "name": "v2_canvas_start",
+      "path": "canvas/start",
+      "name": "canvas_start",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -5630,8 +2946,8 @@
       }
     },
     {
-      "path": "v2/canvas/status",
-      "name": "v2_canvas_status",
+      "path": "canvas/status",
+      "name": "canvas_status",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -5738,8 +3054,8 @@
       }
     },
     {
-      "path": "v2/canvas/stop",
-      "name": "v2_canvas_stop",
+      "path": "canvas/stop",
+      "name": "canvas_stop",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -5805,8 +3121,8 @@
       }
     },
     {
-      "path": "v2/connections/disconnect",
-      "name": "v2_connections_disconnect",
+      "path": "connections/disconnect",
+      "name": "connections_disconnect",
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
@@ -5842,8 +3158,8 @@
       }
     },
     {
-      "path": "v2/connections/get",
-      "name": "v2_connections_get",
+      "path": "connections/get",
+      "name": "connections_get",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -6059,8 +3375,8 @@
       }
     },
     {
-      "path": "v2/connections/getApp",
-      "name": "v2_connections_getApp",
+      "path": "connections/getApp",
+      "name": "connections_getApp",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -6074,7 +3390,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           }
         },
         "required": [
@@ -6089,7 +3405,7 @@
             "properties": {
               "appId": {
                 "type": "string",
-                "description": "ID of a document in \"v2Apps\""
+                "description": "ID of a document in \"apps\""
               },
               "callbacks": {
                 "type": "object",
@@ -6211,7 +3527,7 @@
                   "properties": {
                     "_id": {
                       "type": "string",
-                      "description": "ID of a document in \"v2AppSecrets\""
+                      "description": "ID of a document in \"appSecrets\""
                     },
                     "name": {
                       "type": "string"
@@ -6251,8 +3567,8 @@
       }
     },
     {
-      "path": "v2/connections/removeSecret",
-      "name": "v2_connections_removeSecret",
+      "path": "connections/removeSecret",
+      "name": "connections_removeSecret",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -6266,7 +3582,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "name": {
             "type": "string"
@@ -6295,8 +3611,8 @@
       }
     },
     {
-      "path": "v2/connections/save",
-      "name": "v2_connections_save",
+      "path": "connections/save",
+      "name": "connections_save",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -6608,8 +3924,8 @@
       }
     },
     {
-      "path": "v2/connections/setApp",
-      "name": "v2_connections_setApp",
+      "path": "connections/setApp",
+      "name": "connections_setApp",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -6623,7 +3939,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "appleAuth": {
             "anyOf": [
@@ -6722,7 +4038,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "synced": {
             "type": "object",
@@ -6768,8 +4084,8 @@
       }
     },
     {
-      "path": "v2/connections/setSecret",
-      "name": "v2_connections_setSecret",
+      "path": "connections/setSecret",
+      "name": "connections_setSecret",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -6783,7 +4099,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "name": {
             "type": "string"
@@ -6840,8 +4156,8 @@
       }
     },
     {
-      "path": "v2/connections/startFlow",
-      "name": "v2_connections_startFlow",
+      "path": "connections/startFlow",
+      "name": "connections_startFlow",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -6883,8 +4199,8 @@
       }
     },
     {
-      "path": "v2/connections/syncApp",
-      "name": "v2_connections_syncApp",
+      "path": "connections/syncApp",
+      "name": "connections_syncApp",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -6898,7 +4214,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "includeIap": {
             "type": "boolean"
@@ -6947,8 +4263,8 @@
       }
     },
     {
-      "path": "v2/deployments/list",
-      "name": "v2_deployments_list",
+      "path": "deployments/list",
+      "name": "deployments_list",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -6962,11 +4278,11 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "previewId": {
             "type": "string",
-            "description": "ID of a document in \"v2Previews\""
+            "description": "ID of a document in \"previews\""
           }
         },
         "required": [
@@ -6981,15 +4297,15 @@
           "properties": {
             "_id": {
               "type": "string",
-              "description": "ID of a document in \"v2Deployments\""
+              "description": "ID of a document in \"deployments\""
             },
             "appId": {
               "type": "string",
-              "description": "ID of a document in \"v2Apps\""
+              "description": "ID of a document in \"apps\""
             },
             "previewId": {
               "type": "string",
-              "description": "ID of a document in \"v2Previews\""
+              "description": "ID of a document in \"previews\""
             },
             "platform": {
               "enum": [
@@ -7078,8 +4394,8 @@
       }
     },
     {
-      "path": "v2/domains/buy",
-      "name": "v2_domains_buy",
+      "path": "domains/buy",
+      "name": "domains_buy",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -7093,7 +4409,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "domain": {
             "type": "string"
@@ -7140,11 +4456,11 @@
             "properties": {
               "domainId": {
                 "type": "string",
-                "description": "ID of a document in \"v2Domains\""
+                "description": "ID of a document in \"domains\""
               },
               "appId": {
                 "type": "string",
-                "description": "ID of a document in \"v2Apps\""
+                "description": "ID of a document in \"apps\""
               },
               "domain": {
                 "type": "string"
@@ -7239,8 +4555,8 @@
       }
     },
     {
-      "path": "v2/domains/link",
-      "name": "v2_domains_link",
+      "path": "domains/link",
+      "name": "domains_link",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -7258,7 +4574,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "domain": {
             "type": "string"
@@ -7275,11 +4591,11 @@
         "properties": {
           "domainId": {
             "type": "string",
-            "description": "ID of a document in \"v2Domains\""
+            "description": "ID of a document in \"domains\""
           },
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "domain": {
             "type": "string"
@@ -7362,8 +4678,8 @@
       }
     },
     {
-      "path": "v2/domains/list",
-      "name": "v2_domains_list",
+      "path": "domains/list",
+      "name": "domains_list",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -7383,7 +4699,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           }
         },
         "required": [
@@ -7398,7 +4714,7 @@
             "properties": {
               "appId": {
                 "type": "string",
-                "description": "ID of a document in \"v2Apps\""
+                "description": "ID of a document in \"apps\""
               },
               "appSlug": {
                 "type": "string"
@@ -7419,11 +4735,11 @@
                   "properties": {
                     "domainId": {
                       "type": "string",
-                      "description": "ID of a document in \"v2Domains\""
+                      "description": "ID of a document in \"domains\""
                     },
                     "appId": {
                       "type": "string",
-                      "description": "ID of a document in \"v2Apps\""
+                      "description": "ID of a document in \"apps\""
                     },
                     "domain": {
                       "type": "string"
@@ -7523,8 +4839,8 @@
       }
     },
     {
-      "path": "v2/domains/remove",
-      "name": "v2_domains_remove",
+      "path": "domains/remove",
+      "name": "domains_remove",
       "kind": "action",
       "method": "DELETE",
       "destructive": true,
@@ -7538,14 +4854,14 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           },
           "domain": {
             "type": "string"
           },
           "domainId": {
             "type": "string",
-            "description": "ID of a document in \"v2Domains\""
+            "description": "ID of a document in \"domains\""
           }
         },
         "required": [
@@ -7570,8 +4886,8 @@
       }
     },
     {
-      "path": "v2/domains/search",
-      "name": "v2_domains_search",
+      "path": "domains/search",
+      "name": "domains_search",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -7698,8 +5014,310 @@
       }
     },
     {
-      "path": "v2/previews/get",
-      "name": "v2_previews_get",
+      "path": "feedback/createUploadUrlForAgent",
+      "name": "feedback_createUploadUrlForAgent",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Get a one-time upload URL for attaching a file to a bug or feedback report.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "uploadUrl": {
+            "type": "string"
+          },
+          "maxBytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "uploadUrl",
+          "maxBytes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "feedback/report",
+      "name": "feedback_report",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Submit a bug report or feedback with optional attachments.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "bug",
+              "feedback"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "human",
+              "agent",
+              "runtime"
+            ]
+          },
+          "platform": {
+            "type": "string"
+          },
+          "context": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "storageId": {
+                  "type": "string",
+                  "description": "ID of a document in \"_storage\""
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "storageId",
+                "filename"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "reportId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "reportId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "payments/balance",
+      "name": "payments_balance",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Read your current subscription, remaining credits, and available catalog products from Autumn.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "credits": {
+            "type": "number"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "apple",
+                  "google"
+                ]
+              },
+              {
+                "const": "web"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sandbox": {
+            "type": "boolean"
+          },
+          "apple": {
+            "type": "boolean"
+          },
+          "google": {
+            "type": "boolean"
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "subscription",
+                    "topup"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "tagline": {
+                  "type": "string"
+                },
+                "dollars": {
+                  "type": "number"
+                },
+                "credits": {
+                  "type": "number"
+                },
+                "interval": {
+                  "enum": [
+                    "month",
+                    "year"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "tagline",
+                "dollars",
+                "credits"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "credits",
+          "plan",
+          "source",
+          "sandbox",
+          "apple",
+          "google",
+          "products"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "payments/checkout",
+      "name": "payments_checkout",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Create a hosted Stripe browser checkout link via Autumn for a subscription or credit top-up (defaults to the first catalog plan when productId is omitted).",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "productId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "productId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "productId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "payments/portal",
+      "name": "payments_portal",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Create a hosted Stripe customer billing portal link via Autumn to manage an active web subscription.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "previews/get",
+      "name": "previews_get",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -7713,7 +5331,7 @@
         "properties": {
           "previewId": {
             "type": "string",
-            "description": "ID of a document in \"v2Previews\""
+            "description": "ID of a document in \"previews\""
           }
         },
         "required": [
@@ -7731,11 +5349,11 @@
                 "properties": {
                   "previewId": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Previews\""
+                    "description": "ID of a document in \"previews\""
                   },
                   "appId": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Apps\""
+                    "description": "ID of a document in \"apps\""
                   },
                   "slug": {
                     "type": "string"
@@ -7791,15 +5409,15 @@
                   "properties": {
                     "_id": {
                       "type": "string",
-                      "description": "ID of a document in \"v2Deployments\""
+                      "description": "ID of a document in \"deployments\""
                     },
                     "appId": {
                       "type": "string",
-                      "description": "ID of a document in \"v2Apps\""
+                      "description": "ID of a document in \"apps\""
                     },
                     "previewId": {
                       "type": "string",
-                      "description": "ID of a document in \"v2Previews\""
+                      "description": "ID of a document in \"previews\""
                     },
                     "platform": {
                       "enum": [
@@ -7900,8 +5518,8 @@
       }
     },
     {
-      "path": "v2/previews/list",
-      "name": "v2_previews_list",
+      "path": "previews/list",
+      "name": "previews_list",
       "kind": "query",
       "method": "GET",
       "destructive": false,
@@ -7915,7 +5533,7 @@
         "properties": {
           "appId": {
             "type": "string",
-            "description": "ID of a document in \"v2Apps\""
+            "description": "ID of a document in \"apps\""
           }
         },
         "required": [
@@ -7933,11 +5551,11 @@
               "properties": {
                 "previewId": {
                   "type": "string",
-                  "description": "ID of a document in \"v2Previews\""
+                  "description": "ID of a document in \"previews\""
                 },
                 "appId": {
                   "type": "string",
-                  "description": "ID of a document in \"v2Apps\""
+                  "description": "ID of a document in \"apps\""
                 },
                 "slug": {
                   "type": "string"
@@ -7993,15 +5611,15 @@
                 "properties": {
                   "_id": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Deployments\""
+                    "description": "ID of a document in \"deployments\""
                   },
                   "appId": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Apps\""
+                    "description": "ID of a document in \"apps\""
                   },
                   "previewId": {
                     "type": "string",
-                    "description": "ID of a document in \"v2Previews\""
+                    "description": "ID of a document in \"previews\""
                   },
                   "platform": {
                     "enum": [
@@ -8098,8 +5716,8 @@
       }
     },
     {
-      "path": "v2/previews/resume",
-      "name": "v2_previews_resume",
+      "path": "previews/resume",
+      "name": "previews_resume",
       "kind": "action",
       "method": "POST",
       "destructive": false,
@@ -8113,7 +5731,7 @@
         "properties": {
           "previewId": {
             "type": "string",
-            "description": "ID of a document in \"v2Previews\""
+            "description": "ID of a document in \"previews\""
           }
         },
         "required": [
@@ -8129,11 +5747,11 @@
             "properties": {
               "previewId": {
                 "type": "string",
-                "description": "ID of a document in \"v2Previews\""
+                "description": "ID of a document in \"previews\""
               },
               "appId": {
                 "type": "string",
-                "description": "ID of a document in \"v2Apps\""
+                "description": "ID of a document in \"apps\""
               },
               "slug": {
                 "type": "string"
@@ -8189,15 +5807,15 @@
               "properties": {
                 "_id": {
                   "type": "string",
-                  "description": "ID of a document in \"v2Deployments\""
+                  "description": "ID of a document in \"deployments\""
                 },
                 "appId": {
                   "type": "string",
-                  "description": "ID of a document in \"v2Apps\""
+                  "description": "ID of a document in \"apps\""
                 },
                 "previewId": {
                   "type": "string",
-                  "description": "ID of a document in \"v2Previews\""
+                  "description": "ID of a document in \"previews\""
                 },
                 "platform": {
                   "enum": [
@@ -8293,8 +5911,8 @@
       }
     },
     {
-      "path": "v2/users/profile",
-      "name": "v2_users_profile",
+      "path": "users/profile",
+      "name": "users_profile",
       "kind": "query",
       "method": "GET",
       "destructive": false,

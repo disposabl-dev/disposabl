@@ -396,7 +396,7 @@ export function DomainsView({
 
       {notice ? (
         <div role="status" className={`ds-dom-notice is-${notice.tone}`}>
-          <span className={`ds-publish-dot is-${notice.tone}`} aria-hidden="true" />
+          <span className={`ds-status-dot is-${notice.tone}`} aria-hidden="true" />
           <span style={{ flex: 1, minWidth: 0 }}>{notice.text}</span>
         </div>
       ) : null}
@@ -415,7 +415,7 @@ export function DomainsView({
                 <div key={opt.domain} className="ds-dom-row">
                   <div className="ds-row" style={{ gap: 9, minWidth: 0, flex: 1 }}>
                     <span
-                      className={`ds-publish-dot is-${isLinked ? 'blue' : isAvail ? 'emerald' : 'neutral'}`}
+                      className={`ds-status-dot is-${isLinked ? 'blue' : isAvail ? 'emerald' : 'neutral'}`}
                       aria-hidden="true"
                     />
                     <span
@@ -500,7 +500,7 @@ export function DomainsView({
                         }
                       >
                         <span
-                          className={`ds-publish-dot is-${isUnverified ? 'amber' : 'emerald'}`}
+                          className={`ds-status-dot is-${isUnverified ? 'amber' : 'emerald'}`}
                           aria-hidden="true"
                         />
                         <div className="ds-col" style={{ gap: 1, minWidth: 0, flex: 1 }}>
@@ -571,7 +571,7 @@ export function DomainsView({
                                   {rec.value}
                                 </span>
                                 <span
-                                  className={`ds-publish-dot is-${rec.verified ? 'emerald' : 'amber'}`}
+                                  className={`ds-status-dot is-${rec.verified ? 'emerald' : 'amber'}`}
                                   aria-label={rec.verified ? 'Verified' : 'Unverified'}
                                 />
                                 <button

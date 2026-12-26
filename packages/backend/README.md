@@ -257,28 +257,28 @@ Archived previews stay archived.
   `building` when it starts. GitHub keeps the full timing and attempt history.
 - Web and `native-<platform>` use type `native`. A shared `ota (ios android)`
   job creates one `ota` record per listed platform. Keep these job names in
-  sync with [the event handler](convex/v2/deployments/github.ts).
+  sync with [the event handler](convex/deployments/github.ts).
 - A successful publish records `success`. Failures record `error` with the failed
   step name when available. Build-only web jobs, cancellations and blocked jobs
   are `skipped`. Native and OTA jobs require a production web deployment. On
   OTA-only pushes, unused native jobs are skipped while the latest OTA record
   resolves its download link from the most recent successful native build.
 
-The signed-in owner can call `client.query(api.v2.previews.index.get, { previewId })`
-or `client.query(api.v2.apps.index.getBySlug, { slug })`. Each result contains
+The signed-in owner can call `client.query(api.previews.index.get, { previewId })`
+or `client.query(api.apps.index.getBySlug, { slug })`. Each result contains
 the `preview` or `app` and one latest deployment per platform. App results
 contain production deployments only.
 
 ### `.disposabl.xyz` app and preview domains
 
 Each provisioned app stores its production `convex.siteUrl` (`https://<deployment>.convex.site`)
-and exposes a branded `https://<slug>.disposabl.xyz` origin on `v2Apps` queries and
+and exposes a branded `https://<slug>.disposabl.xyz` origin on `apps` queries and
 production `web`/`api`/`mcp` deployments. Each preview records a deterministic
 `hostname` (`<appSlug>--<previewSlug>.disposabl.xyz`, truncated with a hash when
 the combined label exceeds 63 DNS characters) and brands `.convex.site` preview
 deployment URLs to that origin.
 
-The public `v2/gateway:resolve` query accepts `{ hostname }` and returns
+The public `gateway/index:resolve` query accepts `{ hostname }` and returns
 `{ origin: "https://<deployment>.convex.site" }` for matching apps and previews
 (or `null` for unknown or non-`.convex.site` targets) so the `*.disposabl.xyz`
 gateway can route traffic without exposing raw deployment URLs.
@@ -315,7 +315,7 @@ to the original build.
 ## Exposing an internal function
 
 Use the kit builders in a TypeScript module under `convex/`. For example,
-[`v2/users.profile`](convex/v2/users.ts) is available at `GET /api/v2/users/profile` and as the
+[`users.profile`](convex/users.ts) is available at `GET /api/users/profile` and as the
 `v2_users_profile` MCP tool. Use `userId` as the stable identifier. Password accounts
 have a username. Google and Apple accounts return `username: null` and a
 provider label such as `"Apple account"`. Neither endpoint shares the email.
@@ -382,25 +382,25 @@ arguments directly. The kit validates them and handles Convex serialization.
 The second example assumes a `save` mutation accepting `title` and `tags`.
 
 ```sh
-curl "$CONVEX_SITE_URL/api/v2/users/profile" -H "Authorization: Bearer $API_KEY"
+curl "$CONVEX_SITE_URL/api/users/profile" -H "Authorization: Bearer $API_KEY"
 curl "$CONVEX_SITE_URL/api/items/save" -H "Authorization: Bearer $API_KEY" \
   --json '{"title":"Draft","tags":["work"]}'
 ```
 
 ## Agent messages
 
-Each user has a persistent chat thread managed by the `agentV2` local component (`convex/v2/components/agent/`), so callers across web, mobile, MCP, and CLI can omit `threadId` to continue their latest thread. The agent runs `subquadratic/subq-savant-1.5` via OpenRouter with `bash`, `view_image`, and live web search inside a persistent per-user Boat or Cubicle sandbox (selected by `DISPOSABL_SANDBOX_PROVIDER`).
+Each user has a persistent chat thread managed by the `agent` local component (`convex/components/agent/`), so callers across web, mobile, MCP, and CLI can omit `threadId` to continue their latest thread. The agent runs `subquadratic/subq-savant-1.5` via OpenRouter with `bash`, `view_image`, `generate_image`, and live web search inside a persistent per-user Boat or Cubicle sandbox (selected by `DISPOSABL_SANDBOX_PROVIDER`).
 Sandboxes start lazily on the first tool call and auto-authenticate the Disposabl CLI (`DISPOSABL_API_KEY` and `DISPOSABL_API_ORIGIN`, revoked when the sandbox stops), GitHub (`GH_TOKEN`, `GITHUB_TOKEN`), and Convex (`CONVEX_OVERRIDE_ACCESS_TOKEN`, `CONVEX_ACCESS_TOKEN`).
-The corresponding MCP tools and key scopes are `v2_agent_sendMessage`, `v2_agent_getMessages`, `v2_agent_getStatus`, and `v2_agent_stopMessage`.
+The corresponding MCP tools and key scopes are `agent_sendMessage`, `agent_getMessages`, `agent_getStatus`, and `agent_stopMessage`.
 
 To exercise a tool call, send a message and read your persistent chat as it streams.
 
 ```sh
-curl -fsS "$CONVEX_SITE_URL/api/v2/agent/sendMessage" -H "Authorization: Bearer $API_KEY" \
+curl -fsS "$CONVEX_SITE_URL/api/agent/sendMessage" -H "Authorization: Bearer $API_KEY" \
   --json '{"message":"Run uname -a with bash and report the result."}'
-curl -fsSG "$CONVEX_SITE_URL/api/v2/agent/getMessages" -H "Authorization: Bearer $API_KEY" \
+curl -fsSG "$CONVEX_SITE_URL/api/agent/getMessages" -H "Authorization: Bearer $API_KEY" \
   --data-urlencode 'args={"paginationOpts":{"cursor":null,"numItems":20},"streamArgs":{"kind":"list"}}'
-curl -fsSG "$CONVEX_SITE_URL/api/v2/agent/getStatus" -H "Authorization: Bearer $API_KEY"
+curl -fsSG "$CONVEX_SITE_URL/api/agent/getStatus" -H "Authorization: Bearer $API_KEY"
 ```
 
 `sendMessage` returns `{ threadId, userMessageId, assistantMessageId, steered }`. If a turn is already running when another message arrives, the message is saved into the thread (`steered: true`) and picked up mid-turn without restarting the sandbox or launching a competing workflow.
@@ -409,14 +409,14 @@ To send files, use `api.files.generateUploadUrl` with the file's content type,
 then upload using the returned method and exact `contentType` header. Pass
 `attachments: [{ fileId, storageId, filename }]` with or without `message`.
 Include the POST response's `storageId` on first use. Omit it for PUT uploads.
-The filename is optional. [`sendMessage`](convex/v2/agent/internal.ts)
+The filename is optional. [`sendMessage`](convex/agent/internal.ts)
 resolves attachment metadata from the files component. Attachments can be up to
 100 MB per file and 500 MB combined per message.
 
 Pass `continueCursor` as the next page's `paginationOpts.cursor`. For live
 updates, pass `streamArgs: { kind: "deltas", cursors: [{ streamId, cursor: 0 }] }`
 using an ID from `streams.messages`. Advance the cursor to the last delta's
-`end`. POST `{}` to `/api/v2/agent/stopMessage` to cancel the active reply and any
+`end`. POST `{}` to `/api/agent/stopMessage` to cancel the active reply and any
 queued steered messages. Before a user's first message, reads return an empty
 page and stop returns `false`.
 

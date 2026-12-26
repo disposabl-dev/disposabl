@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { ActionCtx } from "../convex/_generated/server";
-import { hasDirectWebSearchTool, injectWebSearchTool, MODEL_ID } from "../convex/v2/agent/openRouter";
+import { hasDirectWebSearchTool, injectWebSearchTool, MODEL_ID } from "../convex/agent/openRouter";
 import {
   clampMaxResults,
   createParallelWebSearchTool,
   hasNativeWebSearch,
   normalizeDomains,
   shouldUseDirectParallelSearch,
-} from "../convex/v2/agent/webSearch";
+} from "../convex/agent/webSearch";
 
 const fakeCtx = {} as ActionCtx;
 
@@ -103,7 +103,7 @@ describe("direct Parallel web_search tool", () => {
         return async (usage) => {
           settled.push(usage as unknown as Record<string, unknown>);
         };
-      }) as typeof import("../convex/v2/billing").reserve,
+      }) as typeof import("../convex/billing").reserve,
       fetchImpl: (async (url, init) => {
         calls.push({ url: String(url), init });
         return new Response(
@@ -181,7 +181,7 @@ describe("direct Parallel web_search tool", () => {
       isHalted: async () => false,
       reserveImpl: (async () => async (usage) => {
         settled.push(usage as unknown as Record<string, unknown>);
-      }) as typeof import("../convex/v2/billing").reserve,
+      }) as typeof import("../convex/billing").reserve,
       fetchImpl: (async () =>
         new Response("unauthorized key pk_secret_leak_check", { status: 401 })) as typeof fetch,
     });
@@ -210,7 +210,7 @@ describe("direct Parallel web_search tool", () => {
       reserveImpl: (async () => {
         reservedCount += 1;
         return async () => {};
-      }) as typeof import("../convex/v2/billing").reserve,
+      }) as typeof import("../convex/billing").reserve,
     });
 
     await expect(
@@ -233,7 +233,7 @@ describe("direct Parallel web_search tool", () => {
       isHalted: async () => false,
       reserveImpl: (async () => async (usage) => {
         settled.push(usage as unknown as Record<string, unknown>);
-      }) as typeof import("../convex/v2/billing").reserve,
+      }) as typeof import("../convex/billing").reserve,
       fetchImpl: (async () =>
         new Response(null, { status: 302, headers: { Location: "https://evil.example" } })) as typeof fetch,
     });
@@ -260,7 +260,7 @@ describe("direct Parallel web_search tool", () => {
       reserveImpl: (async () => {
         reservedCount += 1;
         return async () => {};
-      }) as typeof import("../convex/v2/billing").reserve,
+      }) as typeof import("../convex/billing").reserve,
     });
 
     await expect(

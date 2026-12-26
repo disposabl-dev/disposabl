@@ -8,7 +8,7 @@ export default function Layout() {
   return (
     <WebAuthProvider
       api={api.auth as unknown as AuthApi}
-      deleteAccount={api.v2.users.deleteAccount}
+      deleteAccount={api.users.deleteAccount}
       features={features}
     >
       <Slot />

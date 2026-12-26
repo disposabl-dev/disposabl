@@ -8,9 +8,9 @@ import {
   CubicleError,
   cubicleTemplateBoxName,
   isIncompatibleMemoryError,
-} from "../convex/v2/agent/cubicleClient";
-import { detectImageMime } from "../convex/v2/agent/sandbox";
-import { formatProviderLabel, resolveSandboxProvider, sandboxRefFor } from "../convex/v2/agent/sandboxProvider";
+} from "../convex/agent/cubicleClient";
+import { detectImageMime } from "../convex/agent/sandbox";
+import { formatProviderLabel, resolveSandboxProvider, sandboxRefFor } from "../convex/agent/sandboxProvider";
 import {
   buildPreviewHeaders,
   buildTunnelWsTarget,

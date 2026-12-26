@@ -7,7 +7,7 @@ export default function Layout() {
   return (
     <NativeAuthProvider
       auth={api.auth as unknown as AuthApi}
-      deleteAccount={api.v2.users.deleteAccount}
+      deleteAccount={api.users.deleteAccount}
       features={features}
       installMacMenu={Boolean(project.platforms?.includes('macos'))}
     />

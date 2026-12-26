@@ -24,7 +24,6 @@ import {
   readStorage,
   writeStorage,
 } from '../../lib/native'
-import type { StoreKind } from '../../lib/publishingData'
 import type { SettingsFocusSection } from '../settings/SettingsView'
 import { registerMobileSettingsItem } from '../../lib/mobileSettingsRegistry'
 import type {
@@ -64,11 +63,6 @@ export type InstallSheetRequest = {
   preview?: boolean
   branchLabel?: string
   siblings?: AppDeployment[]
-}
-
-export type PublishSheetRequest = {
-  app: AppItem
-  store: StoreKind
 }
 
 export type DomainsSheetRequest = {
@@ -177,9 +171,6 @@ export type WorkspaceContextValue = {
   installSheet: InstallSheetRequest | null
   openInstallSheet: (req: InstallSheetRequest) => void
   closeInstallSheet: () => void
-  publishSheet: PublishSheetRequest | null
-  openPublishSheet: (req: PublishSheetRequest) => void
-  closePublishSheet: () => void
   domainsSheet: DomainsSheetRequest | null
   openDomainsSheet: (req: DomainsSheetRequest) => void
   closeDomainsSheet: () => void
@@ -277,7 +268,6 @@ function WorkspaceProviderInner({
   const [appSection, setAppSection] = useState<AppSection>('details')
   const [plansModalOpen, setPlansModalOpen] = useState(false)
   const [installSheet, setInstallSheet] = useState<InstallSheetRequest | null>(null)
-  const [publishSheet, setPublishSheet] = useState<PublishSheetRequest | null>(null)
   const [domainsSheet, setDomainsSheet] = useState<DomainsSheetRequest | null>(null)
   const [appSettingsSheet, setAppSettingsSheet] = useState<AppSettingsSheetRequest | null>(null)
   const [shareSheet, setShareSheet] = useState<ShareSheetRequest | null>(null)
@@ -377,12 +367,10 @@ function WorkspaceProviderInner({
       setSelectedAppSlug(resolvedKey)
       if (!resolvedKey) {
         setAppSection('details')
-        setPublishSheet(null)
       }
       if (openAppsTab) {
         const nextSection: AppSection = 'details'
         setAppSection(nextSection)
-        setPublishSheet(null)
         setActiveTabState('apps')
         if (onNavigateTab) onNavigateTab('apps')
         queueMicrotask(() => syncRouteUrl('apps', resolvedKey, nextSection))
@@ -510,14 +498,6 @@ function WorkspaceProviderInner({
       setDomainsSheet(null)
       setSelectedAppSlug(routeKey)
       setAppSection(allowedSection)
-      if (allowedSection === 'publish' && targetApp) {
-        setPublishSheet({
-          app: targetApp,
-          store: targetApp.platforms.includes('ios') ? 'apple' : 'play',
-        })
-      } else {
-        setPublishSheet(null)
-      }
       if (!isSplit) {
         setActiveTabState('apps')
         if (onNavigateTab) onNavigateTab('apps')
@@ -528,18 +508,6 @@ function WorkspaceProviderInner({
   )
 
   const closeInstallSheet = useCallback(() => setInstallSheet(null), [])
-  const openPublishSheet = useCallback(
-    (req: PublishSheetRequest) => {
-      openAppSection(req.app, 'publish')
-      setPublishSheet(req)
-    },
-    [openAppSection],
-  )
-  const closePublishSheet = useCallback(() => {
-    setPublishSheet(null)
-    setAppSection('details')
-    queueMicrotask(() => syncRouteUrl('apps', selectedAppSlug, 'details'))
-  }, [selectedAppSlug])
   const openAppSettingsSheet = useCallback(
     (req: AppSettingsSheetRequest) => {
       openAppSection(req.app, 'settings')
@@ -556,15 +524,9 @@ function WorkspaceProviderInner({
           setSelectedAppSlug(appRouteKey(match))
           setActiveTabState('apps')
           setAppSection(safeSection)
-          setPublishSheet(
-            safeSection === 'publish'
-              ? { app: match, store: match.platforms.includes('ios') ? 'apple' : 'play' }
-              : null,
-          )
           return
         }
       }
-      setPublishSheet(null)
       setAppSection('details')
       if (route.hasExplicitTab) setActiveTabState(route.tab)
       if (route.appSlug) setSelectedAppSlug(route.appSlug)
@@ -617,7 +579,7 @@ function WorkspaceProviderInner({
           if (officialUrl) {
             void openExternalUrl(officialUrl)
           } else {
-            setPublishSheet({ app, store: target === 'ios' ? 'apple' : 'play' })
+            showToast('Store listing not available yet')
           }
           return
         }
@@ -653,9 +615,6 @@ function WorkspaceProviderInner({
     const safeSection: AppSection = !isOwner ? 'details' : pendingAppRoute.section
     setSelectedAppSlug(appRouteKey(match))
     setAppSection(safeSection)
-    if (safeSection === 'publish') {
-      setPublishSheet({ app: match, store: match.platforms.includes('ios') ? 'apple' : 'play' })
-    }
   }, [apps, pendingAppRoute, setSelectedAppSlug])
 
   useEffect(() => {
@@ -730,9 +689,6 @@ function WorkspaceProviderInner({
       installSheet,
       openInstallSheet: setInstallSheet,
       closeInstallSheet,
-      publishSheet,
-      openPublishSheet,
-      closePublishSheet,
       domainsSheet,
       openDomainsSheet: setDomainsSheet,
       closeDomainsSheet,
@@ -781,7 +737,6 @@ function WorkspaceProviderInner({
       chatActive,
       closeInstallSheet,
       closeNearbySheet,
-      closePublishSheet,
       closeDomainsSheet,
       connectProvider,
       connections,
@@ -813,7 +768,6 @@ function WorkspaceProviderInner({
       pendingAppsSearchFocus,
       plansModalOpen,
       previewSheetOpen,
-      publishSheet,
       domainsSheet,
       reportContent,
       selectApp,

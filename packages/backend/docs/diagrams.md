@@ -7,11 +7,11 @@ Generated from `convex/machines.ts` by `bun run diagrams`. Do not edit by hand.
 ```mermaid
 flowchart LR
   desktopRequest["desktopRequest<br/>desktopRequests.state"]
-  v2ConnectionFlow["v2ConnectionFlow<br/>v2ConnectionFlows.state"]
-  v2App["v2App<br/>v2Apps.state"]
-  v2Preview["v2Preview<br/>v2Previews.state"]
-  v2Deployment["v2Deployment<br/>v2Deployments.state"]
-  v2Domain["v2Domain<br/>v2Domains.state"]
+  connectionFlow["connectionFlow<br/>connectionFlows.state"]
+  app["app<br/>apps.state"]
+  preview["preview<br/>previews.state"]
+  deployment["deployment<br/>deployments.state"]
+  domain["domain<br/>domains.state"]
 ```
 
 ## desktopRequest
@@ -91,7 +91,7 @@ From `approved`:
 - `CANCEL (client)` [notExpired] → `cancelled`. The desktop client discards the approved session without collecting it.
 - `EXPIRE at expiresAt` → `expired`. Erases an approved session that was never collected before the deadline.
 
-## v2ConnectionFlow
+## connectionFlow
 
 Short-lived v2 GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.
 
@@ -114,7 +114,7 @@ exchanging the authorization code.
   completed : completedAt
   note right of completed
 Verified credentials were saved to
-v2Connections.
+connections.
   end note
   state "superseded" as superseded
   note right of superseded
@@ -152,11 +152,11 @@ From `pending`:
 From `claimed`:
 
 - The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if exchange misses the deadline.
-- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Saves verified credentials on v2Connections and auto-resumes paused v2 app creations.
+- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Saves verified credentials on connections and auto-resumes paused v2 app creations.
 - `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow on restart or disconnect.
 - `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if persistence missed the deadline.
 
-## v2App
+## app
 
 Resumable v2 app creation lifecycle: provisions GitHub, Convex, and write-ahead keys/secrets without ever recreating completed resources.
 
@@ -319,7 +319,7 @@ From `deleting`:
 - `ABORT_DELETE(deleteSeq) (server)` [2. matchesDeleteSeq, restoreRetryWait] → `retry_wait`. Restores retry_wait checkpoint when deletion fails before any remote delete is sent.
 - `ABORT_DELETE(deleteSeq) (server)` [3. matchesDeleteSeq, restoreNeedsAttention] → `needs_attention`. Restores needs_attention checkpoint when deletion fails before any remote delete is sent.
 
-## v2Preview
+## preview
 
 A branch or pull request preview environment for a v2 app, auto-archiving after 14 days of inactivity with one-step Convex resume.
 
@@ -407,7 +407,7 @@ From `archived`:
 - `PUBLISH(siteUrl) (server)` → `published`. Republishes the archived preview when a new web build succeeds.
 - `ARCHIVE_STALE_PUBLISH(siteUrl) (server)` [siteUrlChanged] → `archiving`. Pauses a different Convex deployment URL if a stale pre-close build finished with a new origin.
 
-## v2Deployment
+## deployment
 
 A platform build or OTA deployment for a v2 app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.
 
@@ -523,7 +523,7 @@ From `skipped`:
 - `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Accepts a late success result or a newer successful job.
 - `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] → `error`. Accepts a late error result or a newer failed job.
 
-## v2Domain
+## domain
 
 A custom domain attached to a Convex deployment, starting unverified with automatic DNS recheck backoff until Convex verifies it permanently.
 
