@@ -533,37 +533,126 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     expect(storeReady({ GOOGLE_PLAY_SERVICE_ACCOUNT: "{}" }, "google")).toBe(true);
   });
 
-  it("guards /payments/store webhook endpoint with STORE_WEBHOOK_SECRET via ?key= and ?token=", async () => {
+  it("runs mobile prepare -> sync -> balance and /payments/store webhook end-to-end", async () => {
+    const { generateKeyPairSync } = await import("node:crypto");
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+
+    process.env.AUTUMN_SECRET_KEY = "am_sk_test_disposabl_mobile";
     process.env.CONVEX_SITE_URL = "https://some.convex.site";
     process.env.STORE_WEBHOOK_SECRET = "webhook_secret_42";
-    const t = setupConvexPaymentsTest();
+    process.env.APP_STORE_ISSUER_ID = "issuer-uuid";
+    process.env.APP_STORE_KEY_ID = "KEY1234567";
+    process.env.APP_STORE_PRIVATE_KEY = pem;
 
-    const unauth = await t.fetch("/payments/store", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    expect(unauth.status).toBe(401);
+    const expires = Date.now() + 30 * 86_400_000;
+    const state = {
+      subscriptions: [] as Array<{
+        id: string;
+        plan_id: string;
+        status: string;
+        past_due: boolean;
+        expires_at: number | null;
+      }>,
+      credits: 0,
+    };
+    const restoreAutumn = mockAutumn(state);
+    const autumnFetch = globalThis.fetch;
 
-    const wrongSecret = await t.fetch("/payments/store?key=wrong", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    expect(wrongSecret.status).toBe(401);
+    const makeJws = (payload: Record<string, unknown>) =>
+      `${Buffer.from('{"alg":"ES256"}').toString("base64url")}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.sig`;
 
-    const keyIgnored = await t.fetch("/payments/store?key=webhook_secret_42", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    expect(keyIgnored.status).toBe(204);
+    let boundToken = "";
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.storekit-sandbox.apple.com/inApps/v1/transactions/500001") {
+        return Response.json({
+          signedTransactionInfo: makeJws({
+            productId: "disposabl_factory",
+            transactionId: "500001",
+            originalTransactionId: "500001",
+            bundleId: "dev.disposabl.mobile",
+            environment: "Sandbox",
+            quantity: 1,
+            appAccountToken: boundToken,
+            type: "Auto-Renewable Subscription",
+            expiresDate: expires,
+          }),
+        });
+      }
+      if (url === "https://api.storekit-sandbox.apple.com/inApps/v1/transactions/500002") {
+        return Response.json({
+          signedTransactionInfo: makeJws({
+            productId: "credits_500_topup",
+            transactionId: "500002",
+            originalTransactionId: "500002",
+            bundleId: "dev.disposabl.mobile",
+            environment: "Sandbox",
+            quantity: 1,
+            appAccountToken: boundToken,
+            type: "Consumable",
+          }),
+        });
+      }
+      return autumnFetch(input, init);
+    }) as typeof fetch;
 
-    const tokenIgnored = await t.fetch("/payments/store?token=webhook_secret_42", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    expect(tokenIgnored.status).toBe(204);
+    try {
+      const t = setupConvexPaymentsTest();
+      const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+      const authed = t.withIdentity({ subject: userId });
+
+      // 1. Mobile client prepares a purchase and receives the user's opaque storeToken UUID
+      boundToken = await authed.action(api.payments.prepare, {
+        store: "apple",
+        productId: "disposabl_factory",
+      });
+      expect(boundToken).toMatch(/^[0-9a-f-]{36}$/);
+
+      // 2. Mobile client syncs the StoreKit transaction and credits appear in Autumn
+      await authed.action(api.payments.sync, {
+        receipt: { store: "apple", token: "500001", subscription: true },
+      });
+      const afterSub = await authed.action(api.payments.current, {});
+      expect(afterSub).toMatchObject({
+        credits: 10_000,
+        plan: "disposabl_factory",
+        source: "apple",
+        apple: true,
+      });
+
+      // 3. Store webhook rejects missing/invalid secret and credits a recognized Apple top-up
+      const unauth = await t.fetch("/payments/store", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(unauth.status).toBe(401);
+
+      const wrongSecret = await t.fetch("/payments/store?token=wrong", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(wrongSecret.status).toBe(401);
+
+      const signedTx = makeJws({
+        transactionId: "500002",
+        bundleId: "dev.disposabl.mobile",
+        productId: "credits_500_topup",
+      });
+      const signedPayload = makeJws({ data: { signedTransactionInfo: signedTx } });
+      const webhookRes = await t.fetch("/payments/store?token=webhook_secret_42", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signedPayload }),
+      });
+      expect(webhookRes.status).toBe(204);
+
+      const afterTopup = await authed.action(api.payments.current, {});
+      expect(afterTopup.credits).toBe(10_500);
+    } finally {
+      restoreAutumn();
+    }
   });
 });

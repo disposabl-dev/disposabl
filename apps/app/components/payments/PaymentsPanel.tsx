@@ -75,11 +75,13 @@ function PaymentsPanelContent({
 
   const activePlan = plans.find((p) => p.id === status?.plan) ?? null
   const storeUnavailable = !!store && !!status && !storeEnabled
-  const pricesLoading = !!store && storeEnabled && offersLoading && !offers
+  const pricesLoading =
+    !!store &&
+    (!status || (storeEnabled && (offersLoading || offers === undefined) && !offersFailed))
 
   const priceLabel = (product: Product) => {
     const suffix = isSubscription(product) ? '/mo' : ''
-    if (store && storeEnabled) {
+    if (store) {
       const local = offers?.[product.id]?.price
       return local ? local + suffix : '—'
     }
@@ -167,7 +169,12 @@ function PaymentsPanelContent({
                 !!status?.source &&
                 (store ? status.source !== store.id : status.source !== 'web')
               const disabled =
-                busy || isCurrent || otherStoreActive || storeUnavailable || pricesLoading
+                busy ||
+                !status ||
+                isCurrent ||
+                otherStoreActive ||
+                storeUnavailable ||
+                pricesLoading
 
               return (
                 <div key={plan.id} className="flex flex-col gap-3 p-4">
@@ -227,7 +234,7 @@ function PaymentsPanelContent({
 
             {topups.map((pack) => {
               const isPending = pendingProductId === pack.id
-              const disabled = busy || storeUnavailable || pricesLoading
+              const disabled = busy || !status || storeUnavailable || pricesLoading
               const price = priceLabel(pack)
               return (
                 <div key={pack.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
