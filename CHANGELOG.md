@@ -11,6 +11,15 @@ Control who can view or collaborate on every app with Private, Unlisted, and Pub
 - Invite collaborators by email as **Read only** (app overview & production downloads with zero GitHub/Convex details) or **Write** (adds previews, preview resume, and deployments).
 - Logged-out invitees see a minimal app invite screen with an **Accept Invite** flow that returns straight to the app after sign-up or sign-in; signed-in invitees see shared apps automatically in their Apps list with a **Read only** or **Collaborator** badge.
 
+### Simplified payments, CLI billing links, and payments guide
+Platforms: Web, iOS, Android, Mac, CLI
+
+Streamlined payments across Web, iOS, Android, and the CLI while adding the Payments & Paywalls guide to Disposabl Docs.
+
+- Simplified billing storage and payment verification so mobile in-app purchases run with less backend overhead and cleaner store price loading.
+- Added billing portal links alongside balance checks (now listing available plans and credit packs) and checkout links in the Disposabl CLI.
+- Published the Payments & Paywalls guide in Docs covering Apple App Store, Google Play, Stripe web/CLI checkout, and paywall best practices.
+
 ### New design craft, workflow, and code review documentation
 Platforms: Web, CLI
 

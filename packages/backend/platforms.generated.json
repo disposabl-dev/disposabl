@@ -2545,7 +2545,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Read your current subscription and remaining credits directly from Autumn.",
+      "description": "Read your current subscription, remaining credits, and available catalog products from Autumn.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -2580,9 +2580,6 @@
                 ]
               },
               {
-                "const": "test"
-              },
-              {
                 "const": "web"
               },
               {
@@ -2599,13 +2596,48 @@
           "google": {
             "type": "boolean"
           },
-          "testStores": {
+          "products": {
             "type": "array",
             "items": {
-              "enum": [
-                "apple",
-                "google"
-              ]
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "subscription",
+                    "topup"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "tagline": {
+                  "type": "string"
+                },
+                "dollars": {
+                  "type": "number"
+                },
+                "credits": {
+                  "type": "number"
+                },
+                "interval": {
+                  "enum": [
+                    "month",
+                    "year"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "tagline",
+                "dollars",
+                "credits"
+              ],
+              "additionalProperties": false
             }
           }
         },
@@ -2616,7 +2648,7 @@
           "sandbox",
           "apple",
           "google",
-          "testStores"
+          "products"
         ],
         "additionalProperties": false
       }
@@ -2627,7 +2659,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Create a hosted browser checkout link for a subscription or credit top-up.",
+      "description": "Create a hosted Stripe browser checkout link via Autumn for a subscription or credit top-up (defaults to the first catalog plan when productId is omitted).",
       "platforms": {
         "api": true,
         "mcp": true
@@ -2639,9 +2671,39 @@
             "type": "string"
           }
         },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "productId": {
+            "type": "string"
+          }
+        },
         "required": [
+          "url",
           "productId"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "payments/portal",
+      "name": "payments_portal",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Create a hosted Stripe customer billing portal link via Autumn to manage an active web subscription.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       },
       "outputSchema": {

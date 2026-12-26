@@ -14,7 +14,6 @@ import { createStore } from '../../generated/store'
 import { DisposablMark } from '../design/Brand'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
-import { TestStoreDialog } from './TestStoreDialog'
 
 export { usePaymentsSession, usePaymentStatus }
 
@@ -25,25 +24,6 @@ export const disposablPaymentsApi: PaymentsApi = {
   open: api.payments.open,
   prepare: api.payments.prepare,
   sync: api.payments.sync,
-  testStore: {
-    begin: api.testStore.begin,
-    confirm: api.testStore.confirm,
-    endSubscription: api.testStore.endSubscription,
-  } as unknown as PaymentsApi['testStore'],
-}
-
-function PaymentsTestStoreOverlay() {
-  const session = usePaymentsSession()
-  if (!session?.testOrder) return null
-  return (
-    <TestStoreDialog
-      order={session.testOrder}
-      busy={session.busy}
-      error={session.notice}
-      onClose={session.cancelTestOrder}
-      onConfirm={() => void session.confirmTestOrder()}
-    />
-  )
 }
 
 export function DisposablPaymentsProvider({
@@ -61,7 +41,6 @@ export function DisposablPaymentsProvider({
       enabled={enabled}
     >
       {children}
-      <PaymentsTestStoreOverlay />
     </PaymentsProvider>
   )
 }
@@ -78,12 +57,15 @@ function PaymentsPanelContent({
   const {
     status,
     offers,
+    offersLoading,
+    offersFailed,
     storeEnabled,
-    testing,
     failed,
     notice,
     busy,
+    pendingProductId,
     refresh,
+    reloadOffers,
     buy,
     manage,
     restore,
@@ -92,12 +74,15 @@ function PaymentsPanelContent({
   const store = disposablStore
 
   const activePlan = plans.find((p) => p.id === status?.plan) ?? null
-  const storeUnavailable = !!store && !storeEnabled && !testing
-  const pricesLoading = !!store && storeEnabled && offers === undefined
+  const storeUnavailable = !!store && !!status && !storeEnabled
+  const pricesLoading =
+    !!store &&
+    ((!status && !failed) ||
+      (storeEnabled && (offersLoading || offers === undefined) && !offersFailed))
 
   const priceLabel = (product: Product) => {
     const suffix = isSubscription(product) ? '/mo' : ''
-    if (store && storeEnabled) {
+    if (store) {
       const local = offers?.[product.id]?.price
       return local ? local + suffix : '—'
     }
@@ -121,14 +106,11 @@ function PaymentsPanelContent({
               {status ? Math.floor(status.credits).toLocaleString() : failed ? '—' : '…'}
             </span>
           </div>
-          {(activePlan || (status?.sandbox && status?.source === 'test')) && (
+          {activePlan ? (
             <div className="flex flex-wrap items-center justify-end gap-1.5">
-              {activePlan ? <Badge variant="secondary">{activePlan.name}</Badge> : null}
-              {status?.sandbox && status?.source === 'test' ? (
-                <Badge variant="outline">Test mode</Badge>
-              ) : null}
+              <Badge variant="secondary">{activePlan.name}</Badge>
             </div>
-          )}
+          ) : null}
         </div>
 
         {showBalanceActions && (
@@ -140,7 +122,7 @@ function PaymentsPanelContent({
             )}
             {activePlan && (
               <Button variant="outline" size="sm" disabled={busy} onClick={() => void manage()}>
-                {status?.source === 'test' ? 'End test plan' : 'Manage plan'}
+                Manage plan
               </Button>
             )}
             {failed && (
@@ -161,27 +143,39 @@ function PaymentsPanelContent({
         </p>
       )}
 
+      {store && storeEnabled && offersFailed && !offers && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2">
+          <span className="text-xs text-muted-foreground">Couldn’t load store prices.</span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || offersLoading}
+            onClick={() => void reloadOffers()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
       {expanded && (
         <div className="flex flex-col gap-3">
           <div className="divide-y divide-border overflow-hidden rounded-xl bg-muted/40">
             {plans.map((plan) => {
               const isCurrent = status?.plan === plan.id
+              const isPending = pendingProductId === plan.id
               const isFeatured =
                 plans.length > 1 && plan.dollars === Math.max(...plans.map((p) => p.dollars))
               const otherStoreActive =
                 !!activePlan &&
                 !!status?.source &&
-                (store
-                  ? status.source !== store.id && status.source !== 'test'
-                  : status.source !== 'web')
-              const offerMissing = !!store && storeEnabled && !offers?.[plan.id]
+                (store ? status.source !== store.id : status.source !== 'web')
               const disabled =
                 busy ||
+                !status ||
                 isCurrent ||
                 otherStoreActive ||
                 storeUnavailable ||
-                pricesLoading ||
-                offerMissing
+                pricesLoading
 
               return (
                 <div key={plan.id} className="flex flex-col gap-3 p-4">
@@ -206,7 +200,7 @@ function PaymentsPanelContent({
                         ) : null}
                       </div>
                       <span className="text-sm font-semibold text-foreground tabular-nums">
-                        {priceLabel(plan)}
+                        {pricesLoading ? '…' : priceLabel(plan)}
                       </span>
                     </div>
                     <span className="text-xs text-muted-foreground tabular-nums">
@@ -225,15 +219,24 @@ function PaymentsPanelContent({
                     disabled={disabled}
                     onClick={() => void buy(plan)}
                   >
-                    {isCurrent ? 'Current' : activePlan ? 'Switch' : 'Choose'}
+                    {isCurrent
+                      ? 'Current'
+                      : isPending
+                        ? store
+                          ? 'Connecting to store…'
+                          : 'Opening checkout…'
+                        : activePlan
+                          ? 'Switch'
+                          : 'Choose'}
                   </Button>
                 </div>
               )
             })}
 
             {topups.map((pack) => {
-              const offerMissing = !!store && storeEnabled && !offers?.[pack.id]
-              const disabled = busy || storeUnavailable || pricesLoading || offerMissing
+              const isPending = pendingProductId === pack.id
+              const disabled = busy || !status || storeUnavailable || pricesLoading
+              const price = priceLabel(pack)
               return (
                 <div key={pack.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
                   <div className="flex flex-col gap-0.5">
@@ -248,7 +251,15 @@ function PaymentsPanelContent({
                     disabled={disabled}
                     onClick={() => void buy(pack)}
                   >
-                    Buy {priceLabel(pack)}
+                    {isPending
+                      ? store
+                        ? 'Connecting…'
+                        : 'Opening…'
+                      : pricesLoading
+                        ? 'Loading…'
+                        : price === '—'
+                          ? 'Buy'
+                          : `Buy ${price}`}
                   </Button>
                 </div>
               )
@@ -310,20 +321,7 @@ function StandalonePaymentsPanel({
     catalog,
     store: disposablStore,
   })
-  return (
-    <>
-      <PaymentsPanelContent session={session} defaultExpanded={defaultExpanded} site={site} />
-      {session.testOrder ? (
-        <TestStoreDialog
-          order={session.testOrder}
-          busy={session.busy}
-          error={session.notice}
-          onClose={session.cancelTestOrder}
-          onConfirm={() => void session.confirmTestOrder()}
-        />
-      ) : null}
-    </>
-  )
+  return <PaymentsPanelContent session={session} defaultExpanded={defaultExpanded} site={site} />
 }
 
 export function PaymentsPanel({

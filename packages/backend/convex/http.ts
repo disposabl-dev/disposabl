@@ -1,11 +1,11 @@
 import { emailFlowPaths } from "@disposabl/kit/routes";
 import { feedbackRelayPath } from "@disposabl/kit/server/feedback";
 import { createHttpRouter } from "@disposabl/kit/server/lib/http";
-import { notification } from "@disposabl/kit/server/payments/stores";
+import { storeWebhook } from "@disposabl/kit/server/payments/api";
 import { features, paymentsEnabled } from "./features";
-import { storeConfig } from "../../../payments";
+import { catalog } from "../../../payments";
 import platforms from "../platforms.generated.json";
-import { components, internal } from "./_generated/api";
+import { components } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
 import { callback } from "./v2/connections/flows";
 import { relayFeedback } from "./deployments/feedback";
@@ -56,17 +56,7 @@ if (paymentsEnabled) {
   http.route({
     method: "POST",
     path: "/payments/store",
-    handler: httpAction(async (ctx, request) => {
-      const secret = env.STORE_WEBHOOK_SECRET;
-      const params = new URL(request.url).searchParams;
-      const provided = params.get("key") ?? params.get("token");
-      if (!secret || provided !== secret) {
-        return new Response(null, { status: 401 });
-      }
-      const receipt = notification(await request.json(), storeConfig);
-      if (receipt) await ctx.runAction(internal.stores.reconcile, { receipt });
-      return new Response(null, { status: 204 });
-    }),
+    handler: storeWebhook({ env, features, catalog }),
   });
 }
 

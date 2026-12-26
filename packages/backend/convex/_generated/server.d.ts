@@ -78,7 +78,6 @@ type Env = {
   readonly RESEND_INBOUND_DOMAIN: string | undefined;
   readonly RESEND_WEBHOOK_SECRET: string | undefined;
   readonly REVYL_API_KEY: string | undefined;
-  readonly STORE_TEST_MODE: string | undefined;
   readonly STORE_WEBHOOK_SECRET: string | undefined;
 };
 
