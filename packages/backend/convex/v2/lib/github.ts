@@ -235,7 +235,7 @@ export async function verifyGithubAccess(
         };
       }
     } catch (err) {
-      if (err instanceof RequestError && (err.status === 403 || err.status === 404)) {
+      if (err instanceof RequestError && !isRateLimited(err) && (err.status === 403 || err.status === 404)) {
         return {
           ok: false,
           kind: "failed",

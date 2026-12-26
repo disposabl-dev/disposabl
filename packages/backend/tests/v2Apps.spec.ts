@@ -841,4 +841,62 @@ describe("v2/apps resumable creation state machine", () => {
     expect(replayed.status).toBe("ready");
     expect(await t.run((ctx) => ctx.db.system.query("_storage").collect())).toHaveLength(1);
   });
+
+  test("treats GitHub 403 rate limits on org membership checks as transient in preflight and create", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+    await seedConnections(t, userId);
+
+    let membershipCalls = 0;
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      if (url === "https://api.convex.dev/v1/teams/42/projects?limit=100") return jsonRes({ items: [], pagination: { hasMore: false } }, 200, url);
+      if (url === "https://api.github.com/app/installations/101") {
+        return jsonRes({ id: 101, app_slug: "disposabl-dev", suspended_at: null, account: { type: "Organization", login: "acme-org" } }, 200, url);
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        membershipCalls++;
+        if (membershipCalls <= 2) {
+          const res = new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+            status: 403,
+            headers: { "Content-Type": "application/json", "x-ratelimit-remaining": "0", "retry-after": "60" },
+          });
+          Object.defineProperty(res, "url", { value: url });
+          return res;
+        }
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === "https://api.github.com/orgs/acme-org/repos") {
+        return jsonRes({ id: 9500, name: "rate-limited", private: true, owner: { login: "acme-org" } }, 201, url);
+      }
+      if (url === "https://api.convex.dev/v1/teams/42/create_project") {
+        return jsonRes({ projectId: 5500, deploymentName: "rate-5500" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/deployments/rate-5500/create_deploy_key") {
+        return jsonRes({ deployKey: "prod:rate-5500|key" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/projects/5500/create_preview_deploy_key") {
+        return jsonRes({ previewDeployKey: "preview:acme-team:rate-limited|pkey" }, 200, url);
+      }
+      if (url.includes("/actions/secrets/public-key")) return jsonRes({ key_id: "pk_1", key: ghPublicKeyBase64 }, 200, url);
+      if (url.includes("/actions/secrets/")) return new Response(null, { status: 204 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    // 1. Preflight reports github_unavailable (NOT github_permission_denied)
+    const pre = await authed.action(api.v2.apps.index.preflight, { name: "Rate Limited" });
+    expect(pre.ok).toBe(false);
+    expect(pre.checks.github).toMatchObject({ ok: false, errorCode: "github_unavailable" });
+
+    // 2. Create lets transient rate limit through to startCreate so Workpool/state machine retries automatically
+    const started = await authed.action(api.v2.apps.index.create, { name: "Rate Limited", wait: false });
+    expect(started.status).toBe("creating_github");
+    await drainUntil(t, async () => (await authed.query(api.v2.apps.index.get, { appId: started.appId }))?.status === "ready");
+    const ready = await authed.query(api.v2.apps.index.get, { appId: started.appId });
+    expect(ready?.status).toBe("ready");
+    expect(membershipCalls).toBe(3);
+  });
 });
