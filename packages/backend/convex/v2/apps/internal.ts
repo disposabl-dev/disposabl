@@ -1,22 +1,26 @@
 import { ConvexError, v, type Infer } from "convex/values";
-import { internal } from "../../_generated/api";
+import { components, internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { internalMutation, internalQuery, platform } from "../../functions";
 import {
   ALLOWED_APP_ICON_TYPES,
   appOrigin,
+  brandDeployment,
   defaultPackageName,
   ensure,
   MAX_APP_ICON_BYTES,
   MAX_DNS_LABEL,
   sanitizeSvgIcon,
 } from "../../lib/core";
-import { v2App } from "../../machines";
+import { v2App, v2Deployment, v2Preview } from "../../machines";
 import schema, { secretTarget, v2AndroidKeystore } from "../../schema";
 import { appFeature, platform as platformValidator, v2AppConvex, v2AppErrorCode, v2AppGithub, v2AppStage } from "../../states";
-import { appConvex } from "../lib/convex";
-import { appGithub } from "../lib/github";
+import { runAppSync } from "../connections/internal";
+import { latestV2Deployments, v2DeploymentView, type V2DeploymentView } from "../deployments/internal";
+import { appConvex, deleteConvexProject } from "../lib/convex";
+import { appGithub, deleteGithubRepo } from "../lib/github";
+import { sealAndroidKeystore } from "../lib/google";
 
 const WAIT_TIMEOUT_MS = 25_000;
 
@@ -34,6 +38,26 @@ export const createActionFields = {
   wait: v.optional(v.boolean()),
 };
 
+export const updateAppFields = {
+  appId: v.id("v2Apps"),
+  name: v.optional(v.string()),
+  platforms: v.optional(v.array(platformValidator)),
+  features: v.optional(v.array(appFeature)),
+  iconStorageId: v.optional(v.id("_storage")),
+  iconSvg: v.optional(v.string()),
+  clearIcon: v.optional(v.boolean()),
+};
+
+export const deleteAppResult = v.object({
+  appId: v.id("v2Apps"),
+  deletedGithubRepo: v.boolean(),
+  deletedConvexProject: v.boolean(),
+  deletedPreviews: v.number(),
+  deletedDeployments: v.number(),
+  deletedFiles: v.number(),
+});
+export type DeleteAppResult = Infer<typeof deleteAppResult>;
+
 export const v2AppView = v.object({
   appId: v.id("v2Apps"),
   name: v.string(),
@@ -48,6 +72,7 @@ export const v2AppView = v.object({
     v.literal("retry_wait"),
     v.literal("needs_attention"),
     v.literal("ready"),
+    v.literal("deleting"),
   ),
   github: v.optional(v2AppGithub),
   convex: v.optional(v2AppConvex),
@@ -64,6 +89,42 @@ export const v2AppView = v.object({
   createdAt: v.number(),
 });
 export type V2AppView = Infer<typeof v2AppView>;
+
+export const v2AppSummary = v.object({
+  app: v2AppView,
+  deployments: v.array(v2DeploymentView),
+  previewCount: v.number(),
+  lastActivityAt: v.number(),
+});
+export type V2AppSummary = Infer<typeof v2AppSummary>;
+
+function validateAppName(raw: string): string {
+  const name = raw.trim();
+  const len = [...name].length;
+  ensure(
+    len >= 3 && len <= 100 && /[\p{L}\p{N}]/u.test(name) && !/[\p{Cc}]/u.test(name),
+    "Use a name of 3–100 characters containing a letter or number.",
+    400,
+  );
+  return name;
+}
+
+export async function presentV2AppSummary(ctx: QueryCtx, app: Doc<"v2Apps">): Promise<V2AppSummary> {
+  const [view, rawDeployments, pendingPreviews, publishedPreviews] = await Promise.all([
+    presentV2App(ctx, app),
+    latestV2Deployments(ctx, app._id, undefined, app.platforms),
+    ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending")).take(100),
+    ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published")).take(100),
+  ]);
+  const origin = appOrigin(app.state.slug);
+  const deployments: V2DeploymentView[] = rawDeployments.map((d) => brandDeployment(d, origin));
+  return {
+    app: view,
+    deployments,
+    previewCount: pendingPreviews.length + publishedPreviews.length,
+    lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)),
+  };
+}
 
 async function validateIcon(ctx: QueryCtx, iconStorageId: Id<"_storage">) {
   const meta = await ctx.db.system.get("_storage", iconStorageId);
@@ -270,6 +331,236 @@ export const deleteTempIcon = internalMutation({
   },
 });
 
+export const applyUpdate = internalMutation({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("v2Apps"),
+    name: v.optional(v.string()),
+    platforms: v.optional(v.array(platformValidator)),
+    features: v.optional(v.array(appFeature)),
+    iconStorageId: v.optional(v.id("_storage")),
+    clearIcon: v.optional(v.boolean()),
+  },
+  returns: v.object({
+    ready: v.boolean(),
+    needAndroidKeystore: v.boolean(),
+  }),
+  handler: async (ctx, { userId, appId, name, platforms, features, iconStorageId, clearIcon }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    ensure(app && app.userId === userId, "App not found.", 404);
+    ensure(app.state.kind !== "deleting", "Cannot update an app that is being deleted.", 409);
+
+    const patch: Partial<Pick<Doc<"v2Apps">, "name" | "platforms" | "features" | "iconStorageId">> = {};
+    if (name !== undefined) patch.name = validateAppName(name);
+
+    let nextPlatforms = app.platforms;
+    if (platforms !== undefined) {
+      nextPlatforms = [...new Set(["web" as const, ...platforms])];
+      if (nextPlatforms.length !== app.platforms.length || nextPlatforms.some((p, i) => app.platforms[i] !== p)) {
+        patch.platforms = nextPlatforms;
+      }
+    }
+
+    if (features !== undefined) {
+      const nextFeatures = normalizeFeatures(features);
+      if (nextFeatures.length !== app.features.length || nextFeatures.some((f, i) => app.features[i] !== f)) {
+        patch.features = nextFeatures;
+      }
+    }
+
+    const prevIcon = app.iconStorageId;
+    if (clearIcon) {
+      patch.iconStorageId = undefined;
+    } else if (iconStorageId !== undefined && iconStorageId !== prevIcon) {
+      await validateIcon(ctx, iconStorageId);
+      patch.iconStorageId = iconStorageId;
+    }
+
+    if (Object.keys(patch).length) await ctx.db.patch("v2Apps", appId, patch);
+    if (prevIcon && (clearIcon || (iconStorageId !== undefined && iconStorageId !== prevIcon))) {
+      if (await ctx.db.system.get("_storage", prevIcon)) await ctx.storage.delete(prevIcon);
+    }
+
+    const appConn = nextPlatforms.includes("android")
+      ? await ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique()
+      : null;
+
+    return {
+      ready: app.state.kind === "ready",
+      needAndroidKeystore: nextPlatforms.includes("android") && !appConn?.androidKeystore,
+    };
+  },
+});
+
+export const ensureAndroidKeystore = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), androidKeystore: v2AndroidKeystore },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId, androidKeystore }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId) return false;
+    const existing = await ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique();
+    if (!existing) {
+      await ctx.db.insert("v2AppConnections", { appId, androidKeystore });
+      return true;
+    }
+    if (!existing.androidKeystore) {
+      await ctx.db.patch("v2AppConnections", existing._id, { androidKeystore });
+      return true;
+    }
+    return false;
+  },
+});
+
+export const beginDelete = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
+  returns: v.object({
+    deleteSeq: v.number(),
+    github: v.optional(v2AppGithub),
+    convexProjectId: v.optional(v.number()),
+    account: v.union(schema.doc("v2Connections"), v.null()),
+  }),
+  handler: async (ctx, { userId, appId }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    ensure(app && app.userId === userId, "App not found.", 404);
+    ensure(
+      app.state.kind === "ready" || app.state.kind === "needs_attention" || app.state.kind === "retry_wait" || app.state.kind === "deleting",
+      "App provisioning is currently in progress. Wait a moment for it to finish or pause before deleting.",
+      409,
+    );
+
+    const account = await ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
+    const gh = app.state.kind === "deleting" ? (app.state.githubDeleted ? undefined : app.state.github) : appGithub(app);
+    const cx = appConvex(app);
+    const cxProjectId =
+      app.state.kind === "deleting"
+        ? app.state.convexProjectId
+        : (cx?.projectId ?? ("convexPendingProjectId" in app.state ? app.state.convexPendingProjectId : undefined));
+    const cxTeamId =
+      app.state.kind === "deleting"
+        ? app.state.convexTeamId
+        : (cx?.teamId ?? ("convexTeamId" in app.state ? app.state.convexTeamId : undefined));
+
+    if (gh) {
+      ensure(
+        account?.github && account.github.owner.toLowerCase() === gh.owner.toLowerCase(),
+        `Connect GitHub account ${gh.owner} via v2/connections/startFlow to delete this app.`,
+        400,
+      );
+    }
+    if (cxProjectId !== undefined) {
+      ensure(
+        account?.convex && (cxTeamId === undefined || account.convex.teamId === cxTeamId),
+        "Connect the Convex team that owns this project via v2/connections/startFlow to delete this app.",
+        400,
+      );
+    }
+
+    const res =
+      app.state.kind === "deleting"
+        ? await v2App.trySend(ctx, appId, { type: "CLAIM_DELETE" })
+        : await v2App.trySend(ctx, appId, { type: "START_DELETE" });
+    ensure(res.status === "done", "App provisioning state changed. Retry delete.", 409);
+
+    const claimed = await ctx.db.get("v2Apps", appId);
+    ensure(claimed && claimed.state.kind === "deleting", "App deletion state changed. Retry delete.", 409);
+    return {
+      deleteSeq: claimed.state.deleteSeq,
+      ...(!claimed.state.githubDeleted && claimed.state.github ? { github: claimed.state.github } : {}),
+      ...(claimed.state.convexProjectId !== undefined ? { convexProjectId: claimed.state.convexProjectId } : {}),
+      account,
+    };
+  },
+});
+
+export const hasDeleteClaim = internalQuery({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId, deleteSeq }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    return Boolean(app && app.userId === userId && app.state.kind === "deleting" && app.state.deleteSeq === deleteSeq);
+  },
+});
+
+export const commitDelete = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId, deleteSeq }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId || app.state.kind !== "deleting") return false;
+    const res = await v2App.trySend(ctx, appId, { type: "COMMIT_DELETE", deleteSeq });
+    return res.status === "done";
+  },
+});
+
+export const markGithubDeleted = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId || app.state.kind !== "deleting") return false;
+    const res = await v2App.trySend(ctx, appId, { type: "MARK_GITHUB_DELETED" });
+    return res.status === "done";
+  },
+});
+
+export const abortDelete = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { userId, appId, deleteSeq }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId || app.state.kind !== "deleting") return false;
+    const res = await v2App.trySend(ctx, appId, { type: "ABORT_DELETE", deleteSeq });
+    return res.status === "done";
+  },
+});
+
+export const purgeRecords = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), deleteSeq: v.number() },
+  returns: v.object({ done: v.boolean(), deletedDeployments: v.number(), deletedPreviews: v.number(), deletedFiles: v.number() }),
+  handler: async (ctx, { userId, appId, deleteSeq }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId) return { done: true, deletedDeployments: 0, deletedPreviews: 0, deletedFiles: 0 };
+    ensure(
+      app.state.kind === "deleting" && app.state.deleteSeq === deleteSeq,
+      "App deletion state changed. Retry delete.",
+      409,
+    );
+
+    const deployments = await ctx.db.query("v2Deployments").withIndex("by_commit", (q) => q.eq("appId", appId)).take(25);
+    const fileIds: string[] = [];
+    for (const d of deployments) {
+      if (d.state.kind === "building" || d.state.kind === "success") {
+        for (const a of d.state.artifacts ?? []) fileIds.push(a.fileId);
+      }
+      await v2Deployment.purge(ctx, d._id, { force: true });
+    }
+    const deletedFiles = fileIds.length
+      ? await ctx.runMutation(components.files.lib.deleteFiles, { fileIds, userId })
+      : 0;
+    if (deployments.length === 25) return { done: false, deletedDeployments: 25, deletedPreviews: 0, deletedFiles };
+
+    const previews = await ctx.db.query("v2Previews").withIndex("by_appId_and_slug", (q) => q.eq("appId", appId)).take(25);
+    for (const p of previews) {
+      await v2Preview.purge(ctx, p._id, { force: true });
+    }
+    if (previews.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: 25, deletedFiles };
+
+    const secrets = await ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).take(50);
+    for (const s of secrets) await ctx.db.delete("v2AppSecrets", s._id);
+    if (secrets.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+
+    const appConns = await ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).collect();
+    for (const c of appConns) await ctx.db.delete("v2AppConnections", c._id);
+
+    if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {
+      await ctx.storage.delete(app.iconStorageId);
+    }
+    await ctx.runMutation(components.publishing.lib.purgeApp, { appId: String(appId) });
+    await v2App.purge(ctx, appId, { force: true });
+    return { done: true, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+  },
+});
+
 // --- Platform-Exposed Operations ---
 
 export const get = platform.internalQuery({
@@ -283,15 +574,36 @@ export const get = platform.internalQuery({
   },
 });
 
+export const getBySlug = platform.internalQuery({
+  platforms: true,
+  description: "Look up one of your v2 apps by slug along with its latest production deployments.",
+  args: { userId: v.id("users"), slug: v.string() },
+  returns: v.union(v2AppSummary, v.null()),
+  handler: async (ctx, { userId, slug }) => {
+    const app = await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first();
+    return app?.userId === userId ? presentV2AppSummary(ctx, app) : null;
+  },
+});
+
+export const list = platform.internalQuery({
+  platforms: true,
+  description: "List your v2 apps with their latest production deployments and preview counts.",
+  args: { userId: v.id("users") },
+  returns: v.array(v2AppSummary),
+  handler: async (ctx, { userId }) => {
+    const apps = await ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect();
+    const summaries = await Promise.all(apps.map((app) => presentV2AppSummary(ctx, app)));
+    return summaries.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  },
+});
+
 export const startCreate = platform.internalMutation({
   platforms: true,
   description: "Start resumable creation of a v2 app (reserves slug immediately and provisions GitHub, Convex, and secrets asynchronously).",
   args: { userId: v.id("users"), ...createAppFields },
   returns: v2AppView,
   handler: async (ctx, input): Promise<V2AppView> => {
-    const name = input.name.trim();
-    const len = [...name].length;
-    ensure(len >= 3 && len <= 100 && /[\p{L}\p{N}]/u.test(name) && !/[\p{Cc}]/u.test(name), "Use a name of 3–100 characters containing a letter or number.", 400);
+    const name = validateAppName(input.name);
     ensure(await ctx.db.get("users", input.userId), "Account unavailable.", 404);
 
     const idempotencyKey = input.idempotencyKey?.trim() || crypto.randomUUID();
@@ -355,6 +667,7 @@ export const retryCreate = platform.internalMutation({
   handler: async (ctx, { userId, appId }): Promise<V2AppView> => {
     const app = await ctx.db.get("v2Apps", appId);
     ensure(app && app.userId === userId, "App not found.", 404);
+    ensure(app.state.kind !== "deleting", "App deletion is already in progress.", 409);
     if (app.state.kind === "ready" || app.state.kind === "creating_github" || app.state.kind === "creating_convex" || app.state.kind === "syncing_secrets") {
       return presentV2App(ctx, app);
     }
@@ -426,3 +739,149 @@ export const create = platform.internalAction({
     return view;
   },
 });
+
+export const update = platform.internalAction({
+  platforms: true,
+  description: "Update a v2 app's name, platforms, features, or logo; automatically provisions a permanent Android upload keystore if Android is added.",
+  args: { userId: v.id("users"), ...updateAppFields },
+  returns: v2AppView,
+  handler: async (ctx, { userId, appId, name, platforms, features, iconStorageId, iconSvg, clearIcon }): Promise<V2AppView> => {
+    let nextIconId = iconStorageId;
+    let uploadedSvgId: Id<"_storage"> | undefined;
+    if (!clearIcon && !nextIconId && iconSvg !== undefined) {
+      const cleanSvg = sanitizeSvgIcon(iconSvg);
+      uploadedSvgId = await ctx.storage.store(new Blob([cleanSvg], { type: "image/svg+xml" }));
+      nextIconId = uploadedSvgId;
+    }
+
+    let res: { ready: boolean; needAndroidKeystore: boolean };
+    try {
+      res = await ctx.runMutation(internal.v2.apps.internal.applyUpdate, {
+        userId,
+        appId,
+        ...(name !== undefined ? { name } : {}),
+        ...(platforms !== undefined ? { platforms } : {}),
+        ...(features !== undefined ? { features } : {}),
+        ...(nextIconId !== undefined ? { iconStorageId: nextIconId } : {}),
+        ...(clearIcon !== undefined ? { clearIcon } : {}),
+      });
+    } catch (err) {
+      if (uploadedSvgId) await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId }).catch(() => {});
+      throw err;
+    }
+    if (uploadedSvgId) {
+      await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId, appId }).catch(() => {});
+    }
+
+    let createdKeystore = false;
+    if (res.needAndroidKeystore) {
+      const generated: { androidKeystore?: { alias: string; base64: string; password: string } } = await ctx.runAction(
+        internal.lib.secretsNode.generateAppKeys,
+        { ota: false, androidKeystore: true },
+      );
+      if (generated.androidKeystore) {
+        const sealed = await sealAndroidKeystore(userId, appId, generated.androidKeystore);
+        createdKeystore = await ctx.runMutation(internal.v2.apps.internal.ensureAndroidKeystore, {
+          userId,
+          appId,
+          androidKeystore: sealed,
+        });
+      }
+    }
+
+    if (res.ready && (platforms !== undefined || features !== undefined || createdKeystore)) {
+      await runAppSync(ctx, userId, appId);
+    }
+
+    const updated = await ctx.runQuery(internal.v2.apps.internal.get, { userId, appId });
+    ensure(updated, "App not found.", 404);
+    return updated;
+  },
+});
+
+const remove = platform.internalAction({
+  platforms: true,
+  destructive: true,
+  description: "Permanently delete a v2 app along with its GitHub repository, Convex project, previews, deployments, and secrets.",
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
+  returns: deleteAppResult,
+  handler: async (ctx, { userId, appId }): Promise<DeleteAppResult> => {
+    const claim: {
+      deleteSeq: number;
+      github?: Infer<typeof v2AppGithub>;
+      convexProjectId?: number;
+      account: Doc<"v2Connections"> | null;
+    } = await ctx.runMutation(internal.v2.apps.internal.beginDelete, { userId, appId });
+
+    let remoteMutated = false;
+    const hooks = {
+      beforeDelete: async () => {
+        const active = await ctx.runQuery(internal.v2.apps.internal.hasDeleteClaim, {
+          userId,
+          appId,
+          deleteSeq: claim.deleteSeq,
+        });
+        ensure(active, "App deletion state changed. Retry delete.", 409);
+      },
+      onAmbiguous: async () => {
+        remoteMutated = true;
+        await ctx.runMutation(internal.v2.apps.internal.commitDelete, {
+          userId,
+          appId,
+          deleteSeq: claim.deleteSeq,
+        });
+      },
+    };
+
+    let deletedGithubRepo = false;
+    let deletedConvexProject = false;
+    try {
+      if (claim.github && claim.account?.github) {
+        deletedGithubRepo = await deleteGithubRepo(
+          userId,
+          claim.account.github,
+          claim.github.repoName,
+          claim.github.repositoryId,
+          async (tokens) => {
+            await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
+              userId,
+              installationId: claim.account!.github!.installationId,
+              ...tokens,
+            });
+          },
+          hooks,
+        );
+        remoteMutated = true;
+        // Checkpoint confirmed GitHub deletion before deleting Convex so retries skip GitHub on selected-repo scopes.
+        await ctx.runMutation(internal.v2.apps.internal.markGithubDeleted, { userId, appId });
+      }
+
+      if (claim.convexProjectId !== undefined && claim.account?.convex) {
+        deletedConvexProject = await deleteConvexProject(userId, claim.account.convex, claim.convexProjectId, hooks);
+      }
+    } catch (err) {
+      if (!remoteMutated) {
+        await ctx.runMutation(internal.v2.apps.internal.abortDelete, { userId, appId, deleteSeq: claim.deleteSeq }).catch(() => {});
+      }
+      throw err;
+    }
+
+    let deletedDeployments = 0;
+    let deletedPreviews = 0;
+    let deletedFiles = 0;
+    for (;;) {
+      const batch = await ctx.runMutation(internal.v2.apps.internal.purgeRecords, {
+        userId,
+        appId,
+        deleteSeq: claim.deleteSeq,
+      });
+      deletedDeployments += batch.deletedDeployments;
+      deletedPreviews += batch.deletedPreviews;
+      deletedFiles += batch.deletedFiles;
+      if (batch.done) break;
+    }
+
+    return { appId, deletedGithubRepo, deletedConvexProject, deletedPreviews, deletedDeployments, deletedFiles };
+  },
+});
+export { remove as delete };

@@ -12,6 +12,8 @@ flowchart LR
   appDomain["appDomain<br/>appDomains.state"]
   v2ConnectionFlow["v2ConnectionFlow<br/>v2ConnectionFlows.state"]
   v2App["v2App<br/>v2Apps.state"]
+  v2Preview["v2Preview<br/>v2Previews.state"]
+  v2Deployment["v2Deployment<br/>v2Deployments.state"]
   deployment -.->|"WEB_PENDING (ignore)"| preview
   deployment -.->|"WEB_PUBLISHED (ignore)"| preview
 ```
@@ -496,6 +498,15 @@ App is fully provisioned with its GitHub
 repository, Convex project, and synced
 secrets.
   end note
+  state "deleting" as deleting
+  deleting : slug, githubOwner, githubDeleted, github?, convexProjectId?, convexTeamId?, deleteSeq, restore?, deletingAt
+  note right of deleting
+App deletion is in progress; holds the
+deletion lock, restores pre-delete
+checkpoints on pre-delete rejection, and
+checkpoints confirmed GitHub deletion
+before Convex cleanup.
+  end note
   [*] --> creating_github : START(slug, githubOwner, githubInstallationId, convexTeamId) (server) / start, starts job enqueueStep
   creating_github --> creating_github : GITHUB_SLUG_TAKEN(opSeq, nextSlug, nextAttempt) (server) [matchesOp] / bumpSlug, starts job enqueueStep
   creating_github --> creating_convex : GITHUB_CREATED(opSeq, repositoryId) (server) [matchesOp] / enterConvex, starts job enqueueStep
@@ -521,10 +532,18 @@ secrets.
   retry_wait --> creating_github : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [1. resumeGithub] / resumeGithub, starts job enqueueStep
   retry_wait --> creating_convex : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [2. resumeConvex] / resumeConvex, starts job enqueueStep
   retry_wait --> syncing_secrets : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [3. resumeSecrets] / resumeSecrets, starts job enqueueStep
+  retry_wait --> deleting : START_DELETE (server) / enterDeleting
   needs_attention --> creating_github : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [1. resumeGithub] / resumeGithub, starts job enqueueStep
   needs_attention --> creating_convex : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [2. resumeConvex] / resumeConvex, starts job enqueueStep
   needs_attention --> syncing_secrets : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [3. resumeSecrets] / resumeSecrets, starts job enqueueStep
-  ready --> [*]
+  needs_attention --> deleting : START_DELETE (server) / enterDeleting
+  ready --> deleting : START_DELETE (server) / enterDeleting
+  deleting --> deleting : CLAIM_DELETE (server) / claimDelete
+  deleting --> deleting : COMMIT_DELETE(deleteSeq) (server) [matchesDeleteSeq] / commitDelete
+  deleting --> deleting : MARK_GITHUB_DELETED (server) / markGithubDeleted
+  deleting --> ready : ABORT_DELETE(deleteSeq) (server) [1. matchesDeleteSeq, restoreReady] / restoreReady
+  deleting --> retry_wait : ABORT_DELETE(deleteSeq) (server) [2. matchesDeleteSeq, restoreRetryWait] / restoreRetryWait
+  deleting --> needs_attention : ABORT_DELETE(deleteSeq) (server) [3. matchesDeleteSeq, restoreNeedsAttention] / restoreNeedsAttention
 ```
 
 How a row is born:
@@ -570,9 +589,222 @@ From `retry_wait`:
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [1. resumeGithub] → `creating_github`. Resumes immediately from GitHub repository provisioning.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [2. resumeConvex] → `creating_convex`. Resumes immediately from Convex project provisioning using the saved GitHub repo.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [3. resumeSecrets] → `syncing_secrets`. Resumes immediately from key generation and secret sync using saved resources.
+- `START_DELETE (server)` → `deleting`. Starts resumable deletion and freezes automatic retry timers.
 
 From `needs_attention`:
 
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [1. resumeGithub] → `creating_github`. Resumes from GitHub repository provisioning.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [2. resumeConvex] → `creating_convex`. Resumes from Convex project provisioning using the saved GitHub repo.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [3. resumeSecrets] → `syncing_secrets`. Resumes from key generation and secret sync using saved resources.
+- `START_DELETE (server)` → `deleting`. Starts resumable deletion of a paused app.
+
+From `ready`:
+
+- `START_DELETE (server)` → `deleting`. Starts resumable deletion of a ready app.
+
+From `deleting`:
+
+- `CLAIM_DELETE (server)` stays put. Claims an in-progress deletion for retry with a fresh sequence token and clears rollback state.
+- `COMMIT_DELETE(deleteSeq) (server)` [matchesDeleteSeq] stays put. Marks deletion irreversible immediately before issuing a remote provider delete.
+- `MARK_GITHUB_DELETED (server)` stays put. Records confirmed GitHub repository deletion so retries skip GitHub and finish Convex and local cleanup.
+- `ABORT_DELETE(deleteSeq) (server)` [1. matchesDeleteSeq, restoreReady] → `ready`. Restores ready state when deletion fails before any remote delete is sent.
+- `ABORT_DELETE(deleteSeq) (server)` [2. matchesDeleteSeq, restoreRetryWait] → `retry_wait`. Restores retry_wait checkpoint when deletion fails before any remote delete is sent.
+- `ABORT_DELETE(deleteSeq) (server)` [3. matchesDeleteSeq, restoreNeedsAttention] → `needs_attention`. Restores needs_attention checkpoint when deletion fails before any remote delete is sent.
+
+## v2Preview
+
+A branch or pull request preview environment for a v2 app, auto-archiving after 14 days of inactivity with one-step Convex resume.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "pending" as pending
+  note right of pending
+Preview is registered and waiting for
+its first successful web deployment.
+  end note
+  state "published" as published
+  published : siteUrl, publishedAt, archiveAt
+  note right of published
+Preview has a live web deployment;
+automatically archives after 14 days
+without a new web publish.
+  end note
+  state "archiving" as archiving
+  archiving : siteUrl, archivedAt, pauseAttempts, pauseRetryAt
+  note right of archiving
+Preview is archived and pausing its
+remote Convex preview deployment with
+automatic backoff retries on transient
+provider errors.
+  end note
+  state "archived" as archived
+  archived : siteUrl, archivedAt
+  note right of archived
+Archived preview older than 14 days with
+its Convex preview deployment paused;
+can be resumed via Convex unpause or
+republished by a new commit.
+  end note
+  [*] --> pending : CREATE (server)
+  pending --> published : PUBLISH(siteUrl) (server) / publish
+  published --> published : PUBLISH(siteUrl) (server) / publish
+  published --> archiving : ARCHIVE (server) / archive, starts job pauseRemote
+  published --> archiving : ARCHIVE_DUE at archiveAt / archive, starts job pauseRemote
+  archiving --> archived : PAUSE_SUCCEEDED(archivedAt) (server) [matchesArchival] / completeArchive
+  archiving --> archiving : PAUSE_FAILED(archivedAt, attempt) (server) [1. matchesPauseAttempt, hasPauseRetriesLeft] / schedulePauseRetry
+  archiving --> archived : PAUSE_FAILED(archivedAt, attempt) (server) [2. matchesPauseAttempt] / completeArchive
+  archiving --> archiving : PAUSE_RETRY_DUE at pauseRetryAt [1. hasPauseRetriesLeft] / retryPause, starts job pauseRemote
+  archiving --> archived : PAUSE_RETRY_DUE at pauseRetryAt [else] / completeArchive
+  archiving --> published : RESUME (server) / resume
+  archiving --> published : PUBLISH(siteUrl) (server) / publish
+  archived --> published : RESUME (server) / resume
+  archived --> published : PUBLISH(siteUrl) (server) / publish
+```
+
+How a row is born:
+
+- `CREATE (server)` → `pending`. Registers a preview environment waiting for its first successful web build.
+
+From `pending`:
+
+- `PUBLISH(siteUrl) (server)` → `published`. Marks the preview published, records its live Convex site origin, and schedules 14-day archival.
+
+From `published`:
+
+- The clock sends `ARCHIVE_DUE` at archiveAt. Archives the preview and pauses its Convex deployment after 14 days.
+- `PUBLISH(siteUrl) (server)` stays put. Refreshes the live site origin and resets the 14-day archival deadline when a newer web build succeeds.
+- `ARCHIVE (server)` → `archiving`. Starts archiving the preview and pausing its Convex preview deployment.
+- `ARCHIVE_DUE at archiveAt` → `archiving`. Automatically archives the preview and starts pausing its Convex preview deployment after 14 days.
+
+From `archiving`:
+
+- The clock sends `PAUSE_RETRY_DUE` at pauseRetryAt. Retries pausing the remote Convex preview deployment after a transient failure or watchdog timeout.
+- `PAUSE_SUCCEEDED(archivedAt) (server)` [matchesArchival] → `archived`. Finalizes archival once Convex confirms the preview deployment is paused (or no longer present).
+- `PAUSE_FAILED(archivedAt, attempt) (server)` [1. matchesPauseAttempt, hasPauseRetriesLeft] stays put. Schedules a backoff retry after a transient Convex pause failure.
+- `PAUSE_FAILED(archivedAt, attempt) (server)` [2. matchesPauseAttempt] → `archived`. Stops retrying once the pause retry budget is exhausted.
+- `PAUSE_RETRY_DUE at pauseRetryAt` [1. hasPauseRetriesLeft] stays put. Dispatches the next Convex pause attempt while this archival is still current.
+- `PAUSE_RETRY_DUE at pauseRetryAt` [else] → `archived`. Stops retrying once the pause retry budget is exhausted.
+- `RESUME (server)` → `published`. Restores the preview to published with a fresh 14-day window after unpausing Convex.
+- `PUBLISH(siteUrl) (server)` → `published`. Republishes the preview when a new web build succeeds.
+
+From `archived`:
+
+- `RESUME (server)` → `published`. Restores the archived preview to published with a fresh 14-day window after unpausing Convex.
+- `PUBLISH(siteUrl) (server)` → `published`. Republishes the archived preview when a new web build succeeds.
+
+## v2Deployment
+
+A platform build or OTA deployment for a v2 app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "pending" as pending
+  pending : runId, updatedAt, staleAt
+  note right of pending
+Queued for a GitHub Actions runner;
+auto-errors if no progress arrives
+within 2 hours.
+  end note
+  state "building" as building
+  building : runId, updatedAt, artifacts?, staleAt
+  note right of building
+Actively running in GitHub Actions;
+native builds may attach Backblaze B2
+upload artifacts before completion.
+  end note
+  state "success" as success
+  success : runId, updatedAt, url?, artifacts?
+  note right of success
+Deployment succeeded and is ready for
+users.
+  end note
+  state "error" as error
+  error : runId, updatedAt, errorMessage
+  note right of error
+CI job failed or timed out; still
+accepts a late result from the same run
+or a newer re-run.
+  end note
+  state "skipped" as skipped
+  skipped : runId, updatedAt
+  note right of skipped
+Skipped or cancelled in CI; accepts a
+late terminal result or a newer job.
+  end note
+  [*] --> pending : START_PENDING(runId, updatedAt) (server) / enterPending
+  [*] --> building : START_BUILDING(runId, updatedAt) (server) / enterBuilding
+  [*] --> success : START_SUCCEEDED(runId, updatedAt, url?) (server) / enterSuccess
+  [*] --> error : START_ERRORED(runId, updatedAt, errorMessage) (server) / enterError
+  [*] --> skipped : START_SKIPPED(runId, updatedAt) (server) / enterSkipped
+  pending --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterBuilding
+  pending --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  pending --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
+  pending --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
+  pending --> error : TIMEOUT at staleAt / timeoutPending
+  building --> building : REGISTER_ARTIFACTS(runId, artifacts) (githubActions) [matchesActiveRun, noArtifactsYet] / registerArtifacts
+  building --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
+  building --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / succeedFromBuilding
+  building --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
+  building --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
+  building --> error : TIMEOUT at staleAt / timeoutBuilding
+  success --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
+  success --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isNewerJob] / enterSuccess
+  success --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isNewerJob] / enterError
+  success --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isNewerJob] / enterSkipped
+  error --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterBuilding
+  error --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  error --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
+  error --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
+  skipped --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
+  skipped --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  skipped --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
+```
+
+How a row is born:
+
+- `START_PENDING(runId, updatedAt) (server)` → `pending`. Creates a pending deployment when a GitHub Actions job queues.
+- `START_BUILDING(runId, updatedAt) (server)` → `building`. Creates a building deployment when an active CI job starts.
+- `START_SUCCEEDED(runId, updatedAt, url?) (server)` → `success`. Creates a succeeded deployment when a completed success webhook arrives first.
+- `START_ERRORED(runId, updatedAt, errorMessage) (server)` → `error`. Creates an errored deployment when a failed webhook arrives first.
+- `START_SKIPPED(runId, updatedAt) (server)` → `skipped`. Creates a skipped deployment when a skipped webhook arrives first.
+
+From `pending`:
+
+- The clock sends `TIMEOUT` at staleAt. Marks a queued deployment errored if GitHub Actions never reports progress within 2 hours.
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `building`. Moves into building when its CI job starts.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Completes directly when the CI job succeeds.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] → `error`. Records a CI job error directly from pending.
+- `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `skipped`. Marks skipped when the CI job is skipped or cancelled.
+- `TIMEOUT at staleAt` → `error`. Marks errored after waiting 2 hours with no CI update.
+
+From `building`:
+
+- The clock sends `TIMEOUT` at staleAt. Marks a building deployment errored if CI never reports completion within 2 hours.
+- `REGISTER_ARTIFACTS(runId, artifacts) (githubActions)` [matchesActiveRun, noArtifactsYet] stays put. Attaches Backblaze B2 artifact metadata for native builds.
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isNewerJob] stays put. Resets artifacts and deadline when a re-run job starts.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Publishes the build with its uploaded artifacts or live web URL.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] → `error`. Records the failed step and drops incomplete artifacts.
+- `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `skipped`. Marks an interrupted build skipped and drops incomplete artifacts.
+- `TIMEOUT at staleAt` → `error`. Marks errored when a build is stuck in progress for over 2 hours.
+
+From `success`:
+
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isNewerJob] → `building`. Re-enters building for a re-run or newer CI job.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isNewerJob] stays put. Updates the deployment when a newer CI job succeeds.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isNewerJob] → `error`. Records an error from a newer CI job.
+- `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isNewerJob] → `skipped`. Marks skipped for a newer CI job.
+
+From `error`:
+
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `building`. Moves into building when a delayed or re-run job starts.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Recovers to success if a late completion or re-run succeeds.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] stays put. Updates the error message from a newer or late CI webhook.
+- `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `skipped`. Marks skipped if CI reports skipped after timeout or re-run.
+
+From `skipped`:
+
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isNewerJob] → `building`. Moves into building when a newer CI job runs.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Accepts a late success result or a newer successful job.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] → `error`. Accepts a late error result or a newer failed job.

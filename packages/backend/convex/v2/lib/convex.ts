@@ -234,6 +234,140 @@ export async function mintConvexDeployKeys(
   return { ok: true, data: { deployKey, previewDeployKey } };
 }
 
+const SITE_ORIGIN_RE = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)?)\.convex\.site\/?$/i;
+
+function cloudUrlFromSiteUrl(siteUrl: string): string {
+  const match = SITE_ORIGIN_RE.exec(siteUrl.trim());
+  if (!match) throw new ConvexError("Invalid Convex preview deployment URL.");
+  return `https://${match[1].toLowerCase()}.convex.cloud`;
+}
+
+async function setConvexPreviewDeploymentPaused(
+  userId: Id<"users">,
+  conn: NonNullable<Doc<"v2Connections">["convex"]>,
+  projectId: number,
+  siteUrl: string,
+  paused: boolean,
+): Promise<void> {
+  const expectedCloudUrl = cloudUrlFromSiteUrl(siteUrl);
+  const tokenRes = await verifyConvexToken(userId, conn);
+  if (!tokenRes.ok) throw new ConvexError(`[${tokenRes.errorCode}] ${tokenRes.message}`);
+
+  // Resolve deployments for this specific app's project and require a cloud preview deployment
+  // so untrusted job output can never pause/unpause prod or another app's deployment in the same team.
+  const listed = await convexApi<unknown>(`/v1/projects/${projectId}/list_deployments?deploymentType=preview`, {
+    headers: { Authorization: `Bearer ${tokenRes.data}`, Accept: "application/json" },
+  });
+  if (!listed.ok) {
+    if (paused && listed.status === 404) return;
+    throw new ConvexError(`[${listed.errorCode}] ${listed.message}`);
+  }
+  const rows = Array.isArray(listed.data) ? listed.data : [];
+  const hostPrefix = expectedCloudUrl.slice("https://".length, -".convex.cloud".length);
+  const matched = rows.find((item) => {
+    if (!item || typeof item !== "object") return false;
+    const rec = item as {
+      projectId?: unknown;
+      deploymentType?: unknown;
+      kind?: unknown;
+      name?: unknown;
+      deploymentUrl?: unknown;
+    };
+    if (rec.projectId !== projectId || rec.deploymentType !== "preview") return false;
+    if (rec.kind !== undefined && rec.kind !== "cloud") return false;
+    if (typeof rec.deploymentUrl === "string") {
+      return rec.deploymentUrl.trim().replace(/\/+$/, "").toLowerCase() === expectedCloudUrl;
+    }
+    return typeof rec.name === "string" && rec.name.trim().toLowerCase() === hostPrefix;
+  }) as { deploymentUrl?: string } | undefined;
+
+  if (!matched) {
+    if (paused) return;
+    throw new ConvexError(
+      "Convex preview deployment not found in this app's project. Push a commit or re-run the preview workflow to recreate it.",
+    );
+  }
+
+  const targetOrigin =
+    typeof matched.deploymentUrl === "string" &&
+    /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud\/?$/i.test(matched.deploymentUrl.trim())
+      ? matched.deploymentUrl.trim().replace(/\/+$/, "")
+      : expectedCloudUrl;
+  const endpoint = `${targetOrigin}/api/v1/${paused ? "pause_deployment" : "unpause_deployment"}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { Authorization: `Convex ${tokenRes.data}` },
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) throw new HttpError("Convex deployment API unavailable.", 502);
+  if (res.status === 429 || res.status >= 500) {
+    const err = parseConvexError(await res.text().catch(() => ""), res.status);
+    throw new HttpError(`Convex deployment API failed (HTTP ${res.status}): ${err.message}`, 502);
+  }
+  if (!res.ok) {
+    const { code, message } = parseConvexError(await res.text().catch(() => ""), res.status);
+    const tagged = code ? `${code}: ${message}` : message;
+    if (res.status === 401) {
+      throw new ConvexError(`Convex authorization expired (${tagged}). Reconnect Convex via v2/connections/startFlow.`);
+    }
+    if (res.status === 404) {
+      if (paused) return; // Already cleaned up on Convex
+      throw new ConvexError("Convex preview deployment no longer exists. Push a commit or re-run the preview workflow to recreate it.");
+    }
+    throw new ConvexError(`Convex rejected ${paused ? "pausing" : "resuming"} the preview deployment (HTTP ${res.status}): ${tagged}`);
+  }
+}
+
+export const pauseConvexDeployment = (
+  userId: Id<"users">,
+  conn: NonNullable<Doc<"v2Connections">["convex"]>,
+  projectId: number,
+  siteUrl: string,
+) => setConvexPreviewDeploymentPaused(userId, conn, projectId, siteUrl, true);
+
+export const unpauseConvexDeployment = (
+  userId: Id<"users">,
+  conn: NonNullable<Doc<"v2Connections">["convex"]>,
+  projectId: number,
+  siteUrl: string,
+) => setConvexPreviewDeploymentPaused(userId, conn, projectId, siteUrl, false);
+
+export async function deleteConvexProject(
+  userId: Id<"users">,
+  conn: NonNullable<Doc<"v2Connections">["convex"]>,
+  projectId: number,
+  hooks?: { beforeDelete?: () => Promise<void>; onAmbiguous?: () => Promise<void> },
+): Promise<boolean> {
+  const tokenRes = await verifyConvexToken(userId, conn);
+  if (!tokenRes.ok) throw new ConvexError(`[${tokenRes.errorCode}] ${tokenRes.message}`);
+  await hooks?.beforeDelete?.();
+  const res = await fetch(`${API}/v1/projects/${projectId}/delete`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${tokenRes.data}` },
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) {
+    await hooks?.onAmbiguous?.();
+    throw new HttpError("Convex Management API unavailable.", 502);
+  }
+  if (res.status === 404) return false;
+  if (res.status === 429 || res.status >= 500) {
+    await hooks?.onAmbiguous?.();
+    const err = parseConvexError(await res.text().catch(() => ""), res.status);
+    throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${err.message}`, 502);
+  }
+  if (!res.ok) {
+    const { code, message } = parseConvexError(await res.text().catch(() => ""), res.status);
+    const tagged = code ? `${code}: ${message}` : message;
+    if (res.status === 400 && /not\s*found|already\s+deleted/i.test(tagged)) return false;
+    if (res.status === 401) {
+      throw new ConvexError(`Convex authorization expired (${tagged}). Reconnect Convex via v2/connections/startFlow.`);
+    }
+    throw new ConvexError(`Convex rejected deleting project ${projectId} (HTTP ${res.status}): ${tagged}`);
+  }
+  return true;
+}
+
 export async function resolveDeployKey(
   userId: Id<"users">,
   app: Doc<"apps"> | Doc<"v2Apps">,

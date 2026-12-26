@@ -18,6 +18,8 @@ import {
   previewVerification,
   proofItem,
   v2AppState,
+  v2DeploymentState,
+  v2PreviewState,
 } from "./states";
 
 export const appAuthSettings = v.object({
@@ -238,4 +240,33 @@ export default defineSchema({
     value: sealed,
     target: secretTarget,
   }).index("by_appId_and_name", ["appId", "name"]),
+
+  v2Previews: defineTable({
+    appId: v.id("v2Apps"),
+    slug: v.string(),
+    branch: v.string(),
+    hostname: v.string(),
+    state: v2PreviewState,
+  })
+    .index("by_appId_and_slug", ["appId", "slug"])
+    .index("by_appId_and_state", ["appId", "state.kind"])
+    .index("by_appId_and_branch", ["appId", "branch"])
+    .index("by_hostname", ["hostname"])
+    .index("by_siteUrl", ["state.siteUrl"])
+    .index("by_state_archiveAt", ["state.kind", "state.archiveAt"])
+    .index("by_state_pauseRetryAt", ["state.kind", "state.pauseRetryAt"]),
+
+  v2Deployments: defineTable({
+    appId: v.id("v2Apps"),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- production deployments have no preview row in any state
+    previewId: v.optional(v.id("v2Previews")),
+    platform,
+    commitSha: v.string(),
+    type: deploymentType,
+    state: v2DeploymentState,
+  })
+    .index("by_commit", ["appId", "previewId", "commitSha", "platform", "type"])
+    .index("by_target", ["appId", "previewId", "platform", "state.runId"])
+    .index("by_target_and_status", ["appId", "previewId", "platform", "type", "state.kind", "state.runId"])
+    .index("by_state_staleAt", ["state.kind", "state.staleAt"]),
 });

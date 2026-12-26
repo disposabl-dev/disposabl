@@ -88,6 +88,11 @@ export const v2App = defineMachine(
         SECRETS_SYNCED: { opSeq: v.number() },
         STEP_FAILED: { opSeq: v.number(), retryable: v.boolean(), errorCode: v2AppErrorCode, errorMessage: v.string() },
         RETRY: { githubOwner: v.optional(v.string()), githubInstallationId: v.optional(v.string()), convexTeamId: v.optional(v.number()) },
+        START_DELETE: {},
+        CLAIM_DELETE: {},
+        COMMIT_DELETE: { deleteSeq: v.number() },
+        MARK_GITHUB_DELETED: {},
+        ABORT_DELETE: { deleteSeq: v.number() },
       },
     },
     guards: {
@@ -97,6 +102,10 @@ export const v2App = defineMachine(
       resumeGithub: "App checkpoint is not at GitHub provisioning.",
       resumeConvex: "App checkpoint is missing its saved GitHub repository.",
       resumeSecrets: "App checkpoint is missing its saved GitHub or Convex resource.",
+      matchesDeleteSeq: "Ignoring stale delete callback.",
+      restoreReady: "Deletion cannot restore to ready.",
+      restoreRetryWait: "Deletion cannot restore to retry_wait.",
+      restoreNeedsAttention: "Deletion cannot restore to needs_attention.",
     },
     states: {
       start: {
@@ -142,14 +151,44 @@ export const v2App = defineMachine(
             { to: "needs_attention", effect: "fallbackToNeedsAttention", description: "Falls back to needs_attention if the saved checkpoint cannot be resumed automatically." },
           ],
           RETRY: resumeTransitions("Resumes immediately"),
+          START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion and freezes automatic retry timers." },
         },
       },
       needs_attention: {
         description: "Paused on an actionable provider error (e.g. revoked OAuth, permissions, or Convex 40-project limit) with its checkpoint preserved for resume.",
-        on: { RETRY: resumeTransitions("Resumes") },
+        on: {
+          RETRY: resumeTransitions("Resumes"),
+          START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion of a paused app." },
+        },
       },
       ready: {
         description: "App is fully provisioned with its GitHub repository, Convex project, and synced secrets.",
+        on: {
+          START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion of a ready app." },
+        },
+      },
+      deleting: {
+        description: "App deletion is in progress; holds the deletion lock, restores pre-delete checkpoints on pre-delete rejection, and checkpoints confirmed GitHub deletion before Convex cleanup.",
+        on: {
+          CLAIM_DELETE: {
+            effect: "claimDelete",
+            description: "Claims an in-progress deletion for retry with a fresh sequence token and clears rollback state.",
+          },
+          COMMIT_DELETE: {
+            guard: "matchesDeleteSeq",
+            effect: "commitDelete",
+            description: "Marks deletion irreversible immediately before issuing a remote provider delete.",
+          },
+          MARK_GITHUB_DELETED: {
+            effect: "markGithubDeleted",
+            description: "Records confirmed GitHub repository deletion so retries skip GitHub and finish Convex and local cleanup.",
+          },
+          ABORT_DELETE: [
+            { to: "ready", guard: ["matchesDeleteSeq", "restoreReady"], effect: "restoreReady", description: "Restores ready state when deletion fails before any remote delete is sent." },
+            { to: "retry_wait", guard: ["matchesDeleteSeq", "restoreRetryWait"], effect: "restoreRetryWait", description: "Restores retry_wait checkpoint when deletion fails before any remote delete is sent." },
+            { to: "needs_attention", guard: ["matchesDeleteSeq", "restoreNeedsAttention"], effect: "restoreNeedsAttention", description: "Restores needs_attention checkpoint when deletion fails before any remote delete is sent." },
+          ],
+        },
       },
     },
   },
@@ -161,6 +200,10 @@ export const v2App = defineMachine(
       resumeGithub: (_ctx, { state }) => state.resumeStage === "creating_github",
       resumeConvex: (_ctx, { state }) => state.resumeStage === "creating_convex" && state.github !== undefined,
       resumeSecrets: (_ctx, { state }) => state.resumeStage === "syncing_secrets" && state.github !== undefined && state.convex !== undefined,
+      matchesDeleteSeq: (_ctx, { state, event }) => state.deleteSeq === event.deleteSeq,
+      restoreReady: (_ctx, { state }) => state.restore?.kind === "ready",
+      restoreRetryWait: (_ctx, { state }) => state.restore?.kind === "retry_wait",
+      restoreNeedsAttention: (_ctx, { state }) => state.restore?.kind === "needs_attention",
     },
     effects: {
       start: async (_ctx, { event }) => ({
@@ -266,6 +309,62 @@ export const v2App = defineMachine(
         opSeq: state.opSeq + 1,
         deadlineAt: deadline(),
       }),
+      enterDeleting: async (_ctx, { state }) => {
+        const github = "github" in state ? state.github : undefined;
+        const githubOwner = "githubOwner" in state ? state.githubOwner : state.github.owner;
+        const convexProjectId =
+          "convex" in state && state.convex
+            ? state.convex.projectId
+            : "convexPendingProjectId" in state
+              ? state.convexPendingProjectId
+              : undefined;
+        const convexTeamId =
+          "convex" in state && state.convex
+            ? state.convex.teamId
+            : "convexTeamId" in state
+              ? state.convexTeamId
+              : undefined;
+        return {
+          kind: "deleting",
+          slug: state.slug,
+          githubOwner,
+          githubDeleted: github === undefined,
+          ...(github ? { github } : {}),
+          ...(convexProjectId !== undefined ? { convexProjectId } : {}),
+          ...(convexTeamId !== undefined ? { convexTeamId } : {}),
+          deleteSeq: 1,
+          restore: state,
+          deletingAt: Date.now(),
+        };
+      },
+      claimDelete: async (_ctx, { state }) => ({
+        ...state,
+        deleteSeq: state.deleteSeq + 1,
+        restore: undefined,
+        deletingAt: Date.now(),
+      }),
+      commitDelete: async (_ctx, { state }) => ({
+        ...state,
+        restore: undefined,
+      }),
+      markGithubDeleted: async (_ctx, { state }) => ({
+        ...state,
+        githubDeleted: true,
+        github: undefined,
+        restore: undefined,
+      }),
+      restoreReady: async (_ctx, { state }) => {
+        if (state.restore?.kind !== "ready") throw new Error("Missing ready restore checkpoint.");
+        return state.restore;
+      },
+      restoreRetryWait: async (_ctx, { state }) => {
+        if (state.restore?.kind !== "retry_wait") throw new Error("Missing retry_wait restore checkpoint.");
+        return state.restore;
+      },
+      restoreNeedsAttention: async (_ctx, { state }) => {
+        if (state.restore?.kind !== "needs_attention") throw new Error("Missing needs_attention restore checkpoint.");
+        return state.restore;
+      },
     },
     jobs: {
       enqueueStep: async (ctx, { id, next }) => {
