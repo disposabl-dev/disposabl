@@ -73,8 +73,12 @@ export function cloudflareFlowUrl(state: string) {
   return { url };
 }
 
-function basicAuthHeader(clientId: string, clientSecret: string): string {
-  return `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
+function formEncodeCredential(value: string): string {
+  return encodeURIComponent(value).replace(/%20/g, "+");
+}
+
+export function basicAuthHeader(clientId: string, clientSecret: string): string {
+  return `Basic ${btoa(`${formEncodeCredential(clientId)}:${formEncodeCredential(clientSecret)}`)}`;
 }
 
 async function postCloudflareToken(body: URLSearchParams): Promise<{
@@ -503,7 +507,7 @@ export async function upsertCloudflareDnsRecords(
   apexDomain: string,
   records: readonly DnsRecord[],
   refreshToken?: () => Promise<string | null>,
-): Promise<{ configured: boolean; zoneId?: string }> {
+): Promise<{ configured: boolean; changed: boolean; zoneId?: string }> {
   let token = accessToken;
   let zonesPage;
   try {
@@ -515,19 +519,20 @@ export async function upsertCloudflareDnsRecords(
   } catch (err) {
     if (isAuthError(err) && refreshToken) {
       const next = await refreshToken().catch(() => null);
-      if (!next) return { configured: false };
+      if (!next) return { configured: false, changed: false };
       token = next;
       zonesPage = await cloudflareClient(token)
         .zones.list({ account: { id: accountId }, name: apexDomain, per_page: 5 })
         .catch(() => null);
     } else {
-      return { configured: false };
+      return { configured: false, changed: false };
     }
   }
   const client = cloudflareClient(token);
   const zone = zonesPage?.result?.find((z) => z.name.toLowerCase() === apexDomain.toLowerCase());
-  if (!zone?.id) return { configured: false };
+  if (!zone?.id) return { configured: false, changed: false };
 
+  let changed = false;
   for (const rec of records) {
     const existingPage = await client.dns.records
       .list({ zone_id: zone.id, name: { exact: rec.name }, type: rec.type })
@@ -561,6 +566,7 @@ export async function upsertCloudflareDnsRecords(
           ttl: 1,
         });
       }
+      changed = true;
     } else {
       const txtContent = `"${rec.value}"`;
       if (existingPage?.result?.some((r) => unquoteTxt(r.content) === rec.value)) {
@@ -583,8 +589,9 @@ export async function upsertCloudflareDnsRecords(
           ttl: 1,
         });
       }
+      changed = true;
     }
   }
 
-  return { configured: true, zoneId: zone.id };
+  return { configured: true, changed, zoneId: zone.id };
 }
