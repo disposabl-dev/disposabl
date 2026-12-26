@@ -2,11 +2,13 @@
 
 ## Disposabl Docs
 
-Read `node_modules/@disposabl/kit/docs/what-to-use-when.md` first (index: `node_modules/@disposabl/kit/docs/index.md`).
+Read `node_modules/@disposabl/kit/docs/what-to-use-when.md` first (index: `node_modules/@disposabl/kit/docs/index.md`). All Disposabl design, native/game, verification, workflow, and code review guidance lives there as the single source of truth.
 
-- **Workflow & PR delivery:** `node_modules/@disposabl/kit/docs/workflow.md` (isolated `disposabl/<slug>` worktrees, preview verification, parallel CI + review, auto-merge cleanup).
+- **Design & motion craft:** `node_modules/@disposabl/kit/docs/design-craft.md`
+- **Verify, E2E & ship:** `node_modules/@disposabl/kit/docs/verify-and-ship.md`
+- **Workflow & PR delivery:** `node_modules/@disposabl/kit/docs/workflow.md` (isolated `disposabl/<slug>` worktrees, affected-surface verification, parallel CI + fresh-subagent review, auto-merge cleanup).
 - **Code review:** `node_modules/@disposabl/kit/docs/code-review.md` (always use a fresh subagent; human comments take priority).
-- **One framework docs:** `apps/app/.one/docs/README.md` (and `one mcp`).
+- **One framework docs:** `apps/app/.one/docs/README.md` (bootstrapped on first `one check`, plus `one mcp`).
 - **Convex backend docs:** `packages/backend/node_modules/convex/docs/what-to-use-when.md` (index: `index.md`).
 
 <!-- END:disposabl-agent-rules -->

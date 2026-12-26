@@ -4,7 +4,10 @@ const VARIANT_CLASSES = {
   default: 'border-transparent bg-primary text-primary-foreground',
   secondary: 'border-transparent bg-secondary text-secondary-foreground',
   outline: 'border-border bg-transparent text-foreground',
-  destructive: 'border-transparent bg-destructive text-destructive-foreground',
+  destructive: 'border-destructive/30 bg-destructive/12 text-destructive',
+  success: 'border-success/30 bg-success/12 text-success',
+  warning: 'border-warning/30 bg-warning/12 text-warning',
+  info: 'border-info/30 bg-info/12 text-info',
 } as const
 
 export type BadgeVariant = keyof typeof VARIANT_CLASSES

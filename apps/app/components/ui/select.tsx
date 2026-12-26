@@ -21,7 +21,7 @@ export function SelectTrigger({
   return (
     <OneSelect.Trigger
       className={partClassName(
-        'flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground transition-colors select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 data-[placeholder]:text-muted-foreground',
+        'flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground transition-colors select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 data-[placeholder]:text-muted-foreground sm:min-h-10',
         className,
       )}
       {...props}
@@ -46,7 +46,7 @@ export function SelectValue({ className, ...props }: ComponentProps<typeof OneSe
   return (
     <OneSelect.Value
       className={partClassName(
-        'truncate text-left data-[placeholder]:text-muted-foreground',
+        'wrap-anywhere text-left data-[placeholder]:text-muted-foreground',
         className,
       )}
       {...props}

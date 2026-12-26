@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { nextRollState } from '../apps/app/components/ui/rolling-number'
 
 const ROOT = resolve(import.meta.dir, '..')
 const UI_DIR = resolve(ROOT, 'apps/app/components/ui')
@@ -54,16 +55,32 @@ describe('Disposabl UI primitives & theme contract', () => {
     expect(mobileSettingsSrc).not.toMatch(/^\s*const\s*\{\s*version,\s*build\s*\}\s*=\s*One\.AppInfo/m)
   })
 
-  test('ships design-craft skill and one mcp config', () => {
-    expect(existsSync(resolve(ROOT, '.agents/skills/design-craft/SKILL.md'))).toBe(true)
-    expect(existsSync(resolve(ROOT, '.agents/skills/design-craft/references/ui-kit.md'))).toBe(true)
-    expect(existsSync(resolve(ROOT, '.agents/skills/design-craft/references/surface-modes.md'))).toBe(
+  test('ships kit docs as single source of truth and one mcp config', () => {
+    expect(existsSync(resolve(ROOT, '.agents/skills'))).toBe(false)
+    expect(existsSync(resolve(ROOT, 'node_modules/@disposabl/kit/docs/what-to-use-when.md'))).toBe(
       true,
     )
+    expect(existsSync(resolve(ROOT, 'node_modules/@disposabl/kit/docs/design-craft.md'))).toBe(true)
+    expect(existsSync(resolve(ROOT, 'node_modules/@disposabl/kit/docs/verify-and-ship.md'))).toBe(
+      true,
+    )
+    expect(existsSync(resolve(ROOT, 'node_modules/@disposabl/kit/docs/convex-and-mcp.md'))).toBe(
+      true,
+    )
+    expect(existsSync(resolve(ROOT, 'docs/agent/design-craft.md'))).toBe(true)
     const mcp = JSON.parse(readFileSync(resolve(ROOT, '.mcp.json'), 'utf8')) as {
       mcpServers?: { one?: { command?: string; args?: string[] } }
     }
     expect(mcp.mcpServers?.one?.command).toBe('one')
     expect(mcp.mcpServers?.one?.args).toEqual(['mcp'])
+    expect(existsSync(resolve(UI_DIR, 'rolling-number.tsx'))).toBe(true)
+    expect(existsSync(resolve(UI_DIR, 'checkmark-draw.tsx'))).toBe(true)
+    const start = { prev: 10, direction: null, tick: 0 } as const
+    expect(nextRollState(start, 20)).toEqual({ prev: 20, direction: 'up', tick: 1 })
+    expect(nextRollState({ prev: 20, direction: 'up', tick: 1 }, 5)).toEqual({
+      prev: 5,
+      direction: 'down',
+      tick: 2,
+    })
   })
 })
