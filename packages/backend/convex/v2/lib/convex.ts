@@ -147,7 +147,8 @@ export async function findExistingConvexProject(
       (typeof rec.name === "string" && rec.name.toLowerCase() === target) ||
       (typeof rec.slug === "string" && rec.slug.toLowerCase() === target);
     if (!nameMatch) return false;
-    if (typeof rec.createTime === "number" && rec.createTime < createdAfterMs - 60_000) return false;
+    const createdMs = typeof rec.createTime === "number" ? (rec.createTime < 1e12 ? rec.createTime * 1000 : rec.createTime) : undefined;
+    if (createdMs !== undefined && createdMs < createdAfterMs - 5_000) return false;
     return true;
   }) as { id: number } | undefined;
   if (!match) return null;
@@ -189,10 +190,11 @@ export async function mintConvexDeployKeys(
           method: "POST",
           headers,
           body: JSON.stringify({ name: "github-actions-preview" }),
-        }).catch(() => null)
+        })
       : null,
   ]);
   if (prod && !prod.ok) return prod;
+  if (preview && !preview.ok && preview.errorCode === "convex_auth_revoked") return preview;
   let deployKey: string | undefined;
   if (prod?.ok) {
     if (typeof prod.data.deployKey !== "string" || !prod.data.deployKey.startsWith(`prod:${convex.deploymentName}|`)) {
@@ -200,12 +202,13 @@ export async function mintConvexDeployKeys(
     }
     deployKey = prod.data.deployKey;
   }
-  const previewDeployKey =
-    preview?.ok &&
-    typeof preview.data.previewDeployKey === "string" &&
-    /^preview:[^:\s]+:[^|\s]+\|[^|\s]+$/.test(preview.data.previewDeployKey)
-      ? preview.data.previewDeployKey
-      : undefined;
+  let previewDeployKey: string | undefined;
+  if (preview?.ok) {
+    if (typeof preview.data.previewDeployKey !== "string" || !/^preview:[^:\s]+:[^|\s]+\|[^|\s]+$/.test(preview.data.previewDeployKey)) {
+      throw new HttpError("Convex did not issue a valid preview deploy key.", 502);
+    }
+    previewDeployKey = preview.data.previewDeployKey;
+  }
   return { ok: true, data: { deployKey, previewDeployKey } };
 }
 

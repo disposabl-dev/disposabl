@@ -90,13 +90,20 @@ export const provisionGithub = internalAction({
     if (!cxCheck.ok) return fail(cxCheck.errorCode, cxCheck.message);
 
     const gh = account.github;
-    const repo = await createGithubRepo(app.userId, gh, st.slug, async (tokens) => {
-      await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
-        userId: app.userId,
-        installationId: gh.installationId,
-        ...tokens,
-      });
-    });
+    const { githubRepositoryIds } = await ctx.runQuery(internal.v2.apps.internal.usedProviderIds, { userId: app.userId });
+    const repo = await createGithubRepo(
+      app.userId,
+      gh,
+      st.slug,
+      async (tokens) => {
+        await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
+          userId: app.userId,
+          installationId: gh.installationId,
+          ...tokens,
+        });
+      },
+      { createdAfterMs: app._creationTime, excludeRepositoryIds: new Set(githubRepositoryIds) },
+    );
     if (repo.ok) return { kind: "github_created", repositoryId: repo.repositoryId };
     if (repo.kind === "slug_taken") return { kind: "slug_taken" };
     return fail(repo.errorCode, repo.message);
@@ -119,12 +126,10 @@ export const provisionConvex = internalAction({
     const tokenRes = await verifyConvexToken(app.userId, account.convex);
     if (!tokenRes.ok) return fail(tokenRes.errorCode, tokenRes.message);
 
-    // On retry, adopt an unbound project created during a previous timed-out attempt instead of duplicating it.
-    if (st.retryCount > 0) {
-      const usedIds: number[] = await ctx.runQuery(internal.v2.apps.internal.usedConvexProjectIds, { userId: app.userId });
-      const existing = await findExistingConvexProject(tokenRes.data, st.convexTeamId, st.slug, app._creationTime, new Set(usedIds));
-      if (existing) return { kind: "convex_created", convex: existing };
-    }
+    // Always check for an unbound project created during an earlier attempt (Workpool retry, timeout, or manual retry).
+    const { convexProjectIds } = await ctx.runQuery(internal.v2.apps.internal.usedProviderIds, { userId: app.userId });
+    const existing = await findExistingConvexProject(tokenRes.data, st.convexTeamId, st.slug, app._creationTime, new Set(convexProjectIds));
+    if (existing) return { kind: "convex_created", convex: existing };
 
     const created = await createConvexProject(tokenRes.data, st.convexTeamId, st.slug);
     if (!created.ok) return fail(created.errorCode, created.message);
@@ -179,28 +184,22 @@ export const provisionSecrets = internalAction({
       generatedKeystore = generated.androidKeystore;
     }
 
-    // Write-ahead: persist generated keys locally BEFORE syncing remotely so keys are never lost.
-    if (newSecrets.length) {
-      const sealedRows = await Promise.all(
-        newSecrets.map(async (s) => ({
-          name: s.name,
-          value: await sealSecret(app.userId, SCOPES.appSecret(app._id, s.name), s.value),
-          target: s.target,
-        })),
-      );
-      await ctx.runMutation(internal.v2.connections.internal.writeAppSecrets, {
-        userId: app.userId,
-        appId: app._id,
-        rows: sealedRows,
-      });
-    }
-    if (generatedKeystore) {
-      await ctx.runMutation(internal.v2.connections.internal.patchApp, {
-        userId: app.userId,
-        appId: app._id,
-        androidKeystore: await sealAndroidKeystore(app.userId, app._id, generatedKeystore),
-      });
-    }
+    // Write-ahead with opSeq fencing: atomically verify opSeq and persist any newly generated keys once before syncing.
+    const sealedRows = await Promise.all(
+      newSecrets.map(async (s) => ({
+        name: s.name,
+        value: await sealSecret(app.userId, SCOPES.appSecret(app._id, s.name), s.value),
+        target: s.target,
+      })),
+    );
+    const sealedKeystore = generatedKeystore ? await sealAndroidKeystore(app.userId, app._id, generatedKeystore) : undefined;
+    const persisted = await ctx.runMutation(internal.v2.apps.internal.saveGeneratedKeys, {
+      appId: app._id,
+      opSeq,
+      secrets: sealedRows,
+      ...(sealedKeystore ? { androidKeystore: sealedKeystore } : {}),
+    });
+    if (!persisted) return { kind: "noop" };
 
     try {
       await runAppSync(ctx, app.userId, app._id);

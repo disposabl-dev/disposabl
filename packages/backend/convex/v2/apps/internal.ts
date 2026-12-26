@@ -13,7 +13,7 @@ import {
   sanitizeSvgIcon,
 } from "../../lib/core";
 import { v2App } from "../../machines";
-import schema from "../../schema";
+import schema, { secretTarget, v2AndroidKeystore } from "../../schema";
 import { appFeature, platform as platformValidator, v2AppConvex, v2AppErrorCode, v2AppGithub, v2AppStage } from "../../states";
 import { appConvex } from "../lib/convex";
 import { appGithub } from "../lib/github";
@@ -78,7 +78,11 @@ export async function allocateSlug(ctx: QueryCtx, name: string, from = 1): Promi
   for (let n = from; n <= 99; n++) {
     const sfx = n === 1 ? "" : `-${n}`;
     const slug = (base.slice(0, MAX_DNS_LABEL - sfx.length).replace(/-+$/, "") || "app") + sfx;
-    if (!(await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first())) {
+    const [v2Hit, v1Hit] = await Promise.all([
+      ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first(),
+      ctx.db.query("apps").withIndex("by_slug", (q) => q.eq("slug", slug)).first(),
+    ]);
+    if (!v2Hit && !v1Hit) {
       return { slug, attempt: n };
     }
   }
@@ -149,15 +153,62 @@ export const getWorkerContext = internalQuery({
   },
 });
 
-export const usedConvexProjectIds = internalQuery({
+export const usedProviderIds = internalQuery({
   args: { userId: v.id("users") },
-  returns: v.array(v.number()),
+  returns: v.object({ githubRepositoryIds: v.array(v.number()), convexProjectIds: v.array(v.number()) }),
   handler: async (ctx, { userId }) => {
-    const apps = await ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect();
-    return apps.flatMap((a) => {
-      const cx = appConvex(a);
-      return cx ? [cx.projectId] : [];
-    });
+    const [v2Apps, v1Apps] = await Promise.all([
+      ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+    ]);
+    const githubRepositoryIds = [
+      ...v2Apps.flatMap((a) => {
+        const gh = appGithub(a);
+        return gh ? [gh.repositoryId] : [];
+      }),
+      ...v1Apps.map((a) => a.githubRepositoryId),
+    ];
+    const convexProjectIds = [
+      ...v2Apps.flatMap((a) => {
+        const cx = appConvex(a);
+        return cx ? [cx.projectId] : [];
+      }),
+      ...v1Apps.map((a) => a.convexProjectId),
+    ];
+    return { githubRepositoryIds, convexProjectIds };
+  },
+});
+
+export const saveGeneratedKeys = internalMutation({
+  args: {
+    appId: v.id("v2Apps"),
+    opSeq: v.number(),
+    secrets: v.array(v.object({ name: v.string(), value: v.string(), target: secretTarget })),
+    androidKeystore: v.optional(v2AndroidKeystore),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, { appId, opSeq, secrets, androidKeystore }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.state.kind !== "syncing_secrets" || app.state.opSeq !== opSeq) return false;
+    for (const row of secrets) {
+      const existing = await ctx.db
+        .query("v2AppSecrets")
+        .withIndex("by_appId_and_name", (q) => q.eq("appId", appId).eq("name", row.name))
+        .unique();
+      if (!existing) await ctx.db.insert("v2AppSecrets", { appId, name: row.name, value: row.value, target: row.target });
+    }
+    if (androidKeystore) {
+      const existingConn = await ctx.db
+        .query("v2AppConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", appId))
+        .unique();
+      if (!existingConn) {
+        await ctx.db.insert("v2AppConnections", { appId, androidKeystore });
+      } else if (!existingConn.androidKeystore) {
+        await ctx.db.patch("v2AppConnections", existingConn._id, { androidKeystore });
+      }
+    }
+    return true;
   },
 });
 
@@ -186,9 +237,13 @@ export const resumePausedForUser = internalMutation({
 });
 
 export const deleteTempIcon = internalMutation({
-  args: { storageId: v.id("_storage") },
+  args: { storageId: v.id("_storage"), appId: v.optional(v.id("v2Apps")) },
   returns: v.null(),
-  handler: async (ctx, { storageId }) => {
+  handler: async (ctx, { storageId, appId }) => {
+    if (appId) {
+      const app = await ctx.db.get("v2Apps", appId);
+      if (app?.iconStorageId === storageId) return null;
+    }
     if (await ctx.db.system.get("_storage", storageId)) await ctx.storage.delete(storageId);
     return null;
   },
@@ -328,6 +383,9 @@ export const create = platform.internalAction({
     } catch (err) {
       if (uploadedSvgId) await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId }).catch(() => {});
       throw err;
+    }
+    if (uploadedSvgId) {
+      await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId, appId: view.appId }).catch(() => {});
     }
 
     if (!wait) return view;

@@ -102,8 +102,13 @@ async function resolvePersonalToken(userId: Id<"users">, conn: V2Github, saveTok
       const { data } = await new GitHub({ auth: t }).rest.users.getAuthenticated();
       return data?.id === conn.member.id && data.login === conn.owner;
     } catch (e) {
-      if (e instanceof RequestError && (e.status === 401 || e.status === 403)) return false;
-      throw e;
+      if (e instanceof RequestError && !isRateLimited(e) && (e.status === 401 || e.status === 403)) return false;
+      throw new HttpError(
+        e instanceof RequestError
+          ? `GitHub user verification failed (HTTP ${e.status}): ${formatGithubMessage(e)}`
+          : "GitHub user verification unavailable.",
+        502,
+      );
     }
   };
   const current = await unsealSecret(userId, scope, conn.userToken);
@@ -133,6 +138,7 @@ export async function createGithubRepo(
   conn: V2Github,
   slug: string,
   saveTokens: SaveTokens,
+  recovery: { createdAfterMs: number; excludeRepositoryIds: ReadonlySet<number> },
 ): Promise<CreateGithubRepoResult> {
   const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
   ensure(appId && key, "GitHub App credentials are missing.", 503);
@@ -196,10 +202,7 @@ export async function createGithubRepo(
   const installClient = new GitHub({ auth: installToken });
   let repoClient = installClient;
   if (personal) {
-    const token = await resolvePersonalToken(userId, conn, saveTokens).catch((err) => {
-      if (err instanceof HttpError) throw err;
-      return null;
-    });
+    const token = await resolvePersonalToken(userId, conn, saveTokens);
     if (!token) {
       return {
         ok: false,
@@ -246,6 +249,27 @@ export async function createGithubRepo(
     if (err instanceof RequestError && err.status === 422) {
       const errs = (err.response?.data as { errors?: Array<{ field?: string; code?: string; message?: string }> } | undefined)?.errors;
       if (errs?.some((x) => x.field === "name" && (x.code === "already_exists" || /name already exists/i.test(x.message ?? "")))) {
+        try {
+          const { data: existing } = await repoClient.rest.repos.get({ owner: conn.owner, repo: slug });
+          const existingId = positiveId.safeParse(existing.id).data;
+          const createdAtMs = typeof existing.created_at === "string" ? Date.parse(existing.created_at) : Number.NaN;
+          if (
+            existingId &&
+            !recovery.excludeRepositoryIds.has(existingId) &&
+            existing.private === true &&
+            existing.name === slug &&
+            existing.owner?.login === conn.owner &&
+            existing.size === 0 &&
+            Number.isFinite(createdAtMs) &&
+            createdAtMs >= recovery.createdAfterMs - 5_000
+          ) {
+            return { ok: true, repositoryId: existingId };
+          }
+        } catch (getErr) {
+          if (!(getErr instanceof RequestError) || isRateLimited(getErr) || getErr.status >= 500) {
+            return mapGithubFailure(getErr, `inspecting existing repository ${conn.owner}/${slug}`);
+          }
+        }
         return { ok: false, kind: "slug_taken" };
       }
     }

@@ -158,6 +158,15 @@ describe("v2/apps resumable creation state machine", () => {
         }
         return jsonRes({ id: 9001, name: body.name, private: true, owner: { login: "acme-org" } }, 201, url);
       }
+      if (url === "https://api.github.com/repos/acme-org/orbit") {
+        // Pre-existing non-empty repo from earlier -> must be treated as a real slug collision, not recovered
+        return jsonRes(
+          { id: 8888, name: "orbit", private: true, size: 42, created_at: "2026-01-01T00:00:00Z", owner: { login: "acme-org" } },
+          200,
+          url,
+        );
+      }
+      if (url === "https://api.convex.dev/v1/teams/42/projects") return jsonRes([], 200, url);
       if (url === "https://api.convex.dev/v1/teams/42/create_project") {
         return jsonRes({ projectId: 5001, deploymentName: "happy-orbit-123" }, 200, url);
       }
@@ -215,6 +224,9 @@ describe("v2/apps resumable creation state machine", () => {
     });
     expect(ready?.url).toBe("https://orbit-2.disposabl.xyz");
     expect(createdRepos).toEqual(["orbit", "orbit-2"]);
+    expect(await t.query(api.gateway.index.resolve, { hostname: "orbit-2.disposabl.xyz" })).toEqual({
+      origin: "https://happy-orbit-123.convex.site",
+    });
 
     // Verify write-ahead secrets + Android keystore
     const appConn = await t.run((ctx) =>
@@ -272,6 +284,7 @@ describe("v2/apps resumable creation state machine", () => {
         githubCreates++;
         return jsonRes({ id: 9002, name: "limit-app", private: true, owner: { login: "acme-org" } }, 201, url);
       }
+      if (url === "https://api.convex.dev/v1/teams/42/projects") return jsonRes([], 200, url);
       if (url === "https://api.convex.dev/v1/teams/42/create_project") {
         if (convexLimitHit) {
           return jsonRes({ code: "ProjectLimitReached", message: "Free teams are limited to 40 projects." }, 403, url);
@@ -341,6 +354,7 @@ describe("v2/apps resumable creation state machine", () => {
         githubCreates++;
         return jsonRes({ id: 9003, name: "resilient-app", private: true, owner: { login: "acme-org" } }, 201, url);
       }
+      if (url === "https://api.convex.dev/v1/teams/42/projects") return jsonRes([], 200, url);
       if (url === "https://api.convex.dev/v1/teams/42/create_project") {
         convexCreates++;
         return jsonRes({ projectId: 5003, deploymentName: "resilient-42" }, 200, url);
@@ -402,5 +416,193 @@ describe("v2/apps resumable creation state machine", () => {
     expect(githubCreates).toBe(1);
     expect(convexCreates).toBe(1);
     expect(deployKeyMints).toBe(1);
+  });
+
+  test("recovers lost GitHub/Convex create responses on retryCount=0, retries preview-key 503, and enforces opSeq key fencing", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+    await seedConnections(t, userId);
+
+    let ghCreateAttempts = 0;
+    let cxCreateAttempts = 0;
+    let cxProjectCreatedOnProvider = false;
+    let cxDepLookups = 0;
+    let previewKeyAttempts = 0;
+    const pushedGithubSecrets: string[] = [];
+
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      if (url === "https://api.github.com/app/installations/101") {
+        return jsonRes({ id: 101, app_slug: "disposabl-dev", suspended_at: null, account: { type: "Organization", login: "acme-org" } }, 200, url);
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === "https://api.github.com/orgs/acme-org/repos") {
+        ghCreateAttempts++;
+        if (ghCreateAttempts === 1) {
+          // Simulates repo created on GitHub, then response dropped (504) before client received 201
+          return jsonRes({ message: "Gateway Timeout" }, 504, url);
+        }
+        return jsonRes({ message: "Repository creation failed.", errors: [{ field: "name", code: "already_exists" }] }, 422, url);
+      }
+      if (url === "https://api.github.com/repos/acme-org/recover-me") {
+        // Freshly created empty private repo from attempt 1 -> should be adopted instead of bumping slug
+        return jsonRes(
+          { id: 9100, name: "recover-me", private: true, size: 0, created_at: new Date().toISOString(), owner: { login: "acme-org" } },
+          200,
+          url,
+        );
+      }
+      if (url === "https://api.convex.dev/v1/teams/42/projects") {
+        return jsonRes(cxProjectCreatedOnProvider ? [{ id: 5100, name: "recover-me", createTime: Date.now() }] : [], 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/teams/42/create_project") {
+        cxCreateAttempts++;
+        cxProjectCreatedOnProvider = true;
+        // Project created on Convex, but returns without deploymentName so deployment lookup fails transiently
+        return jsonRes({ projectId: 5100 }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/projects/5100/deployment?defaultProd=true") {
+        cxDepLookups++;
+        if (cxDepLookups === 1) {
+          // First lookup fails with 503; Workpool retries while retryCount is STILL 0
+          return jsonRes({ message: "Temporarily unavailable" }, 503, url);
+        }
+        return jsonRes({ name: "recovered-5100" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/deployments/recovered-5100/create_deploy_key") {
+        return jsonRes({ deployKey: "prod:recovered-5100|prod-key" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/projects/5100/create_preview_deploy_key") {
+        previewKeyAttempts++;
+        if (previewKeyAttempts === 1) return jsonRes({ message: "Rate limited" }, 429, url);
+        return jsonRes({ previewDeployKey: "preview:acme-team:recover-me|prev-key" }, 200, url);
+      }
+      if (url.includes("/actions/secrets/public-key")) return jsonRes({ key_id: "pk_1", key: ghPublicKeyBase64 }, 200, url);
+      if (url.includes("/actions/secrets/")) {
+        pushedGithubSecrets.push(url.split("/").pop()!);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const started = await authed.mutation(api.v2.apps.index.startCreate, { name: "Recover Me" });
+    await drainUntil(t, async () => (await authed.query(api.v2.apps.index.get, { appId: started.appId }))?.status === "ready");
+
+    const done = await authed.query(api.v2.apps.index.get, { appId: started.appId });
+    expect(done?.status).toBe("ready");
+    expect(done?.slug).toBe("recover-me"); // Adopted existing repo, did NOT bump to recover-me-2
+    expect(done?.github?.repositoryId).toBe(9100);
+    expect(done?.convex?.projectId).toBe(5100);
+    expect(cxCreateAttempts).toBe(1); // Never called create_project a second time
+    expect(previewKeyAttempts).toBe(2); // Retried 429 instead of silently dropping preview key
+    expect(pushedGithubSecrets).toContain("CONVEX_DEPLOY_KEY_PREVIEW");
+
+    // Stale opSeq write must be rejected without overwriting saved keys
+    const staleWrite = await t.mutation(internal.v2.apps.internal.saveGeneratedKeys, {
+      appId: started.appId,
+      opSeq: 1,
+      secrets: [{ name: "OTA_SIGNING_KEY_PEM", value: "stale-overwrite", target: "github" }],
+    });
+    expect(staleWrite).toBe(false);
+  });
+
+  test("shares slug namespace with legacy apps, retries personal GitHub 503, and cleans up unused iconSvg on idempotent replay", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+
+    // Seed personal GitHub account + Convex
+    const userToken = await sealSecret(userId, "github:7", "ghu_personal_tok");
+    const cxToken = await sealSecret(userId, "convex:42", "team:acme-team|secret-token");
+    await t.run(async (ctx) => {
+      await ctx.db.insert("v2Connections", {
+        userId,
+        github: { owner: "alice", installationId: "101", member: { id: 7, login: "alice" }, userToken },
+        convex: { teamId: 42, teamSlug: "acme-team", accessToken: cxToken },
+      });
+      // Legacy v1 app already claims "shared-slug"
+      await ctx.db.insert("apps", {
+        userId,
+        name: "Shared Slug",
+        slug: "shared-slug",
+        platforms: ["web"],
+        githubOwner: "alice",
+        githubRepoName: "shared-slug",
+        githubRepositoryId: 7001,
+        convexProjectId: 7002,
+      });
+    });
+
+    let userCheckAttempts = 0;
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      if (url === "https://api.github.com/app/installations/101") {
+        return jsonRes({ id: 101, app_slug: "disposabl-dev", suspended_at: null, account: { type: "User", id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/user") {
+        userCheckAttempts++;
+        if (userCheckAttempts === 1) return jsonRes({ message: "Service Unavailable" }, 503, url);
+        return jsonRes({ id: 7, login: "alice" }, 200, url);
+      }
+      if (url === "https://api.github.com/user/repos") {
+        return jsonRes({ id: 9200, name: "shared-slug-2", private: true, owner: { login: "alice" } }, 201, url);
+      }
+      if (url === "https://api.convex.dev/v1/teams/42/projects") return jsonRes([], 200, url);
+      if (url === "https://api.convex.dev/v1/teams/42/create_project") {
+        return jsonRes({ projectId: 5200, deploymentName: "shared-slug-2" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/deployments/shared-slug-2/create_deploy_key") {
+        return jsonRes({ deployKey: "prod:shared-slug-2|key" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/projects/5200/create_preview_deploy_key") {
+        return jsonRes({ previewDeployKey: "preview:acme-team:shared-slug-2|pkey" }, 200, url);
+      }
+      if (url.includes("/actions/secrets/public-key")) return jsonRes({ key_id: "pk_1", key: ghPublicKeyBase64 }, 200, url);
+      if (url.includes("/actions/secrets/")) return new Response(null, { status: 204 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+    const first = await authed.action(api.v2.apps.index.create, {
+      name: "Shared Slug",
+      iconSvg: svg,
+      idempotencyKey: "dup-icon-key",
+      wait: false,
+    });
+    expect(first.slug).toBe("shared-slug-2"); // Avoided collision with legacy apps table
+
+    // Legacy allocator also sees v2Apps slugs
+    const legacyNext = await t.query(internal.apps.internal.nextSlug, {
+      userId,
+      name: "Shared Slug",
+      github: { owner: "alice", installationId: "101", member: { id: 7, login: "alice" }, userToken },
+      teamId: 42,
+      from: 1,
+    });
+    expect(legacyNext.slug).toBe("shared-slug-3");
+
+    // Duplicate create with iconSvg must NOT leak an extra _storage blob
+    const replay = await authed.action(api.v2.apps.index.create, {
+      name: "Shared Slug",
+      iconSvg: svg,
+      idempotencyKey: "dup-icon-key",
+      wait: false,
+    });
+    expect(replay.appId).toBe(first.appId);
+    const storedFiles = await t.run((ctx) => ctx.db.system.query("_storage").collect());
+    expect(storedFiles).toHaveLength(1);
+
+    // Personal GitHub 503 on users.getAuthenticated retries automatically instead of pausing as github_auth_revoked
+    await drainUntil(t, async () => (await authed.query(api.v2.apps.index.get, { appId: first.appId }))?.status === "ready");
+    const ready = await authed.query(api.v2.apps.index.get, { appId: first.appId });
+    expect(ready?.status).toBe("ready");
+    expect(userCheckAttempts).toBe(2);
   });
 });

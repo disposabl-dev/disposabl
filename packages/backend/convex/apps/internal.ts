@@ -113,7 +113,11 @@ async function availableSlug(ctx: QueryCtx, { userId, name, github: gh, teamId, 
   for (let n = from; n <= 99; n++) {
     const sfx = n === 1 ? "" : `-${n}`,
       slug = (base.slice(0, MAX_DNS_LABEL - sfx.length).replace(/-+$/, "") || "app") + sfx;
-    if (!(await ctx.db.query("apps").withIndex("by_slug", (q) => q.eq("slug", slug)).first())) return { slug, attempt: n };
+    const [v1Hit, v2Hit] = await Promise.all([
+      ctx.db.query("apps").withIndex("by_slug", (q) => q.eq("slug", slug)).first(),
+      ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first(),
+    ]);
+    if (!v1Hit && !v2Hit) return { slug, attempt: n };
   }
   throw new ConvexError("Could not allocate a unique app slug.");
 }

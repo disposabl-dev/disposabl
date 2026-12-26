@@ -23,7 +23,13 @@ export const resolve = query({
     const label = hostnameLabel(hostname);
     if (label) {
       if (appSlugPattern.test(label)) {
-        const app = await bySlug(ctx, label), origin = app && (convexSiteOrigin(app.convexSiteUrl) ?? convexSiteOrigin(await latestSuccessfulWebUrl(ctx, app._id)));
+        const app = await bySlug(ctx, label);
+        if (app) {
+          const origin = convexSiteOrigin(app.convexSiteUrl) ?? convexSiteOrigin(await latestSuccessfulWebUrl(ctx, app._id));
+          return origin ? { origin } : null;
+        }
+        const v2App = await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", label)).first();
+        const origin = v2App?.state.kind === "ready" ? convexSiteOrigin(v2App.state.convex.siteUrl) : undefined;
         return origin ? { origin } : null;
       }
       const indexed = await ctx.db.query("previews").withIndex("by_hostname", (q) => q.eq("hostname", appHostname(label))).unique();
