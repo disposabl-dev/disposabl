@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### App notification status and guided setup
+Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+
+Enable or disable push notifications per app with automatic checks across your configured platforms.
+
+- Web-only apps turn on notifications in one click.
+- Apps targeting Android or iOS report every missing requirement at once, including a direct Google Cloud connection link for Android and secure Apple Push setup instructions for iOS.
+
 ### Streamlined app workspace
 Platforms: Web, iOS, Android, Mac
 

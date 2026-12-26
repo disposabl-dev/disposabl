@@ -644,7 +644,7 @@ export function useLiveWorkspaceData(
       ...(entry.app.iconUrl ? { iconUrl: entry.app.iconUrl } : {}),
       ...(entry.app.url ? { url: entry.app.url } : {}),
       platforms: entry.app.platforms as PlatformKey[],
-      features: entry.app.features.filter((f): f is 'authentication' => f === 'authentication'),
+      features: entry.app.features,
       ...(entry.app.github
         ? { githubOwner: entry.app.github.owner, githubRepoName: entry.app.github.repoName }
         : {}),

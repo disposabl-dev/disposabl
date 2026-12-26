@@ -52,6 +52,21 @@ export const appleConnection = v.object({
   macosCert: v.optional(appleMacosCert),
 });
 export const playConnection = v.object({ clientEmail: v.string(), serviceAccount: sealed });
+export const googleCloudConnection = v.object({
+  email: v.string(),
+  subject: v.string(),
+  accessToken: sealed,
+  refreshToken: v.optional(sealed),
+  expiresAt: v.optional(v.number()),
+  scopes: v.array(v.string()),
+  connectedAt: v.number(),
+});
+export const apnsKey = v.object({ keyId: v.string(), privateKey: sealed });
+export const apnsConnection = v.object({
+  teamId: v.string(),
+  production: v.optional(apnsKey),
+  sandbox: v.optional(apnsKey),
+});
 export const androidKeystore = v.object({ alias: v.string(), keystore: sealed });
 
 export default defineSchema({
@@ -98,6 +113,8 @@ export default defineSchema({
     googleAuth: v.optional(googleAuthConnection),
     apple: v.optional(appleConnection),
     play: v.optional(playConnection),
+    googleCloud: v.optional(googleCloudConnection),
+    apns: v.optional(apnsConnection),
   }).index("by_userId", ["userId"]),
 
   appConnections: defineTable({

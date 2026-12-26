@@ -138,7 +138,7 @@ export const purgeAccount = internalMutation({
     }
 
     // Purge all pending/claimed/completed OAuth connection flows so in-flight callbacks cannot recreate credentials.
-    for (const provider of ["github", "convex", "cloudflare"] as const) {
+    for (const provider of ["github", "convex", "cloudflare", "googleCloud"] as const) {
       for (const kind of ["pending", "claimed", "completed", "superseded", "expired"] as const) {
         const flows = await ctx.db
           .query("connectionFlows")

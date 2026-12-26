@@ -595,7 +595,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -666,7 +667,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -965,7 +967,8 @@
                 "items": {
                   "enum": [
                     "authentication",
-                    "payments"
+                    "payments",
+                    "notifications"
                   ]
                 }
               },
@@ -1180,7 +1183,8 @@
                     "items": {
                       "enum": [
                         "authentication",
-                        "payments"
+                        "payments",
+                        "notifications"
                       ]
                     }
                   },
@@ -1576,7 +1580,8 @@
                   "items": {
                     "enum": [
                       "authentication",
-                      "payments"
+                      "payments",
+                      "notifications"
                     ]
                   }
                 },
@@ -1934,7 +1939,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -1997,7 +2003,8 @@
                 "items": {
                   "enum": [
                     "authentication",
-                    "payments"
+                    "payments",
+                    "notifications"
                   ]
                 }
               },
@@ -2215,7 +2222,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -2394,7 +2402,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -2452,7 +2461,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -2635,7 +2645,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -2703,7 +2714,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -4161,7 +4173,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Start a private GitHub, Convex, or Cloudflare OAuth connection flow and return its authorization link.",
+      "description": "Start a private GitHub, Convex, Cloudflare, or Google Cloud OAuth connection flow and return its authorization link.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4173,7 +4185,8 @@
             "enum": [
               "github",
               "convex",
-              "cloudflare"
+              "cloudflare",
+              "googleCloud"
             ]
           }
         },
@@ -5133,6 +5146,624 @@
           "reportId"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "path": "notifications/disable",
+      "name": "notifications_disable",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Disable push notifications for an app.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "status": {
+            "enum": [
+              "enabled",
+              "disabled"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "manifestSource": {
+            "enum": [
+              "local_manifest",
+              "github_manifest",
+              "app_record"
+            ]
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "web": {
+                "type": "object",
+                "properties": {
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "required",
+                  "ready"
+                ],
+                "additionalProperties": false
+              },
+              "android": {
+                "type": "object",
+                "properties": {
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "required",
+                  "ready"
+                ],
+                "additionalProperties": false
+              },
+              "ios": {
+                "type": "object",
+                "properties": {
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "teamId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "required",
+                  "ready"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "web",
+              "android",
+              "ios"
+            ],
+            "additionalProperties": false
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "google_cloud_not_connected",
+                    "apns_not_connected"
+                  ]
+                },
+                "platform": {
+                  "enum": [
+                    "android",
+                    "ios"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "action": {
+                  "enum": [
+                    "connect_google_cloud",
+                    "configure_apns"
+                  ]
+                },
+                "connectUrl": {
+                  "type": "string"
+                },
+                "connectUrlError": {
+                  "type": "string"
+                },
+                "cliCommand": {
+                  "type": "string"
+                },
+                "requiredFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "platform",
+                "title",
+                "message",
+                "action",
+                "cliCommand"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "appId",
+          "status",
+          "enabled",
+          "platforms",
+          "manifestSource",
+          "checks",
+          "errors"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "notifications/enable",
+      "name": "notifications_enable",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Enable push notifications for an app after checking disposabl.json platforms. Enables immediately for web-only apps; returns actionable errors (with a Google Cloud OAuth connection link for Android and secure APNs setup instructions for iOS) when required credentials are missing.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "manifestPlatforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "status": {
+            "enum": [
+              "enabled",
+              "disabled"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "manifestSource": {
+            "enum": [
+              "local_manifest",
+              "github_manifest",
+              "app_record"
+            ]
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "web": {
+                "type": "object",
+                "properties": {
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "required",
+                  "ready"
+                ],
+                "additionalProperties": false
+              },
+              "android": {
+                "type": "object",
+                "properties": {
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "required",
+                  "ready"
+                ],
+                "additionalProperties": false
+              },
+              "ios": {
+                "type": "object",
+                "properties": {
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "teamId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "required",
+                  "ready"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "web",
+              "android",
+              "ios"
+            ],
+            "additionalProperties": false
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "google_cloud_not_connected",
+                    "apns_not_connected"
+                  ]
+                },
+                "platform": {
+                  "enum": [
+                    "android",
+                    "ios"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "action": {
+                  "enum": [
+                    "connect_google_cloud",
+                    "configure_apns"
+                  ]
+                },
+                "connectUrl": {
+                  "type": "string"
+                },
+                "connectUrlError": {
+                  "type": "string"
+                },
+                "cliCommand": {
+                  "type": "string"
+                },
+                "requiredFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "platform",
+                "title",
+                "message",
+                "action",
+                "cliCommand"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "appId",
+          "status",
+          "enabled",
+          "platforms",
+          "manifestSource",
+          "checks",
+          "errors"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "notifications/status",
+      "name": "notifications_status",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "View whether push notifications are enabled or disabled for an app, along with platform requirements (Google Cloud OAuth for Android, APNs for iOS).",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "appId": {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              "status": {
+                "enum": [
+                  "enabled",
+                  "disabled"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "platforms": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "web",
+                    "android",
+                    "ios",
+                    "macos",
+                    "api",
+                    "mcp",
+                    "cli",
+                    "sdk",
+                    "claude-plugin",
+                    "codex-plugin"
+                  ]
+                }
+              },
+              "manifestSource": {
+                "enum": [
+                  "local_manifest",
+                  "github_manifest",
+                  "app_record"
+                ]
+              },
+              "checks": {
+                "type": "object",
+                "properties": {
+                  "web": {
+                    "type": "object",
+                    "properties": {
+                      "required": {
+                        "type": "boolean"
+                      },
+                      "ready": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "required",
+                      "ready"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "android": {
+                    "type": "object",
+                    "properties": {
+                      "required": {
+                        "type": "boolean"
+                      },
+                      "ready": {
+                        "type": "boolean"
+                      },
+                      "email": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "required",
+                      "ready"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "ios": {
+                    "type": "object",
+                    "properties": {
+                      "required": {
+                        "type": "boolean"
+                      },
+                      "ready": {
+                        "type": "boolean"
+                      },
+                      "teamId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "required",
+                      "ready"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "web",
+                  "android",
+                  "ios"
+                ],
+                "additionalProperties": false
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "google_cloud_not_connected",
+                        "apns_not_connected"
+                      ]
+                    },
+                    "platform": {
+                      "enum": [
+                        "android",
+                        "ios"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "action": {
+                      "enum": [
+                        "connect_google_cloud",
+                        "configure_apns"
+                      ]
+                    },
+                    "connectUrl": {
+                      "type": "string"
+                    },
+                    "connectUrlError": {
+                      "type": "string"
+                    },
+                    "cliCommand": {
+                      "type": "string"
+                    },
+                    "requiredFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "platform",
+                    "title",
+                    "message",
+                    "action",
+                    "cliCommand"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "appId",
+              "status",
+              "enabled",
+              "platforms",
+              "manifestSource",
+              "checks",
+              "errors"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     {

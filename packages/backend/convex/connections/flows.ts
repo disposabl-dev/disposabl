@@ -69,6 +69,7 @@ export function callback(provider: Provider) {
         return renderGithubPicker(state, eligible);
       }
       const { flowId, userId } = await ctx.runMutation(internal.connections.internal.claimFlow, { provider, stateHash });
+      ensure(provider !== "googleCloud", "Google Cloud OAuth callback is handled by the Google Cloud OAuth connection module.", 501);
       await ctx.runMutation(internal.connections.internal.saveFlow, {
         flowId,
         connection:

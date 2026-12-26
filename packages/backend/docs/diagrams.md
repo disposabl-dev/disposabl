@@ -93,7 +93,7 @@ From `approved`:
 
 ## connectionFlow
 
-Short-lived GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.
+Short-lived GitHub, Convex, Cloudflare, or Google Cloud OAuth handshake from link generation through one-time claim and persistence.
 
 ```mermaid
 stateDiagram-v2

@@ -619,6 +619,41 @@ async function githubRepoSecretsClient(owner: string, installationId: string) {
   };
 }
 
+export async function readGithubDisposablManifest(
+  installationId: string,
+  owner: string,
+  repo: string,
+): Promise<{ raw: string } | null> {
+  const installation_id = Number(installationId);
+  if (!Number.isSafeInteger(installation_id) || installation_id <= 0) return null;
+  let apps;
+  try {
+    apps = await createGithubAppAppsClient();
+  } catch {
+    return null;
+  }
+  const token = (
+    await apps
+      .createInstallationAccessToken({ installation_id, permissions: { contents: "read" } })
+      .catch(() => null)
+  )?.data?.token;
+  if (!token) return null;
+  try {
+    const { data } = await new GitHub({ auth: token }).rest.repos.getContent({
+      owner,
+      repo,
+      path: "disposabl.json",
+    });
+    if (Array.isArray(data) || data.type !== "file" || typeof data.content !== "string") return null;
+    const binary = atob(data.content.replace(/\s+/g, ""));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return { raw: new TextDecoder().decode(bytes) };
+  } catch {
+    return null;
+  }
+}
+
 export async function syncGithubSecrets(
   ctx: ActionCtx,
   app: Doc<"apps">,

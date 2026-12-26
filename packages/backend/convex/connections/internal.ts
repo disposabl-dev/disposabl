@@ -15,6 +15,7 @@ import schema, {
   convexConnection,
   githubConnection,
   googleAuthConnection,
+  googleCloudConnection,
   playConnection,
 } from "../schema";
 import { oauthProvider } from "../states";
@@ -35,6 +36,7 @@ import { defined, SCOPES, secretName, unsealOrThrow } from "../lib/crypto";
 import { primaryVerifiedDomain } from "../lib/domains";
 import { githubConnectionKey, githubFlowUrls, syncGithubSecrets, type SecretChange } from "../lib/github";
 import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogleAuth, sealPlayAccount } from "../lib/google";
+import { googleCloudFlowUrl } from "../lib/notifications";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple"] as const;
@@ -387,7 +389,9 @@ export const createFlow = internalMutation({
         ? githubConnectionKey(account?.github)
         : provider === "convex"
           ? convexConnectionKey(account?.convex)
-          : cloudflareConnectionKey(account?.cloudflare);
+          : provider === "cloudflare"
+            ? cloudflareConnectionKey(account?.cloudflare)
+            : account?.googleCloud?.accessToken;
     ensure(current === expected, "Connections changed. Retry connection.");
     await supersedeFlows(ctx, userId, provider);
     return (await connectionFlowMachine.create(ctx, { userId, provider }, { type: "START", stateHash })).id;
@@ -412,13 +416,20 @@ export const saveFlow = internalMutation({
       v.object({ github: githubConnection }),
       v.object({ convex: convexConnection }),
       v.object({ cloudflare: cloudflareConnection }),
+      v.object({ googleCloud: googleCloudConnection }),
     ),
   },
   returns: v.null(),
   handler: async (ctx, { flowId, connection }) => {
     const flow = await ctx.db.get("connectionFlows", flowId);
     const provider: OAuthProvider =
-      "github" in connection ? "github" : "convex" in connection ? "convex" : "cloudflare";
+      "github" in connection
+        ? "github"
+        : "convex" in connection
+          ? "convex"
+          : "cloudflare" in connection
+            ? "cloudflare"
+            : "googleCloud";
     ensure(flow && flow.provider === provider && flow.state.kind === "claimed" && (await ctx.db.get("users", flow.userId)), EXPIRED_MSG);
     ensure((await connectionFlowMachine.trySend(ctx, flowId, { type: "COMPLETE", connection })).status === "done", EXPIRED_MSG);
     return null;
@@ -469,7 +480,7 @@ export const getApp = platform.internalQuery({
 
 export const startFlow = platform.internalAction({
   platforms: true,
-  description: "Start a private GitHub, Convex, or Cloudflare OAuth connection flow and return its authorization link.",
+  description: "Start a private GitHub, Convex, Cloudflare, or Google Cloud OAuth connection flow and return its authorization link.",
   args: { userId: v.id("users"), provider: oauthProvider },
   returns: v.object({ url: v.string(), fallbackUrl: v.optional(v.string()) }),
   handler: async (ctx, { userId, provider }) => {
@@ -479,14 +490,18 @@ export const startFlow = platform.internalAction({
         ? githubConnectionKey(account?.github)
         : provider === "convex"
           ? convexConnectionKey(account?.convex)
-          : cloudflareConnectionKey(account?.cloudflare);
+          : provider === "cloudflare"
+            ? cloudflareConnectionKey(account?.cloudflare)
+            : account?.googleCloud?.accessToken;
     const state = crypto.randomUUID();
     await ctx.runMutation(internal.connections.internal.createFlow, { userId, provider, stateHash: await hashState(state), expected });
     return provider === "convex"
       ? convexFlowUrl(state)
       : provider === "cloudflare"
         ? cloudflareFlowUrl(state)
-        : githubFlowUrls(state);
+        : provider === "googleCloud"
+          ? googleCloudFlowUrl(state)
+          : githubFlowUrls(state);
   },
 });
 

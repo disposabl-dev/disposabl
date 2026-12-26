@@ -13,7 +13,12 @@ export const platform = v.union(
   v.literal("codex-plugin"),
 );
 
-export const oauthProvider = v.union(v.literal("github"), v.literal("convex"), v.literal("cloudflare"));
+export const oauthProvider = v.union(
+  v.literal("github"),
+  v.literal("convex"),
+  v.literal("cloudflare"),
+  v.literal("googleCloud"),
+);
 export const deploymentType = v.union(v.literal("ota"), v.literal("native"));
 
 export const connectionFlowState = v.union(
@@ -61,7 +66,11 @@ export const domainState = v.union(
 );
 
 // === Apps ===
-export const appFeature = v.union(v.literal("authentication"), v.literal("payments"));
+export const appFeature = v.union(
+  v.literal("authentication"),
+  v.literal("payments"),
+  v.literal("notifications"),
+);
 export const appVisibility = v.union(v.literal("private"), v.literal("unlisted"), v.literal("public"));
 export const appMemberRole = v.union(v.literal("read"), v.literal("write"));
 export const appAccessLevel = v.union(v.literal("owner"), v.literal("write"), v.literal("read"));

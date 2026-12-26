@@ -48,7 +48,7 @@ export type AppItem = {
   iconUrl?: string
   url?: string
   platforms: PlatformKey[]
-  features?: Array<'authentication'>
+  features?: Array<'authentication' | 'payments' | 'notifications'>
   githubOwner?: string
   githubRepoName?: string
   visibility?: AppVisibility
