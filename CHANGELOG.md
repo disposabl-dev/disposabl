@@ -2,6 +2,13 @@
 
 ## 2026-12-26
 
+### New design craft, workflow, and code review documentation
+Platforms: Web, CLI
+
+Added new guides in Disposabl Docs covering visual design craft, isolated-branch delivery workflows with live previews, and lightweight code review practices.
+
+- Browse the full set of guides from the Docs home page, including direct links to Getting Started, Design Craft, Workflow, and Code Review.
+
 ### Faster preview deployments and release builds
 Platforms: CLI
 

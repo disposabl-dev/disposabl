@@ -1,8 +1,15 @@
 import { expect, open, test } from 'one/test'
 
 test(
-  'agent guides link to the rendered pages and back to the kit index',
+  'docs landing and agent guides link cleanly to kit pages and back to the index',
   async () => {
+    const landing = await open('/docs')
+    await expect(landing.getByTestId('docs-heading')).toHaveText('Disposabl Documentation')
+    await landing.getByRole('link', { name: 'Workflow' }).tap()
+    await expect(landing.getByTestId('docs-heading')).toHaveText('Disposabl Workflow')
+    await landing.getByRole('link', { name: 'code-review.md' }).tap()
+    await expect(landing.getByTestId('docs-heading')).toHaveText('Disposabl Code Review')
+
     const app = await open('/docs/agent')
     const heading = app.getByTestId('docs-heading')
     await expect(heading).toHaveText('Disposabl Kit Documentation')
