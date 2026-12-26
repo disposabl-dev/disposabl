@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Built-in charts, smooth expanding sections, and upgraded design docs
+Platforms: Web, iOS, Android, Mac
+
+Added portable bar, line, donut, and activity heatmap charts, smoother height reveal transitions on expanding panels, subtle status text transitions, and updated agent design guides.
+
+- Added interactive bar, line, donut, and activity heatmap charts with keyboard and touch inspection that adapt cleanly to light mode, dark mode, and right-to-left layouts.
+- Upgraded accordion and collapsible sections with smooth height transitions and synced the latest variant-first and right-to-left design rules into the agent guides.
+
 ### Larger mobile touch targets for sign-in and modal controls
 Platforms: Web, iOS, Android, Mac
 

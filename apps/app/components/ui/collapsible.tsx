@@ -23,7 +23,18 @@ export function CollapsibleTrigger({
 
 export function CollapsibleContent({
   className,
+  children,
   ...props
 }: ComponentProps<typeof OneCollapsible.Panel>) {
-  return <OneCollapsible.Panel className={partClassName('overflow-hidden', className)} {...props} />
+  return (
+    <OneCollapsible.Panel
+      className={partClassName(
+        'grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity,visibility,display] duration-200 ease-out transition-discrete starting:grid-rows-[0fr] starting:opacity-0 data-[closed]:invisible data-[closed]:grid-rows-[0fr] data-[closed]:opacity-0 motion-reduce:transition-none',
+        className,
+      )}
+      {...props}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </OneCollapsible.Panel>
+  )
 }

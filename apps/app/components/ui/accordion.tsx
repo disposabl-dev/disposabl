@@ -38,7 +38,7 @@ export function AccordionTrigger({
           viewBox="0 0 16 16"
           fill="none"
           aria-hidden="true"
-          className="shrink-0 text-muted-foreground transition-transform duration-200 group-data-[open]:rotate-180"
+          className="shrink-0 text-muted-foreground transition-transform duration-200 group-data-[open]:rotate-180 motion-reduce:transition-none"
         >
           <path
             d="M4 6l4 4 4-4"
@@ -60,10 +60,15 @@ export function AccordionContent({
 }: ComponentProps<typeof OneAccordion.Panel>) {
   return (
     <OneAccordion.Panel
-      className={partClassName('pb-4 text-sm leading-relaxed text-muted-foreground', className)}
+      className={partClassName(
+        'grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity,visibility,display] duration-200 ease-out transition-discrete starting:grid-rows-[0fr] starting:opacity-0 data-[closed]:invisible data-[closed]:grid-rows-[0fr] data-[closed]:opacity-0 motion-reduce:transition-none',
+        className,
+      )}
       {...props}
     >
-      {children}
+      <div className="min-h-0 overflow-hidden">
+        <div className="pb-4 text-sm leading-relaxed text-muted-foreground">{children}</div>
+      </div>
     </OneAccordion.Panel>
   )
 }

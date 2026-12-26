@@ -201,6 +201,19 @@ html.t_dark,
   }
 }
 
+@keyframes text-swap {
+  0% {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+
 @layer utilities {
   .animate-error-shake {
     animation: error-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
@@ -228,6 +241,10 @@ html.t_dark,
     transform-origin: top;
     animation: row-collapse 180ms ease-out forwards;
   }
+
+  .animate-text-swap {
+    animation: text-swap 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -236,7 +253,8 @@ html.t_dark,
   .animate-checkmark-draw,
   .animate-digit-roll-up,
   .animate-digit-roll-down,
-  .animate-row-collapse {
+  .animate-row-collapse,
+  .animate-text-swap {
     animation: none;
   }
 }
