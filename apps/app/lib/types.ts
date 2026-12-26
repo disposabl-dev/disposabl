@@ -140,6 +140,7 @@ export type ChatMessageItem = {
 export type ConnectionsState = {
   github: { owner: string; login: string } | null
   convex: { teamSlug: string } | null
+  googleCloud?: { email: string } | null
   apple: boolean
   play: boolean
   appleAuth?: boolean

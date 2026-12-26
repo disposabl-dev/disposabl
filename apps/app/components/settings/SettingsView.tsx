@@ -15,7 +15,7 @@ import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
-export type SettingsFocusSection = 'overview' | 'apple' | 'google'
+export type SettingsFocusSection = 'overview' | 'apple' | 'google' | 'googleCloud'
 
 function LiveSettingsBody({
   initialSection = 'overview',
@@ -45,8 +45,11 @@ function LiveSettingsBody({
     : null
   const [appleOpen, setAppleOpen] = useState(initialSection === 'apple')
   const [googleOpen, setGoogleOpen] = useState(initialSection === 'google')
-  const [connectingProvider, setConnectingProvider] = useState<'github' | 'convex' | null>(null)
+  const [connectingProvider, setConnectingProvider] = useState<
+    'github' | 'convex' | 'googleCloud' | null
+  >(null)
   const [disconnectingCloudflare, setDisconnectingCloudflare] = useState(false)
+  const [disconnectingGoogleCloud, setDisconnectingGoogleCloud] = useState(false)
 
   const [appleTeamId, setAppleTeamId] = useState('')
   const [appleKeyId, setAppleKeyId] = useState('')
@@ -63,6 +66,7 @@ function LiveSettingsBody({
 
   const savedApple = accountConn?.appleAuth ?? null
   const savedGoogle = accountConn?.googleAuth ?? null
+  const savedGoogleCloud = accountConn?.googleCloud ?? connections.googleCloud ?? null
 
   const openAppleEditor = () => {
     hapticSelection()
@@ -83,19 +87,18 @@ function LiveSettingsBody({
     setGoogleOpen((v) => !v)
   }
 
-  const handleConnectOauth = async (provider: 'github' | 'convex') => {
+  const handleConnectOauth = async (provider: 'github' | 'convex' | 'googleCloud') => {
     if (connectingProvider) return
     setConnectingProvider(provider)
     hapticSelection()
+    const providerName =
+      provider === 'github' ? 'GitHub' : provider === 'convex' ? 'Convex' : 'Google Cloud'
     try {
       const flow = await connectProvider(provider)
       if (flow?.url) {
         await openExternalUrl(flow.url)
       } else {
-        showToast(
-          `Sign in first to connect ${provider === 'github' ? 'GitHub' : 'Convex'}`,
-          'neutral',
-        )
+        showToast(`Sign in first to connect ${providerName}`, 'neutral')
       }
     } catch (err) {
       showToast(settingsErrorMessage(err), 'error')
@@ -221,6 +224,20 @@ function LiveSettingsBody({
     }
   }
 
+  const handleDisconnectGoogleCloud = async () => {
+    if (disconnectingGoogleCloud) return
+    setDisconnectingGoogleCloud(true)
+    hapticSelection()
+    try {
+      await disconnectSlot({ slot: 'googleCloud' })
+      showToast('Google Cloud disconnected', 'neutral')
+    } catch (err) {
+      showToast(settingsErrorMessage(err), 'error')
+    } finally {
+      setDisconnectingGoogleCloud(false)
+    }
+  }
+
   const handleDisconnectGoogle = async () => {
     setSavingGoogle(true)
     setGoogleError(null)
@@ -317,6 +334,50 @@ function LiveSettingsBody({
                   ? 'Reconnect'
                   : 'Connect'}
             </button>
+          </div>
+
+          <div
+            className="ds-settings-row"
+            style={
+              initialSection === 'googleCloud' ? { backgroundColor: 'var(--ds-hover)' } : undefined
+            }
+          >
+            <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+              <Glyph name="globe" size={18} color="var(--ds-ink)" />
+              <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                <span className="ds-settings-row-title">Google Cloud</span>
+                <span className="ds-settings-row-sub">
+                  {savedGoogleCloud
+                    ? savedGoogleCloud.email
+                    : 'Android push notifications & Firebase'}
+                </span>
+              </div>
+            </div>
+            <div className="ds-row" style={{ gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+              {savedGoogleCloud ? (
+                <button
+                  type="button"
+                  className="ds-btn ds-secondary-pill ds-pill-sm"
+                  disabled={disconnectingGoogleCloud}
+                  style={{ color: 'var(--ds-error)' }}
+                  onClick={() => void handleDisconnectGoogleCloud()}
+                >
+                  {disconnectingGoogleCloud ? 'Disconnecting…' : 'Disconnect'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`ds-btn ${savedGoogleCloud ? 'ds-secondary-pill' : 'ds-primary-pill'} ds-pill-sm`}
+                disabled={connectingProvider === 'googleCloud'}
+                onClick={() => void handleConnectOauth('googleCloud')}
+              >
+                {connectingProvider === 'googleCloud'
+                  ? 'Opening…'
+                  : savedGoogleCloud
+                    ? 'Reconnect'
+                    : 'Connect'}
+              </button>
+            </div>
           </div>
 
           {accountConn?.cloudflare ? (
@@ -773,6 +834,31 @@ export function SettingsView({
                 className={`ds-status-pill ${connections.convex ? 'is-emerald' : 'is-neutral'}`}
               >
                 {connections.convex ? 'Connected' : 'Connect'}
+              </span>
+            </div>
+            <div
+              className="ds-settings-row"
+              style={
+                initialSection === 'googleCloud'
+                  ? { backgroundColor: 'var(--ds-hover)' }
+                  : undefined
+              }
+            >
+              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                <Glyph name="globe" size={18} color="var(--ds-ink)" />
+                <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                  <span className="ds-settings-row-title">Google Cloud</span>
+                  <span className="ds-settings-row-sub">
+                    {connections.googleCloud
+                      ? connections.googleCloud.email
+                      : 'Android push notifications & Firebase'}
+                  </span>
+                </div>
+              </div>
+              <span
+                className={`ds-status-pill ${connections.googleCloud ? 'is-emerald' : 'is-neutral'}`}
+              >
+                {connections.googleCloud ? 'Connected' : 'Connect'}
               </span>
             </div>
           </div>

@@ -3139,6 +3139,7 @@
               "github",
               "convex",
               "cloudflare",
+              "googleCloud",
               "appleAuth",
               "googleAuth",
               "apple",
@@ -3163,7 +3164,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "View your account-level GitHub, Convex, Cloudflare, Apple, Google, and Play connections.",
+      "description": "View your account-level GitHub, Convex, Cloudflare, Google Cloud, Apple, Google, and Play connections.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3237,6 +3238,36 @@
                 "required": [
                   "accountId",
                   "accountName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "googleCloud": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "connectedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "email",
+                  "scopes",
+                  "connectedAt"
                 ],
                 "additionalProperties": false
               },
@@ -3366,6 +3397,7 @@
           "github",
           "convex",
           "cloudflare",
+          "googleCloud",
           "appleAuth",
           "googleAuth",
           "apple",
@@ -3794,6 +3826,36 @@
               }
             ]
           },
+          "googleCloud": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "connectedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "email",
+                  "scopes",
+                  "connectedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "appleAuth": {
             "anyOf": [
               {
@@ -3915,6 +3977,7 @@
           "github",
           "convex",
           "cloudflare",
+          "googleCloud",
           "appleAuth",
           "googleAuth",
           "apple",
@@ -4161,7 +4224,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Start a private GitHub, Convex, or Cloudflare OAuth connection flow and return its authorization link.",
+      "description": "Start a private GitHub, Convex, Cloudflare, or Google Cloud OAuth connection flow and return its authorization link.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4173,7 +4236,8 @@
             "enum": [
               "github",
               "convex",
-              "cloudflare"
+              "cloudflare",
+              "googleCloud"
             ]
           }
         },

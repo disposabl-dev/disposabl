@@ -13,7 +13,12 @@ export const platform = v.union(
   v.literal("codex-plugin"),
 );
 
-export const oauthProvider = v.union(v.literal("github"), v.literal("convex"), v.literal("cloudflare"));
+export const oauthProvider = v.union(
+  v.literal("github"),
+  v.literal("convex"),
+  v.literal("cloudflare"),
+  v.literal("googleCloud"),
+);
 export const deploymentType = v.union(v.literal("ota"), v.literal("native"));
 
 export const connectionFlowState = v.union(

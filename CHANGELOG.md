@@ -2,6 +2,13 @@
 
 ## 2026-12-27
 
+### Connect Google Cloud for Android push notifications
+Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+
+Connect your Google Cloud account from account settings so Disposabl can configure Firebase and deliver Android push notifications automatically.
+
+- Link or disconnect Google Cloud in Settings with automatic credential refresh and account deletion cleanup.
+
 ### Streamlined app workspace
 Platforms: Web, iOS, Android, Mac
 

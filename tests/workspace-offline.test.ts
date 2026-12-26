@@ -16,6 +16,7 @@ describe('offline and default workspace safety', () => {
     expect(EMPTY_CONNECTIONS).toEqual({
       github: null,
       convex: null,
+      googleCloud: null,
       apple: false,
       play: false,
       appleAuth: false,

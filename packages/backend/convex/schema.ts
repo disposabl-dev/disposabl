@@ -34,6 +34,15 @@ export const cloudflareConnection = v.object({
   refreshToken: v.optional(sealed),
   expiresAt: v.optional(v.number()),
 });
+export const googleCloudConnection = v.object({
+  email: v.string(),
+  subject: v.string(),
+  accessToken: sealed,
+  refreshToken: v.optional(sealed),
+  expiresAt: v.optional(v.number()),
+  scopes: v.array(v.string()),
+  connectedAt: v.number(),
+});
 export const appleAuthConnection = v.object({ teamId: v.string(), keyId: v.string(), privateKey: sealed });
 export const appAppleAuthConnection = v.object({
   servicesId: v.string(),
@@ -94,6 +103,7 @@ export default defineSchema({
     github: v.optional(githubConnection),
     convex: v.optional(convexConnection),
     cloudflare: v.optional(cloudflareConnection),
+    googleCloud: v.optional(googleCloudConnection),
     appleAuth: v.optional(appleAuthConnection),
     googleAuth: v.optional(googleAuthConnection),
     apple: v.optional(appleConnection),

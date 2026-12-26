@@ -135,7 +135,7 @@ export type WorkspaceContextValue = {
   connections: ConnectionsState
   connectionsLoaded: boolean
   connectProvider: (
-    provider: 'github' | 'convex',
+    provider: 'github' | 'convex' | 'googleCloud',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
   openCheckout: (productId: string) => Promise<string | null>
   refreshBalance: () => Promise<void>

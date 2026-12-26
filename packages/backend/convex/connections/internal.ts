@@ -15,6 +15,7 @@ import schema, {
   convexConnection,
   githubConnection,
   googleAuthConnection,
+  googleCloudConnection,
   playConnection,
 } from "../schema";
 import { oauthProvider } from "../states";
@@ -35,9 +36,10 @@ import { defined, SCOPES, secretName, unsealOrThrow } from "../lib/crypto";
 import { primaryVerifiedDomain } from "../lib/domains";
 import { githubConnectionKey, githubFlowUrls, syncGithubSecrets, type SecretChange } from "../lib/github";
 import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogleAuth, sealPlayAccount } from "../lib/google";
+import { googleCloudConnectionKey, googleCloudFlowUrl } from "../lib/googleCloud";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
-const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple"] as const;
+const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleCloud", "googleAuth", "play", "appleAuth", "apple"] as const;
 const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
 
 type FlowCtx = JobCtx<DataModel> & InternalCtx;
@@ -50,7 +52,7 @@ async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">
 }
 
 export const disconnectSlot = v.union(
-  v.literal("github"), v.literal("convex"), v.literal("cloudflare"), v.literal("appleAuth"), v.literal("googleAuth"),
+  v.literal("github"), v.literal("convex"), v.literal("cloudflare"), v.literal("googleCloud"), v.literal("appleAuth"), v.literal("googleAuth"),
   v.literal("apple"), v.literal("appleIosCert"), v.literal("appleMacosCert"), v.literal("play"),
 );
 
@@ -65,6 +67,7 @@ export const accountView = v.object({
   github: v.union(v.object({ owner: v.string(), login: v.string() }), v.null()),
   convex: v.union(v.object({ teamId: v.number(), teamSlug: v.string() }), v.null()),
   cloudflare: v.union(v.object({ accountId: v.string(), accountName: v.string() }), v.null()),
+  googleCloud: v.union(v.object({ email: v.string(), scopes: v.array(v.string()), connectedAt: v.number() }), v.null()),
   appleAuth: v.union(v.object({ teamId: v.string(), keyId: v.string() }), v.null()),
   googleAuth: v.union(v.object({ clientId: v.string() }), v.null()),
   apple: v.union(v.object({ issuerId: v.string(), keyId: v.string(), iosCert: v.optional(v.object({ sha1: v.string(), expiresAt: v.number() })), macosCert: v.optional(v.object({ identity: v.string(), expiresAt: v.number() })) }), v.null()),
@@ -102,11 +105,12 @@ function slotPatch<K extends string>(updates: Partial<Record<K, unknown>>, keys:
 }
 
 export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accountView> {
-  const { github, convex, cloudflare, appleAuth, googleAuth, apple, play } = s ?? {};
+  const { github, convex, cloudflare, googleCloud, appleAuth, googleAuth, apple, play } = s ?? {};
   return {
     github: github ? { owner: github.owner, login: github.member.login } : null,
     convex: convex ? { teamId: convex.teamId, teamSlug: convex.teamSlug } : null,
     cloudflare: cloudflare ? { accountId: cloudflare.accountId, accountName: cloudflare.accountName } : null,
+    googleCloud: googleCloud ? { email: googleCloud.email, scopes: googleCloud.scopes, connectedAt: googleCloud.connectedAt } : null,
     appleAuth: appleAuth ? { teamId: appleAuth.teamId, keyId: appleAuth.keyId } : null,
     googleAuth: googleAuth ? { clientId: googleAuth.clientId } : null,
     apple: apple
@@ -254,6 +258,7 @@ export const patchAccount = internalMutation({
     github: v.optional(v.union(githubConnection, v.null())),
     convex: v.optional(v.union(convexConnection, v.null())),
     cloudflare: v.optional(v.union(cloudflareConnection, v.null())),
+    googleCloud: v.optional(v.union(googleCloudConnection, v.null())),
     appleAuth: v.optional(v.union(appleAuthPatchArg, v.null())),
     googleAuth: v.optional(v.union(googleAuthConnection, v.null())),
     apple: v.optional(v.union(applePatchArg, v.null())),
@@ -350,6 +355,39 @@ export const updateCloudflareTokens = internalMutation({
   },
 });
 
+export const updateGoogleCloudTokens = internalMutation({
+  args: {
+    userId: v.id("users"),
+    subject: v.string(),
+    expectedAccessToken: v.string(),
+    accessToken: v.string(),
+    refreshToken: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+  },
+  returns: v.boolean(),
+  handler: async (
+    ctx,
+    { userId, subject, expectedAccessToken, accessToken, refreshToken, expiresAt },
+  ) => {
+    const saved = await readAccount(ctx, userId);
+    if (
+      saved?.googleCloud?.subject === subject &&
+      saved.googleCloud.accessToken === expectedAccessToken
+    ) {
+      await ctx.db.patch("connections", saved._id, {
+        googleCloud: {
+          ...saved.googleCloud,
+          accessToken,
+          ...(refreshToken !== undefined ? { refreshToken } : {}),
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+        },
+      });
+      return true;
+    }
+    return false;
+  },
+});
+
 export const writeAppSecrets = internalMutation({
   args: { userId: v.id("users"), appId: v.id("apps"), rows: v.array(v.object({ name: v.string(), value: v.union(v.string(), v.null()), target: v.optional(secretTarget) })) },
   returns: v.null(),
@@ -387,7 +425,9 @@ export const createFlow = internalMutation({
         ? githubConnectionKey(account?.github)
         : provider === "convex"
           ? convexConnectionKey(account?.convex)
-          : cloudflareConnectionKey(account?.cloudflare);
+          : provider === "cloudflare"
+            ? cloudflareConnectionKey(account?.cloudflare)
+            : googleCloudConnectionKey(account?.googleCloud);
     ensure(current === expected, "Connections changed. Retry connection.");
     await supersedeFlows(ctx, userId, provider);
     return (await connectionFlowMachine.create(ctx, { userId, provider }, { type: "START", stateHash })).id;
@@ -412,13 +452,20 @@ export const saveFlow = internalMutation({
       v.object({ github: githubConnection }),
       v.object({ convex: convexConnection }),
       v.object({ cloudflare: cloudflareConnection }),
+      v.object({ googleCloud: googleCloudConnection }),
     ),
   },
   returns: v.null(),
   handler: async (ctx, { flowId, connection }) => {
     const flow = await ctx.db.get("connectionFlows", flowId);
     const provider: OAuthProvider =
-      "github" in connection ? "github" : "convex" in connection ? "convex" : "cloudflare";
+      "github" in connection
+        ? "github"
+        : "convex" in connection
+          ? "convex"
+          : "cloudflare" in connection
+            ? "cloudflare"
+            : "googleCloud";
     ensure(flow && flow.provider === provider && flow.state.kind === "claimed" && (await ctx.db.get("users", flow.userId)), EXPIRED_MSG);
     ensure((await connectionFlowMachine.trySend(ctx, flowId, { type: "COMPLETE", connection })).status === "done", EXPIRED_MSG);
     return null;
@@ -429,7 +476,7 @@ export const saveFlow = internalMutation({
 
 export const get = platform.internalQuery({
   platforms: true,
-  description: "View your account-level GitHub, Convex, Cloudflare, Apple, Google, and Play connections.",
+  description: "View your account-level GitHub, Convex, Cloudflare, Google Cloud, Apple, Google, and Play connections.",
   args: { userId: v.id("users") },
   returns: accountView,
   handler: async (ctx, { userId }) => presentAccount(await readAccount(ctx, userId)),
@@ -469,7 +516,7 @@ export const getApp = platform.internalQuery({
 
 export const startFlow = platform.internalAction({
   platforms: true,
-  description: "Start a private GitHub, Convex, or Cloudflare OAuth connection flow and return its authorization link.",
+  description: "Start a private GitHub, Convex, Cloudflare, or Google Cloud OAuth connection flow and return its authorization link.",
   args: { userId: v.id("users"), provider: oauthProvider },
   returns: v.object({ url: v.string(), fallbackUrl: v.optional(v.string()) }),
   handler: async (ctx, { userId, provider }) => {
@@ -479,14 +526,18 @@ export const startFlow = platform.internalAction({
         ? githubConnectionKey(account?.github)
         : provider === "convex"
           ? convexConnectionKey(account?.convex)
-          : cloudflareConnectionKey(account?.cloudflare);
+          : provider === "cloudflare"
+            ? cloudflareConnectionKey(account?.cloudflare)
+            : googleCloudConnectionKey(account?.googleCloud);
     const state = crypto.randomUUID();
     await ctx.runMutation(internal.connections.internal.createFlow, { userId, provider, stateHash: await hashState(state), expected });
     return provider === "convex"
       ? convexFlowUrl(state)
       : provider === "cloudflare"
         ? cloudflareFlowUrl(state)
-        : githubFlowUrls(state);
+        : provider === "googleCloud"
+          ? googleCloudFlowUrl(state)
+          : githubFlowUrls(state);
   },
 });
 
@@ -520,7 +571,9 @@ export const disconnect = platform.internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, slot }) => {
     const saved = await readAccount(ctx, userId);
-    if (slot === "github" || slot === "convex" || slot === "cloudflare") await supersedeFlows(ctx, userId, slot);
+    if (slot === "github" || slot === "convex" || slot === "cloudflare" || slot === "googleCloud") {
+      await supersedeFlows(ctx, userId, slot);
+    }
     if (!saved) return null;
     const certKey = slot === "appleIosCert" ? "iosCert" : slot === "appleMacosCert" ? "macosCert" : null;
     if (certKey) {
