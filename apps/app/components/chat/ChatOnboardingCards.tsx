@@ -1,4 +1,4 @@
-import { useStoreSession } from '@disposabl/legacy-ui/client/payments'
+import { usePaymentsSession } from '@disposabl/kit/client/payments'
 import { isSubscription, plans, topups, type Product } from '../../../../payments'
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -258,15 +258,9 @@ export function ChatBillingCard({
     chatActive,
     showToast,
   } = useWorkspace()
-  const storeSession = useStoreSession()
+  const storeSession = usePaymentsSession()
   const [pendingProductId, setPendingProductId] = useState<string | null>(null)
   const [awaitingWebCheckout, setAwaitingWebCheckout] = useState(false)
-
-  useEffect(() => {
-    if (IS_MOBILE && storeSession) {
-      storeSession.ensureOffers()
-    }
-  }, [storeSession])
 
   const effectiveCredits = storeSession?.status?.credits ?? credits
   const effectivePlanId = storeSession?.status?.plan ?? activePlan
@@ -382,7 +376,7 @@ export function ChatBillingCard({
 
   const priceLabel = (product: Product) => {
     const suffix = isSubscription(product) ? '/mo' : ''
-    if (IS_MOBILE && storeSession?.enabled) {
+    if (IS_MOBILE && storeSession?.storeEnabled) {
       const local = storeSession.offers?.[product.id]?.price
       if (local) return `${local}${suffix}`
     }

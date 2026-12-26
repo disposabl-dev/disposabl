@@ -47,12 +47,14 @@
 }
 
 html.t_light,
-.mobile-light {
+.mobile-light,
+.scheme-light {
   color-scheme: light;
 }
 
 html.t_dark,
-.mobile-dark {
+.mobile-dark,
+.scheme-dark {
   color-scheme: dark;
 }
 

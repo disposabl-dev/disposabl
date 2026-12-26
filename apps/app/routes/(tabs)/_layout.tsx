@@ -1,7 +1,6 @@
-import { NativeHome } from '@disposabl/legacy-ui/client/auth/native'
 import { api } from '../../../../packages/backend/convex/_generated/api'
-import { NativeTabsLayoutShell } from '../../components/shell/WorkspaceShell'
+import { NativeHomeShell } from '../../components/shell/NativeHomeShell'
 
 export default function TabsLayout() {
-  return <NativeHome home={NativeTabsLayoutShell} feedback={api.feedback} customChrome />
+  return <NativeHomeShell feedback={api.feedback} />
 }

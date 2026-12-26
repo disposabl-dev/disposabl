@@ -2345,7 +2345,7 @@ async function withBaseWorktree<T>(repoRoot: string, baseRef: string, fn: (wtDir
   const wtDir = join(tmpdir(), `disposabl-verify-before-${Date.now()}`)
   if (!runCmd(['git', 'worktree', 'add', '--detach', wtDir, baseRef], repoRoot, 30_000).ok) return null
   try {
-    for (const rel of ['node_modules', 'apps/app/node_modules', 'packages/legacy-ui/node_modules', 'packages/backend/node_modules', 'packages/cli/node_modules']) {
+    for (const rel of ['node_modules', 'apps/app/node_modules', 'packages/backend/node_modules', 'packages/cli/node_modules']) {
       const src = join(repoRoot, rel)
       const dst = join(wtDir, rel)
       if (existsSync(src) && !existsSync(dst)) {

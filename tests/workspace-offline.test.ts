@@ -71,7 +71,7 @@ describe('offline and default workspace safety', () => {
     expect(workspaceContextSrc).not.toContain('aria-label="Loading workspace"')
 
     const nativeAuthSrc = readFileSync(
-      resolve(import.meta.dir, '../packages/legacy-ui/client/auth/Native.tsx'),
+      resolve(import.meta.dir, '../apps/app/components/shell/NativeHomeShell.tsx'),
       'utf8',
     )
     expect(nativeAuthSrc).toContain('if (loading) return')

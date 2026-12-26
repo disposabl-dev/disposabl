@@ -17,7 +17,6 @@
   "dependencies": {
     "@convex-dev/auth": "2.1.0",
     "@disposabl/kit": "^1.10.0",
-    "@disposabl/legacy-ui": "workspace:*",
     "@tailwindcss/postcss": "^4.3.5",
     "clsx": "^2.1.1",
     "convex": "^1.52.0",
