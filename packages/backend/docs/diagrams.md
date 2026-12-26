@@ -498,6 +498,14 @@ App is fully provisioned with its GitHub
 repository, Convex project, and synced
 secrets.
   end note
+  state "deleting" as deleting
+  deleting : slug, githubOwner, githubDeleted, github?, convexProjectId?, convexTeamId?, deletingAt
+  note right of deleting
+App deletion is in progress; checkpoints
+confirmed GitHub repository deletion
+before deleting the Convex project and
+purging local rows.
+  end note
   [*] --> creating_github : START(slug, githubOwner, githubInstallationId, convexTeamId) (server) / start, starts job enqueueStep
   creating_github --> creating_github : GITHUB_SLUG_TAKEN(opSeq, nextSlug, nextAttempt) (server) [matchesOp] / bumpSlug, starts job enqueueStep
   creating_github --> creating_convex : GITHUB_CREATED(opSeq, repositoryId) (server) [matchesOp] / enterConvex, starts job enqueueStep
@@ -523,10 +531,13 @@ secrets.
   retry_wait --> creating_github : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [1. resumeGithub] / resumeGithub, starts job enqueueStep
   retry_wait --> creating_convex : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [2. resumeConvex] / resumeConvex, starts job enqueueStep
   retry_wait --> syncing_secrets : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [3. resumeSecrets] / resumeSecrets, starts job enqueueStep
+  retry_wait --> deleting : START_DELETE(githubDeleted?) (server) / enterDeleting
   needs_attention --> creating_github : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [1. resumeGithub] / resumeGithub, starts job enqueueStep
   needs_attention --> creating_convex : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [2. resumeConvex] / resumeConvex, starts job enqueueStep
   needs_attention --> syncing_secrets : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [3. resumeSecrets] / resumeSecrets, starts job enqueueStep
-  ready --> [*]
+  needs_attention --> deleting : START_DELETE(githubDeleted?) (server) / enterDeleting
+  ready --> deleting : START_DELETE(githubDeleted?) (server) / enterDeleting
+  deleting --> deleting : MARK_GITHUB_DELETED (server) / markGithubDeleted
 ```
 
 How a row is born:
@@ -572,12 +583,22 @@ From `retry_wait`:
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [1. resumeGithub] → `creating_github`. Resumes immediately from GitHub repository provisioning.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [2. resumeConvex] → `creating_convex`. Resumes immediately from Convex project provisioning using the saved GitHub repo.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [3. resumeSecrets] → `syncing_secrets`. Resumes immediately from key generation and secret sync using saved resources.
+- `START_DELETE(githubDeleted?) (server)` → `deleting`. Starts resumable deletion and freezes automatic retry timers.
 
 From `needs_attention`:
 
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [1. resumeGithub] → `creating_github`. Resumes from GitHub repository provisioning.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [2. resumeConvex] → `creating_convex`. Resumes from Convex project provisioning using the saved GitHub repo.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [3. resumeSecrets] → `syncing_secrets`. Resumes from key generation and secret sync using saved resources.
+- `START_DELETE(githubDeleted?) (server)` → `deleting`. Starts resumable deletion of a paused app.
+
+From `ready`:
+
+- `START_DELETE(githubDeleted?) (server)` → `deleting`. Starts resumable deletion of a ready app.
+
+From `deleting`:
+
+- `MARK_GITHUB_DELETED (server)` stays put. Records confirmed GitHub repository deletion so retries skip GitHub and finish Convex and local cleanup.
 
 ## v2Preview
 

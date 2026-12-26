@@ -164,6 +164,7 @@ export const reportJob = internalMutation({
   handler: async (ctx, { event }) => {
     const app = await findV2AppByRepo(ctx, event.repositoryId);
     if (!app) return false;
+    if (app.state.kind === "deleting") return true;
     const gh = appGithub(app);
     if (!gh) return false;
     if (gh.installationId !== event.installationId) {

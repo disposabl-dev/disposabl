@@ -516,4 +516,58 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     const target = await t.query(internal.deployments.feedback.resolveTarget, { issuer: "https://edge-prod.convex.cloud" });
     expect(target?.installationId).toBe("999");
   });
+
+  test("v2/apps delete checkpoints GitHub deletion before Convex so selected-repo orgs recover from transient Convex 502", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+    const { appId, repoId, projectId } = await seedReadyV2App(t, userId, { slug: "chkpt", platforms: ["web"] });
+
+    let ghDeleted = false;
+    let ghLookups = 0;
+    let cxDeleteAttempts = 0;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.github.com/app/installations/101") {
+        return jsonRes(
+          { id: 101, app_slug: "disposabl-dev", suspended_at: null, repository_selection: "selected", account: { type: "Organization", login: "acme-org" } },
+          200,
+          url,
+        );
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === `https://api.github.com/repositories/${repoId}`) {
+        ghLookups++;
+        if (ghDeleted) return jsonRes({ message: "Not Found" }, 404, url);
+        return jsonRes({ id: repoId, name: "chkpt", owner: { login: "acme-org" } }, 200, url);
+      }
+      if (url === "https://api.github.com/repos/acme-org/chkpt" && init?.method === "DELETE") {
+        ghDeleted = true;
+        return new Response(null, { status: 204 });
+      }
+      if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      if (url === `https://api.convex.dev/v1/projects/${projectId}/delete` && init?.method === "POST") {
+        cxDeleteAttempts++;
+        if (cxDeleteAttempts === 1) return jsonRes({ message: "Upstream 502" }, 502, url);
+        return jsonRes({}, 200, url);
+      }
+      throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+    }) as typeof fetch;
+
+    // 1. First attempt deletes GitHub repo, checkpoints deleting{githubDeleted:true}, then hits transient Convex 502
+    await expect(authed.action(api.v2.apps.index.delete, { appId })).rejects.toThrow(/502/);
+    expect(ghDeleted).toBe(true);
+    expect(ghLookups).toBe(1);
+    expect((await authed.query(api.v2.apps.index.get, { appId }))?.status).toBe("deleting");
+
+    // 2. Retry skips GitHub (does NOT hit selected-repo 404), deletes Convex, and purges local records!
+    const res = await authed.action(api.v2.apps.index.delete, { appId });
+    expect(res).toMatchObject({ appId, deletedGithubRepo: false, deletedConvexProject: true });
+    expect(ghLookups).toBe(1);
+    expect(cxDeleteAttempts).toBe(2);
+    expect(await authed.query(api.v2.apps.index.get, { appId })).toBeNull();
+  });
 });

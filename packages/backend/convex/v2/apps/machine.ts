@@ -88,6 +88,8 @@ export const v2App = defineMachine(
         SECRETS_SYNCED: { opSeq: v.number() },
         STEP_FAILED: { opSeq: v.number(), retryable: v.boolean(), errorCode: v2AppErrorCode, errorMessage: v.string() },
         RETRY: { githubOwner: v.optional(v.string()), githubInstallationId: v.optional(v.string()), convexTeamId: v.optional(v.number()) },
+        START_DELETE: { githubDeleted: v.optional(v.boolean()) },
+        MARK_GITHUB_DELETED: {},
       },
     },
     guards: {
@@ -142,14 +144,27 @@ export const v2App = defineMachine(
             { to: "needs_attention", effect: "fallbackToNeedsAttention", description: "Falls back to needs_attention if the saved checkpoint cannot be resumed automatically." },
           ],
           RETRY: resumeTransitions("Resumes immediately"),
+          START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion and freezes automatic retry timers." },
         },
       },
       needs_attention: {
         description: "Paused on an actionable provider error (e.g. revoked OAuth, permissions, or Convex 40-project limit) with its checkpoint preserved for resume.",
-        on: { RETRY: resumeTransitions("Resumes") },
+        on: {
+          RETRY: resumeTransitions("Resumes"),
+          START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion of a paused app." },
+        },
       },
       ready: {
         description: "App is fully provisioned with its GitHub repository, Convex project, and synced secrets.",
+        on: {
+          START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion of a ready app." },
+        },
+      },
+      deleting: {
+        description: "App deletion is in progress; checkpoints confirmed GitHub repository deletion before deleting the Convex project and purging local rows.",
+        on: {
+          MARK_GITHUB_DELETED: { effect: "markGithubDeleted", description: "Records confirmed GitHub repository deletion so retries skip GitHub and finish Convex and local cleanup." },
+        },
       },
     },
   },
@@ -265,6 +280,38 @@ export const v2App = defineMachine(
         retryCount: event.type === "RETRY" ? 0 : state.kind === "retry_wait" ? state.retryCount : 0,
         opSeq: state.opSeq + 1,
         deadlineAt: deadline(),
+      }),
+      enterDeleting: async (_ctx, { state, event }) => {
+        const alreadyDeleted = Boolean(event.githubDeleted);
+        const github = alreadyDeleted ? undefined : "github" in state ? state.github : undefined;
+        const githubOwner = "githubOwner" in state ? state.githubOwner : state.github.owner;
+        const convexProjectId =
+          "convex" in state && state.convex
+            ? state.convex.projectId
+            : "convexPendingProjectId" in state
+              ? state.convexPendingProjectId
+              : undefined;
+        const convexTeamId =
+          "convex" in state && state.convex
+            ? state.convex.teamId
+            : "convexTeamId" in state
+              ? state.convexTeamId
+              : undefined;
+        return {
+          kind: "deleting",
+          slug: state.slug,
+          githubOwner,
+          githubDeleted: alreadyDeleted || github === undefined,
+          ...(github ? { github } : {}),
+          ...(convexProjectId !== undefined ? { convexProjectId } : {}),
+          ...(convexTeamId !== undefined ? { convexTeamId } : {}),
+          deletingAt: Date.now(),
+        };
+      },
+      markGithubDeleted: async (_ctx, { state }) => ({
+        ...state,
+        githubDeleted: true,
+        github: undefined,
       }),
     },
     jobs: {

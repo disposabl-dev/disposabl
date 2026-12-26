@@ -6567,7 +6567,8 @@
               "syncing_secrets",
               "retry_wait",
               "needs_attention",
-              "ready"
+              "ready",
+              "deleting"
             ]
           },
           "github": {
@@ -6813,7 +6814,8 @@
                   "syncing_secrets",
                   "retry_wait",
                   "needs_attention",
-                  "ready"
+                  "ready",
+                  "deleting"
                 ]
               },
               "github": {
@@ -7008,7 +7010,8 @@
                       "syncing_secrets",
                       "retry_wait",
                       "needs_attention",
-                      "ready"
+                      "ready",
+                      "deleting"
                     ]
                   },
                   "github": {
@@ -7313,7 +7316,8 @@
                     "syncing_secrets",
                     "retry_wait",
                     "needs_attention",
-                    "ready"
+                    "ready",
+                    "deleting"
                   ]
                 },
                 "github": {
@@ -7617,7 +7621,8 @@
               "syncing_secrets",
               "retry_wait",
               "needs_attention",
-              "ready"
+              "ready",
+              "deleting"
             ]
           },
           "github": {
@@ -7835,7 +7840,8 @@
               "syncing_secrets",
               "retry_wait",
               "needs_attention",
-              "ready"
+              "ready",
+              "deleting"
             ]
           },
           "github": {
@@ -8060,7 +8066,8 @@
               "syncing_secrets",
               "retry_wait",
               "needs_attention",
-              "ready"
+              "ready",
+              "deleting"
             ]
           },
           "github": {

@@ -383,6 +383,16 @@ export const v2AppState = v.union(
     convex: v2AppConvex,
     readyAt: v.number(),
   }),
+  v.object({
+    kind: v.literal("deleting"),
+    slug: v.string(),
+    githubOwner: v.string(),
+    githubDeleted: v.boolean(),
+    github: v.optional(v2AppGithub),
+    convexProjectId: v.optional(v.number()),
+    convexTeamId: v.optional(v.number()),
+    deletingAt: v.number(),
+  }),
 );
 
 // === V2 Previews & Deployments ===

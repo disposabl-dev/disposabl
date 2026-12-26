@@ -72,6 +72,7 @@ export const v2AppView = v.object({
     v.literal("retry_wait"),
     v.literal("needs_attention"),
     v.literal("ready"),
+    v.literal("deleting"),
   ),
   github: v.optional(v2AppGithub),
   convex: v.optional(v2AppConvex),
@@ -347,6 +348,7 @@ export const applyUpdate = internalMutation({
   handler: async (ctx, { userId, appId, name, platforms, features, iconStorageId, clearIcon }) => {
     const app = await ctx.db.get("v2Apps", appId);
     ensure(app && app.userId === userId, "App not found.", 404);
+    ensure(app.state.kind !== "deleting", "Cannot update an app that is being deleted.", 409);
 
     const patch: Partial<Pick<Doc<"v2Apps">, "name" | "platforms" | "features" | "iconStorageId">> = {};
     if (name !== undefined) patch.name = validateAppName(name);
@@ -406,6 +408,25 @@ export const ensureAndroidKeystore = internalMutation({
       return true;
     }
     return false;
+  },
+});
+
+export const checkpointDelete = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), githubDeleted: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { userId, appId, githubDeleted }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId) return null;
+    if (app.state.kind === "deleting") {
+      if (githubDeleted && !app.state.githubDeleted) {
+        await v2App.trySend(ctx, appId, { type: "MARK_GITHUB_DELETED" });
+      }
+      return null;
+    }
+    if (app.state.kind === "ready" || app.state.kind === "needs_attention" || app.state.kind === "retry_wait") {
+      await v2App.trySend(ctx, appId, { type: "START_DELETE", githubDeleted });
+    }
+    return null;
   },
 });
 
@@ -557,6 +578,7 @@ export const retryCreate = platform.internalMutation({
   handler: async (ctx, { userId, appId }): Promise<V2AppView> => {
     const app = await ctx.db.get("v2Apps", appId);
     ensure(app && app.userId === userId, "App not found.", 404);
+    ensure(app.state.kind !== "deleting", "App deletion is already in progress.", 409);
     if (app.state.kind === "ready" || app.state.kind === "creating_github" || app.state.kind === "creating_convex" || app.state.kind === "syncing_secrets") {
       return presentV2App(ctx, app);
     }
@@ -702,14 +724,21 @@ const remove = platform.internalAction({
     ensure(data && data.app.userId === userId, "App not found.", 404);
     const { app, account } = data;
     ensure(
-      app.state.kind === "ready" || app.state.kind === "needs_attention" || app.state.kind === "retry_wait",
+      app.state.kind === "ready" || app.state.kind === "needs_attention" || app.state.kind === "retry_wait" || app.state.kind === "deleting",
       "App provisioning is currently in progress. Wait a moment for it to finish or pause before deleting.",
       409,
     );
-    const gh = appGithub(app);
+
+    const gh = app.state.kind === "deleting" ? (app.state.githubDeleted ? undefined : app.state.github) : appGithub(app);
     const cx = appConvex(app);
-    const cxProjectId = cx?.projectId ?? ("convexPendingProjectId" in app.state ? app.state.convexPendingProjectId : undefined);
-    const cxTeamId = cx?.teamId ?? ("convexTeamId" in app.state ? app.state.convexTeamId : undefined);
+    const cxProjectId =
+      app.state.kind === "deleting"
+        ? app.state.convexProjectId
+        : (cx?.projectId ?? ("convexPendingProjectId" in app.state ? app.state.convexPendingProjectId : undefined));
+    const cxTeamId =
+      app.state.kind === "deleting"
+        ? app.state.convexTeamId
+        : (cx?.teamId ?? ("convexTeamId" in app.state ? app.state.convexTeamId : undefined));
 
     if (gh) {
       ensure(
@@ -726,16 +755,24 @@ const remove = platform.internalAction({
       );
     }
 
-    const deletedGithubRepo =
-      gh && account?.github
-        ? await deleteGithubRepo(userId, account.github, gh.repoName, gh.repositoryId, async (tokens) => {
-            await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
-              userId,
-              installationId: account.github!.installationId,
-              ...tokens,
-            });
-          })
-        : false;
+    // Freeze retry_wait timer before remote calls so AUTO_RETRY cannot race with deletion.
+    if (app.state.kind === "retry_wait") {
+      await ctx.runMutation(internal.v2.apps.internal.checkpointDelete, { userId, appId, githubDeleted: gh === undefined });
+    }
+
+    let deletedGithubRepo = false;
+    if (gh && account?.github) {
+      deletedGithubRepo = await deleteGithubRepo(userId, account.github, gh.repoName, gh.repositoryId, async (tokens) => {
+        await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
+          userId,
+          installationId: account.github!.installationId,
+          ...tokens,
+        });
+      });
+      // Checkpoint confirmed GitHub deletion before deleting Convex so retries skip GitHub on selected-repo scopes.
+      await ctx.runMutation(internal.v2.apps.internal.checkpointDelete, { userId, appId, githubDeleted: true });
+    }
+
     const deletedConvexProject =
       cxProjectId !== undefined && account?.convex
         ? await deleteConvexProject(userId, account.convex, cxProjectId)
