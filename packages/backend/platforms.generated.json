@@ -3241,6 +3241,309 @@
       }
     },
     {
+      "path": "v2/appPublishing/get",
+      "name": "v2_appPublishing_get",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "Check App Store and Google Play credential readiness and current v2 publishing state for an app.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "appId": {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              },
+              "ready": {
+                "type": "boolean"
+              },
+              "missingStores": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "apple",
+                    "play"
+                  ]
+                }
+              },
+              "message": {
+                "type": "string"
+              },
+              "stores": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "store": {
+                      "enum": [
+                        "apple",
+                        "play"
+                      ]
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "publishId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "description": "ID of a document in \"v2AppPublishes\""
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "machineState": {
+                      "anyOf": [
+                        {
+                          "const": "missing_credentials"
+                        },
+                        {
+                          "const": "ready"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "storeCredentialsReady": {
+                      "type": "boolean"
+                    },
+                    "testingReady": {
+                      "type": "boolean"
+                    },
+                    "missing": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "apple_api_key",
+                          "apple_ios_cert",
+                          "apple_ios_cert_expired",
+                          "play_service_account",
+                          "android_keystore"
+                        ]
+                      }
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "store",
+                    "label",
+                    "publishId",
+                    "machineState",
+                    "ready",
+                    "storeCredentialsReady",
+                    "testingReady",
+                    "missing",
+                    "message",
+                    "checkedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "appId",
+              "ready",
+              "missingStores",
+              "message",
+              "stores"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "path": "v2/appPublishing/publish",
+      "name": "v2_appPublishing_publish",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Verify required Apple App Store / TestFlight and Google Play / Play Testing credentials and update the v2 publishing state machine.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "missingStores": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "apple",
+                "play"
+              ]
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "stores": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "store": {
+                  "enum": [
+                    "apple",
+                    "play"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "publishId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "ID of a document in \"v2AppPublishes\""
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "machineState": {
+                  "anyOf": [
+                    {
+                      "const": "missing_credentials"
+                    },
+                    {
+                      "const": "ready"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ready": {
+                  "type": "boolean"
+                },
+                "storeCredentialsReady": {
+                  "type": "boolean"
+                },
+                "testingReady": {
+                  "type": "boolean"
+                },
+                "missing": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "apple_api_key",
+                      "apple_ios_cert",
+                      "apple_ios_cert_expired",
+                      "play_service_account",
+                      "android_keystore"
+                    ]
+                  }
+                },
+                "message": {
+                  "type": "string"
+                },
+                "checkedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "store",
+                "label",
+                "publishId",
+                "machineState",
+                "ready",
+                "storeCredentialsReady",
+                "testingReady",
+                "missing",
+                "message",
+                "checkedAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "appId",
+          "ready",
+          "missingStores",
+          "message",
+          "stores"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "v2/apps/create",
       "name": "v2_apps_create",
       "kind": "action",

@@ -291,6 +291,17 @@ describe("v2/users & agentV2 GDPR erasure", () => {
           lastCheckedAt: Date.now(),
         },
       });
+      await ctx.db.insert("v2AppPublishes", {
+        userId,
+        appId: vApp,
+        store: "apple",
+        state: {
+          kind: "missing_credentials",
+          missing: ["apple_api_key", "apple_ios_cert"],
+          message: "Connect Apple App Store.",
+          checkedAt: Date.now(),
+        },
+      });
       return { victimV2AppId: vApp, otherV2AppId: oApp };
     });
     await t.mutation(internal.v2.domains.internal.consumeSearchQuota, { userId });
@@ -348,6 +359,14 @@ describe("v2/users & agentV2 GDPR erasure", () => {
       await t.run((ctx) =>
         ctx.db
           .query("v2Domains")
+          .withIndex("by_userId", (q) => q.eq("userId", userId))
+          .collect(),
+      ),
+    ).toEqual([]);
+    expect(
+      await t.run((ctx) =>
+        ctx.db
+          .query("v2AppPublishes")
           .withIndex("by_userId", (q) => q.eq("userId", userId))
           .collect(),
       ),

@@ -140,13 +140,14 @@ describe("disposabl native state machines end-to-end", () => {
     expect(await listWorkerJobs(t)).toEqual([]);
   });
 
-  test("internal-only viewer exposes the 6 root state machines", async () => {
+  test("internal-only viewer exposes the 7 root state machines", async () => {
     const { t } = setupTest();
     expect("viewer" in api).toBe(false);
     const overview = await t.query(internal.viewer.getOverview, {});
     expect(overview?.machines.map((m) => m.name).sort()).toEqual([
       "desktopRequest",
       "v2App",
+      "v2AppPublish",
       "v2ConnectionFlow",
       "v2Deployment",
       "v2Domain",

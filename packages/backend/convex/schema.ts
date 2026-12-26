@@ -10,10 +10,12 @@ import {
   deploymentType,
   oauthProvider,
   platform,
+  v2AppPublishState,
   v2AppState,
   v2DeploymentState,
   v2DomainState,
   v2PreviewState,
+  v2PublishStore,
 } from "./states";
 
 export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.literal("both"));
@@ -163,4 +165,14 @@ export default defineSchema({
     .index("by_hostname", ["hostname"])
     .index("by_userId", ["userId"])
     .index("by_state_nextCheckAt", ["state.kind", "state.nextCheckAt"]),
+
+  v2AppPublishes: defineTable({
+    userId: v.id("users"),
+    appId: v.id("v2Apps"),
+    store: v2PublishStore,
+    state: v2AppPublishState,
+  })
+    .index("by_appId_and_store", ["appId", "store"])
+    .index("by_appId_and_state", ["appId", "state.kind"])
+    .index("by_userId", ["userId"]),
 });
