@@ -43,6 +43,17 @@ describe('Disposabl Canvas slot selection & sim args', () => {
       'and-pixel-10',
       'ios-17-pro',
     ])
+    expect(
+      resolveSlotSelection(SLOTS, ['ios-17-pro, and-pixel-10', 'ios-ipad-11']).map((s) => s.id),
+    ).toEqual(['ios-17-pro', 'and-pixel-10', 'ios-ipad-11'])
+    expect(resolveSlotSelection(SLOTS, ' all ').map((s) => s.id)).toEqual(SLOTS.map((s) => s.id))
+    expect(resolveSlotSelection(SLOTS, ['ios-17-pro', 'all']).map((s) => s.id)).toEqual(
+      SLOTS.map((s) => s.id),
+    )
+    expect(resolveSlotSelection(SLOTS, '')).toEqual([])
+    expect(resolveSlotSelection(SLOTS, '   ')).toEqual([])
+    expect(resolveSlotSelection(SLOTS, ',')).toEqual([])
+    expect(resolveSlotSelection(SLOTS, [])).toEqual([])
     expect(resolveSlotSelection(SLOTS, 'does-not-exist')).toEqual([])
   })
 

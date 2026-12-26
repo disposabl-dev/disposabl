@@ -31,7 +31,7 @@ export function resolveSlotSelection<T extends { id: string; platform: Platform 
   items: readonly T[],
   sel: string | string[] | undefined,
 ): T[] {
-  if (!sel || sel === 'all') return [...items]
+  if (sel == null || sel === 'all') return [...items]
   const rawParts = Array.isArray(sel) ? sel.flatMap((s) => s.split(',')) : sel.split(',')
   const parts = rawParts.map((s) => s.trim()).filter(Boolean)
   if (!parts.length) return []
