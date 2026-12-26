@@ -131,8 +131,11 @@ async function findPendingFlow(ctx: QueryCtx, stateHash: string, provider: OAuth
   return flow && flow.provider === provider && flow.state.kind === "pending" ? flow : null;
 }
 
-const errMsg = (err: unknown) =>
-  err instanceof ConvexError && typeof err.data === "string" ? err.data : err instanceof Error ? err.message : String(err);
+function safeSyncError(target: "GitHub" | "Convex", err: unknown): string {
+  if (err instanceof ConvexError && typeof err.data === "string") return `${target} sync failed: ${err.data}`;
+  console.error(`[v2/connections] ${target} sync failed:`, err);
+  return `${target} sync failed. Please try again.`;
+}
 
 async function pushIndependent(
   ctx: ActionCtx,
@@ -146,8 +149,8 @@ async function pushIndependent(
     syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, cxChanges),
   ]);
   const errors: string[] = [];
-  if (ghRes.status === "rejected") errors.push(`GitHub sync failed: ${errMsg(ghRes.reason)}`);
-  if (cxRes.status === "rejected") errors.push(`Convex sync failed: ${errMsg(cxRes.reason)}`);
+  if (ghRes.status === "rejected") errors.push(safeSyncError("GitHub", ghRes.reason));
+  if (cxRes.status === "rejected") errors.push(safeSyncError("Convex", cxRes.reason));
   if (errors.length) {
     const succeeded = [
       ...(ghRes.status === "fulfilled" && ghRes.value.length ? [`GitHub (${ghRes.value.length})`] : []),
