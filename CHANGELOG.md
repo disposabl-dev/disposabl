@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-26
+
+### Unified visual theme foundation across every device
+Platforms: Web, iOS, Android, Mac
+
+Consolidated Disposabl's light and dark color tokens into a single shared theme foundation so surfaces, typography, and controls stay consistent across web, desktop, and mobile.
+
 ## 2026-12-25
 
 ### Unified `disposabl canvas` command for cloud simulators
