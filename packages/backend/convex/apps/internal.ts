@@ -753,7 +753,7 @@ export const createIconUploadUrl = platform.internalMutation({
 export const get = platform.internalQuery({
   platforms: true,
   ui: "components/apps/AppsListView",
-  description: "Inspect a v2 app's status, endpoints, and (for owners) provisioning details.",
+  description: "Inspect an app's status, endpoints, and (for owners) provisioning details.",
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: v.union(appView, v.null()),
   handler: async (ctx, { userId, appId }) => {
@@ -768,7 +768,7 @@ export const get = platform.internalQuery({
 export const getBySlug = platform.internalQuery({
   platforms: true,
   ui: "components/apps/AppsListView",
-  description: "Look up one of your v2 apps (owned or invited) by slug along with its latest production deployments.",
+  description: "Look up one of your apps (owned or invited) by slug along with its latest production deployments.",
   args: { userId: v.id("users"), slug: v.string() },
   returns: v.union(appSummary, v.null()),
   handler: async (ctx, { userId, slug }) => {
@@ -789,7 +789,7 @@ export const list = platform.internalQuery({
     title: "Disposabl Apps",
     description: "Interactive list of your Disposabl apps and production deployments.",
   },
-  description: "List your v2 apps (owned and invited) with their latest production deployments and preview counts.",
+  description: "List your apps (owned and invited) with their latest production deployments and preview counts.",
   args: { userId: v.id("users") },
   returns: v.array(appSummary),
   handler: async (ctx, { userId }) => {
@@ -822,7 +822,7 @@ export const list = platform.internalQuery({
 
 export const listMembers = platform.internalQuery({
   platforms: true,
-  description: "List people invited to a v2 app along with their read or write role.",
+  description: "List people invited to an app along with their read or write role.",
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: v.array(appMemberView),
   handler: async (ctx, { userId, appId }) => {
@@ -840,7 +840,7 @@ export const listMembers = platform.internalQuery({
 
 export const inviteMember = platform.internalMutation({
   platforms: true,
-  description: "Invite an email address to a v2 app with read-only or write (previews & deployments) access.",
+  description: "Invite an email address to an app with read-only or write (previews & deployments) access.",
   args: {
     userId: v.id("users"),
     appId: v.id("apps"),
@@ -886,7 +886,7 @@ export const inviteMember = platform.internalMutation({
 
 export const removeMember = platform.internalMutation({
   platforms: true,
-  description: "Revoke an invited member's access to a v2 app.",
+  description: "Revoke an invited member's access to an app.",
   args: { userId: v.id("users"), appId: v.id("apps"), memberId: v.id("appMembers") },
   returns: v.object({ removed: v.boolean() }),
   handler: async (ctx, { userId, appId, memberId }) => {
@@ -969,7 +969,7 @@ async function startCreateImpl(
 
 export const startCreate = platform.internalMutation({
   platforms: true,
-  description: "Start resumable creation of a v2 app (reserves slug immediately and provisions GitHub, Convex, and secrets asynchronously).",
+  description: "Start resumable creation of an app (reserves slug immediately and provisions GitHub, Convex, and secrets asynchronously).",
   args: { userId: v.id("users"), ...startCreateFields },
   returns: appView,
   handler: (ctx, input): Promise<AppView> => startCreateImpl(ctx, input),
@@ -983,7 +983,7 @@ export const startCreateVerified = internalMutation({
 
 export const retryCreate = platform.internalMutation({
   platforms: true,
-  description: "Resume a paused or retrying v2 app creation from its saved checkpoint without recreating completed resources.",
+  description: "Resume a paused or retrying app creation from its saved checkpoint without recreating completed resources.",
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: appView,
   handler: async (ctx, { userId, appId }): Promise<AppView> => {
@@ -1340,7 +1340,7 @@ async function waitForCreate(ctx: ActionCtx, userId: Id<"users">, initial: AppVi
 export const preflight = platform.internalAction({
   platforms: true,
   description:
-    "Run a read-only dry run before creating a v2 app: validates input, verifies GitHub and Convex credentials/permissions in parallel, previews the slug/packageName/URL, and warns if Convex project count is near or at the 40-project free limit.",
+    "Run a read-only dry run before creating an app: validates input, verifies GitHub and Convex credentials/permissions in parallel, previews the slug/packageName/URL, and warns if Convex project count is near or at the 40-project free limit.",
   args: { userId: v.id("users"), ...preflightActionFields },
   returns: appPreflightResult,
   handler: async (ctx, input): Promise<AppPreflightResult> => {
@@ -1352,7 +1352,7 @@ export const preflight = platform.internalAction({
 
 export const create = platform.internalAction({
   platforms: true,
-  description: "Create a v2 app with optional logo (iconStorageId, iconDataUrl, or iconSvg) and wait for GitHub, Convex, and secret provisioning to finish.",
+  description: "Create an app with optional logo (iconStorageId, iconDataUrl, or iconSvg) and wait for GitHub, Convex, and secret provisioning to finish.",
   args: { userId: v.id("users"), ...createActionFields },
   returns: appView,
   handler: async (ctx, { iconSvg, iconDataUrl, wait = true, ...fields }): Promise<AppView> => {
@@ -1413,7 +1413,7 @@ export const create = platform.internalAction({
 
 export const update = platform.internalAction({
   platforms: true,
-  description: "Update a v2 app's name, visibility, platforms, features, or logo (iconStorageId, iconDataUrl, iconSvg, or clearIcon); automatically provisions a permanent Android upload keystore if Android is added.",
+  description: "Update an app's name, visibility, platforms, features, or logo (iconStorageId, iconDataUrl, iconSvg, or clearIcon); automatically provisions a permanent Android upload keystore if Android is added.",
   args: { userId: v.id("users"), ...updateAppFields },
   returns: appView,
   handler: async (ctx, { userId, appId, name, platforms, features, visibility, iconStorageId, iconSvg, iconDataUrl, clearIcon }): Promise<AppView> => {
@@ -1486,7 +1486,7 @@ export const update = platform.internalAction({
 const remove = platform.internalAction({
   platforms: true,
   destructive: true,
-  description: "Permanently delete a v2 app along with its GitHub repository, Convex project, previews, deployments, and secrets.",
+  description: "Permanently delete an app along with its GitHub repository, Convex project, previews, deployments, and secrets.",
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: deleteAppResult,
   handler: async (ctx, { userId, appId }): Promise<DeleteAppResult> => {

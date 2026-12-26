@@ -93,7 +93,7 @@ From `approved`:
 
 ## connectionFlow
 
-Short-lived v2 GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.
+Short-lived GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.
 
 ```mermaid
 stateDiagram-v2
@@ -140,7 +140,7 @@ window elapsed.
 
 How a row is born:
 
-- `START(stateHash) (server)` → `pending`. Creates a private v2 OAuth link valid for 10 minutes.
+- `START(stateHash) (server)` → `pending`. Creates a private OAuth link valid for 10 minutes.
 
 From `pending`:
 
@@ -152,13 +152,13 @@ From `pending`:
 From `claimed`:
 
 - The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if exchange misses the deadline.
-- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Saves verified credentials on connections and auto-resumes paused v2 app creations.
+- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Saves verified credentials on connections and auto-resumes paused app creations.
 - `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow on restart or disconnect.
 - `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if persistence missed the deadline.
 
 ## app
 
-Resumable v2 app creation lifecycle: provisions GitHub, Convex, and write-ahead keys/secrets without ever recreating completed resources.
+Resumable app creation lifecycle: provisions GitHub, Convex, and write-ahead keys/secrets without ever recreating completed resources.
 
 ```mermaid
 stateDiagram-v2
@@ -321,7 +321,7 @@ From `deleting`:
 
 ## preview
 
-A branch or pull request preview environment for a v2 app, auto-archiving after 14 days of inactivity with one-step Convex resume.
+A branch or pull request preview environment for an app, auto-archiving after 14 days of inactivity with one-step Convex resume.
 
 ```mermaid
 stateDiagram-v2
@@ -409,7 +409,7 @@ From `archived`:
 
 ## deployment
 
-A platform build or OTA deployment for a v2 app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.
+A platform build or OTA deployment for an app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.
 
 ```mermaid
 stateDiagram-v2

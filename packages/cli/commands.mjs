@@ -100,13 +100,17 @@ const schemaTypeLabel = (s) =>
     : s.type === "array" ? `${schemaTypeLabel(s.items)}[]`
     : s.type || "json";
 
-function listChildren(node, pad) {
+const BUILTIN_COMMANDS = new Set(["auth", "canvas", "login", "logout", "whoami", "keys", "update", "help"]);
+
+function listChildren(node, pad, exclude = null) {
   return [...node.children.entries()]
+    .filter(([name]) => !exclude?.has(name))
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([name, child]) => `  ${name.padEnd(pad)} ${child.op ? child.op.description : [...child.children.keys()].sort().join(", ")}`);
 }
 
 function formatRootHelp(manifest, pkg, tree) {
+  const appCommands = listChildren(tree, 22, BUILTIN_COMMANDS);
   return [
     `${manifest.name} CLI (${pkg.version})`, "", `Usage: ${manifest.bin} <command> [options]`, "",
     "Built-in commands:",
@@ -118,7 +122,7 @@ function formatRootHelp(manifest, pkg, tree) {
     "  keys <action>          Manage personal API keys (create, list, revoke)",
     "  update                 Check for and install the latest CLI version",
     "  help [command...]      Show help for a command",
-    ...(tree.children.size ? ["", "App commands:", ...listChildren(tree, 22)] : []),
+    ...(appCommands.length ? ["", "App commands:", ...appCommands] : []),
     "", "Global options:",
     "  --origin <url>         Override the API origin URL",
     "  --no-update            Skip automatic update check",

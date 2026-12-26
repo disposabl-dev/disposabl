@@ -210,7 +210,7 @@ export function DomainsView({
       if (actionsProp) {
         setSearchResult(await actionsProp.search(q))
       } else if (mcp) {
-        await mcp.callTool('v2_domains_search', { query: q })
+        await mcp.callTool('domains_search', { query: q })
       }
     } catch (err) {
       setNotice({ tone: 'error', text: errorMessage(err) })
@@ -254,7 +254,7 @@ export function DomainsView({
           result.status === 'verified' ? 'success' : 'neutral',
         )
       } else if (mcp && resolvedAppId) {
-        await mcp.callTool('v2_domains_link', { appId: resolvedAppId, domain: target })
+        await mcp.callTool('domains_link', { appId: resolvedAppId, domain: target })
         if (!isCheck) setInput('')
       }
     } catch (err) {
@@ -289,7 +289,7 @@ export function DomainsView({
         })
         actionsProp.notify?.(`Removed ${hostname}`, 'neutral')
       } else if (mcp && resolvedAppId) {
-        await mcp.callTool('v2_domains_remove', { appId: resolvedAppId, domain: hostname })
+        await mcp.callTool('domains_remove', { appId: resolvedAppId, domain: hostname })
       }
     } catch (err) {
       setNotice({ tone: 'error', text: errorMessage(err) })

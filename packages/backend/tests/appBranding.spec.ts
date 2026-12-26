@@ -126,7 +126,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     ).toThrow(/cannot contain scripts/i);
   });
 
-  test("v2 apps support icon upload URL, iconDataUrl (PNG/WebP/JPEG/SVG), blob cleanup, spaced APK names, and purge", async () => {
+  test("apps support icon upload URL, iconDataUrl (PNG/WebP/JPEG/SVG), blob cleanup, spaced APK names, and purge", async () => {
     const t = createTestEnv();
     const userId = await t.run(async (ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
@@ -244,7 +244,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     ).rejects.toThrow(/valid PNG, JPEG, WebP, or SVG/i);
     expect(await t.run((ctx) => ctx.db.system.get("_storage", otherUsersFileId))).not.toBeNull();
 
-    // Gateway alias keeps gateway/index:resolve working alongside gateway:resolve
+    // Gateway resolves branded app hostnames to the app's Convex site origin
     expect(await t.query(api.gateway.index.resolve, { hostname: "snowglobe-3d.disposabl.xyz" })).toEqual({
       origin: "https://snowglobe-prod.convex.site",
     });

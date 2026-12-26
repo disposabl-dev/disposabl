@@ -562,7 +562,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Create a v2 app with optional logo (iconStorageId, iconDataUrl, or iconSvg) and wait for GitHub, Convex, and secret provisioning to finish.",
+      "description": "Create an app with optional logo (iconStorageId, iconDataUrl, or iconSvg) and wait for GitHub, Convex, and secret provisioning to finish.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -845,7 +845,7 @@
       "kind": "action",
       "method": "DELETE",
       "destructive": true,
-      "description": "Permanently delete a v2 app along with its GitHub repository, Convex project, previews, deployments, and secrets.",
+      "description": "Permanently delete an app along with its GitHub repository, Convex project, previews, deployments, and secrets.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -903,7 +903,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "Inspect a v2 app's status, endpoints, and (for owners) provisioning details.",
+      "description": "Inspect an app's status, endpoints, and (for owners) provisioning details.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1116,7 +1116,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "Look up one of your v2 apps (owned or invited) by slug along with its latest production deployments.",
+      "description": "Look up one of your apps (owned or invited) by slug along with its latest production deployments.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1448,7 +1448,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
-      "description": "Invite an email address to a v2 app with read-only or write (previews & deployments) access.",
+      "description": "Invite an email address to an app with read-only or write (previews & deployments) access.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1517,7 +1517,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "List your v2 apps (owned and invited) with their latest production deployments and preview counts.",
+      "description": "List your apps (owned and invited) with their latest production deployments and preview counts.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1840,7 +1840,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "List people invited to a v2 app along with their read or write role.",
+      "description": "List people invited to an app along with their read or write role.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1901,7 +1901,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Run a read-only dry run before creating a v2 app: validates input, verifies GitHub and Convex credentials/permissions in parallel, previews the slug/packageName/URL, and warns if Convex project count is near or at the 40-project free limit.",
+      "description": "Run a read-only dry run before creating an app: validates input, verifies GitHub and Convex credentials/permissions in parallel, previews the slug/packageName/URL, and warns if Convex project count is near or at the 40-project free limit.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -2117,7 +2117,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
-      "description": "Revoke an invited member's access to a v2 app.",
+      "description": "Revoke an invited member's access to an app.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -2159,7 +2159,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
-      "description": "Resume a paused or retrying v2 app creation from its saved checkpoint without recreating completed resources.",
+      "description": "Resume a paused or retrying app creation from its saved checkpoint without recreating completed resources.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -2361,7 +2361,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
-      "description": "Start resumable creation of a v2 app (reserves slug immediately and provisions GitHub, Convex, and secrets asynchronously).",
+      "description": "Start resumable creation of an app (reserves slug immediately and provisions GitHub, Convex, and secrets asynchronously).",
       "platforms": {
         "api": true,
         "mcp": true
@@ -2598,7 +2598,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Update a v2 app's name, visibility, platforms, features, or logo (iconStorageId, iconDataUrl, iconSvg, or clearIcon); automatically provisions a permanent Android upload keystore if Android is added.",
+      "description": "Update an app's name, visibility, platforms, features, or logo (iconStorageId, iconDataUrl, iconSvg, or clearIcon); automatically provisions a permanent Android upload keystore if Android is added.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4268,7 +4268,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "View the latest deployments for a v2 app or preview.",
+      "description": "View the latest deployments for an app or preview.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5321,7 +5321,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "View a v2 app preview and its latest web deployment.",
+      "description": "View an app preview and its latest web deployment.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5523,7 +5523,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "List active and archived previews for a v2 app.",
+      "description": "List active and archived previews for an app.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5721,7 +5721,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Resume an archived v2 preview by unpausing its Convex preview deployment.",
+      "description": "Resume an archived preview by unpausing its Convex preview deployment.",
       "platforms": {
         "api": true,
         "mcp": true

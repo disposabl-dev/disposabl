@@ -316,7 +316,7 @@ to the original build.
 
 Use the kit builders in a TypeScript module under `convex/`. For example,
 [`users.profile`](convex/users.ts) is available at `GET /api/users/profile` and as the
-`v2_users_profile` MCP tool. Use `userId` as the stable identifier. Password accounts
+`users_profile` MCP tool. Use `userId` as the stable identifier. Password accounts
 have a username. Google and Apple accounts return `username: null` and a
 provider label such as `"Apple account"`. Neither endpoint shares the email.
 

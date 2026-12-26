@@ -312,7 +312,7 @@ export const reportJob = internalMutation({
 
 export const list = platform.internalQuery({
   platforms: true,
-  description: "View the latest deployments for a v2 app or preview.",
+  description: "View the latest deployments for an app or preview.",
   args: { userId: v.id("users"), appId: v.id("apps"), previewId: v.optional(v.id("previews")) },
   returns: v.array(deploymentView),
   handler: async (ctx, { userId, appId, previewId }) => {

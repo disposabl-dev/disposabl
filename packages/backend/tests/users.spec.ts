@@ -23,11 +23,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
 import agentSchema from "../convex/components/agent/schema";
 
-const modules = import.meta.glob([
-  "../convex/**/*.{ts,js}",
-  "!../convex/components/**",
-  "!../convex/components/**",
-]);
+const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
 const filesModules = import.meta.glob([
   "../node_modules/@disposabl/kit/server/files/*.ts",
   "../node_modules/@disposabl/kit/server/files/_generated/*.ts",

@@ -10,7 +10,7 @@ export const connectionFlowMachine = defineMachine(
   {
     name: "connectionFlow",
     table: "connectionFlows",
-    description: "Short-lived v2 GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.",
+    description: "Short-lived GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.",
     events: {
       server: {
         START: { stateHash: v.string() },
@@ -27,7 +27,7 @@ export const connectionFlowMachine = defineMachine(
     },
     guards: { notExpired: "Connection link has expired.", providerMatches: "Connection payload does not match the flow provider." },
     states: {
-      start: { on: { START: { to: "pending", effect: "start", description: "Creates a private v2 OAuth link valid for 10 minutes." } } },
+      start: { on: { START: { to: "pending", effect: "start", description: "Creates a private OAuth link valid for 10 minutes." } } },
       pending: {
         description: "Awaiting the one-time OAuth callback with the matching state hash.",
         timers: { EXPIRE: { at: "expiresAt", after: CONNECTION_FLOW_TTL_MS, description: "Expires an unused link after 10 minutes." } },
@@ -46,7 +46,7 @@ export const connectionFlowMachine = defineMachine(
             guard: ["notExpired", "providerMatches"],
             effect: "complete",
             job: "resumePausedApps",
-            description: "Saves verified credentials on connections and auto-resumes paused v2 app creations.",
+            description: "Saves verified credentials on connections and auto-resumes paused app creations.",
           },
           SUPERSEDE: { to: "superseded", description: "Invalidates an in-flight claimed flow on restart or disconnect." },
           EXPIRE: { to: "expired", description: "Marks a claimed flow expired if persistence missed the deadline." },

@@ -32,6 +32,35 @@ describe('CLI whoami resolution and API-key execution', () => {
     expect(findWhoamiOperation([{ path: 'apps/list', method: 'GET' }])).toBeUndefined()
   })
 
+  test('root --help omits built-in command names from App commands', async () => {
+    const logs: string[] = []
+    const origLog = console.log
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(' '))
+    try {
+      await runCli({
+        manifest: {
+          cli: { name: 'Disposabl', bin: 'disposabl', scheme: 'disposabl' },
+          operations: [
+            { path: 'apps/list', method: 'GET', description: 'List apps', inputSchema: { type: 'object', properties: {} } },
+            { path: 'canvas/start', method: 'POST', description: 'Start canvas', inputSchema: { type: 'object', properties: {} } },
+            { path: 'canvas/heartbeat', method: 'POST', description: 'Heartbeat', inputSchema: { type: 'object', properties: {} } },
+          ],
+        },
+        pkg: { version: '6.0.0' },
+        pkgDir: '/tmp',
+        entryPath: '/tmp/index.mjs',
+        argv: ['--help', '--no-update'],
+        env: {},
+      })
+    } finally {
+      console.log = origLog
+    }
+    const help = logs.join('\n')
+    const appSection = help.split('App commands:')[1] ?? ''
+    expect(appSection).toContain('  apps ')
+    expect(appSection).not.toMatch(/^\s+canvas\s/m)
+  })
+
   test('supports API-key auth for Disposabl & starter apps, rotates revoked managed keys on 401, and never falls back on explicit API keys', async () => {
     const xdgDir = mkdtempSync(join(tmpdir(), 'dsp-cli-whoami-'))
     const calls: Array<{ path: string; auth: string | null }> = []

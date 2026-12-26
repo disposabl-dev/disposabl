@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import {
@@ -633,5 +634,33 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     `);
     expect(emptyObj).toHaveLength(1);
     expect(emptyObj[0]!.message).toContain("must specify a `component` path");
+  });
+
+  test("every MCP App component callTool() target matches a registered MCP tool in platforms.generated.json", () => {
+    const manifest = JSON.parse(readFileSync(resolve(process.cwd(), "platforms.generated.json"), "utf8")) as {
+      operations: Array<{ path: string; platforms?: { mcp?: boolean }; ui?: { target?: string } }>;
+    };
+    const mcpTools = new Set(
+      manifest.operations
+        .filter((op) => op.platforms?.mcp !== false)
+        .map((op) => op.path.replace(/\//g, "_")),
+    );
+    const uiComponents = new Set(
+      manifest.operations.map((op) => op.ui?.target).filter((c): c is string => Boolean(c)),
+    );
+    expect(uiComponents.size).toBeGreaterThan(0);
+
+    const appDir = resolve(process.cwd(), "../../apps/app");
+    const called: Array<{ component: string; tool: string }> = [];
+    for (const component of uiComponents) {
+      const source = readFileSync(resolve(appDir, `${component}.tsx`), "utf8");
+      for (const match of source.matchAll(/\.callTool\(\s*['"]([^'"]+)['"]/g)) {
+        called.push({ component, tool: match[1]! });
+      }
+    }
+    expect(called.length).toBeGreaterThan(0);
+    for (const { component, tool } of called) {
+      expect(mcpTools.has(tool), `${component} calls unregistered MCP tool "${tool}"`).toBe(true);
+    }
   });
 });

@@ -42,7 +42,7 @@ export const deploymentMachine = defineMachine(
     name: "deployment",
     table: "deployments",
     description:
-      "A platform build or OTA deployment for a v2 app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.",
+      "A platform build or OTA deployment for an app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.",
     callers: {
       githubActions: "A GitHub Actions OIDC token is required to attach native build artifacts.",
     },

@@ -2,13 +2,19 @@
 
 ## 2026-12-27
 
-### Streamlined workspace and shorter CLI commands
-Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+### Streamlined app workspace
+Platforms: Web, iOS, Android, Mac
 
-Removed the store publishing workspace to keep app details and settings focused, and shortened CLI commands so managing apps, previews, domains, and connections takes fewer words.
+Simplified app navigation so each app stays focused on Details and Secrets & Settings.
 
-- **Cleaner app workspace:** App navigation now focuses on Details and Secrets & Settings without unused store-publishing screens.
-- **Shorter CLI and API commands:** Manage apps, previews, domains, and connections directly from top-level commands instead of nested versioned paths.
+- Removed unused store-publishing screens and menu shortcuts from app views and account settings.
+
+### Shorter top-level commands for apps, previews, domains, and connections
+Platforms: CLI, MCP, API
+
+Promoted core app, preview, deployment, domain, connection, agent, and canvas operations to canonical top-level endpoints and CLI commands.
+
+- Use direct top-level commands (`disposabl apps`, `disposabl previews`, `disposabl domains`, `disposabl connections`) and matching API/MCP tool names without versioned prefixes.
 
 ## 2026-12-26
 

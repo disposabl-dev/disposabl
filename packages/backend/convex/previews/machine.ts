@@ -13,7 +13,7 @@ export const previewMachine = defineMachine(
     name: "preview",
     table: "previews",
     description:
-      "A branch or pull request preview environment for a v2 app, auto-archiving after 14 days of inactivity with one-step Convex resume.",
+      "A branch or pull request preview environment for an app, auto-archiving after 14 days of inactivity with one-step Convex resume.",
     events: {
       server: {
         CREATE: {},

@@ -20,6 +20,7 @@ export const { createApiKey, listConnections, revokeConnection, getAuthRequest, 
 export const { createApiKeyForUser } = platforms.internalApi;
 
 const SANDBOX_KEY = "Disposabl sandbox (managed)";
+const LEGACY_SANDBOX_KEY = "Disposabl v2 sandbox (managed)";
 export const revokeSandboxKey = internalMutation({
   args: { userId: v.id("users"), grantId: v.optional(v.string()) },
   handler: async (ctx, { userId, grantId }) => {
@@ -27,7 +28,11 @@ export const revokeSandboxKey = internalMutation({
       await ctx.runMutation(components.mcp.grants.revoke, { userId, grantId });
       return 1;
     }
-    return platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY });
+    const [current, legacy] = await Promise.all([
+      platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY }),
+      platforms.revokeUserApiKeysByName(ctx, { userId, name: LEGACY_SANDBOX_KEY }),
+    ]);
+    return current + legacy;
   },
 });
 

@@ -274,7 +274,7 @@ export const pauseRemote = internalAction({
 
 export const get = platform.internalQuery({
   platforms: true,
-  description: "View a v2 app preview and its latest web deployment.",
+  description: "View an app preview and its latest web deployment.",
   args: { userId: v.id("users"), previewId: v.id("previews") },
   returns: v.union(previewEntry, v.null()),
   handler: (ctx, { userId, previewId }) => getOwnedPreview(ctx, userId, previewId),
@@ -282,7 +282,7 @@ export const get = platform.internalQuery({
 
 export const list = platform.internalQuery({
   platforms: true,
-  description: "List active and archived previews for a v2 app.",
+  description: "List active and archived previews for an app.",
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: v.array(previewEntry),
   handler: async (ctx, { userId, appId }) => {
@@ -305,7 +305,7 @@ export const list = platform.internalQuery({
 
 export const resume = platform.internalAction({
   platforms: true,
-  description: "Resume an archived v2 preview by unpausing its Convex preview deployment.",
+  description: "Resume an archived preview by unpausing its Convex preview deployment.",
   args: { userId: v.id("users"), previewId: v.id("previews") },
   returns: previewEntry,
   handler: async (ctx, { userId, previewId }): Promise<PreviewEntry> => {

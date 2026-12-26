@@ -72,7 +72,7 @@ export const appMachine = defineMachine(
   {
     name: "app",
     table: "apps",
-    description: "Resumable v2 app creation lifecycle: provisions GitHub, Convex, and write-ahead keys/secrets without ever recreating completed resources.",
+    description: "Resumable app creation lifecycle: provisions GitHub, Convex, and write-ahead keys/secrets without ever recreating completed resources.",
     events: {
       server: {
         START: { slug: v.string(), githubOwner: v.string(), githubInstallationId: v.string(), convexTeamId: v.number() },
