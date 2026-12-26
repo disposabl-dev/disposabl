@@ -127,6 +127,34 @@ async function resolveDeploymentName(token: string, projectId: number, initial?:
   return { ok: true, data: dep.data.name };
 }
 
+export const CONVEX_FREE_PROJECT_LIMIT = 40;
+
+function extractProjectRows(data: unknown): { rows: unknown[]; hasMore: boolean } {
+  if (Array.isArray(data)) return { rows: data, hasMore: false };
+  if (typeof data === "object" && data !== null) {
+    const rec = data as { items?: unknown; projects?: unknown; pagination?: { hasMore?: unknown } };
+    const rows = Array.isArray(rec.items) ? rec.items : Array.isArray(rec.projects) ? rec.projects : [];
+    return { rows, hasMore: Boolean(rec.pagination?.hasMore) };
+  }
+  return { rows: [], hasMore: false };
+}
+
+export async function countConvexTeamProjects(
+  token: string,
+  teamId: number,
+): Promise<{ count: number; hasMore: boolean } | null> {
+  try {
+    const listed = await convexApi<unknown>(`/v1/teams/${teamId}/projects?limit=100`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    });
+    if (!listed.ok) return null;
+    const { rows, hasMore } = extractProjectRows(listed.data);
+    return { count: rows.length, hasMore };
+  } catch {
+    return null;
+  }
+}
+
 export async function findExistingConvexProject(
   token: string,
   teamId: number,
@@ -138,11 +166,7 @@ export async function findExistingConvexProject(
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
   });
   if (!listed.ok) return null;
-  const rows = Array.isArray(listed.data)
-    ? listed.data
-    : typeof listed.data === "object" && listed.data !== null && Array.isArray((listed.data as { projects?: unknown }).projects)
-      ? (listed.data as { projects: unknown[] }).projects
-      : [];
+  const { rows } = extractProjectRows(listed.data);
   const target = slug.toLowerCase();
   const match = rows.find((item) => {
     if (!item || typeof item !== "object") return false;

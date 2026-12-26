@@ -137,13 +137,20 @@ async function resolvePersonalToken(userId: Id<"users">, conn: V2Github, saveTok
 
 export const githubRepoMarker = (appId: Id<"v2Apps">) => `Managed by Disposabl [app:${appId}]`;
 
-export async function createGithubRepo(
+export type VerifyGithubAccessResult =
+  | {
+      ok: true;
+      personal: boolean;
+      repositorySelection?: "all" | "selected";
+      repoClient: Octokit;
+    }
+  | { ok: false; kind: "failed"; errorCode: GithubErrorCode; message: string };
+
+export async function verifyGithubAccess(
   userId: Id<"users">,
   conn: V2Github,
-  slug: string,
   saveTokens: SaveTokens,
-  recovery: { appId: Id<"v2Apps">; excludeRepositoryIds: ReadonlySet<number> },
-): Promise<CreateGithubRepoResult> {
+): Promise<VerifyGithubAccessResult> {
   const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
   ensure(appId && key, "GitHub App credentials are missing.", 503);
   const jwt = await createAppAuth({ appId, privateKey: `-----BEGIN PRIVATE KEY-----\n${key}\n-----END PRIVATE KEY-----` })({ type: "app" }).catch(() => null);
@@ -228,7 +235,7 @@ export async function createGithubRepo(
         };
       }
     } catch (err) {
-      if (err instanceof RequestError && (err.status === 403 || err.status === 404)) {
+      if (err instanceof RequestError && !isRateLimited(err) && (err.status === 403 || err.status === 404)) {
         return {
           ok: false,
           kind: "failed",
@@ -239,6 +246,37 @@ export async function createGithubRepo(
       return mapGithubFailure(err, `verifying admin membership in ${conn.owner}`);
     }
   }
+
+  return { ok: true, personal, repositorySelection: current.repository_selection, repoClient };
+}
+
+export async function checkGithubRepoExists(
+  repoClient: Octokit,
+  owner: string,
+  repo: string,
+  reliableNotFound: boolean,
+): Promise<boolean | undefined> {
+  try {
+    await repoClient.rest.repos.get({ owner, repo });
+    return true;
+  } catch (err) {
+    if (err instanceof RequestError && err.status === 404) {
+      return reliableNotFound ? false : undefined;
+    }
+    return undefined;
+  }
+}
+
+export async function createGithubRepo(
+  userId: Id<"users">,
+  conn: V2Github,
+  slug: string,
+  saveTokens: SaveTokens,
+  recovery: { appId: Id<"v2Apps">; excludeRepositoryIds: ReadonlySet<number> },
+): Promise<CreateGithubRepoResult> {
+  const verified = await verifyGithubAccess(userId, conn, saveTokens);
+  if (!verified.ok) return verified;
+  const { personal, repoClient } = verified;
 
   const description = githubRepoMarker(recovery.appId);
   try {
