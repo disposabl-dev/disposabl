@@ -56,7 +56,7 @@ index 418600529084e6539705588a9147888c85e2c7ba..9959b7d8a36763eb60abf06a21d45267
  Keep this guide improving continuously alongside human reviewers and automated review bots:
 diff --git a/docs/convex-and-mcp.md b/docs/convex-and-mcp.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e0dfc08b4c631358d34b84af306fd7209bc18fd
+index 0000000000000000000000000000000000000000..5e105f7642692b365cecf9b56a1af9e8f027e0b4
 --- /dev/null
 +++ b/docs/convex-and-mcp.md
 @@ -0,0 +1,55 @@
@@ -73,7 +73,7 @@ index 0000000000000000000000000000000000000000..6e0dfc08b4c631358d34b84af306fd72
 +   - Avoid `v.optional(...)` beside `state` on a machine table (`machines/no-optional-on-machine-tables`).
 +   - Add compound indexes for timer deadlines: `.index("by_state_<field>", ["state.kind", "state.<field>"])`.
 +2. **Machine definition & guarded builders (`packages/backend/convex/functions.ts`):**
-+   - Write plain-sentence `description` fields on the machine, every state, every transition, and every timer (`diagrams:check` fails if missing).
++   - Write plain-sentence `description` fields on the machine, every state, every transition, and every timer (`diagrams:check` fails if missing). For self-transitions (including timer deadline refreshes), omit `to`.
 +   - Register machines in `packages/backend/convex/machines.ts` (`defineMachines`).
 +   - Import `mutation`, `internalMutation`, `internalQuery`, and `platform` from `./functions` — never call `ctx.db.insert`/`patch`/`replace`/`delete` directly on a machine table (`machines/no-direct-state-writes`). Use `machine.create`, `machine.send`, `machine.trySend`, `machine.purge`, and `machine.inspect(ctx, id)` for reactive UI action states.
 +3. **Timers, viewer security & migrations:**
@@ -116,7 +116,7 @@ index 0000000000000000000000000000000000000000..6e0dfc08b4c631358d34b84af306fd72
 +- **Hard rule (`disposabl/valid-mcp-ui`):** Never import `convex/react` (directly or transitively) inside the shared `*View.tsx` — keep `useQuery`/`useMutation` in the outer `*Screen.tsx` wrapper so the view works with props in the app and `useMcpApp()` in MCP hosts.
 +- `bun run build` automatically runs `build-mcp-apps.ts`, bundling `/_mcp-apps/<slug>.html` into `apps/app/dist/static/` with host theme sync and `one`/`one/ui` shims.
 diff --git a/docs/design-craft.md b/docs/design-craft.md
-index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..7c06e91ab5ea717a7063c9c585036214b309688a 100644
+index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..6680cbaf52eb8a608693728def98ba0194ba1052 100644
 --- a/docs/design-craft.md
 +++ b/docs/design-craft.md
 @@ -1,18 +1,28 @@
@@ -198,8 +198,8 @@ index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..7c06e91ab5ea717a7063c9c585036214
 +
 +### Unified Structural Spec (HIG + Material 3 + Fluent 2 + Atlassian + Carbon)
 +- **Single 4px spacing scale:** Use `4, 8, 12, 16, 20, 24, 32, 48` px (never mix arbitrary pixels). Tight inside groups (`4–8px`), generous between sections (`20–32px`), more space above headings than below.
-+- **Adaptive window classes:** Design responsively for **Compact (`< 600px`)** bottom `<Tabs>` / single column → **Medium (`600–839px`)** foldables/tablets → **Expanded (`840px+`)** rail/split or centered `max-w` workspace (avoid rigid 24-col admin grids outside dense enterprise panels).
-+- **Touch & accessibility:** `>= 44px` hit targets on iOS/Web (`48dp` on Android) including icon chips and legal links; `>= 4.5:1` body contrast, `>= 3:1` large text/controls; keyboard focus return on dialogs/menus; hide desktop shortcut hints on touch screens.
++- **Adaptive window classes:** Design responsively for **Compact (`< 600px`)** bottom `<Tabs>` / single column → **Medium (`600–839px`)** foldables/tablets → **Expanded (`840px+`)** rail/split or centered `max-w` workspace (avoid rigid 24-col admin grids outside dense enterprise panels). On `< 640px` mobile, keep KPI/summary strips compact (2-up row or a single condensed strip) so the primary workspace (calendar, list, chart, canvas) stays visible above the fold.
++- **Touch & accessibility:** `>= 44px` hit targets on iOS/Web (`48dp` on Android) including icon chips and legal links; `>= 4.5:1` body contrast, `>= 3:1` large text/controls; keyboard focus return on dialogs/menus; hide desktop shortcut hints on touch screens. Never duplicate the same primary CTA in both a persistent sidebar/topbar and the page header.
 +- **Typography & alignment:** Weights `400 / 500 / 600` across UI (`700` reserved for display headlines only); tight tracking (`-0.02em`) on headings; mandatory `tabular-nums` on every counter, price, timer, date, and KPI; concentric nested radii (`outerRadius = innerRadius + padding`).
 +
 +### Delete-and-Simplify Anti-Slop Floor
@@ -213,7 +213,7 @@ index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..7c06e91ab5ea717a7063c9c585036214
 +8. **Reserve aspect-ratio slots & use one matching skeleton** — set explicit `aspect-*` or dimensions on media and skeletons for zero layout shift.
 +9. **Cover all 6 UI states** — `loading`, actionable `empty`, recoverable inline `error`, `success`, `disabled`, and `permission`.
 +10. **Optimistic Convex updates & web polish** — wire `withOptimisticUpdate` for toggles/creates/deletes; reflect web filters/tabs in URL state; format dates/currencies via `Intl`; keep AI/chat surfaces calm (streaming indicators, inline action pills, collapsible tool activity).
-+11. **Zero non-portable CSS in shared files** — never use `backdrop-filter` (use `UI.Glass`), `-webkit-*`, `appearance`, `scroll-behavior`, `font-smoothing`, `loading="lazy"`, or HTML `title=` (use `aria-label`). Put pointer/hover-only rules in `*.web.css` or `@media (hover: hover)`.
++11. **Zero non-portable CSS in shared files** — never use `backdrop-filter` (use `UI.Glass`; pass an explicit `tint="rgba(...)"` prop when floating over bright/3D scenes because `UI.Glass` sets an inline background that overrides Tailwind `bg-*`), `-webkit-*`, `appearance`, `scroll-behavior`, `font-smoothing`, `loading="lazy"`, or HTML `title=` (use `aria-label`). Put pointer/hover-only rules in `*.web.css` or `@media (hover: hover)`. Keep `<Head><title>` in `.web.tsx` wrappers, pass `{ stiffness, damping, mass }` to `Values.spring`, pass `Date | null` to `UI.DateField`, and widen `Tabs` `tabBarIcon` `color` to `ColorValue`.
 +
 +## 4. Native Motion, Micro-Interactions & Shaders (One 3.26+)
 +
@@ -235,10 +235,10 @@ index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..7c06e91ab5ea717a7063c9c585036214
 +5. **All 6 states & zero layout shift** (`PASS / REVISE`) — Reserved media slots, shape-matched skeleton, actionable empty state, inline error recovery.
 +6. **Delete pass** (`PASS / REVISE`) — Every decorative badge, coaching blurb, left-border callout, and redundant wrapper deleted.
 diff --git a/docs/get-started.md b/docs/get-started.md
-index d0804f475ae236ea5c719bd4435cda61cfc2689f..74bf221f07f5f8aa31dbd2c2c3d6ab60447306c0 100644
+index d0804f475ae236ea5c719bd4435cda61cfc2689f..fab42a49a029e9dd2d999200d4484712abcb8874 100644
 --- a/docs/get-started.md
 +++ b/docs/get-started.md
-@@ -1,17 +1,29 @@
+@@ -1,17 +1,30 @@
 -# Get Started (Prerequisite Checklist)
 -
 -Complete these checks before building features so every app ships polished across every target.
@@ -274,11 +274,12 @@ index d0804f475ae236ea5c719bd4435cda61cfc2689f..74bf221f07f5f8aa31dbd2c2c3d6ab60
 +Before writing your first screen, lock these four decisions — do not stop at a single-screen demo or hardcoded array:
 +
 +1. **Multi-screen route architecture:** Map every core user job to real routes.
-+   - **Mobile & cross-platform apps (`ios`/`android` in `disposabl.json`):** Organize top-level sections with route-level `<Tabs>` from `'one'` (`apps/app/routes/(tabs)/_layout.tsx`, removing root `routes/index.tsx` / `routes/index.web.tsx`) and push detail/create/edit screens onto `<Stack>` (see [native-and-games.md](./native-and-games.md) and `apps/app/.one/docs/components-Tabs.md`). Never cram an entire app into one `Home.tsx` + bottom sheets.
++   - **Mobile & cross-platform apps (`ios`/`android` in `disposabl.json`):** Organize top-level sections with route-level `<Tabs>` from `'one'` (`apps/app/routes/(tabs)/_layout.tsx`, removing root `routes/index.tsx` / `routes/index.web.tsx`) and push detail/create/edit screens onto `<Stack>` (see [native-and-games.md](./native-and-games.md) and `apps/app/.one/docs/components-Tabs.md`). Never cram an entire app into one `Home.tsx` + bottom sheets. *(Keep or rebrand `apps/app/components/Home.tsx` — or update `packages/backend/tests/mcpApps.test.ts` if you remove it.)*
++   - **SSG default & dynamic routes:** `@disposabl/kit/one.ts` sets `web.defaultRenderMode: "ssg"`. Name dynamic routes with the `+spa` suffix (e.g., `routes/items/[id]/index+spa.tsx`) or export `generateStaticParams` so `one export` succeeds.
 +   - **Websites (`Persuade`/`Read`):** Real semantic routes (`/`, detail/pricing/docs/legal) with consistent layout shell and URL-reflected filter/tab state.
 +   - **macOS Desktop:** Multi-window/menu bar declarations in `routes/_desktop.ts` + `routes/_commands.ts` when desktop workflows benefit.
-+   - **3D / 2D Games (`Experience`):** Full-screen `one/game` (`Scene.View` + `World` ECS + Jolt `Physics` + `typegpu`) with complete loop (Title → Play → Pause → Game Over / Restart → Progression/Score), never a bare unplayable tech demo.
-+2. **Real backend & persistence:** Whenever the app stores user data, define real Convex tables, queries, mutations, and `withOptimisticUpdate` (plus `@convex-dev/state-machines` for multi-stage lifecycles — see [convex-and-mcp.md](./convex-and-mcp.md)). Do not ship `localStorage`-only mock arrays when Convex is configured.
++   - **3D / 2D Games (`Experience`):** Full-screen `one/game` (`Scene.View` + `World` ECS + `typegpu`) with complete loop (Title → Play → Pause → Game Over / Restart → Progression/Score), never a bare unplayable tech demo.
++2. **Real backend & persistence:** Whenever the app stores user data, define real Convex tables, queries, mutations, and `withOptimisticUpdate` (plus `@convex-dev/state-machines` for multi-stage lifecycles — see [convex-and-mcp.md](./convex-and-mcp.md)). Do not ship `localStorage`-only mock arrays when Convex is configured. *(In strictly offline repos without `CONVEX_DEPLOYMENT`, `bunx convex codegen` cannot run; register new backend modules in `packages/backend/convex/_generated/api.d.ts` until provisioned.)*
 +3. **All 6 UI states per primary screen:** Design and wire `loading` (one shape-matched skeleton), actionable `empty` (1-tap starter action or helpful initial seed so first launch is immediately usable), recoverable inline `error`, `success`, `disabled`, and `permission` states.
 +4. **Unique visual world + payments (if enabled):** Lock your Surface Mode, `globals.css` material palette, typography pairing, and 1 signature motion/visual detail in [design-craft.md](./design-craft.md). If `"payments"` is enabled, wire `payments.ts` and customize `apps/app/components/PaymentsPanel.tsx` per [payments.md](./payments.md).
 +
@@ -329,10 +330,10 @@ index dcd76fbb5c88db71e83c5782e7da5d1a28675a7a..32ca0a98adbad0be71e263aa4de256c1
 +- **One** — `apps/app/.one/docs/README.md` (bootstrap via `one check` if missing; or use `one mcp`).
  - **Convex** — `packages/backend/node_modules/convex/docs/what-to-use-when.md` and `index.md`.
 diff --git a/docs/native-and-games.md b/docs/native-and-games.md
-index e84f485a426de0d7da3975219f0922e52baaf5b2..841c085a6738edc5bc5bdb1cf5e827c8f2d5ef62 100644
+index e84f485a426de0d7da3975219f0922e52baaf5b2..3e6876064f0536139d4c3323cbd0886a2d9e77bb 100644
 --- a/docs/native-and-games.md
 +++ b/docs/native-and-games.md
-@@ -1,15 +1,36 @@
+@@ -1,15 +1,37 @@
 -# Native Apps & Games
 +# Native Platforms & 3D Games
  
@@ -351,7 +352,7 @@ index e84f485a426de0d7da3975219f0922e52baaf5b2..841c085a6738edc5bc5bdb1cf5e827c8
 +- **Native scrolling & controls:** Wrap scrollable mobile screens and sheets in `<UI.Scroll>` or `<UI.VirtualList>` (with `itemType` row recycling for heterogeneous feeds) — bare `<div>` + `overflow-auto` does not scroll natively. Compose from `apps/app/components/ui/*` (`one/ui`), and use `Swipeable.Action` (supports `ios={{ icon }}` SF Symbols) for mobile list actions with desktop menu fallbacks.
 +- **iOS Liquid Glass (`*.ios.tsx`):** Use `UI.Glass` portably, or `iOS.GlassEffect` / `iOS.GlassEffectContainer`, `iOS.Form`, and Dynamic Type (`-apple-system-body`, `-headline`, etc.) inside `.ios.tsx` files (`apps/app/.one/docs/guides-ios-ui-liquid-glass.md`). Dismiss iOS sheets cleanly before swapping root navigators.
 +- **Android Material 3 (`*.android.tsx`):** Prefer M3 tonal surfaces over drop shadows, keep touch targets `>= 48dp`, and read `apps/app/.one/docs/guides-android-native.md` for `Android.*` components (note: `Android.IconButton` uses `onClick` and `enabled`, not `onPress`/`disabled`).
-+- **Foldables & rotation:** Keep `"orientation": "default"` in `disposabl.json` unless fixed orientation is required; adapt dual-pane layouts with `useHinge()`, `useWindowSegments()`, and `useSpanning()` (`apps/app/.one/docs/components-SafeAreaView.md`).
++- **Foldables & rotation:** Keep `"orientation": "default"` in `disposabl.json` unless fixed orientation is required; adapt dual-pane layouts with `useHinge()`, `useWindowSegments()`, and `useSpanning()` (`apps/app/.one/docs/native/adaptive-layout.md`).
 +- **Appearance & portability:** Use `useAppScheme()` from `@disposabl/kit/client/auth/hooks` (macOS-safe), isolate platform-only APIs in `.ios/.android/.macos/.web.tsx`, and keep `/` usable on launch alongside `/login`, `/legal/*`, and `/changelog`.
  
 -- **Real 3D & physics:** Use `one/game` (WebGPU/Metal/Vulkan 3D ECS, PBR lighting, `Scene.glb`, Jolt `Physics`) for 3D games instead of falling back to flat 2D canvas; add `typegpu` to `apps/app/package.json` (`bun add typegpu`) when importing `one/game`, and read `apps/app/.one/docs/game.md` and `game-systems.md`.
@@ -367,10 +368,11 @@ index e84f485a426de0d7da3975219f0922e52baaf5b2..841c085a6738edc5bc5bdb1cf5e827c8
 +
 +Read `apps/app/.one/docs/game.md`, `game-rendering.md`, `game-systems.md`, and `graphics.md` before writing game code.
 +
-+- **Real 3D ECS & physics:** Use `one/game` (`World.create()`, typed `GPU.*` columns, `FixedUpdate`/`Update` schedules, `World.StateScoped`, Jolt `Physics`) and add `typegpu` (`bun add typegpu`) in `apps/app/package.json`. Do not fall back to flat 2D DOM/canvas hacks when a 3D game or interactive 3D product view is requested.
++- **Real 3D ECS & physics:** Use `one/game` (`World.create()`, typed `GPU.*` columns, `FixedUpdate`/`Update` schedules, `World.StateScoped`) and add `typegpu` (`bun add typegpu`) in `apps/app/package.json`. Do not fall back to flat 2D DOM/canvas hacks when a 3D game or interactive 3D product view is requested. *(Note: in standalone `one v3.26.x`, `'one/game/physics'` type-checks under `one check` but fails to bundle in `one export` — implement deterministic typed ECS `FixedUpdate` kinematics and colliders directly on `World`, or verify `one export` immediately before depending on `'one/game/physics'`.)*
 +- **Production visual fidelity (never flat unlit boxes):**
 +  - Always set up full lighting & atmosphere: `Scene.DirectionalLight` + `Scene.Shadow({ size: 2048 })`, `Scene.Volume()` + `Scene.Sky()` + `Scene.Ambient()` + `Scene.Tonemap()`, plus `Scene.LightProbes`, `antialias: 'taa'`, and mesh LODs for larger scenes.
-+  - Build detailed multi-part geometry, procedural textures/normal maps, PBR materials (`metallic`/`roughness`), or `Scene.glb` / `ModelViewer` assets — and use GPU compute shaders (`Scene.compute`) or `UI.Shader` for particles/water/sky/post effects where fitting.
++  - Build detailed multi-part geometry, procedural textures/normal maps, PBR materials (`metallic`/`roughness`), or `Scene.glb` / `ModelViewer` assets — and use GPU compute shaders (`Scene.compute` / `Scene.Particles`) or `UI.Shader` for particles/water/sky/post effects where fitting.
++  - **Exact `one/game` API notes:** Type a world instance as `ReturnType<typeof World.create>` (`World` is both class and namespace); pass all 6 sampler properties (`addressModeU/V/W`, `minFilter`, `magFilter`, `mipmapFilter`) to `Scene.texture`; `Scene.geometry.prism` has its local Y origin at the bottom base (`0..height`), unlike centered `box` (`-h/2..+h/2`).
 +  - Keep `Scene.View` fallback messaging clean if a browser lacks WebGPU.
 +- **Complete game loop & game feel:**
 +  - Ship a full playable loop: **Title / Mode Select → Active Gameplay → Pause / Settings → Game Over / High Score / Instant Restart** (cleanly resetting via `World.StateScoped` or entity pools without despawning mid-frame).
@@ -378,25 +380,26 @@ index e84f485a426de0d7da3975219f0922e52baaf5b2..841c085a6738edc5bc5bdb1cf5e827c8
 +- **Controls, orientation & compact HUD:**
 +  - Support **multi-touch** (`pointerId` + `touch-action: none` on controls) AND full **desktop keyboard/mouse** controls; hide keyboard hints on touch screens.
 +  - Keep `"orientation": "default"` when the camera adapts across portrait, landscape, and foldables; set `"orientation": "landscape"` in `disposabl.json` only when gameplay genuinely demands widescreen.
-+  - Keep live gameplay HUD translucent and compact (`<= 15%` of the viewport).
-+- **Headless simulation tests:** Always add unit tests stepping `world.run(seconds)` to verify physics, scoring, collisions, and state transitions deterministically without a GPU.
++  - Keep live gameplay HUD translucent and compact (`<= 15%` of the viewport); pass an explicit `tint="rgba(...)"` to `UI.Glass` over bright 3D scenes.
++- **Deterministic simulation tests:** Because `one` is installed as a standalone CLI binary (not a `node_modules` package) and `apps/app/tsconfig.json` sets `"types": []`, decouple pure 60 Hz physics/terrain/collision/scoring kernels into pure TS modules tested via `bun test ./tests/` at repo root, verify UI/FPS via `apps/app/tests/*.one.test.ts` (`one verify --fps --json`), and step live `world.run()` inside the built WebGPU app.
 diff --git a/docs/setup-and-theme.md b/docs/setup-and-theme.md
-index 3f2c2a78b03820338526f4142e5009eb2d2be596..7b1de88eb1d064f1028a45aa875a5bc262669b5e 100644
+index 3f2c2a78b03820338526f4142e5009eb2d2be596..70cde685ae28967bacbdb0d29806d8f7972c0310 100644
 --- a/docs/setup-and-theme.md
 +++ b/docs/setup-and-theme.md
-@@ -3,5 +3,5 @@
+@@ -3,5 +3,6 @@
  - **`disposabl.json` (source of truth):** Read `platforms` to know which targets exist (`web`, `android`, `ios`, `macos`) — keep all defaults unless the user asks for specific platforms. Set a real `name` (starts with a letter), unique lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, and `iconBackgroundColor` before writing features. `orientation` defaults to `"default"` (portrait + landscape for phones, foldables, and tablets); only set `"portrait"` or `"landscape"` when a fixed orientation is needed.
  - **Icon (`apps/app/public/app-icon.png`):** Replace the starter icon with a **1024×1024 px opaque square PNG** (**hard cap: 1 MB**), ~18% centered padding, and no transparent rounded corners. One generates all platform icon sizes automatically.
  - **Feature resolution:** Import `apiEnabled`, `authenticationEnabled`, `billingEnabled`, `developerName`, `mobileCallback`, `project`, and `supportEmail` from `apps/app/lib/features.ts` (app) or `packages/backend/convex/features.ts` (backend). Both wrap `resolveFeatures(project)` from `@disposabl/kit/features`.
 -- **Single stylesheet:** Edit `:root` `light-dark()` tokens and fonts in `apps/app/styles/globals.css` (imported once in `apps/app/layout.tsx`). Keep `@source '../node_modules/@disposabl/kit/client';` so Tailwind v4 scans kit classes. See [design-craft.md](./design-craft.md) for cohesive theme material recipes and anti-slop UI rules.
 -- **App-owned UI:** Customize `apps/app/components/ui/*` (`cn` in `apps/app/lib/utils.ts`), `apps/app/components/AppLogo.tsx`, and the headless-backed Auth, Settings, Feedback, and MCP Consent screens inside `apps/app/components/`.
-+- **Single stylesheet (`apps/app/styles/globals.css`):** Edit `:root` `light-dark()` tokens (surfaces, ink, primary, muted, border, ring, plus semantic `destructive`, `success`, `warning`, `info`), typography (`--font-sans`, `--font-display`, `--font-mono`), and `--radius` in `apps/app/styles/globals.css` (imported once in `apps/app/layout.tsx`). Keep `@source '../node_modules/@disposabl/kit/client';` so Tailwind v4 scans kit classes.
++- **Single stylesheet (`apps/app/styles/globals.css`):** Edit `:root` `light-dark()` tokens (surfaces, ink, primary, muted, border, ring, plus semantic `destructive`, `success`, `warning`, `info`), typography (`--font-sans`, `--font-display`, `--font-mono`), and `--radius` in `apps/app/styles/globals.css` (imported once in `apps/app/layout.tsx`). Keep `@source '../node_modules/@disposabl/kit/client';` so Tailwind v4 scans kit classes. If you replace the starter palette, also update `<MetaTheme>` light/dark browser-chrome colors via a custom shell in `apps/app/layout.tsx` (the kit `RootShell` uses starter defaults).
++- **Custom native root layouts:** When passing custom `children` (such as a `<Stack>` navigator) into `NativeAuthProvider`, mount `<SchemeProvider>` explicitly around your navigator (custom `children` bypass the default `NativeRootLayout` wrapper).
 +- **App-owned UI:** Customize `apps/app/components/ui/*` (`cn` in `apps/app/lib/utils.ts`), `apps/app/components/AppLogo.tsx`, and the headless-backed Auth, Settings, Feedback, Payments, and MCP Consent screens inside `apps/app/components/`. Follow [design-craft.md](./design-craft.md) for visual uniqueness, anti-slop rules, and native motion.
 diff --git a/docs/verify-and-ship.md b/docs/verify-and-ship.md
-index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..95613bf9cbbeb1c7c6846ff2039bb31c4743bad3 100644
+index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..daa53d7ee41e0d38ea6c2968bb48f12bdd8dac74 100644
 --- a/docs/verify-and-ship.md
 +++ b/docs/verify-and-ship.md
-@@ -1,14 +1,56 @@
+@@ -1,14 +1,55 @@
 -# Verify & Ship
 -
 -- **Isolated worktree, UI self-critique & PR review:** Follow [workflow.md](./workflow.md) (pull latest `main` into a `disposabl/<branch>` worktree, run [code-review.md](./code-review.md) in parallel with CI and review bots), run the 5-point self-critique pass in [design-craft.md](./design-craft.md), and add a short user-facing note to `CHANGELOG.md` for visible changes.
@@ -425,28 +428,27 @@ index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..95613bf9cbbeb1c7c6846ff2039bb31c
 +| **Web-only UI (`*.web.tsx`, `*.web.css`, `/docs`, `/pricing`)** | `before_after` | `one check` (web), `one verify --fps --json`, Web E2E + Before/After screenshots/video on affected route(s) only. **Skip mobile/Peach/macOS.** |
 +| **Single-OS native UI (`*.ios.tsx`, `*.android.tsx`, `*.macos.tsx`)** | `before_after` | `one check --target <os>` + verify on **that OS only** (Peach `ios-17-pro` for iOS, Peach `and-pixel-10` for Android, local Mac build for macOS). |
 +| **Shared UI (`apps/app/components/*`, `globals.css`, `(tabs)`)** | `before_after` | `one check` (all `disposabl.json` targets), `one verify --fps --json`, Web E2E + Before/After visuals, **and** Peach Disposabl Canvas (iOS + Android + Foldable Duo). |
-+| **3D / Game (`one/game`, shaders)** | `after_only` or `before_after` | `one check` (all targets), headless `world.run()` tests, WebGPU Chromium visual/FPS capture (Peach dev-server omits native C++ 3D worlds; test native `.app`/`.apk` when building mobile). |
++| **3D / Game (`one/game`, shaders)** | `after_only` or `before_after` | `one check` (all targets), deterministic simulation tests (`bun test ./tests/`), `one verify --fps --json`, WebGPU Chromium visual/FPS capture (Peach dev-server omits native C++ 3D worlds; test native `.app`/`.apk` when building mobile). |
 +
 +## 2. Core Static, Build & Web Audit Commands
 +
 +Treat `disposabl.json`'s `platforms` array as the source of truth:
 +
 +```sh
-+cd apps/app && one check && one check --target ios && one check --target android && one check --target macos
++(cd apps/app && one check && one check --target ios && one check --target android && one check --target macos)
 +bun run check && bun run lint && bun run build
-+cd apps/app && one verify --fps --json
++(cd apps/app && one verify --fps --json)
 +```
 +
-+Run explicit test paths with Bun (`bun test ./tests/` — bare `tests` is a substring filter). Always inspect `one verify --fps --json` for zero overflows, zero 200%-text clipping, zero unnamed controls, and `<= 10%` slow frames.
++- Run explicit test paths with Bun (`bun test ./tests/` — bare `tests` is a substring filter). Keep `bun:test` unit/simulation files in root `tests/` (not `apps/app/`, where `apps/app/tsconfig.json` sets `"types": []`).
++- In `apps/app/tests/*.one.test.ts`, `one/test` locators (`getByRole`, `getByText`) accept `string` only (not `RegExp`). Always inspect `one verify --fps --json` for zero overflows, zero 200%-text clipping, zero unnamed controls, and `<= 10%` slow frames.
 +
 +## 3. Local Zero-Key E2E Testing (`e2e-inc/e2e`, When Configured)
 +
 +When a repository includes `e2e` (`e2e.config.ts`), use it for real end-to-end user-journey assertions, visual screenshot diffs, and step-linked HTML/video reports — with **zero paid cloud accounts or extra API keys**:
 +
-+- **Live agent driving (no model key needed):**
-+  - Over `bash` (hosted `libfx` or CLI): `bunx e2e session open --engine web --url http://localhost:3000` → `bunx e2e session call screenshot --out /tmp/s.png` (inspect with `view_image`/`read_file`) → `bunx e2e session call ...` → `bunx e2e session close`.
-+  - Over MCP (local editors with `.mcp.json`): use the `e2e` MCP server (`bunx e2e mcp`).
-+- **Deterministic test runs & HTML video report:** Write `*.e2e.ts` with exact locators (`screen.getByRole`, `expect(...)`, `expect(screen).toHaveScreenshot(...)`) and run `bunx e2e run` (inspect `.e2e/results/<test>/trace.md` on failure and `.e2e/report.html` for step-linked screenshots & video).
++- **Deterministic CLI / bash runs (local & hosted `libfx`):** Write `*.e2e.ts` tests with exact locators (`screen.getByRole`, `expect(...)`, `expect(screen).toHaveScreenshot(...)`) and run `E2E_TELEMETRY_DISABLED=1 bun run test:e2e` (or `E2E_TELEMETRY_DISABLED=1 bunx e2e run`; `bunx e2e guide` prints full locator/config reference). Inspect `.e2e/results/<test>/trace.md` on failure and `.e2e/report.html` + `video.webm` for step-linked screenshots and video.
++- **Live interactive sessions (local MCP clients):** Register `e2e mcp` (with `E2E_TELEMETRY_DISABLED=1`) in `.mcp.json` to drive live `open_session`, `call`, and `close_session` browser workflows.
 +
 +## 4. Mobile & Desktop Runtime Verification (Disposabl Canvas & macOS)
 +
@@ -468,7 +470,7 @@ index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..95613bf9cbbeb1c7c6846ff2039bb31c
 +  - **Skip `CHANGELOG.md`** on internal PRs (`chore:`, `ci:`, `refactor:`, `docs:`, `test:` or `skip-changelog` label) — those already appear automatically on `/changelog-full`.
 +- **Kit CLI (`disposabl-kit`):** Run `disposabl-kit --help` for `changelog`, `static-docs`, `build-mcp-apps`, `platforms`, `diagrams`, `plan-release`, `check-changelog`, `publish-ota`, `store-version`, `macos-build`, `proof-contract`, and `eslint-config`.
 diff --git a/docs/what-to-use-when.md b/docs/what-to-use-when.md
-index 0ec40468a86a9d817e49109719111f3a833ae567..812b5a008165e809fde7db3a0fa77e5b77a50e22 100644
+index 0ec40468a86a9d817e49109719111f3a833ae567..4e8ec4b5163aa3937c17017205a98234ad7f27f8 100644
 --- a/docs/what-to-use-when.md
 +++ b/docs/what-to-use-when.md
 @@ -1,36 +1,30 @@
@@ -508,7 +510,7 @@ index 0ec40468a86a9d817e49109719111f3a833ae567..812b5a008165e809fde7db3a0fa77e5b
 -- **Code review (alongside bots & humans)** → follow [code-review.md](./code-review.md) for lightweight PR summaries and inline `P0`/`P1`/`P2` comments (human comments always take priority).
 -- **Publishing CLI & SDK packages (npm Trusted Publishing)** → read [publishing.md](./publishing.md) for the one-time local `npm login` + `npm trust github` setup before GitHub Actions publishes.
 -- **Backend patterns & state machines** → read `packages/backend/node_modules/convex/docs/what-to-use-when.md`.
-+_Start here before making any change. Read only the 1–2 guides below that match your task._
++_Start here before making any change (full index: [index.md](./index.md)). Read only the 1–2 guides below that match your task._
 +
 +All kit code and docs come from `@disposabl/kit` (`node_modules/@disposabl/kit/`). Never edit `node_modules/` directly — use `bun patch @disposabl/kit` only when intentionally testing a local patch before upstreaming to `create-disposabl-app`.
 +
@@ -537,7 +539,7 @@ index 0ec40468a86a9d817e49109719111f3a833ae567..812b5a008165e809fde7db3a0fa77e5b
 +- **Content routes & legal URLs** → Markdown in `docs/`, `blog/`, `CHANGELOG.md`; canonical legal paths from `@disposabl/kit/routes`.
 +- **Kit CLI** → `disposabl-kit <command>` (`changelog`, `static-docs`, `build-mcp-apps`, `platforms`, `diagrams`, `plan-release`, `check-changelog`, `publish-ota`, `store-version`, `macos-build`, `proof-contract`, `eslint-config`).
 diff --git a/docs/workflow.md b/docs/workflow.md
-index abd10e8f133b06108ebc14bce9a2a8efbe9e4f4b..89fe5ca2742245d07c41b02a9cd01918b6295157 100644
+index abd10e8f133b06108ebc14bce9a2a8efbe9e4f4b..ff7057a2a1f5ab05944e94f177790d9ff7b6a1cc 100644
 --- a/docs/workflow.md
 +++ b/docs/workflow.md
 @@ -14,21 +14,20 @@ git fetch origin main && \
@@ -623,4 +625,4 @@ index abd10e8f133b06108ebc14bce9a2a8efbe9e4f4b..89fe5ca2742245d07c41b02a9cd01918
  ## 6. Improve reviews continuously
  
 -When running Disposabl code review alongside human reviewers and automated review bots, compare what Disposabl caught against what other reviewers caught. Whenever another reviewer catches a real recurring bug class that [code-review.md](./code-review.md) missed (or a rule causes false positives), spawn a read-only audit subagent across recent PRs if needed and fold one-line refinements back into [code-review.md](./code-review.md) in the next `@disposabl/kit` update. Over time, the shared guide stays light while catching the issues that actually matter in this codebase.
-+Whenever another reviewer catches a real recurring bug class or design gap that [code-review.md](./code-review.md) missed (or a rule causes false positives), fold a one-line refinement back into [code-review.md](./code-review.md) in the next `@disposabl/kit` update so the guide stays sharp and compact.
++Whenever another reviewer catches a real recurring bug class or design gap that `code-review.md` missed (or a rule causes false positives), fold a one-line refinement back into `code-review.md` in the next `@disposabl/kit` update so the guide stays sharp and compact.

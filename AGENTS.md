@@ -8,7 +8,7 @@ Read `node_modules/@disposabl/kit/docs/what-to-use-when.md` first (index: `node_
 - **Verify, E2E & ship:** `node_modules/@disposabl/kit/docs/verify-and-ship.md`
 - **Workflow & PR delivery:** `node_modules/@disposabl/kit/docs/workflow.md` (isolated `disposabl/<slug>` worktrees, affected-surface verification, parallel CI + fresh-subagent review, auto-merge cleanup).
 - **Code review:** `node_modules/@disposabl/kit/docs/code-review.md` (always use a fresh subagent; human comments take priority).
-- **One framework docs:** `apps/app/.one/docs/README.md` (and `one mcp`).
+- **One framework docs:** `apps/app/.one/docs/README.md` (bootstrapped on first `one check`, plus `one mcp`).
 - **Convex backend docs:** `packages/backend/node_modules/convex/docs/what-to-use-when.md` (index: `index.md`).
 
 <!-- END:disposabl-agent-rules -->
