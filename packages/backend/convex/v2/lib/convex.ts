@@ -14,7 +14,9 @@ const PROJECT_LIMIT_RE =
 
 export type ConvexErrorCode = "convex_auth_revoked" | "convex_project_limit" | "convex_permission_denied" | "convex_error";
 export type ConvexProjectInfo = { teamId: number; projectId: number; deploymentName: string; siteUrl: string };
-export type ConvexResult<T> = { ok: true; data: T } | { ok: false; errorCode: ConvexErrorCode; message: string };
+export type ConvexResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; errorCode: ConvexErrorCode; message: string; status?: number };
 
 export const convexConnectionKey = (conn: Doc<"v2Connections">["convex"]) => conn?.accessToken;
 
@@ -54,6 +56,7 @@ async function convexApi<T>(path: string, init: RequestInit): Promise<ConvexResu
         ok: false,
         errorCode: "convex_auth_revoked",
         message: `Convex authorization expired (${tagged}). Reconnect Convex via v2/connections/startFlow.`,
+        status: res.status,
       };
     }
     if (res.status === 402 || PROJECT_LIMIT_RE.test(tagged)) {
@@ -61,6 +64,7 @@ async function convexApi<T>(path: string, init: RequestInit): Promise<ConvexResu
         ok: false,
         errorCode: "convex_project_limit",
         message: `Convex project limit reached (${tagged}). Delete an unused Convex project or upgrade your Convex plan, then call retryCreate to resume.`,
+        status: res.status,
       };
     }
     if (res.status === 403) {
@@ -68,12 +72,14 @@ async function convexApi<T>(path: string, init: RequestInit): Promise<ConvexResu
         ok: false,
         errorCode: "convex_permission_denied",
         message: `Convex denied the request (${tagged}). Verify your Convex team access or reconnect via v2/connections/startFlow.`,
+        status: res.status,
       };
     }
     return {
       ok: false,
       errorCode: "convex_error",
       message: `Convex rejected the request (HTTP ${res.status}): ${tagged}`,
+      status: res.status,
     };
   }
   const data = (await res.json().catch(() => null)) as T | null;

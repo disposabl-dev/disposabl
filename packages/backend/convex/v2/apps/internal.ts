@@ -180,14 +180,21 @@ export const usedProviderIds = internalQuery({
 });
 
 export const markConvexProgress = internalMutation({
-  args: { appId: v.id("v2Apps"), opSeq: v.number(), attemptedAt: v.optional(v.number()), pendingProjectId: v.optional(v.number()) },
+  args: {
+    appId: v.id("v2Apps"),
+    opSeq: v.number(),
+    attemptedAt: v.optional(v.number()),
+    pendingProjectId: v.optional(v.number()),
+    clearPendingProject: v.optional(v.boolean()),
+  },
   returns: v.boolean(),
-  handler: async (ctx, { appId, opSeq, attemptedAt, pendingProjectId }) => {
+  handler: async (ctx, { appId, opSeq, attemptedAt, pendingProjectId, clearPendingProject }) => {
     const res = await v2App.trySend(ctx, appId, {
       type: "MARK_CONVEX_PROGRESS",
       opSeq,
       ...(attemptedAt !== undefined ? { attemptedAt } : {}),
       ...(pendingProjectId !== undefined ? { pendingProjectId } : {}),
+      ...(clearPendingProject ? { clearPendingProject } : {}),
     });
     return res.status === "done";
   },

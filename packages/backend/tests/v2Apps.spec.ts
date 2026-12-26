@@ -521,6 +521,62 @@ describe("v2/apps resumable creation state machine", () => {
     expect(staleWrite).toBe(false);
   });
 
+  test("clears stale convexPendingProjectId when a partially created Convex project was deleted while paused", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+    await seedConnections(t, userId);
+
+    let cxCreates = 0;
+    let project5300Deleted = false;
+
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      if (url === "https://api.github.com/app/installations/101") {
+        return jsonRes({ id: 101, app_slug: "disposabl-dev", suspended_at: null, account: { type: "Organization", login: "acme-org" } }, 200, url);
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === "https://api.github.com/orgs/acme-org/repos") {
+        return jsonRes({ id: 9300, name: "deleted-proj", private: true, owner: { login: "acme-org" } }, 201, url);
+      }
+      if (url === "https://api.convex.dev/v1/teams/42/create_project") {
+        cxCreates++;
+        if (cxCreates === 1) return jsonRes({ projectId: 5300 }, 200, url); // no deploymentName -> saves pendingProjectId=5300
+        return jsonRes({ projectId: 5301, deploymentName: "fresh-5301" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/projects/5300/deployment?defaultProd=true") {
+        if (!project5300Deleted) return jsonRes({ message: "Forbidden" }, 403, url); // pauses in needs_attention with pendingProjectId=5300
+        return jsonRes({ message: "Project not found" }, 404, url); // user deleted 5300 while paused
+      }
+      if (url === "https://api.convex.dev/v1/deployments/fresh-5301/create_deploy_key") {
+        return jsonRes({ deployKey: "prod:fresh-5301|key" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/projects/5301/create_preview_deploy_key") {
+        return jsonRes({ previewDeployKey: "preview:acme-team:deleted-proj|pkey" }, 200, url);
+      }
+      if (url.includes("/actions/secrets/public-key")) return jsonRes({ key_id: "pk_1", key: ghPublicKeyBase64 }, 200, url);
+      if (url.includes("/actions/secrets/")) return new Response(null, { status: 204 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const started = await authed.mutation(api.v2.apps.index.startCreate, { name: "Deleted Proj" });
+    await drainUntil(t, async () => (await authed.query(api.v2.apps.index.get, { appId: started.appId }))?.status === "needs_attention");
+    expect(cxCreates).toBe(1);
+
+    // User deletes project 5300 on Convex and retries -> clears stale pendingProjectId and creates 5301 cleanly!
+    project5300Deleted = true;
+    await authed.mutation(api.v2.apps.index.retryCreate, { appId: started.appId });
+    await drainUntil(t, async () => (await authed.query(api.v2.apps.index.get, { appId: started.appId }))?.status === "ready");
+    const done = await authed.query(api.v2.apps.index.get, { appId: started.appId });
+    expect(done?.status).toBe("ready");
+    expect(done?.convex?.projectId).toBe(5301);
+    expect(cxCreates).toBe(2);
+  });
+
   test("shares slug namespace with legacy apps, retries personal GitHub 503, and cleans up unused iconSvg on idempotent replay", async () => {
     const { t } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));

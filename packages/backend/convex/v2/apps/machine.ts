@@ -78,7 +78,12 @@ export const v2App = defineMachine(
         START: { slug: v.string(), githubOwner: v.string(), githubInstallationId: v.string(), convexTeamId: v.number() },
         GITHUB_SLUG_TAKEN: { opSeq: v.number(), nextSlug: v.string(), nextAttempt: v.number() },
         GITHUB_CREATED: { opSeq: v.number(), repositoryId: v.number() },
-        MARK_CONVEX_PROGRESS: { opSeq: v.number(), attemptedAt: v.optional(v.number()), pendingProjectId: v.optional(v.number()) },
+        MARK_CONVEX_PROGRESS: {
+          opSeq: v.number(),
+          attemptedAt: v.optional(v.number()),
+          pendingProjectId: v.optional(v.number()),
+          clearPendingProject: v.optional(v.boolean()),
+        },
         CONVEX_CREATED: { opSeq: v.number(), convex: v2AppConvex },
         SECRETS_SYNCED: { opSeq: v.number() },
         STEP_FAILED: { opSeq: v.number(), retryable: v.boolean(), errorCode: v2AppErrorCode, errorMessage: v.string() },
@@ -187,7 +192,11 @@ export const v2App = defineMachine(
       }),
       markConvexProgress: async (_ctx, { state, event }) => ({
         ...state,
-        ...(event.attemptedAt !== undefined ? { convexAttemptedAt: state.convexAttemptedAt ?? event.attemptedAt } : {}),
+        ...(event.clearPendingProject
+          ? { convexPendingProjectId: undefined, convexAttemptedAt: event.attemptedAt }
+          : event.attemptedAt !== undefined
+            ? { convexAttemptedAt: state.convexAttemptedAt ?? event.attemptedAt }
+            : {}),
         ...(event.pendingProjectId !== undefined ? { convexPendingProjectId: event.pendingProjectId } : {}),
       }),
       enterSecrets: async (_ctx, { state, event }) => ({
