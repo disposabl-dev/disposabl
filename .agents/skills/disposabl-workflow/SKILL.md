@@ -5,35 +5,35 @@ description: Default end-to-end workflow for working on Disposabl — isolated g
 
 # Disposabl End-to-End Delivery Workflow
 
-Follow this workflow by default for every feature, bug fix, UI/design change, or update in a Disposabl repository.
+Follow the shared workflow in `node_modules/@disposabl/kit/docs/workflow.md` and the review guide in `node_modules/@disposabl/kit/docs/code-review.md` by default for every feature, bug fix, UI/design change, or update in a Disposabl repository.
 
 ## 0. Execute End-to-End Autonomously (Do Not Pause Mid-Pipeline)
 
-Once the user asks for a change, run **Steps 1 → 6 continuously without stopping to ask** whether to run tests, update `CHANGELOG.md`, commit, push, open a PR, record Proof v2, watch CI, or merge a Tier 1 (`LOW RISK`) PR:
+Once the user asks for a change, run **Steps 1 → 6 continuously without stopping to ask** whether to run tests, update `CHANGELOG.md`, commit, push, open a PR, run a fresh-subagent code review, record Proof v2, watch CI, or merge an approved/low-risk PR:
 
 - **Ask up front** only if a missing product decision would materially change what you build.
-- **Keep changes minimal and upstream shared fixes:** Avoid speculative UI/modals or broad refactors beyond what was asked. When a change belongs in the shared starter, kit, CI pipeline, or skills (`packages/create-disposabl-app/`, `packages/disposabl-kit/`, `.agents/skills/`), make it cleanly in `create-disposabl-app` as well so both repos stay aligned.
-- **Maximize automated confidence**: add targeted unit/UI tests, run `--sheet` visual hill-climbing, record assertion-backed Proof v2 (`--steps` + `--post-pr`), and let CI (`web` + `pr-proof`) verify the exact PR head SHA.
+- **Keep changes minimal and upstream shared fixes:** Avoid speculative UI/modals or broad refactors beyond what was asked. When a change belongs in `@disposabl/kit` or the starter (`create-disposabl-app`), land it upstream first and bump `@disposabl/kit` in `disposabl`.
+- **Parallel fresh-subagent code review:** Always spawn a **fresh subagent** (zero author conversation/reasoning; read-only access to the repo at PR head, the diff, current review threads, and `node_modules/@disposabl/kit/docs/code-review.md`) in parallel with CI and any review bots. Human review comments always take highest priority.
 - **Auto-merge vs. Human Handoff**:
-  - **Tier 1 (`LOW RISK`)** → merge automatically once CI is green and the proof SHA matches `HEAD`, then remove the worktree.
-  - **Tier 3 (`HIGH RISK`)** (complex changes, protected paths like DB schema/auth/payments/CI/verifier/native configs, >25 files / >1000 LOC, or confidence `< 90`) → push, post Proof v2, wait for CI, post a concise **Post-PR Review** decision card, and **leave the PR open** for the user to review and merge.
+  - **Tier 1 (`LOW RISK` or approved non-sensitive PR)** → merge automatically once CI is green, all human & `P0`/`P1` findings are resolved, and proof SHA matches `HEAD`, then verify `MERGED` before removing the worktree and branch.
+  - **Tier 3 (`HIGH RISK`)** (protected paths like DB schema cutovers/auth/payments/secrets/CI/verifier/native configs without explicit human approval, >25 files / >1000 LOC, or confidence `< 90`) → push, post Proof v2, wait for CI + reviews, and **leave the PR open** for human review and merge.
 
 ## 1. Always Start in an Isolated Git Worktree
 
-Never make edits directly on `main`.
+Never make edits directly in the main checkout.
 
 - Check your current branch and worktree (`git branch --show-current`, `git worktree list`).
 - If you are already in a dedicated non-`main` worktree for this task, stay on it.
-- Otherwise, create a fresh worktree off the latest `origin/main` and install dependencies:
+- Otherwise, fetch the latest `origin/main` and create a fresh `disposabl/<slug>` worktree:
 
 ```sh
-git fetch origin main
-git worktree add ../disposabl-<short-slug> -b <type>/<short-slug> origin/main
-cd ../disposabl-<short-slug>
-bun install --frozen-lockfile
+git fetch origin main && \
+  git worktree add ../disposabl-<slug> -b disposabl/<slug> origin/main && \
+  cd ../disposabl-<slug> && \
+  if [ -f bun.lock ]; then bun install --frozen-lockfile; else bun install; fi
 ```
 
-Use conventional branch prefixes (`feat/`, `fix/`, `chore/`, `docs/`, `refactor/`). When resolving a GitHub Issue (from user bug reports, feedback, or runtime crash telemetry), reference `Fixes #<number>` in the PR body so the issue closes automatically on merge and enables the **Red-on-Base** regression test check.
+When resolving a GitHub Issue (from user bug reports, feedback, or runtime crash telemetry), reference `Fixes #<number>` in the PR body so the issue closes automatically on merge and enables the **Red-on-Base** regression test check.
 
 ## 2. Build, Design Hill-Climb, Verify Locally & Update `CHANGELOG.md`
 
@@ -52,7 +52,7 @@ Then run full local checks:
 bun run check
 bun run lint
 bun run --cwd apps/app format --check
-bun test packages/disposabl-kit/tests   # plus any targeted bun test / one verify checks
+bun test tests   # plus any targeted backend / one verify checks
 ```
 
 - **User-facing changes:** Follow the `disposabl-changelog` skill and add a concise, non-technical entry at the top of `CHANGELOG.md` so CI's `Check customer changelog` step passes.
@@ -126,7 +126,7 @@ Inspect the `proof.json` Confidence Score (`0–100`), Verdict (`held | broken |
 
 | Merge Tier / Verdict | Criteria | Action |
 | --- | --- | --- |
-| **Tier 1 — Auto-Merge (`LOW RISK`)** | All CI checks green, proof `headSha` matches PR head, all contract claims `held`, confidence score `>= 90`, zero tampering/protected-path vetoes | `gh pr merge <pr> --squash --delete-branch` (verify head SHA matches!), then `git worktree remove <path>` |
+| **Tier 1 — Auto-Merge (`LOW RISK`)** | All CI checks green, zero unresolved human or `P0`/`P1` review findings, expected reviews complete on PR head (fresh-subagent Disposabl review + review bots), proof `headSha` matches PR head, all contract claims `held`, confidence `>= 90`, zero protected-path vetoes | `gh pr merge <pr> --squash` → confirm GitHub `state == MERGED` → `cd <main-checkout> && git worktree remove <path> && git branch -D <branch> && git pull --ff-only origin main` |
 | **Tier 2 — Auto-Fix (max 2 rounds)** | Localized machine-actionable check/test/assertion/P0 UI failure with zero protected-path vetoes | Fix root cause, re-prove, push (cap at 2 rounds, then escalate) |
 | **Tier 3 — Human Decision Card (`HIGH RISK`)** | Touches protected paths (auth/secrets, billing/payments, DB schema/state machines, CI/verifier/proof-contract, native release configs), >25 files / >1000 LOC, tampering veto, `unverified` native claim, or confidence `< 90` | **Do NOT merge.** Hold PR open with live Preview URL, Proof video, and the 1–2 specific calls needing human sign-off |
 
