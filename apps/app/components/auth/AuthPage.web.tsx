@@ -379,22 +379,31 @@ function DesktopApprovalSection({
 
 function ActiveAccountSection({
   api,
-  initialMode,
+  mode,
+  onMode,
+  onSignedInChange,
   returnTo,
 }: {
   api: EmailAuthApi
-  initialMode: Mode
+  mode: Mode
+  onMode: (mode: Mode) => void
+  onSignedInChange: (signedIn: boolean) => void
   returnTo?: string
 }) {
   const { isLoading, isAuthenticated } = useConvexAuth()
   const router = useRouter()
-  const [mode, setMode] = useState<Mode>(initialMode)
+  const showingAccount = !isLoading && isAuthenticated && !returnTo
+
+  useEffect(() => {
+    onSignedInChange(showingAccount)
+    return () => onSignedInChange(false)
+  }, [showingAccount, onSignedInChange])
 
   useEffect(() => {
     if (!isLoading && isAuthenticated && returnTo) router.replace(returnTo)
   }, [isLoading, isAuthenticated, returnTo, router])
 
-  if (!isLoading && isAuthenticated && !returnTo) {
+  if (showingAccount) {
     return <AccountPanel api={api} />
   }
 
@@ -402,7 +411,7 @@ function ActiveAccountSection({
     <WebSignInSection
       api={api}
       mode={mode}
-      onMode={setMode}
+      onMode={onMode}
       waiting={isLoading || isAuthenticated}
     />
   )
@@ -506,7 +515,12 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
       : isSignupPath && !returnTo && modeParam !== 'sign-in'
         ? 'sign-up'
         : 'sign-in'
-  const [offlineMode, setOfflineMode] = useState<Mode>(initialMode)
+  const [mode, setMode] = useState<Mode>(initialMode)
+  const [showingAccount, setShowingAccount] = useState(false)
+
+  useEffect(() => {
+    setMode(initialMode)
+  }, [initialMode])
 
   if (!authenticationEnabled) return null
 
@@ -536,11 +550,13 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
       ? isCli
         ? 'Authorize CLI'
         : 'Authorize desktop'
-      : initialMode === 'forgot-password'
-        ? 'Reset your password'
-        : initialMode === 'sign-up'
-          ? `Create your ${project.name} account`
-          : `Sign in to ${project.name}`
+      : showingAccount
+        ? 'Your account'
+        : mode === 'forgot-password'
+          ? 'Reset your password'
+          : mode === 'sign-up'
+            ? `Create your ${project.name} account`
+            : `Sign in to ${project.name}`
 
   return (
     <AuthShell
@@ -564,8 +580,8 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
         </p>
       ) : !emailApi ? (
         <CredentialsForm
-          mode={offlineMode}
-          onMode={setOfflineMode}
+          mode={mode}
+          onMode={setMode}
           unavailable="Sign-in is unavailable. Check the app configuration."
         />
       ) : isValidateEmail ? (
@@ -599,9 +615,10 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
         />
       ) : (
         <ActiveAccountSection
-          key={initialMode}
           api={emailApi}
-          initialMode={initialMode}
+          mode={mode}
+          onMode={setMode}
+          onSignedInChange={setShowingAccount}
           returnTo={returnTo}
         />
       )}

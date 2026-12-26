@@ -170,13 +170,13 @@ function PasswordInputField({
 
   return (
     <Field name={name}>
-      <div className="flex items-baseline justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <FieldLabel>{label}</FieldLabel>
         {onForgot && !isNew ? (
           <Button
             variant="link"
             size="sm"
-            className="h-auto min-h-0 px-0 py-0 text-xs font-normal text-muted-foreground hover:text-foreground"
+            className="min-h-11 px-1 text-xs font-normal text-muted-foreground hover:text-foreground sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
             disabled={disabled}
             onClick={onForgot}
           >

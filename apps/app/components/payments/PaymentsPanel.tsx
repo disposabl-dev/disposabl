@@ -287,7 +287,7 @@ function PaymentsPanelContent({
                 <Button
                   variant="link"
                   size="sm"
-                  className="h-auto min-h-0 px-0 py-0 text-[11px] text-muted-foreground"
+                  className="min-h-11 px-1.5 text-[11px] text-muted-foreground sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
                   onClick={() => openLegal('/legal/terms-of-use')}
                 >
                   Terms of Use
@@ -296,7 +296,7 @@ function PaymentsPanelContent({
                 <Button
                   variant="link"
                   size="sm"
-                  className="h-auto min-h-0 px-0 py-0 text-[11px] text-muted-foreground"
+                  className="min-h-11 px-1.5 text-[11px] text-muted-foreground sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
                   onClick={() => openLegal('/legal/privacy')}
                 >
                   Privacy Policy

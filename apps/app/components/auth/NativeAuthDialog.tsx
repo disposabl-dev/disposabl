@@ -36,7 +36,7 @@ function MobileLegalAgreement({ site }: { site?: string }) {
         <Button
           variant="link"
           size="sm"
-          className="h-auto min-h-0 px-0 py-0 text-xs"
+          className="min-h-11 px-1.5 text-xs sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
           disabled={!legal.canOpen}
           onClick={legal.openPrivacy}
         >
@@ -46,7 +46,7 @@ function MobileLegalAgreement({ site }: { site?: string }) {
         <Button
           variant="link"
           size="sm"
-          className="h-auto min-h-0 px-0 py-0 text-xs"
+          className="min-h-11 px-1.5 text-xs sm:h-auto sm:min-h-0 sm:px-0 sm:py-0"
           disabled={!legal.canOpen}
           onClick={legal.openTerms}
         >
