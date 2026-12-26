@@ -118,11 +118,16 @@ export const markResumed = internalMutation({
     const access = await resolveAppAccess(ctx, app, userId);
     if (access.kind !== "owner" && access.kind !== "write") return null;
     if ((preview.state.kind === "archived" || preview.state.kind === "archiving") && preview.state.siteUrl === expectedSiteUrl) {
+      // Preserve closedAt watermark so delayed pre-close builds still cannot overwrite the resumed preview.
       const closure = await ctx.db
         .query("v2PreviewClosures")
         .withIndex("by_appId_and_branch", (q) => q.eq("appId", preview.appId).eq("branch", preview.branch))
         .unique();
-      if (closure) await ctx.db.delete("v2PreviewClosures", closure._id);
+      if (closure) {
+        await ctx.db.patch("v2PreviewClosures", closure._id, {
+          reopenedAt: Math.max(closure.reopenedAt ?? 0, Date.now()),
+        });
+      }
       await v2Preview.trySend(ctx, previewId, { type: "RESUME" });
     }
     const updated = await ctx.db.get("v2Previews", previewId);
@@ -145,6 +150,27 @@ export const recordPauseResult = internalMutation({
       outcome === "done" ? { type: "PAUSE_SUCCEEDED", archivedAt } : { type: "PAUSE_FAILED", archivedAt, attempt },
     );
     return null;
+  },
+});
+
+export const resolveWebhookRepo = internalQuery({
+  args: { repositoryId: v.number(), installationId: v.string() },
+  returns: v.union(
+    v.object({ owner: v.string(), repoName: v.string(), installationId: v.string() }),
+    v.null(),
+  ),
+  handler: async (ctx, { repositoryId, installationId }) => {
+    const app = await findV2AppByRepo(ctx, repositoryId);
+    if (!app || app.state.kind === "deleting") return null;
+    const gh = appGithub(app);
+    if (!gh) return null;
+    if (gh.installationId !== installationId) {
+      const accountGh = (await readAccount(ctx, app.userId))?.github;
+      if (accountGh?.owner.toLowerCase() !== gh.owner.toLowerCase() || accountGh.installationId !== installationId) {
+        return null;
+      }
+    }
+    return { owner: gh.owner, repoName: gh.repoName, installationId };
   },
 });
 
@@ -174,9 +200,10 @@ export const archiveByBranch = internalMutation({
       .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch))
       .unique();
     if (existingClosure) {
-      if (closedAt > existingClosure.closedAt) {
-        await ctx.db.patch("v2PreviewClosures", existingClosure._id, { closedAt });
-      }
+      await ctx.db.patch("v2PreviewClosures", existingClosure._id, {
+        closedAt: Math.max(existingClosure.closedAt, closedAt),
+        reopenedAt: undefined,
+      });
     } else {
       await ctx.db.insert("v2PreviewClosures", { appId: app._id, branch, closedAt });
     }
@@ -256,11 +283,13 @@ export const list = platform.internalQuery({
     const activePending = (
       await Promise.all(
         pending.map(async (p) => {
-          const closed = await ctx.db
+          const closure = await ctx.db
             .query("v2PreviewClosures")
             .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", p.branch))
             .unique();
-          return closed ? null : p;
+          const isClosed =
+            closure !== null && (closure.reopenedAt === undefined || closure.reopenedAt <= closure.closedAt);
+          return isClosed ? null : p;
         }),
       )
     ).filter((p): p is Doc<"v2Previews"> => p !== null);

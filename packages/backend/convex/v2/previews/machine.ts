@@ -75,12 +75,6 @@ export const v2Preview = defineMachine(
             job: "pauseRemote",
             description: "Starts archiving the preview and pausing its Convex preview deployment.",
           },
-          ARCHIVE_STALE_PUBLISH: {
-            to: "archiving",
-            effect: "archiveStalePublish",
-            job: "pauseRemote",
-            description: "Immediately archives and pauses a preview deployment from a stale pre-close build.",
-          },
           ARCHIVE_DUE: {
             to: "archiving",
             effect: "archive",

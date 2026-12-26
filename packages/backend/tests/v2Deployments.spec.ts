@@ -911,8 +911,24 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       const { appId, repoId } = await seedReadyV2App(t, userId, { slug: "prism", repoId: 7711, projectId: 8811 });
 
       const pausedDeployments: string[] = [];
+      let branchExistsOnGithub = false;
+      const branchDeleteCheckedAt = "Sat, 26 Dec 2026 12:05:00 GMT";
       globalThis.fetch = vi.fn(async (input) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "https://api.github.com/app/installations/101/access_tokens") {
+          return jsonRes({ token: "ghs_tok" }, 201, url);
+        }
+        if (url === "https://api.github.com/repos/acme-org/prism/branches/feat%2Fcards") {
+          if (branchExistsOnGithub) {
+            return jsonRes({ name: "feat/cards" }, 200, url);
+          }
+          const res = new Response(JSON.stringify({ message: "Branch not found" }), {
+            status: 404,
+            headers: { "Content-Type": "application/json", Date: branchDeleteCheckedAt },
+          });
+          Object.defineProperty(res, "url", { value: url });
+          return res;
+        }
         if (url === "https://api.convex.dev/v1/token_details") {
           return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
         }
@@ -1052,7 +1068,22 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       expect(afterPrClose.find((p) => p.preview.branch === "refs/heads/feat/cards")?.preview.status).toBe("published");
       expect(pausedDeployments).toEqual(["https://preview-pr-42.convex.cloud/api/v1/pause_deployment"]);
 
-      // A stale pre-close build finishing AFTER PR #42 was archived MUST NOT resurrect it or redundantly re-pause.
+      // Reopening PR #42 starts a new build (queued/building) — this keeps the closedAt watermark intact
+      // so a still-in-flight pre-close build finishing BEFORE the reopened build finishes MUST NOT revive the preview!
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr42reopened",
+          runId: 204,
+          createdAt: pr42ClosedAt + 10_000,
+          updatedAt: pr42ClosedAt + 10_000,
+          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
+          platforms: ["web"],
+          type: "native",
+          status: "building",
+        },
+      });
       await t.mutation(internal.v2.deployments.internal.reportJob, {
         event: {
           repositoryId: repoId,
@@ -1060,7 +1091,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
           commitSha: "pr42stale",
           runId: 203,
           createdAt: pr42ClosedAt - 5_000,
-          updatedAt: pr42ClosedAt + 2_000,
+          updatedAt: pr42ClosedAt + 11_000,
           preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
           platforms: ["web"],
           type: "native",
@@ -1073,7 +1104,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
       expect(pausedDeployments).toEqual(["https://preview-pr-42.convex.cloud/api/v1/pause_deployment"]);
 
-      // Reopening PR #42 with a newer post-close build (createdAt > closedAt) clears the closure and republishes cleanly.
+      // Once the reopened post-close build (createdAt > closedAt) succeeds, PR #42 republishes cleanly.
       await t.mutation(internal.v2.deployments.internal.reportJob, {
         event: {
           repositoryId: repoId,
@@ -1231,7 +1262,35 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       ).toBe(204);
       expect(pausedDeployments).toHaveLength(pausedBeforeDeleteChecks);
 
-      // Deleting branch feat/cards archives refs/heads/feat/cards and pauses its Convex preview deployment.
+      // If a delayed delete webhook arrives AFTER the branch was already recreated on GitHub (200),
+      // ignore it so the recreated branch preview stays published and no bogus closure is recorded.
+      branchExistsOnGithub = true;
+      expect(
+        (
+          await sendWebhook("delete", {
+            installation: { id: 101 },
+            repository: { id: repoId, default_branch: "main" },
+            ref_type: "branch",
+            ref: "feat/cards",
+          })
+        ).status,
+      ).toBe(204);
+      expect(
+        (await authed.query(api.v2.previews.index.list, { appId })).find(
+          (p) => p.preview.branch === "refs/heads/feat/cards",
+        )?.preview.status,
+      ).toBe("published");
+      expect(
+        await t.run((ctx) =>
+          ctx.db
+            .query("v2PreviewClosures")
+            .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/heads/feat/cards"))
+            .unique(),
+        ),
+      ).toBeNull();
+
+      // Deleting branch feat/cards (verified 404 on GitHub) archives refs/heads/feat/cards using GitHub's Date watermark.
+      branchExistsOnGithub = false;
       expect(
         (
           await sendWebhook("delete", {
@@ -1248,6 +1307,13 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       const branchPreview = afterBranchDelete.find((p) => p.preview.branch === "refs/heads/feat/cards");
       expect(branchPreview?.preview.status).toBe("archived");
       expect((await t.run((ctx) => ctx.db.get("v2Previews", branchPreview!.preview.previewId)))?.state.kind).toBe("archived");
+      const branchClosure = await t.run((ctx) =>
+        ctx.db
+          .query("v2PreviewClosures")
+          .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/heads/feat/cards"))
+          .unique(),
+      );
+      expect(branchClosure?.closedAt).toBe(Date.parse(branchDeleteCheckedAt));
       expect(pausedDeployments).toEqual([
         "https://preview-pr-42.convex.cloud/api/v1/pause_deployment",
         "https://preview-pr-55.convex.cloud/api/v1/pause_deployment",

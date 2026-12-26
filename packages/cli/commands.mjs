@@ -252,11 +252,11 @@ async function callOperation(origin, op, args, authOpts, timeoutMs = 60_000) {
   if (managed && (response.status === 401 || (response.status === 403 && body?.error === "Insufficient scope"))) {
     try {
       apiKey = await rotateCliApiKey(origin, authOpts);
-      ({ response, body } = await send(apiKey));
     } catch (err) {
       if (response.status === 401) throw new Error(`Session is no longer valid. Run \`${authOpts.bin} login\`.`, { cause: err });
       throw err;
     }
+    ({ response, body } = await send(apiKey));
   }
   if (response.status === 401 && managed) throw new Error(`Session is no longer valid. Run \`${authOpts.bin} login\`.`);
   if (!response.ok || body === undefined) throw new Error(typeof body?.error === "string" ? body.error : `Request to /api/${op.path} failed (HTTP ${response.status}).`);

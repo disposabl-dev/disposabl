@@ -3,6 +3,7 @@ import { z } from "zod/mini";
 import { internal } from "../../_generated/api";
 import { env, httpAction } from "../../_generated/server";
 import { positiveId } from "../lib/core";
+import { verifyGithubBranchDeleted } from "../lib/github";
 
 const ref = z.object({ id: positiveId });
 const pullRequestClosedSchema = z.object({
@@ -120,11 +121,24 @@ export const workflowEvent = httpAction(async (ctx, request) => {
     const branchName = parsed.ref.replace(/^refs\/heads\//, "").trim();
     const defaultBranch = parsed.repository.default_branch?.trim();
     if (!branchName || branchName === "main" || (defaultBranch && branchName === defaultBranch)) return ignored;
-    await ctx.runMutation(internal.v2.previews.internal.archiveByBranch, {
+    const repo = await ctx.runQuery(internal.v2.previews.internal.resolveWebhookRepo, {
       repositoryId: parsed.repository.id,
       installationId: String(parsed.installation.id),
+    });
+    if (!repo) return ignored;
+    let verified: Awaited<ReturnType<typeof verifyGithubBranchDeleted>>;
+    try {
+      verified = await verifyGithubBranchDeleted(Number(repo.installationId), repo.owner, repo.repoName, branchName);
+    } catch (err) {
+      console.error(`[v2/deployments] failed verifying deleted branch ${repo.owner}/${repo.repoName}@${branchName}:`, err);
+      return new Response(null, { status: 502 });
+    }
+    if (!verified.deleted) return ignored;
+    await ctx.runMutation(internal.v2.previews.internal.archiveByBranch, {
+      repositoryId: parsed.repository.id,
+      installationId: repo.installationId,
       branch: `refs/heads/${branchName}`,
-      closedAt: Date.now(),
+      closedAt: verified.checkedAt,
     });
     return ignored;
   }

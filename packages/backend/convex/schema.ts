@@ -140,6 +140,7 @@ export default defineSchema({
     appId: v.id("v2Apps"),
     branch: v.string(),
     closedAt: v.number(),
+    reopenedAt: v.optional(v.number()),
   }).index("by_appId_and_branch", ["appId", "branch"]),
 
   v2Deployments: defineTable({

@@ -231,8 +231,11 @@ export const reportJob = internalMutation({
         .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch))
         .unique();
       if (closure && event.createdAt > closure.closedAt) {
-        // Legitimate PR reopen or branch recreation: clear the prior closure marker.
-        await ctx.db.delete("v2PreviewClosures", closure._id);
+        // Legitimate PR reopen or branch recreation: mark branch active again while keeping the
+        // monotonic closedAt watermark so any still-in-flight pre-close run remains rejected.
+        if (closure.reopenedAt === undefined || event.createdAt > closure.reopenedAt) {
+          await ctx.db.patch("v2PreviewClosures", closure._id, { reopenedAt: event.createdAt });
+        }
       } else if (closure) {
         staleClosure = true;
       }

@@ -369,6 +369,32 @@ export async function verifyGithubAccess(
   return { ok: true, personal, repositorySelection: current.repository_selection, repoClient };
 }
 
+export async function verifyGithubBranchDeleted(
+  installationId: number,
+  owner: string,
+  repo: string,
+  branch: string,
+): Promise<{ deleted: true; checkedAt: number } | { deleted: false }> {
+  const apps = await createGithubAppAppsClient();
+  const { data } = await apps.createInstallationAccessToken({
+    installation_id: installationId,
+    permissions: { contents: "read" },
+  });
+  ensure(data?.token, "GitHub did not grant contents read access.", 502);
+  const client = new GitHub({ auth: data.token });
+  try {
+    await client.rest.repos.getBranch({ owner, repo, branch });
+    return { deleted: false };
+  } catch (err) {
+    if (err instanceof RequestError && err.status === 404) {
+      const headerDate = err.response?.headers?.date;
+      const parsed = typeof headerDate === "string" ? Date.parse(headerDate) : NaN;
+      return { deleted: true, checkedAt: Number.isFinite(parsed) ? parsed : Date.now() };
+    }
+    throw err;
+  }
+}
+
 export async function checkGithubRepoExists(
   repoClient: Octokit,
   owner: string,

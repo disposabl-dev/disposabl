@@ -227,10 +227,18 @@ export async function presentV2AppSummary(
     presentV2App(ctx, app, access),
     latestV2Deployments(ctx, app._id, undefined, app.platforms, { onlySuccess: access === "read" }),
     canSeePreviews
-      ? ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending")).take(100)
+      ? ctx.db
+          .query("v2Previews")
+          .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending"))
+          .order("desc")
+          .take(100)
       : Promise.resolve([]),
     canSeePreviews
-      ? ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published")).take(100)
+      ? ctx.db
+          .query("v2Previews")
+          .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published"))
+          .order("desc")
+          .take(100)
       : Promise.resolve([]),
   ]);
   const activePendingCount = pendingPreviews.length
@@ -243,7 +251,10 @@ export async function presentV2AppSummary(
               .unique(),
           ),
         )
-      ).filter((closed) => closed === null).length
+      ).filter(
+        (closure) =>
+          closure === null || (closure.reopenedAt !== undefined && closure.reopenedAt > closure.closedAt),
+      ).length
     : 0;
   const origin = appOrigin(app.state.slug);
   const deployments: V2DeploymentView[] = rawDeployments.map((d) => brandDeployment(d, origin));

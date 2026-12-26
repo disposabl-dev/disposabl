@@ -359,7 +359,6 @@ republished by a new commit.
   pending --> archiving : ARCHIVE_STALE_PUBLISH(siteUrl) (server) / archiveStalePublish, starts job pauseRemote
   published --> published : PUBLISH(siteUrl) (server) / publish
   published --> archiving : ARCHIVE (server) / archive, starts job pauseRemote
-  published --> archiving : ARCHIVE_STALE_PUBLISH(siteUrl) (server) / archiveStalePublish, starts job pauseRemote
   published --> archiving : ARCHIVE_DUE at archiveAt / archive, starts job pauseRemote
   archiving --> archived : PAUSE_SUCCEEDED(archivedAt) (server) [matchesArchival] / completeArchive
   archiving --> archiving : PAUSE_FAILED(archivedAt, attempt) (server) [1. matchesPauseAttempt, hasPauseRetriesLeft] / schedulePauseRetry
@@ -388,7 +387,6 @@ From `published`:
 - The clock sends `ARCHIVE_DUE` at archiveAt. Archives the preview and pauses its Convex deployment after 14 days.
 - `PUBLISH(siteUrl) (server)` stays put. Refreshes the live site origin and resets the 14-day archival deadline when a newer web build succeeds.
 - `ARCHIVE (server)` → `archiving`. Starts archiving the preview and pausing its Convex preview deployment.
-- `ARCHIVE_STALE_PUBLISH(siteUrl) (server)` → `archiving`. Immediately archives and pauses a preview deployment from a stale pre-close build.
 - `ARCHIVE_DUE at archiveAt` → `archiving`. Automatically archives the preview and starts pausing its Convex preview deployment after 14 days.
 
 From `archiving`:
