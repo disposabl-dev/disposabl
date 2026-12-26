@@ -402,8 +402,8 @@ export function useLiveWorkspaceData(
   )
   const createAction = useAction(api.apps.index.create)
   const deleteAction = useAction(api.apps.index.delete)
-  const liveConnections = useQuery(api.connections.index.status, {})
-  const startFlow = useAction(api.connections.index.startFlow)
+  const liveConnections = useQuery(api.v2.connections.index.get, {})
+  const startFlow = useAction(api.v2.connections.index.startFlow)
   const openPaymentCheckout = useAction(api.payments.open)
   const fetchPaymentStatus = useAction(api.payments.current)
   const submitFeedback = useMutation(api.feedback.submit)
@@ -692,14 +692,23 @@ export function useLiveWorkspaceData(
 
   const connections = useMemo<ConnectionsState>(
     () =>
-      liveConnections ?? {
-        github: null,
-        convex: null,
-        apple: false,
-        play: false,
-        appleAuth: false,
-        googleAuth: false,
-      },
+      liveConnections
+        ? {
+            github: liveConnections.github,
+            convex: liveConnections.convex ? { teamSlug: liveConnections.convex.teamSlug } : null,
+            apple: Boolean(liveConnections.apple),
+            play: Boolean(liveConnections.play),
+            appleAuth: Boolean(liveConnections.appleAuth),
+            googleAuth: Boolean(liveConnections.googleAuth),
+          }
+        : {
+            github: null,
+            convex: null,
+            apple: false,
+            play: false,
+            appleAuth: false,
+            googleAuth: false,
+          },
     [liveConnections],
   )
 

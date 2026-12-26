@@ -7,7 +7,6 @@ Generated from `convex/machines.ts` by `bun run diagrams`. Do not edit by hand.
 ```mermaid
 flowchart LR
   desktopRequest["desktopRequest<br/>desktopRequests.state"]
-  connectionFlow["connectionFlow<br/>connectionFlows.state"]
   preview["preview<br/>previews.state"]
   deployment["deployment<br/>deployments.state"]
   appDomain["appDomain<br/>appDomains.state"]
@@ -92,72 +91,6 @@ From `approved`:
 - `COLLECT (client)` [notExpired] → `collected`. The desktop client proves possession of its secret and collects the encrypted session once.
 - `CANCEL (client)` [notExpired] → `cancelled`. The desktop client discards the approved session without collecting it.
 - `EXPIRE at expiresAt` → `expired`. Erases an approved session that was never collected before the deadline.
-
-## connectionFlow
-
-A short-lived GitHub or Convex OAuth connection handshake, from link generation through one-time callback claim and credential persistence.
-
-```mermaid
-stateDiagram-v2
-  direction LR
-  state "pending" as pending
-  pending : stateHash, expiresAt
-  note right of pending
-Awaiting the one-time OAuth callback
-with the matching state hash.
-  end note
-  state "claimed" as claimed
-  claimed : claimedAt, expiresAt
-  note right of claimed
-OAuth callback claimed the state hash
-and is exchanging the authorization code
-for credentials.
-  end note
-  state "completed" as completed
-  completed : completedAt
-  note right of completed
-Verified credentials were saved to the
-user's connections record.
-  end note
-  state "superseded" as superseded
-  note right of superseded
-Replaced by a newer connection flow for
-the same user and provider.
-  end note
-  state "expired" as expired
-  note right of expired
-Expired after the 10-minute connection
-window elapsed.
-  end note
-  [*] --> pending : START(stateHash) (server) / start
-  pending --> claimed : CLAIM (server) [notExpired] / claim
-  pending --> superseded : SUPERSEDE (server)
-  pending --> expired : EXPIRE after 10 minutes
-  claimed --> completed : COMPLETE(connection) (server) [notExpired, providerMatches] / complete
-  claimed --> superseded : SUPERSEDE (server)
-  claimed --> expired : EXPIRE at expiresAt
-  completed --> [*]
-  superseded --> [*]
-  expired --> [*]
-```
-
-How a row is born:
-
-- `START(stateHash) (server)` → `pending`. Creates a new private OAuth connection link valid for 10 minutes.
-
-From `pending`:
-
-- The clock sends `EXPIRE` after 10 minutes. Expires an unused connection link after 10 minutes.
-- `CLAIM (server)` [notExpired] → `claimed`. Consumes the one-time state hash when the OAuth callback arrives.
-- `SUPERSEDE (server)` → `superseded`. Invalidates an older pending link when the user starts a fresh flow for the same provider.
-- `EXPIRE after 10 minutes` → `expired`. Marks the pending connection link expired once its 10-minute window elapses.
-
-From `claimed`:
-
-- The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if credential exchange never completes before the original deadline.
-- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Persists the verified GitHub or Convex connection on the user account and finishes the flow.
-- `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow when a newer connection flow is started.
-- `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if credential persistence never completed in time.
 
 ## preview
 

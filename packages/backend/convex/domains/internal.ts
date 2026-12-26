@@ -3,7 +3,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, type ActionCtx, type QueryCtx } from "../_generated/server";
 import { getOwnedApp } from "../apps/internal";
-import { getConnections } from "../connections/internal";
+import { readAccount } from "../v2/lib/account";
 import { internalMutation, internalQuery, platform } from "../functions";
 import {
   createConvexCustomDomain,
@@ -201,7 +201,7 @@ export async function listAppDomainsView(
   if (!app) return null;
   const [rows, conns, rateRow] = await Promise.all([
     ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
-    getConnections(ctx, userId),
+    readAccount(ctx, userId),
     ctx.db.query("domainSearchRateLimits").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
   ]);
   const sorted = rows
@@ -548,7 +548,7 @@ async function resolveConvexContext(
   userId: Id<"users">,
   app: { convexProjectId: number; convexSiteUrl?: string },
 ): Promise<{ token: string | null; deploymentName: string | null }> {
-  const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
+  const saved = await ctx.runQuery(internal.v2.connections.internal.getAccountRow, { userId });
   const token = saved?.convex ? await resolveConvexToken(userId, saved.convex) : null;
   const deploymentName = token
     ? await resolveDeploymentNameForProject(token, app.convexProjectId, app.convexSiteUrl)

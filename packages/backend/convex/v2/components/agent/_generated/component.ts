@@ -172,7 +172,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       generateUploadUrl: FunctionReference<
         "mutation",
         "internal",
-        Record<string, never>,
+        {},
         string,
         Name
       >;

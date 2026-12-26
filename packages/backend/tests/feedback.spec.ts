@@ -472,10 +472,10 @@ describe("/api/feedback deployment-JWT relay", () => {
     const t = setupTest();
     const appId = await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
-      await ctx.db.insert("connections", {
+      await ctx.db.insert("v2Connections", {
         userId,
         github: { owner: "acme", installationId: "9001", member: { id: 1, login: "acme" } },
-        convex: { teamId: 42, teamSlug: "acme", sealedAccessToken: "sealed" },
+        convex: { teamId: 42, teamSlug: "acme", accessToken: "sealed" },
       });
       return { userId };
     });

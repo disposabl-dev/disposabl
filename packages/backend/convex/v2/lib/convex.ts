@@ -7,14 +7,9 @@ import type { SecretChange } from "./github";
 
 export const convexConnectionKey = (conn: Doc<"v2Connections">["convex"]) => conn?.accessToken;
 
-export const fromLibConvex = ({
-  sealedAccessToken: accessToken,
-  ...rest
-}: NonNullable<Doc<"connections">["convex"]>) => ({ ...rest, accessToken });
-
 export const convexFlowUrl = (state: string) => ({ url: convexConnectionUrl(state) });
 
-async function resolveDeployKey(
+export async function resolveDeployKey(
   userId: Id<"users">,
   app: Doc<"apps">,
   account: Doc<"v2Connections"> | null,
@@ -25,8 +20,7 @@ async function resolveDeployKey(
   if (fromSecret) return fromSecret;
 
   if (account?.convex) {
-    const { accessToken: sealedAccessToken, ...rest } = account.convex;
-    const minted = await resolveProdDeployKeyForProject(userId, { ...rest, sealedAccessToken }, app.convexProjectId);
+    const minted = await resolveProdDeployKeyForProject(userId, account.convex, app.convexProjectId);
     if (minted) return minted;
   }
   throw new ConvexError("Connect Convex or store CONVEX_DEPLOY_KEY to sync Convex environment variables.");

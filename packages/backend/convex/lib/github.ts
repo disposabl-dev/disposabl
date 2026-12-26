@@ -7,8 +7,8 @@ import { env } from "../_generated/server";
 import { GITHUB_APP_NAME } from "../constants";
 import { credentials, ensure, HttpError, positiveId, sealSecret, unsealSecret } from "./core";
 
-type Connection = NonNullable<Doc<"connections">["github"]>;
-type SaveTokens = (tokens: { sealedUserToken: string; sealedRefreshToken?: string }) => Promise<void>;
+type Connection = NonNullable<Doc<"v2Connections">["github"]>;
+type SaveTokens = (tokens: { userToken: string; refreshToken?: string }) => Promise<void>;
 
 const GitHub = Octokit.defaults({ userAgent: GITHUB_APP_NAME, request: { redirect: "error" }, retry: { enabled: false }, throttle: { enabled: false } });
 const login = z.string().check(z.minLength(1)), user = z.object({ id: positiveId, login }), membership = z.object({ state: z.literal("active"), role: z.literal("admin"), user });
@@ -83,7 +83,7 @@ export async function verifyInstallation(code: string, userId: Id<"users">, id?:
     const { data } = await client.rest.users.getAuthenticated().catch(githubError);
     ensure(data?.id === account.id && data.login === owner, "Connect the GitHub account that owns this installation.");
     const scope = `github:${account.id}`, refresh = "refreshToken" in auth && typeof auth.refreshToken === "string" ? auth.refreshToken : null;
-    return { owner, installationId, member: { id: account.id, login: owner }, sealedUserToken: await sealSecret(userId, scope, auth.token), sealedRefreshToken: refresh ? await sealSecret(userId, scope, refresh) : undefined };
+    return { owner, installationId, member: { id: account.id, login: owner }, userToken: await sealSecret(userId, scope, auth.token), ...(refresh ? { refreshToken: await sealSecret(userId, scope, refresh) } : {}) };
   }
   const member = membership.safeParse((await client.rest.orgs.getMembershipForAuthenticatedUser({ org: owner }).catch(githubError)).data).data?.user;
   ensure(member, "Connect GitHub with an organization owner account.");
@@ -91,20 +91,20 @@ export async function verifyInstallation(code: string, userId: Id<"users">, id?:
 }
 
 async function resolvePersonalToken(userId: Id<"users">, conn: Connection, saveTokens?: SaveTokens) {
-  if (!conn.sealedUserToken) return null;
+  if (!conn.userToken) return null;
   const scope = `github:${conn.member.id}`;
-  let token = await unsealSecret(userId, scope, conn.sealedUserToken);
+  let token = await unsealSecret(userId, scope, conn.userToken);
   if (!token) return null;
   const valid = async (t: string) => { try { const { data } = await new GitHub({ auth: t }).rest.users.getAuthenticated(); return data?.id === conn.member.id && data.login === conn.owner; } catch (e) { if (e instanceof RequestError && (e.status === 401 || e.status === 403)) return false; return githubError(e); } };
   if (await valid(token)) return token;
-  const refresh = conn.sealedRefreshToken ? await unsealSecret(userId, scope, conn.sealedRefreshToken) : null;
+  const refresh = conn.refreshToken ? await unsealSecret(userId, scope, conn.refreshToken) : null;
   if (!refresh) return null;
   const { client_id, client_secret } = credentials("github");
   const res = await fetch("https://github.com/login/oauth/access_token", { method: "POST", headers: { Accept: "application/json" }, redirect: "error", body: new URLSearchParams({ client_id, client_secret, grant_type: "refresh_token", refresh_token: refresh }) }).catch(() => null);
   const data = res?.ok ? ((await res.json().catch(() => null)) as { access_token?: string; refresh_token?: string } | null) : null;
   if (!data?.access_token || !(await valid(data.access_token))) return null;
   token = data.access_token;
-  if (saveTokens) await saveTokens({ sealedUserToken: await sealSecret(userId, scope, token), sealedRefreshToken: data.refresh_token ? await sealSecret(userId, scope, data.refresh_token) : undefined });
+  if (saveTokens) await saveTokens({ userToken: await sealSecret(userId, scope, token), ...(data.refresh_token ? { refreshToken: await sealSecret(userId, scope, data.refresh_token) } : {}) });
   return token;
 }
 
@@ -121,7 +121,7 @@ async function verifiedInstallation(conn: Connection) {
 }
 
 export async function resolveGithubToken(userId: Id<"users">, conn: Connection, saveTokens?: SaveTokens) {
-  if (conn.sealedUserToken) return resolvePersonalToken(userId, conn, saveTokens);
+  if (conn.userToken) return resolvePersonalToken(userId, conn, saveTokens);
   const verified = await verifiedInstallation(conn);
   const token = verified ? (await verified.apps.createInstallationAccessToken({ installation_id: verified.installation_id }).catch(missing))?.data?.token : null;
   if (!verified || !token || verified.personal) return token ?? null;

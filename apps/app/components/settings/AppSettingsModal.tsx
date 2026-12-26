@@ -82,8 +82,7 @@ type AppSettingsActions = {
   removeSecret: (args: { appId: Id<'apps'>; name: string; syncRemote: boolean }) => Promise<unknown>
   syncApp: (args: {
     appId: Id<'apps'>
-    includeStoreConnections: boolean
-  }) => Promise<{ githubSynced: string[]; convexSynced: string[]; storeSynced: string[] }>
+  }) => Promise<{ githubSynced: string[]; convexSynced: string[]; derivedSynced: string[]; customSynced: string[] }>
 }
 
 function AppSettingsContent({
@@ -294,8 +293,8 @@ function AppSettingsContent({
     setSyncingAll(true)
     hapticSelection()
     try {
-      const res = await actions.syncApp({ appId, includeStoreConnections: true })
-      const total = res.githubSynced.length + res.convexSynced.length + res.storeSynced.length
+      const res = await actions.syncApp({ appId })
+      const total = new Set([...res.githubSynced, ...res.convexSynced]).size
       hapticNotification('success')
       showToast(
         total > 0 ? `Synced ${total} secrets & connections` : 'Already up to date',
@@ -895,9 +894,9 @@ function LiveAppSettingsModalBody({
     AppSettingsPayload | null | undefined
   const configureAuth = useAction(api.apps.settings.configureAuth)
   const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
-  const setSecret = useAction(api.apps.secrets.set)
-  const removeSecret = useAction(api.apps.secrets.remove)
-  const syncApp = useAction(api.apps.secrets.syncApp)
+  const setSecret = useAction(api.v2.connections.index.setSecret)
+  const removeSecret = useAction(api.v2.connections.index.removeSecret)
+  const syncApp = useAction(api.v2.connections.index.syncApp)
 
   if (payload === undefined) {
     return (

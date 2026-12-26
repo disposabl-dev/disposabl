@@ -7,7 +7,7 @@ import { storeConfig } from "@disposabl/legacy-ui/payments";
 import platforms from "../platforms.generated.json";
 import { components, internal } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
-import { callback } from "./connections/flows";
+import { callback } from "./v2/connections/flows";
 import { relayFeedback } from "./deployments/feedback";
 import { workflowEvent } from "./deployments/github";
 import { callbackPath } from "./lib/core";

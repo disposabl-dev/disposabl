@@ -111,10 +111,10 @@ describe("app branding, package names, and artifact filenames", () => {
     const authed = t.withIdentity({ subject: userId });
 
     await t.run(async (ctx) => {
-      await ctx.db.insert("connections", {
+      await ctx.db.insert("v2Connections", {
         userId,
         github: { owner: "acme", installationId: "123", member: { id: 1, login: "acme" } },
-        convex: { teamId: 42, teamSlug: "acme", sealedAccessToken: "sealed" },
+        convex: { teamId: 42, teamSlug: "acme", accessToken: "sealed" },
       });
     });
 

@@ -179,11 +179,11 @@ function wrapShellCommand(command: string, opts: { cwd?: string; pty?: boolean }
 
 export async function prepareTurn(ctx: ActionCtx, userId: Id<"users">) {
   await checkCredits(ctx, userId);
-  const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
+  const saved = await ctx.runQuery(internal.v2.connections.internal.getAccountRow, { userId });
   const github = saved?.github;
   if (!github) throw new ConvexError("Connect GitHub to continue.");
   const gh = await resolveGithubToken(userId, github, async (tokens) => {
-    await ctx.runMutation(internal.connections.internal.updateGithubTokens, { userId, installationId: github.installationId, ...tokens });
+    await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, { userId, installationId: github.installationId, ...tokens });
   }).catch(() => null);
   if (!gh) throw new ConvexError("Reconnect GitHub to continue.");
   if (!saved.convex) throw new ConvexError("Connect Convex to continue.");

@@ -10,7 +10,7 @@ import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
-import { CONNECTION_FLOW_TTL_MS } from "../convex/connections/machine";
+import { V2_CONNECTION_FLOW_TTL_MS } from "../convex/v2/connections/machine";
 import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
 import { DEPLOYMENT_STALE_TIMEOUT_MS } from "../convex/deployments/machine";
 import publishingSchema from "../convex/components/publishing/schema";
@@ -74,39 +74,39 @@ describe("disposabl native state machines end-to-end", () => {
     vi.useRealTimers();
   });
 
-  test("connectionFlow: start -> supersede -> claim -> complete -> expire timer", async () => {
+  test("v2ConnectionFlow: start -> supersede -> claim -> complete -> expire timer", async () => {
     const { t, stateMachines } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
 
-    const flow1 = await t.mutation(internal.connections.flows.start, {
+    const flow1 = await t.mutation(internal.v2.connections.internal.createFlow, {
       userId,
       provider: "github",
       stateHash: "hash-1",
     });
-    const flow2 = await t.mutation(internal.connections.flows.start, {
+    const flow2 = await t.mutation(internal.v2.connections.internal.createFlow, {
       userId,
       provider: "github",
       stateHash: "hash-2",
     });
 
-    const row1 = await t.run((ctx) => ctx.db.get("connectionFlows", flow1));
+    const row1 = await t.run((ctx) => ctx.db.get("v2ConnectionFlows", flow1));
     expect(row1?.state).toEqual({ kind: "superseded" });
 
     await expect(
-      t.mutation(internal.connections.flows.claim, { provider: "github", stateHash: "hash-1" }),
+      t.mutation(internal.v2.connections.internal.claimFlow, { provider: "github", stateHash: "hash-1" }),
     ).rejects.toThrow(/expired/i);
 
-    const claimed = await t.mutation(internal.connections.flows.claim, {
+    const claimed = await t.mutation(internal.v2.connections.internal.claimFlow, {
       provider: "github",
       stateHash: "hash-2",
     });
     expect(claimed).toEqual({ flowId: flow2, userId });
 
     await expect(
-      t.mutation(internal.connections.flows.claim, { provider: "github", stateHash: "hash-2" }),
+      t.mutation(internal.v2.connections.internal.claimFlow, { provider: "github", stateHash: "hash-2" }),
     ).rejects.toThrow(/expired/i);
 
-    await t.mutation(internal.connections.flows.save, {
+    await t.mutation(internal.v2.connections.internal.saveFlow, {
       flowId: flow2,
       connection: {
         github: {
@@ -117,27 +117,27 @@ describe("disposabl native state machines end-to-end", () => {
       },
     });
 
-    const completedRow = await t.run((ctx) => ctx.db.get("connectionFlows", flow2));
+    const completedRow = await t.run((ctx) => ctx.db.get("v2ConnectionFlows", flow2));
     expect(completedRow?.state.kind).toBe("completed");
     const savedConn = await t.run((ctx) =>
-      ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
+      ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
     );
     expect(savedConn?.github?.owner).toBe("acme");
 
-    const history = await listHistoryOf(t, stateMachines, "connectionFlow", flow2);
+    const history = await listHistoryOf(t, stateMachines, "v2ConnectionFlow", flow2);
     expect(history.map((h) => `${h.from}->${h.to}:${h.event}`)).toEqual([
       "start->pending:START",
       "pending->claimed:CLAIM",
       "claimed->completed:COMPLETE",
     ]);
 
-    const flow3 = await t.mutation(internal.connections.flows.start, {
+    const flow3 = await t.mutation(internal.v2.connections.internal.createFlow, {
       userId,
       provider: "convex",
       stateHash: "hash-3",
     });
-    await advanceTime(t, CONNECTION_FLOW_TTL_MS + 1_000);
-    const expiredRow = await t.run((ctx) => ctx.db.get("connectionFlows", flow3));
+    await advanceTime(t, V2_CONNECTION_FLOW_TTL_MS + 1_000);
+    const expiredRow = await t.run((ctx) => ctx.db.get("v2ConnectionFlows", flow3));
     expect(expiredRow?.state).toEqual({ kind: "expired" });
     expect(await listWorkerJobs(t)).toEqual([]);
   });
@@ -441,13 +441,12 @@ describe("disposabl native state machines end-to-end", () => {
     expect(purged.deletedFiles).toBe(1);
   });
 
-  test("internal-only viewer exposes the 6 root state machines", async () => {
+  test("internal-only viewer exposes the 5 root state machines", async () => {
     const { t } = setupTest();
     expect("viewer" in api).toBe(false);
     const overview = await t.query(internal.viewer.getOverview, {});
     expect(overview?.machines.map((m) => m.name).sort()).toEqual([
       "appDomain",
-      "connectionFlow",
       "deployment",
       "desktopRequest",
       "preview",

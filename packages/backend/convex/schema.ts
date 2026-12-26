@@ -18,39 +18,12 @@ import {
   proofItem,
 } from "./states";
 
-export { provider } from "./states";
-export const github = v.object({
-  owner: v.string(),
-  installationId: v.string(),
-  member: v.object({ id: v.number(), login: v.string() }),
-  sealedUserToken: v.optional(v.string()),
-  sealedRefreshToken: v.optional(v.string()),
-});
-export const convex = v.object({ teamId: v.number(), teamSlug: v.string(), sealedAccessToken: v.string() });
-export const apple = v.object({
-  issuerId: v.string(),
-  sealedCredentials: v.string(),
-  macos: v.optional(v.object({ sealedIdentity: v.string(), expiresAt: v.number() })),
-});
-export const appleAuth = v.object({
-  teamId: v.string(),
-  keyId: v.string(),
-  defaultServicesId: v.optional(v.string()),
-  sealedPrivateKey: v.string(),
-  updatedAt: v.number(),
-});
-export const googleAuth = v.object({
-  clientId: v.string(),
-  sealedClientSecret: v.string(),
-  updatedAt: v.number(),
-});
 export const appAuthSettings = v.object({
   appleEnabled: v.optional(v.boolean()),
   appleServicesId: v.optional(v.string()),
   googleEnabled: v.optional(v.boolean()),
   googleMode: v.optional(v.union(v.literal("account"), v.literal("custom"))),
 });
-export const play = v.object({ clientEmail: v.string(), sealedCredentials: v.string() });
 export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.literal("both"));
 
 // === V2 Connections ===
@@ -93,25 +66,6 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_token", ["token"]),
 
-  connections: defineTable({
-    userId: v.id("users"),
-    github: v.optional(github),
-    convex: v.optional(convex),
-    apple: v.optional(apple),
-    appleAuth: v.optional(appleAuth),
-    googleAuth: v.optional(googleAuth),
-    play: v.optional(play),
-  }).index("by_userId", ["userId"]),
-
-  connectionFlows: defineTable({
-    userId: v.id("users"),
-    provider: oauthProvider,
-    state: connectionFlowState,
-  })
-    .index("by_stateHash", ["state.stateHash"])
-    .index("by_userId_and_provider_and_state", ["userId", "provider", "state.kind"])
-    .index("by_state_expiresAt", ["state.kind", "state.expiresAt"]),
-
   apps: defineTable({
     userId: v.id("users"),
     name: v.string(),
@@ -136,18 +90,6 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_githubRepositoryId", ["githubRepositoryId"])
     .index("by_convexSiteUrl", ["convexSiteUrl"]),
-
-  appSecrets: defineTable({
-    userId: v.id("users"),
-    appId: v.id("apps"),
-    name: v.string(),
-    sealedValue: v.string(),
-    target: secretTarget,
-    fingerprint: v.string(),
-    syncedGithubAt: v.optional(v.number()),
-    syncedConvexAt: v.optional(v.number()),
-    updatedAt: v.number(),
-  }).index("by_appId_and_name", ["appId", "name"]),
 
   appDomains: defineTable({
     userId: v.id("users"),

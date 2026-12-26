@@ -2,7 +2,8 @@ import { ConvexError, v, type ObjectType } from "convex/values";
 import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { connectionKey, getConnections } from "../connections/internal";
+import { readAccount } from "../v2/lib/account";
+import { githubConnectionKey } from "../v2/lib/github";
 import { latestDeployments, latestSuccessfulWebUrl, type PresentedDeployment } from "../deployments/internal";
 import { internalMutation, internalQuery as rawInternalQuery, platform } from "../functions";
 import {
@@ -17,7 +18,7 @@ import {
   normalizePackageName,
 } from "../lib/core";
 import { appDomain as appDomainMachine, deployment as deploymentMachine, preview as previewMachine } from "../machines";
-import schema, { github } from "../schema";
+import schema, { v2Github } from "../schema";
 import { presentedDeployment } from "../states";
 import { deleteApp, deleteFields, deleteResult } from "./actions";
 
@@ -104,10 +105,10 @@ export const list = platform.internalQuery({
   },
 });
 
-const target = { userId: v.id("users"), name: v.string(), github, teamId: v.number(), from: v.number() };
+const target = { userId: v.id("users"), name: v.string(), github: v2Github, teamId: v.number(), from: v.number() };
 async function availableSlug(ctx: QueryCtx, { userId, name, github: gh, teamId, from }: ObjectType<typeof target>) {
-  const saved = await getConnections(ctx, userId);
-  ensure(connectionKey(saved?.github) === connectionKey(gh) && saved?.convex?.teamId === teamId, "Connections changed during app creation.");
+  const saved = await readAccount(ctx, userId);
+  ensure(githubConnectionKey(saved?.github) === githubConnectionKey(gh) && saved?.convex?.teamId === teamId, "Connections changed during app creation.");
   const base = name.toLowerCase().match(/[a-z0-9]+/g)?.join("-") ?? "app";
   for (let n = from; n <= 99; n++) {
     const sfx = n === 1 ? "" : `-${n}`,
@@ -233,11 +234,6 @@ export const purgeRecords = internalMutation({
       await previewMachine.purge(ctx, p._id, { force: true });
     }
     if (previews.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: 25, deletedFiles };
-    const secrets = await ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).take(50);
-    for (const s of secrets) {
-      await ctx.db.delete("appSecrets", s._id);
-    }
-    if (secrets.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
     const v2Secrets = await ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).take(50);
     for (const s of v2Secrets) {
       await ctx.db.delete("v2AppSecrets", s._id);

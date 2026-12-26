@@ -65,7 +65,7 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
 
   if (sub === "connections") {
     if (rest.length) throw new Error(`Unexpected argument "${rest[0]}".`);
-    return output(await callApi("connections/auth/detailsForUser", "GET", {}));
+    return output(await callApi("v2/connections/get", "GET", {}));
   }
 
   if (sub === "connect-apple") {
@@ -74,19 +74,14 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
       "--team": "string",
       "--team-id": "string",
       "--key-id": "string",
-      "--services-id": "string",
-      "--default-services-id": "string",
     });
     const file = opts["--key"] ? readLocalFile(opts["--key"]) : null;
-    const args = {
+    const appleAuth = {
       ...(opts["--team"] || opts["--team-id"] ? { teamId: opts["--team"] || opts["--team-id"] } : {}),
       ...(opts["--key-id"] ? { keyId: opts["--key-id"] } : {}),
       ...(file ? { privateKey: file.content, fileName: file.fileName } : {}),
-      ...(opts["--services-id"] || opts["--default-services-id"]
-        ? { defaultServicesId: opts["--services-id"] || opts["--default-services-id"] }
-        : {}),
     };
-    return output(await callApi("connections/auth/saveAppleAuthForUser", "POST", args));
+    return output(await callApi("v2/connections/save", "POST", { appleAuth }));
   }
 
   if (sub === "connect-google") {
@@ -96,12 +91,12 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
       "--client-secret": "string",
     });
     const file = opts["--file"] ? readLocalFile(opts["--file"]) : null;
-    const args = {
+    const googleAuth = {
       ...(file ? { clientSecretJson: file.content } : {}),
       ...(opts["--client-id"] ? { clientId: opts["--client-id"] } : {}),
       ...(opts["--client-secret"] ? { clientSecret: opts["--client-secret"] } : {}),
     };
-    return output(await callApi("connections/auth/saveGoogleAuthForUser", "POST", args));
+    return output(await callApi("v2/connections/save", "POST", { googleAuth }));
   }
 
   if (sub === "enable" || sub === "disable") {

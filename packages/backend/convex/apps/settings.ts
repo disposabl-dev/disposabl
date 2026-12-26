@@ -4,19 +4,16 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action, query, type ActionCtx, type QueryCtx } from "../_generated/server";
-import {
-  normalizeServicesId,
-  parseGoogleClientSecretJson,
-  resolveAccountAppleAuth,
-  resolveAccountGoogleAuth,
-} from "../connections/auth";
-import { getConnections } from "../connections/internal";
 import { internalMutation, platform } from "../functions";
-import { deploymentNameFromSiteUrl, updateConvexDeploymentEnvVars } from "../lib/convex";
-import { appOrigin, appSecretScope, convexSiteOrigin, defaultPackageName, ensure, unsealSecret } from "../lib/core";
+import { deploymentNameFromSiteUrl } from "../lib/convex";
+import { appOrigin, convexSiteOrigin, defaultPackageName, ensure } from "../lib/core";
 import { appAuthSettings, secretTarget } from "../schema";
+import { readAccount } from "../v2/lib/account";
+import { resolveAppleAuth, sealAppAppleAuth } from "../v2/lib/apple";
+import { syncConvexEnvVars } from "../v2/lib/convex";
+import { SCOPES, unsealOrThrow } from "../v2/lib/crypto";
+import { sealGoogleAuth } from "../v2/lib/google";
 import { getOwnedApp } from "./internal";
-import { resolveConvexDeployKey } from "./secrets";
 
 const AUTH_SECRET_NAMES = new Set([
   "AUTH_APPLE_CLIENT_ID",
@@ -29,8 +26,9 @@ const AUTH_SECRET_NAMES = new Set([
 
 const SYSTEM_SECRET_NAMES = new Set([
   "CONVEX_DEPLOY_KEY",
-  "CONVEX_PREVIEW_DEPLOY_KEY",
+  "CONVEX_DEPLOY_KEY_PREVIEW",
   "OTA_SIGNING_KEY_PEM",
+  "DISPOSABL_FEEDBACK_KEY",
   "APP_STORE_CONNECT_ISSUER_ID",
   "APP_STORE_CONNECT_KEY_ID",
   "APP_STORE_CONNECT_PRIVATE_KEY",
@@ -42,7 +40,7 @@ const SYSTEM_SECRET_NAMES = new Set([
 const secretCategory = v.union(v.literal("auth"), v.literal("system"), v.literal("custom"));
 
 export const settingsSecretItem = v.object({
-  _id: v.id("appSecrets"),
+  _id: v.id("v2AppSecrets"),
   name: v.string(),
   target: secretTarget,
   category: secretCategory,
@@ -72,14 +70,7 @@ export const appSettingsPayload = v.object({
     googleRedirectUri: v.string(),
   }),
   accountConnections: v.object({
-    apple: v.union(
-      v.object({
-        teamId: v.string(),
-        keyId: v.string(),
-        defaultServicesId: v.optional(v.string()),
-      }),
-      v.null(),
-    ),
+    apple: v.union(v.object({ teamId: v.string(), keyId: v.string() }), v.null()),
     google: v.union(v.object({ clientId: v.string() }), v.null()),
     appleStore: v.boolean(),
     playStore: v.boolean(),
@@ -109,6 +100,10 @@ const configureAuthArgs = {
   provider: v.union(v.literal("apple"), v.literal("google")),
   enabled: v.boolean(),
   servicesId: v.optional(v.string()),
+  teamId: v.optional(v.string()),
+  keyId: v.optional(v.string()),
+  privateKey: v.optional(v.string()),
+  fileName: v.optional(v.string()),
   googleMode: v.optional(v.union(v.literal("account"), v.literal("custom"))),
   clientId: v.optional(v.string()),
   clientSecret: v.optional(v.string()),
@@ -139,11 +134,7 @@ function classifySecret(name: string): "auth" | "system" | "custom" {
 }
 
 export const patchAuthSettings = internalMutation({
-  args: {
-    userId: v.id("users"),
-    appId: v.id("apps"),
-    authSettings: appAuthSettings,
-  },
+  args: { userId: v.id("users"), appId: v.id("apps"), authSettings: appAuthSettings },
   returns: v.null(),
   handler: async (ctx, { userId, appId, authSettings }) => {
     const app = await getOwnedApp(ctx, userId, appId);
@@ -157,56 +148,39 @@ async function buildAppSettings(ctx: QueryCtx, userId: Id<"users">, appId: Id<"a
   const app = await getOwnedApp(ctx, userId, appId);
   if (!app) return null;
 
-  const [savedConn, domains, secretRows] = await Promise.all([
-    getConnections(ctx, userId),
-    ctx.db
-      .query("appDomains")
-      .withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId))
-      .collect(),
-    ctx.db
-      .query("appSecrets")
-      .withIndex("by_appId_and_name", (q) => q.eq("appId", appId))
-      .collect(),
+  const [account, appConn, domains, secretRows] = await Promise.all([
+    readAccount(ctx, userId),
+    ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+    ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
+    ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect(),
   ]);
 
   const activeConvexDomain =
     domains.find((d) => d.state.kind === "active" && d.routingMode === "convex" && d.isPrimary) ??
     domains.find((d) => d.state.kind === "active" && d.routingMode === "convex");
   const convexOrigin = convexSiteOrigin(app.convexSiteUrl);
-  const oauthOrigin = activeConvexDomain
-    ? `https://${activeConvexDomain.hostname}`
-    : (convexOrigin ?? appOrigin(app.slug));
+  const oauthOrigin = activeConvexDomain ? `https://${activeConvexDomain.hostname}` : (convexOrigin ?? appOrigin(app.slug));
   const usesConvexSiteCallback = !activeConvexDomain && Boolean(convexOrigin);
   const appleDomain = new URL(oauthOrigin).hostname;
 
-  const secretByName = new Map(secretRows.map((s) => [s.name, s]));
   const authCfg = app.authSettings ?? {};
-
-  const accountApple = savedConn?.appleAuth ?? null;
-  const accountGoogle = savedConn?.googleAuth ?? null;
+  const appleAuth = resolveAppleAuth(app, account, appConn);
 
   const appleEnabled = Boolean(authCfg.appleEnabled);
-  const explicitServicesId = authCfg.appleServicesId?.trim() || undefined;
-  const resolvedServicesId = explicitServicesId ?? accountApple?.defaultServicesId;
-  const appleUsesAccountDefault = !explicitServicesId && Boolean(accountApple?.defaultServicesId);
-  const appleMissingReason = !accountApple
-    ? "Connect Sign in with Apple in Account Connections first."
-    : !resolvedServicesId
-      ? "Enter an Apple Services ID (or set a default Services ID in Account Connections)."
+  const appleMissingReason = !appleAuth.creds
+    ? "Save Sign in with Apple credentials on this app or in Account Connections first."
+    : !appleAuth.servicesId
+      ? "Enter an Apple Services ID for this app."
       : undefined;
 
   const googleEnabled = Boolean(authCfg.googleEnabled);
-  const hasCustomGoogle =
-    secretByName.has("AUTH_GOOGLE_CLIENT_ID") && secretByName.has("AUTH_GOOGLE_CLIENT_SECRET");
-  const googleMode: "account" | "custom" =
-    authCfg.googleMode ?? (hasCustomGoogle ? "custom" : "account");
-  const googleHasSecret = googleMode === "custom" ? hasCustomGoogle : Boolean(accountGoogle);
-  const googleClientId =
-    googleMode === "custom" ? undefined : accountGoogle?.clientId;
+  const googleMode: "account" | "custom" = authCfg.googleMode ?? (appConn?.googleAuth ? "custom" : "account");
+  const googleHasSecret = googleMode === "custom" ? Boolean(appConn?.googleAuth) : Boolean(account?.googleAuth);
+  const googleClientId = googleMode === "custom" ? appConn?.googleAuth?.clientId : account?.googleAuth?.clientId;
   const googleMissingReason =
-    googleMode === "account" && !accountGoogle
+    googleMode === "account" && !account?.googleAuth
       ? "Connect Google OAuth in Account Connections or switch to an app-specific client."
-      : googleMode === "custom" && !hasCustomGoogle
+      : googleMode === "custom" && !appConn?.googleAuth
         ? "Provide a Google OAuth Client ID and Secret (or upload client_secret.json)."
         : undefined;
 
@@ -230,22 +204,16 @@ async function buildAppSettings(ctx: QueryCtx, userId: Id<"users">, appId: Id<"a
       googleRedirectUri: `${oauthOrigin}/oauth/google/callback`,
     },
     accountConnections: {
-      apple: accountApple
-        ? {
-            teamId: accountApple.teamId,
-            keyId: accountApple.keyId,
-            ...(accountApple.defaultServicesId ? { defaultServicesId: accountApple.defaultServicesId } : {}),
-          }
-        : null,
-      google: accountGoogle ? { clientId: accountGoogle.clientId } : null,
-      appleStore: Boolean(savedConn?.apple),
-      playStore: Boolean(savedConn?.play),
+      apple: account?.appleAuth ? { teamId: account.appleAuth.teamId, keyId: account.appleAuth.keyId } : null,
+      google: account?.googleAuth ? { clientId: account.googleAuth.clientId } : null,
+      appleStore: Boolean(account?.apple),
+      playStore: Boolean(account?.play),
     },
     auth: {
       apple: {
         enabled: appleEnabled,
-        ...(resolvedServicesId ? { servicesId: resolvedServicesId } : {}),
-        usesAccountDefault: appleUsesAccountDefault,
+        ...(appleAuth.servicesId ? { servicesId: appleAuth.servicesId } : {}),
+        usesAccountDefault: appleAuth.source === "account",
         ready: !appleMissingReason,
         ...(appleMissingReason ? { missingReason: appleMissingReason } : {}),
       },
@@ -259,15 +227,13 @@ async function buildAppSettings(ctx: QueryCtx, userId: Id<"users">, appId: Id<"a
       },
     },
     secrets: secretRows
-      .map(({ _id, name, target, fingerprint, syncedGithubAt, syncedConvexAt, updatedAt }) => ({
+      .map(({ _id, _creationTime, name, target }) => ({
         _id,
         name,
         target,
         category: classifySecret(name),
-        fingerprint,
-        syncedGithubAt,
-        syncedConvexAt,
-        updatedAt,
+        fingerprint: "",
+        updatedAt: Math.round(_creationTime),
       }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   };
@@ -299,6 +265,10 @@ async function configureAuthImpl(
     provider: "apple" | "google";
     enabled: boolean;
     servicesId?: string;
+    teamId?: string;
+    keyId?: string;
+    privateKey?: string;
+    fileName?: string;
     googleMode?: "account" | "custom";
     clientId?: string;
     clientSecret?: string;
@@ -311,37 +281,44 @@ async function configureAuthImpl(
   syncedConvex: boolean;
   syncedVars: string[];
 }> {
-  const app = await ctx.runQuery(internal.apps.internal.getOwned, { userId, appId: input.appId });
-  ensure(app, "App not found.", 404);
+  let appCtx = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId: input.appId });
+  ensure(appCtx, "App not found.", 404);
   const shouldSync = input.sync ?? true;
-  const prev = app.authSettings ?? {};
+  const prev = appCtx.app.authSettings ?? {};
   const envChanges: Array<{ name: string; value: string | null }> = [];
   const nextSettings = { ...prev };
 
   if (input.provider === "apple") {
     nextSettings.appleEnabled = input.enabled;
-    if (input.servicesId !== undefined) {
-      nextSettings.appleServicesId = normalizeServicesId(input.servicesId);
+    if (input.servicesId !== undefined || input.teamId !== undefined || input.keyId !== undefined || input.privateKey !== undefined) {
+      const sealedApple = await sealAppAppleAuth(userId, input.appId, {
+        servicesId: input.servicesId,
+        teamId: input.teamId,
+        keyId: input.keyId,
+        privateKey: input.privateKey,
+        fileName: input.fileName,
+      });
+      if (Object.keys(sealedApple).length) {
+        await ctx.runMutation(internal.v2.connections.internal.patchApp, {
+          userId,
+          appId: input.appId,
+          appleAuth: sealedApple,
+        });
+        appCtx = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId: input.appId });
+        ensure(appCtx, "App not found.", 404);
+      }
     }
 
     if (input.enabled) {
-      const accountApple = await resolveAccountAppleAuth(ctx, userId);
-      ensure(
-        accountApple,
-        "Save your Apple Team ID & Sign in with Apple .p8 key in Account Connections first.",
-        400,
-      );
-      const effectiveServicesId = nextSettings.appleServicesId ?? accountApple.defaultServicesId;
-      ensure(
-        effectiveServicesId,
-        "Provide an Apple Services ID (e.g. dev.myapp.auth) or set a default Services ID in Account Connections.",
-        400,
-      );
+      const resolved = resolveAppleAuth({ ...appCtx.app, authSettings: nextSettings }, appCtx.account, appCtx.appConn);
+      ensure(resolved.creds, "Save Sign in with Apple credentials on this app or in Account Connections first.", 400);
+      ensure(resolved.servicesId, "Provide an Apple Services ID (e.g. dev.myapp.auth).", 400);
+      const privateKey = await unsealOrThrow(userId, resolved.creds.scope, resolved.creds.privateKey, "Sign in with Apple key");
       envChanges.push(
-        { name: "AUTH_APPLE_CLIENT_ID", value: effectiveServicesId },
-        { name: "AUTH_APPLE_TEAM_ID", value: accountApple.teamId },
-        { name: "AUTH_APPLE_KEY_ID", value: accountApple.keyId },
-        { name: "AUTH_APPLE_PRIVATE_KEY", value: accountApple.privateKey },
+        { name: "AUTH_APPLE_CLIENT_ID", value: resolved.servicesId },
+        { name: "AUTH_APPLE_TEAM_ID", value: resolved.creds.teamId },
+        { name: "AUTH_APPLE_KEY_ID", value: resolved.creds.keyId },
+        { name: "AUTH_APPLE_PRIVATE_KEY", value: privateKey },
       );
     } else {
       envChanges.push(
@@ -352,78 +329,42 @@ async function configureAuthImpl(
       );
     }
   } else {
-    const hasCustomInput = Boolean(
-      input.clientSecretJson?.trim() || input.clientId?.trim() || input.clientSecret?.trim(),
-    );
-    const mode: "account" | "custom" =
-      input.googleMode ?? (hasCustomInput ? "custom" : (prev.googleMode ?? "account"));
+    const hasCustomInput = Boolean(input.clientSecretJson?.trim() || input.clientId?.trim() || input.clientSecret?.trim());
+    const mode: "account" | "custom" = input.googleMode ?? (hasCustomInput ? "custom" : (prev.googleMode ?? "account"));
     nextSettings.googleEnabled = input.enabled;
     nextSettings.googleMode = mode;
 
     if (input.enabled) {
       if (mode === "custom") {
-        let clientId = input.clientId?.trim() ?? "";
-        let clientSecret = input.clientSecret?.trim() ?? "";
-        if (input.clientSecretJson?.trim()) {
-          const parsed = parseGoogleClientSecretJson(input.clientSecretJson);
-          clientId = clientId || parsed.clientId;
-          clientSecret = clientSecret || parsed.clientSecret;
+        if (hasCustomInput) {
+          const sealed = await sealGoogleAuth(userId, SCOPES.appGoogleAuth(input.appId), {
+            clientId: input.clientId,
+            clientSecret: input.clientSecret,
+            clientSecretJson: input.clientSecretJson,
+          });
+          await ctx.runMutation(internal.v2.connections.internal.patchApp, {
+            userId,
+            appId: input.appId,
+            googleAuth: sealed,
+          });
+          appCtx = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId: input.appId });
+          ensure(appCtx, "App not found.", 404);
         }
-        if (!clientId || !clientSecret) {
-          const [existingIdRow, existingSecretRow] = await Promise.all([
-            ctx.runQuery(internal.apps.secrets.getRaw, {
-              userId,
-              appId: input.appId,
-              name: "AUTH_GOOGLE_CLIENT_ID",
-            }),
-            ctx.runQuery(internal.apps.secrets.getRaw, {
-              userId,
-              appId: input.appId,
-              name: "AUTH_GOOGLE_CLIENT_SECRET",
-            }),
-          ]);
-          if (!clientId && existingIdRow) {
-            clientId =
-              (await unsealSecret(
-                userId,
-                appSecretScope(input.appId, "AUTH_GOOGLE_CLIENT_ID"),
-                existingIdRow.sealedValue,
-              )) ?? "";
-          }
-          if (!clientSecret && existingSecretRow) {
-            clientSecret =
-              (await unsealSecret(
-                userId,
-                appSecretScope(input.appId, "AUTH_GOOGLE_CLIENT_SECRET"),
-                existingSecretRow.sealedValue,
-              )) ?? "";
-          }
-        }
-        ensure(clientId.length >= 8, "Google OAuth Client ID is required for custom mode.", 400);
-        ensure(clientSecret.length >= 8, "Google OAuth Client Secret is required for custom mode.", 400);
-        await ctx.runAction(internal.apps.secrets.setManyForUser, {
-          userId,
-          appId: input.appId,
-          sync: false,
-          entries: [
-            { name: "AUTH_GOOGLE_CLIENT_ID", value: clientId, target: "convex" },
-            { name: "AUTH_GOOGLE_CLIENT_SECRET", value: clientSecret, target: "convex" },
-          ],
-        });
+        ensure(appCtx.appConn?.googleAuth, "Google OAuth Client ID and Secret are required for custom mode.", 400);
+        const secret = await unsealOrThrow(userId, SCOPES.appGoogleAuth(input.appId), appCtx.appConn.googleAuth.clientSecret, "app Google OAuth secret");
         envChanges.push(
-          { name: "AUTH_GOOGLE_CLIENT_ID", value: clientId },
-          { name: "AUTH_GOOGLE_CLIENT_SECRET", value: clientSecret },
+          { name: "AUTH_GOOGLE_CLIENT_ID", value: appCtx.appConn.googleAuth.clientId },
+          { name: "AUTH_GOOGLE_CLIENT_SECRET", value: secret },
         );
       } else {
-        const accountGoogle = await resolveAccountGoogleAuth(ctx, userId);
-        ensure(
-          accountGoogle,
-          "Save Google OAuth defaults in Account Connections or switch to app-specific credentials.",
-          400,
-        );
+        if (appCtx.appConn?.googleAuth) {
+          await ctx.runMutation(internal.v2.connections.internal.patchApp, { userId, appId: input.appId, googleAuth: null });
+        }
+        ensure(appCtx.account?.googleAuth, "Save Google OAuth defaults in Account Connections or switch to app-specific credentials.", 400);
+        const secret = await unsealOrThrow(userId, SCOPES.googleAuth, appCtx.account.googleAuth.clientSecret, "account Google OAuth secret");
         envChanges.push(
-          { name: "AUTH_GOOGLE_CLIENT_ID", value: accountGoogle.clientId },
-          { name: "AUTH_GOOGLE_CLIENT_SECRET", value: accountGoogle.clientSecret },
+          { name: "AUTH_GOOGLE_CLIENT_ID", value: appCtx.account.googleAuth.clientId },
+          { name: "AUTH_GOOGLE_CLIENT_SECRET", value: secret },
         );
       }
     } else {
@@ -436,25 +377,13 @@ async function configureAuthImpl(
 
   let syncedConvex = false;
   if (shouldSync && envChanges.length) {
-    const deployKey = await resolveConvexDeployKey(ctx, userId, app._id, app.convexProjectId);
-    await updateConvexDeploymentEnvVars(deployKey, envChanges);
+    await syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, envChanges);
     syncedConvex = true;
-    const syncedCustomNames = envChanges
-      .filter((e) => e.value !== null && e.name.startsWith("AUTH_GOOGLE_") && nextSettings.googleMode === "custom")
-      .map((e) => e.name);
-    if (syncedCustomNames.length) {
-      await ctx.runMutation(internal.apps.secrets.markSynced, {
-        userId,
-        appId: app._id,
-        githubNames: [],
-        convexNames: syncedCustomNames,
-      });
-    }
   }
 
   await ctx.runMutation(internal.apps.settings.patchAuthSettings, {
     userId,
-    appId: app._id,
+    appId: appCtx.app._id,
     authSettings: nextSettings,
   });
 
@@ -502,13 +431,7 @@ async function checkLiveAuthImpl(ctx: ActionCtx, userId: Id<"users">, appId: Id<
       redirect: "error",
     });
     if (!res.ok) {
-      return {
-        ok: false,
-        enabled: false,
-        google: false,
-        apple: false,
-        error: `Live check failed (HTTP ${res.status}).`,
-      };
+      return { ok: false, enabled: false, google: false, apple: false, error: `Live check failed (HTTP ${res.status}).` };
     }
     const payload = (await res.json()) as {
       status?: string;
