@@ -2,6 +2,9 @@ import { Collapsible as OneCollapsible } from 'one/ui'
 import type { ComponentProps } from 'react'
 import { partClassName } from '../../lib/utils'
 
+const PANEL_CLASS =
+  'grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity,visibility,display] duration-200 ease-out transition-discrete starting:grid-rows-[0fr] starting:opacity-0 data-[closed]:invisible data-[closed]:grid-rows-[0fr] data-[closed]:opacity-0 motion-reduce:transition-none'
+
 export function Collapsible({ className, ...props }: ComponentProps<typeof OneCollapsible.Root>) {
   return <OneCollapsible.Root className={partClassName('flex flex-col', className)} {...props} />
 }
@@ -26,15 +29,13 @@ export function CollapsibleContent({
   children,
   ...props
 }: ComponentProps<typeof OneCollapsible.Panel>) {
+  const panelClassName =
+    typeof className === 'function' ? partClassName(PANEL_CLASS, className) : PANEL_CLASS
   return (
-    <OneCollapsible.Panel
-      className={partClassName(
-        'grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity,visibility,display] duration-200 ease-out transition-discrete starting:grid-rows-[0fr] starting:opacity-0 data-[closed]:invisible data-[closed]:grid-rows-[0fr] data-[closed]:opacity-0 motion-reduce:transition-none',
-        className,
-      )}
-      {...props}
-    >
-      <div className="min-h-0 overflow-hidden">{children}</div>
+    <OneCollapsible.Panel className={panelClassName} {...props}>
+      <div className="min-h-0 overflow-hidden">
+        {typeof className === 'string' ? <div className={className}>{children}</div> : children}
+      </div>
     </OneCollapsible.Panel>
   )
 }

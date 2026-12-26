@@ -316,7 +316,12 @@ function ChartInspectorControls({
   }
 
   return (
-    <div className="inline-flex items-center gap-1" role="group" aria-label={`Inspect ${itemNoun}`}>
+    <div
+      dir="ltr"
+      className="inline-flex items-center gap-1"
+      role="group"
+      aria-label={`Inspect ${itemNoun}`}
+    >
       <button
         type="button"
         onClick={stepPrev}
@@ -601,7 +606,7 @@ export function BarChart({
                     height={height}
                     rx={barRx}
                     fill="currentColor"
-                    fillOpacity={dimmed ? 0.28 : 1}
+                    opacity={dimmed ? 0.28 : 1}
                     className={cn(
                       TONE_TEXT_CLASSES[barTone],
                       'transition-opacity duration-150 motion-reduce:transition-none',
@@ -1035,7 +1040,7 @@ export function DonutChart({
                   strokeLinecap="butt"
                   strokeDasharray={`${arc.length.toFixed(2)} ${circumference.toFixed(2)}`}
                   strokeDashoffset={arc.offset.toFixed(2)}
-                  strokeOpacity={dimmed ? 0.28 : 1}
+                  opacity={dimmed ? 0.28 : 1}
                   onClick={() =>
                     setSelectedIndex((prev) => (prev === arc.index ? null : arc.index))
                   }

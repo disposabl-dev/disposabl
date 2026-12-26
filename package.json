@@ -20,6 +20,7 @@
     "@e2e-dev/web": "^0.17.2",
     "convex": "^1.52.0",
     "e2e": "^0.26.1",
+    "happy-dom": "^21.0.4",
     "turbo": "2.11.14"
   },
   "patchedDependencies": {
