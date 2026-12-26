@@ -1,5 +1,5 @@
-import { ModalClose } from '@disposabl/legacy-ui/client/ui'
-import { plans, topups } from '@disposabl/legacy-ui/payments'
+import { ModalClose } from '../ui/modal-close'
+import { plans, topups } from '../../../../payments'
 import { platform } from 'one'
 import { Dialog } from 'one/ui'
 import { lazy, Suspense } from 'react'

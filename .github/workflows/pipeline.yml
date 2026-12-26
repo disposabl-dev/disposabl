@@ -180,7 +180,7 @@ jobs:
         id: tests
         shell: bash
         run: |
-          out=$(bun test packages/legacy-ui/tests 2>&1)
+          out=$(bun test ./tests packages/legacy-ui/tests 2>&1)
           printf '%s\n' "$out"
           passed=$(printf '%s\n' "$out" | grep -Eo '[0-9]+ pass' | awk '{s+=$1} END {print s+0}')
           echo "passed=${passed}" >> "$GITHUB_OUTPUT"

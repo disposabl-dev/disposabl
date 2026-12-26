@@ -1,7 +1,7 @@
 import '../design/tokens.css'
 import './public-site.css'
 import { hasBlog, hasDocs } from '../../content.generated'
-import { apiEnabled } from '@disposabl/legacy-ui/features'
+import { apiEnabled } from '../../lib/features'
 import { Link } from 'one'
 import { useState, type ReactNode } from 'react'
 import { DisposablMark } from '../design/Brand'

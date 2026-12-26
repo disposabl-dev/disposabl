@@ -1,15 +1,3 @@
-import {
-  Badge,
-  Banner,
-  Button,
-  Disclosure,
-  Field,
-  Input,
-  Select,
-  Skeleton,
-  SwitchRow,
-  TextArea,
-} from '@disposabl/legacy-ui/client/ui'
 import { storeCompliancePages } from '@disposabl/kit/routes'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { AlertDialog, SafeArea, Scroll } from 'one/ui'
@@ -45,8 +33,63 @@ import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../ui/accordion'
+import { Badge } from '../ui/badge'
+import { Banner } from '../ui/banner'
+import { Button } from '../ui/button'
+import { Field, FieldLabel } from '../ui/field'
+import { Input } from '../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import { Skeleton } from '../ui/skeleton'
+import { SwitchRow } from '../ui/switch-row'
+import { Textarea } from '../ui/textarea'
 import { PublishListingPanel } from './PublishListingPanel'
 import { PublishMediaPanel, type PickedStoreFile } from './PublishMediaPanel'
+
+const BADGE_TONE_CLASS = {
+  neutral: 'border-transparent bg-secondary text-muted-foreground',
+  info: 'border-transparent bg-[light-dark(#eef5ff,#111f33)] text-[light-dark(#1d5fb8,#6bb3ff)]',
+  success: 'border-transparent bg-[light-dark(#e7f5ed,#10261b)] text-[light-dark(#146c43,#34d399)]',
+  warning: 'border-transparent bg-[light-dark(#fef5e1,#2e1f07)] text-[light-dark(#9a4d04,#fbbf24)]',
+  danger: 'border-transparent bg-[light-dark(#fef1f2,#2b1215)] text-[light-dark(#b91c2e,#ff6b7a)]',
+} as const
+
+function OptionSelect({
+  value,
+  options,
+  onChange,
+  disabled,
+  'aria-label': ariaLabel,
+}: {
+  value: string
+  options: ReadonlyArray<{ value: string; label: string }>
+  onChange: (next: string) => void
+  disabled?: boolean
+  'aria-label'?: string
+}) {
+  return (
+    <Select
+      presentation="adaptive"
+      items={options.map((opt) => ({ value: opt.value, label: opt.label }))}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => {
+        if (typeof next === 'string' && next !== value) onChange(next)
+      }}
+    >
+      <SelectTrigger aria-label={ariaLabel}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value} label={opt.label}>
+            {opt.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
 
 type PublishActions = {
   connectApple: (input: {
@@ -579,13 +622,20 @@ function StorePipelineCard({
             <PlatformIcon platform={storeIcon} size={16} />
             <span>{storeName}</span>
             {config ? (
-              <Badge tone={badgeToneFromStatus(releaseStatusInfo?.tone ?? 'neutral')}>
+              <Badge
+                variant="secondary"
+                className={
+                  BADGE_TONE_CLASS[badgeToneFromStatus(releaseStatusInfo?.tone ?? 'neutral')]
+                }
+              >
                 {latestRelease?.status === 'rolling_out' && latestRelease.rolloutPercent
                   ? `${latestRelease.rolloutPaused ? 'Paused' : 'Rollout'} ${latestRelease.rolloutPercent}%`
                   : (releaseStatusInfo?.label ?? 'Ready')}
               </Badge>
             ) : (
-              <Badge tone="neutral">Not connected</Badge>
+              <Badge variant="secondary" className={BADGE_TONE_CLASS.neutral}>
+                Not connected
+              </Badge>
             )}
           </div>
           <span
@@ -660,7 +710,8 @@ function StorePipelineCard({
             <div className="ds-col" style={{ gap: 10 }}>
               {store === 'apple' ? (
                 <>
-                  <Field label="Issuer ID">
+                  <Field>
+                    <FieldLabel>Issuer ID</FieldLabel>
                     <Input
                       aria-label="Apple Issuer ID"
                       placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
@@ -668,7 +719,8 @@ function StorePipelineCard({
                       onValueChange={setAppleIssuerId}
                     />
                   </Field>
-                  <Field label="Key ID">
+                  <Field>
+                    <FieldLabel>Key ID</FieldLabel>
                     <Input
                       aria-label="Apple Key ID"
                       placeholder="XXXXXXXXXX"
@@ -676,8 +728,9 @@ function StorePipelineCard({
                       onValueChange={setAppleKeyId}
                     />
                   </Field>
-                  <Field label="Private key (.p8)">
-                    <TextArea
+                  <Field>
+                    <FieldLabel>Private key (.p8)</FieldLabel>
+                    <Textarea
                       aria-label="Apple private key"
                       placeholder="-----BEGIN PRIVATE KEY-----"
                       value={applePrivateKey}
@@ -685,7 +738,7 @@ function StorePipelineCard({
                     />
                   </Field>
                   <Button
-                    variant="primary"
+                    variant="default"
                     size="sm"
                     disabled={
                       busy !== null ||
@@ -700,8 +753,9 @@ function StorePipelineCard({
                 </>
               ) : (
                 <>
-                  <Field label="Service account JSON">
-                    <TextArea
+                  <Field>
+                    <FieldLabel>Service account JSON</FieldLabel>
+                    <Textarea
                       aria-label="Google Play service account JSON"
                       placeholder='{"type":"service_account",...}'
                       value={playJson}
@@ -713,7 +767,7 @@ function StorePipelineCard({
                     tracks &amp; Release to production
                   </span>
                   <Button
-                    variant="primary"
+                    variant="default"
                     size="sm"
                     disabled={busy !== null || !playJson.trim()}
                     onClick={() => void handleConnectPlay()}
@@ -737,7 +791,7 @@ function StorePipelineCard({
           )}
 
           {discoveredApps.length > 1 ? (
-            <Select
+            <OptionSelect
               aria-label="Select Apple app bundle ID"
               value={identifier}
               options={discoveredApps.map((a) => ({
@@ -748,7 +802,8 @@ function StorePipelineCard({
             />
           ) : null}
 
-          <Field label={store === 'apple' ? 'Bundle ID' : 'Package name'}>
+          <Field>
+            <FieldLabel>{store === 'apple' ? 'Bundle ID' : 'Package name'}</FieldLabel>
             <Input
               aria-label={store === 'apple' ? 'Bundle ID' : 'Package name'}
               value={identifier}
@@ -768,7 +823,7 @@ function StorePipelineCard({
               </Button>
             ) : null}
             <Button
-              variant="primary"
+              variant="default"
               size="sm"
               disabled={busy !== null || !accountConnected || !identifier.trim()}
               onClick={() => void handleConfigure()}
@@ -812,7 +867,7 @@ function StorePipelineCard({
                         : feedbackSummary || 'Open the store console for full review details.'
                     }
                     action={
-                      <Button variant="primary" size="sm" onClick={handleFixInChat}>
+                      <Button variant="default" size="sm" onClick={handleFixInChat}>
                         Fix in Chat
                       </Button>
                     }
@@ -885,7 +940,7 @@ function StorePipelineCard({
                   action={
                     store === 'apple' ? (
                       <Button
-                        variant="primary"
+                        variant="default"
                         size="sm"
                         disabled={busy !== null}
                         onClick={() => void handleGoLive()}
@@ -912,7 +967,7 @@ function StorePipelineCard({
               return (
                 <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <Button
-                    variant="primary"
+                    variant="default"
                     size="sm"
                     disabled={busy !== null}
                     onClick={() => void handleRollout('complete')}
@@ -948,7 +1003,7 @@ function StorePipelineCard({
 
           {showCommentBox && latestRelease ? (
             <div className="ds-col" style={{ gap: 8 }}>
-              <TextArea
+              <Textarea
                 aria-label={`${storeName} reviewer feedback`}
                 placeholder="Paste store feedback or resolution notes"
                 value={commentDraft}
@@ -964,7 +1019,7 @@ function StorePipelineCard({
                   Needs info
                 </Button>
                 <Button
-                  variant="primary"
+                  variant="default"
                   size="sm"
                   disabled={busy !== null || !commentDraft.trim()}
                   onClick={() => void handleSaveComment('rejected')}
@@ -982,7 +1037,12 @@ function StorePipelineCard({
                 <span style={{ fontSize: 13, fontWeight: 600 }}>Build</span>
                 {builds.length > 0 && !buildsLoading ? (
                   <Badge
-                    tone={selectedBuild ? (selectedBuild.ready ? 'success' : 'warning') : 'neutral'}
+                    variant="secondary"
+                    className={
+                      BADGE_TONE_CLASS[
+                        selectedBuild ? (selectedBuild.ready ? 'success' : 'warning') : 'neutral'
+                      ]
+                    }
                   >
                     {selectedBuild
                       ? selectedBuild.ready
@@ -1004,10 +1064,10 @@ function StorePipelineCard({
             </div>
 
             {buildsLoading ? (
-              <Skeleton height={44} />
+              <Skeleton className="h-11 w-full" />
             ) : builds.length > 1 || selectedBuildId === '__manual__' ? (
               <div className="ds-col" style={{ gap: 8 }}>
-                <Select
+                <OptionSelect
                   aria-label={`${storeName} build version`}
                   value={selectedBuildId || latestBuild?.id || '__manual__'}
                   options={buildOptions}
@@ -1066,8 +1126,9 @@ function StorePipelineCard({
               </div>
             )}
 
-            <Field label={`What’s new (${whatsNew.length}/${maxNotes})`}>
-              <TextArea
+            <Field>
+              <FieldLabel>{`What’s new (${whatsNew.length}/${maxNotes})`}</FieldLabel>
+              <Textarea
                 aria-label={`${storeName} What's New`}
                 placeholder="Tell users what’s new in simple words"
                 value={whatsNew}
@@ -1086,7 +1147,7 @@ function StorePipelineCard({
                   {showReviewNotes ? 'Hide reviewer notes' : 'Reviewer notes (optional)'}
                 </Button>
                 {showReviewNotes ? (
-                  <TextArea
+                  <Textarea
                     aria-label="App Review notes"
                     placeholder="Demo account or testing notes"
                     value={reviewNotes}
@@ -1098,7 +1159,7 @@ function StorePipelineCard({
 
             <div className="ds-pubpage-actions-row">
               <div style={{ flex: '0 1 176px', minWidth: 152 }}>
-                <Select
+                <OptionSelect
                   aria-label={`${storeName} rollout`}
                   value={rolloutMode}
                   options={
@@ -1116,7 +1177,7 @@ function StorePipelineCard({
                 />
               </div>
               <Button
-                variant="primary"
+                variant="default"
                 disabled={
                   busy !== null || (selectedBuild ? !selectedBuild.ready : !manualBuild.trim())
                 }
@@ -1128,175 +1189,29 @@ function StorePipelineCard({
           </div>
 
           {/* Merged Store Listing, Media & Activity right on the same Publishing page */}
-          <Disclosure
+          <Accordion
             multiple
-            items={[
-              {
-                value: 'listing',
-                title: 'Store listing',
-                content: (
-                  <div className="ds-col" style={{ gap: 14 }}>
-                    <PublishListingPanel
-                      store={store}
-                      locale={locale}
-                      onLocaleChange={setLocale}
-                      listing={listing}
-                      loading={listingLoading}
-                      saving={busy === 'listing'}
-                      onRefresh={() => void loadListing()}
-                      onSave={async (input) => {
-                        setBusy('listing')
-                        setError(null)
-                        try {
-                          await actions.updateListing(input)
-                          await loadListing()
-                          showToast(`${storeName} listing saved`, 'success')
-                        } catch (err) {
-                          setError(errorText(err))
-                        } finally {
-                          setBusy(null)
-                        }
-                      }}
-                    />
-                    <div
-                      className="ds-col"
-                      style={{
-                        gap: 6,
-                        paddingTop: 12,
-                        borderTop: '1px solid var(--ds-border)',
-                      }}
-                    >
-                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>Store compliance URLs</span>
-                      <div className="ds-col">
-                        {storeCompliancePages.map((page, idx) => {
-                          const target = liveWebUrl
-                            ? `${liveWebUrl}${page.canonicalPath}`
-                            : page.canonicalPath
-                          return (
-                            <div
-                              key={page.id}
-                              className="ds-row-between"
-                              style={{
-                                gap: 8,
-                                padding: '6px 0',
-                                borderBottom:
-                                  idx < storeCompliancePages.length - 1
-                                    ? '1px solid var(--ds-border)'
-                                    : undefined,
-                              }}
-                            >
-                              <div className="ds-col" style={{ gap: 1, minWidth: 0 }}>
-                                <span style={{ fontSize: 12.5, fontWeight: 560 }}>
-                                  {page.title}
-                                </span>
-                                <span
-                                  className="ds-mono ds-truncate"
-                                  style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
-                                >
-                                  {page.canonicalPath}
-                                </span>
-                              </div>
-                              <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  aria-label={`Copy ${page.title} URL`}
-                                  onClick={() => {
-                                    void copyText(target)
-                                    showToast(`${page.title} URL copied`, 'success')
-                                  }}
-                                >
-                                  Copy
-                                </Button>
-                                {liveWebUrl ? (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    aria-label={`Open ${page.title}`}
-                                    onClick={() => void openExternalUrl(target)}
-                                  >
-                                    <Glyph name="external" size={13} />
-                                  </Button>
-                                ) : null}
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                ),
-              },
-              {
-                value: 'media',
-                title: 'Screenshots & video',
-                content: (
-                  <PublishMediaPanel
+            className="overflow-hidden rounded-xl border border-border bg-card px-4"
+          >
+            <AccordionItem value="listing">
+              <AccordionTrigger>Store listing</AccordionTrigger>
+              <AccordionContent>
+                <div className="ds-col" style={{ gap: 14 }}>
+                  <PublishListingPanel
                     store={store}
                     locale={locale}
+                    onLocaleChange={setLocale}
                     listing={listing}
                     loading={listingLoading}
-                    uploading={busy === 'media'}
+                    saving={busy === 'listing'}
                     onRefresh={() => void loadListing()}
-                    onUploadScreenshots={async (input) => {
-                      setBusy('media')
+                    onSave={async (input) => {
+                      setBusy('listing')
                       setError(null)
                       try {
-                        await actions.uploadScreenshots({ store, locale, ...input })
+                        await actions.updateListing(input)
                         await loadListing()
-                        showToast('Screenshots uploaded', 'success')
-                      } catch (err) {
-                        setError(errorText(err))
-                      } finally {
-                        setBusy(null)
-                      }
-                    }}
-                    onUploadVideo={async (input) => {
-                      setBusy('media')
-                      setError(null)
-                      try {
-                        await actions.uploadVideo({ locale, ...input })
-                        await loadListing()
-                        showToast('Video uploaded', 'success')
-                      } catch (err) {
-                        setError(errorText(err))
-                      } finally {
-                        setBusy(null)
-                      }
-                    }}
-                    onSavePlayVideoUrl={async (videoUrl) => {
-                      setBusy('media')
-                      setError(null)
-                      try {
-                        await actions.updateListing({ store: 'play', locale, videoUrl })
-                        await loadListing()
-                        showToast('Promo video saved', 'success')
-                      } catch (err) {
-                        setError(errorText(err))
-                      } finally {
-                        setBusy(null)
-                      }
-                    }}
-                    onDeleteMedia={async (target) => {
-                      setBusy('media')
-                      setError(null)
-                      try {
-                        if (target.store === 'apple') {
-                          await actions.deleteMediaAsset({
-                            store: 'apple',
-                            kind: target.kind,
-                            assetId: target.assetId,
-                          })
-                        } else {
-                          await actions.deleteMediaAsset({
-                            store: 'play',
-                            imageType: target.imageType,
-                            assetId: target.assetId,
-                            locale,
-                          })
-                        }
-                        await loadListing()
-                        showToast('Media removed', 'success')
+                        showToast(`${storeName} listing saved`, 'success')
                       } catch (err) {
                         setError(errorText(err))
                       } finally {
@@ -1304,176 +1219,315 @@ function StorePipelineCard({
                       }
                     }}
                   />
-                ),
-              },
-              {
-                value: 'activity',
-                title: `Activity & emails${storeEvents.length + storeInbox.length > 0 ? ` (${storeEvents.length + storeInbox.length})` : ''}`,
-                content: (
-                  <div className="ds-col" style={{ gap: 14 }}>
-                    {storeEvents.length > 0 ? (
-                      <div className="ds-col" style={{ gap: 10 }}>
-                        {storeEvents.slice(0, 10).map((ev) => {
-                          const info = statusMeta(ev.toStatus)
-                          const summary = ev.comment ? summarizeStoreFeedback(ev.comment) : ''
-                          return (
-                            <div key={ev.id} className="ds-publish-event">
+                  <div
+                    className="ds-col"
+                    style={{
+                      gap: 6,
+                      paddingTop: 12,
+                      borderTop: '1px solid var(--ds-border)',
+                    }}
+                  >
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Store compliance URLs</span>
+                    <div className="ds-col">
+                      {storeCompliancePages.map((page, idx) => {
+                        const target = liveWebUrl
+                          ? `${liveWebUrl}${page.canonicalPath}`
+                          : page.canonicalPath
+                        return (
+                          <div
+                            key={page.id}
+                            className="ds-row-between"
+                            style={{
+                              gap: 8,
+                              padding: '6px 0',
+                              borderBottom:
+                                idx < storeCompliancePages.length - 1
+                                  ? '1px solid var(--ds-border)'
+                                  : undefined,
+                            }}
+                          >
+                            <div className="ds-col" style={{ gap: 1, minWidth: 0 }}>
+                              <span style={{ fontSize: 12.5, fontWeight: 560 }}>{page.title}</span>
                               <span
-                                className={`ds-publish-dot is-${info.tone}`}
-                                style={{ marginTop: 5 }}
-                              />
-                              <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                                <div className="ds-row-between" style={{ gap: 8 }}>
-                                  <span style={{ fontSize: 12.5, fontWeight: 560 }}>
-                                    {ev.title}
-                                  </span>
-                                  <span
-                                    className="ds-tabular"
-                                    style={{
-                                      fontSize: 11,
-                                      color: 'var(--ds-ink-muted)',
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    {formatRelativeTime(ev.ts)}
-                                  </span>
-                                </div>
-                                <span style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
-                                  {sourceLabel(ev.source)}
-                                </span>
-                                {summary ? (
-                                  <span
-                                    style={{
-                                      fontSize: 12,
-                                      color: 'var(--ds-ink-secondary)',
-                                      lineHeight: 1.45,
-                                      overflowWrap: 'anywhere',
-                                    }}
-                                  >
-                                    {summary}
-                                  </span>
-                                ) : null}
-                              </div>
+                                className="ds-mono ds-truncate"
+                                style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
+                              >
+                                {page.canonicalPath}
+                              </span>
                             </div>
-                          )
-                        })}
-                      </div>
-                    ) : null}
-
-                    {storeInbox.length > 0 ? (
-                      <div className="ds-col" style={{ gap: 0 }}>
-                        {storeInbox.slice(0, 5).map((m) => {
-                          const expanded = expandedEmailId === m.id
-                          const body = loadedEmailBodies[m.id] ?? m.bodyText
-                          const display = expanded
-                            ? stripEmailNoise(body || m.snippet)
-                            : summarizeStoreFeedback(body || m.snippet)
-                          return (
-                            <div key={m.id} className="ds-pubpage-email-row">
-                              <button
-                                type="button"
-                                className="ds-btn"
-                                onClick={() => void handleToggleEmail(m)}
-                                style={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'stretch',
-                                  gap: 3,
-                                  padding: 0,
-                                  background: 'transparent',
-                                  textAlign: 'left',
+                            <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Copy ${page.title} URL`}
+                                onClick={() => {
+                                  void copyText(target)
+                                  showToast(`${page.title} URL copied`, 'success')
                                 }}
                               >
-                                <div className="ds-row-between" style={{ gap: 8 }}>
-                                  <span
-                                    className="ds-truncate"
-                                    style={{ fontSize: 12.5, fontWeight: 560 }}
-                                  >
-                                    {m.subject}
-                                  </span>
-                                  <span
-                                    className="ds-tabular"
-                                    style={{
-                                      fontSize: 11,
-                                      color: 'var(--ds-ink-muted)',
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    {formatRelativeTime(m.receivedAt)}
-                                  </span>
-                                </div>
+                                Copy
+                              </Button>
+                              {liveWebUrl ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Open ${page.title}`}
+                                  onClick={() => void openExternalUrl(target)}
+                                >
+                                  <Glyph name="external" size={13} />
+                                </Button>
+                              ) : null}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+
+            <AccordionItem value="media">
+              <AccordionTrigger>Screenshots &amp; video</AccordionTrigger>
+              <AccordionContent>
+                <PublishMediaPanel
+                  store={store}
+                  locale={locale}
+                  listing={listing}
+                  loading={listingLoading}
+                  uploading={busy === 'media'}
+                  onRefresh={() => void loadListing()}
+                  onUploadScreenshots={async (input) => {
+                    setBusy('media')
+                    setError(null)
+                    try {
+                      await actions.uploadScreenshots({ store, locale, ...input })
+                      await loadListing()
+                      showToast('Screenshots uploaded', 'success')
+                    } catch (err) {
+                      setError(errorText(err))
+                    } finally {
+                      setBusy(null)
+                    }
+                  }}
+                  onUploadVideo={async (input) => {
+                    setBusy('media')
+                    setError(null)
+                    try {
+                      await actions.uploadVideo({ locale, ...input })
+                      await loadListing()
+                      showToast('Video uploaded', 'success')
+                    } catch (err) {
+                      setError(errorText(err))
+                    } finally {
+                      setBusy(null)
+                    }
+                  }}
+                  onSavePlayVideoUrl={async (videoUrl) => {
+                    setBusy('media')
+                    setError(null)
+                    try {
+                      await actions.updateListing({ store: 'play', locale, videoUrl })
+                      await loadListing()
+                      showToast('Promo video saved', 'success')
+                    } catch (err) {
+                      setError(errorText(err))
+                    } finally {
+                      setBusy(null)
+                    }
+                  }}
+                  onDeleteMedia={async (target) => {
+                    setBusy('media')
+                    setError(null)
+                    try {
+                      if (target.store === 'apple') {
+                        await actions.deleteMediaAsset({
+                          store: 'apple',
+                          kind: target.kind,
+                          assetId: target.assetId,
+                        })
+                      } else {
+                        await actions.deleteMediaAsset({
+                          store: 'play',
+                          imageType: target.imageType,
+                          assetId: target.assetId,
+                          locale,
+                        })
+                      }
+                      await loadListing()
+                      showToast('Media removed', 'success')
+                    } catch (err) {
+                      setError(errorText(err))
+                    } finally {
+                      setBusy(null)
+                    }
+                  }}
+                />
+              </AccordionContent>
+            </AccordionItem>
+
+            <AccordionItem value="activity">
+              <AccordionTrigger>
+                {`Activity & emails${storeEvents.length + storeInbox.length > 0 ? ` (${storeEvents.length + storeInbox.length})` : ''}`}
+              </AccordionTrigger>
+              <AccordionContent>
+                <div className="ds-col" style={{ gap: 14 }}>
+                  {storeEvents.length > 0 ? (
+                    <div className="ds-col" style={{ gap: 10 }}>
+                      {storeEvents.slice(0, 10).map((ev) => {
+                        const info = statusMeta(ev.toStatus)
+                        const summary = ev.comment ? summarizeStoreFeedback(ev.comment) : ''
+                        return (
+                          <div key={ev.id} className="ds-publish-event">
+                            <span
+                              className={`ds-publish-dot is-${info.tone}`}
+                              style={{ marginTop: 5 }}
+                            />
+                            <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                              <div className="ds-row-between" style={{ gap: 8 }}>
+                                <span style={{ fontSize: 12.5, fontWeight: 560 }}>{ev.title}</span>
                                 <span
-                                  className={expanded ? undefined : 'ds-truncate'}
+                                  className="ds-tabular"
                                   style={{
-                                    fontSize: 11.5,
-                                    lineHeight: 1.45,
+                                    fontSize: 11,
                                     color: 'var(--ds-ink-muted)',
-                                    whiteSpace: expanded ? 'pre-wrap' : undefined,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {formatRelativeTime(ev.ts)}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
+                                {sourceLabel(ev.source)}
+                              </span>
+                              {summary ? (
+                                <span
+                                  style={{
+                                    fontSize: 12,
+                                    color: 'var(--ds-ink-secondary)',
+                                    lineHeight: 1.45,
                                     overflowWrap: 'anywhere',
                                   }}
                                 >
-                                  {display}
-                                </span>
-                              </button>
-                              {expanded && loadingEmailId === m.id ? (
-                                <span style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
-                                  Loading full email…
-                                </span>
-                              ) : null}
-                              {expanded && emailErrors[m.id] ? (
-                                <span style={{ fontSize: 11, color: 'var(--ds-error)' }}>
-                                  {emailErrors[m.id]}
+                                  {summary}
                                 </span>
                               ) : null}
                             </div>
-                          )
-                        })}
-                      </div>
-                    ) : null}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : null}
 
-                    {storeEvents.length === 0 && storeInbox.length === 0 ? (
-                      <span style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)' }}>
-                        No store activity yet.
-                      </span>
-                    ) : null}
-                  </div>
-                ),
-              },
-              ...(store === 'play' && config.notificationEmail
-                ? [
-                    {
-                      value: 'notifications',
-                      title: 'Email notifications',
-                      content: (
-                        <div className="ds-col" style={{ gap: 8 }}>
-                          <span
-                            style={{ fontSize: 12, color: 'var(--ds-ink-muted)', lineHeight: 1.45 }}
-                          >
-                            Add this address under Play Console → Users and permissions → Email
-                            recipients to auto-capture rejections and live notices.
-                          </span>
-                          <div className="ds-row-between" style={{ gap: 8 }}>
-                            <span className="ds-mono ds-truncate" style={{ fontSize: 11.5 }}>
-                              {config.notificationEmail}
-                            </span>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => {
-                                void copyText(config.notificationEmail!)
-                                showToast('Notification email copied', 'success')
+                  {storeInbox.length > 0 ? (
+                    <div className="ds-col" style={{ gap: 0 }}>
+                      {storeInbox.slice(0, 5).map((m) => {
+                        const expanded = expandedEmailId === m.id
+                        const body = loadedEmailBodies[m.id] ?? m.bodyText
+                        const display = expanded
+                          ? stripEmailNoise(body || m.snippet)
+                          : summarizeStoreFeedback(body || m.snippet)
+                        return (
+                          <div key={m.id} className="ds-pubpage-email-row">
+                            <button
+                              type="button"
+                              className="ds-btn"
+                              onClick={() => void handleToggleEmail(m)}
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'stretch',
+                                gap: 3,
+                                padding: 0,
+                                background: 'transparent',
+                                textAlign: 'left',
                               }}
                             >
-                              Copy
-                            </Button>
+                              <div className="ds-row-between" style={{ gap: 8 }}>
+                                <span
+                                  className="ds-truncate"
+                                  style={{ fontSize: 12.5, fontWeight: 560 }}
+                                >
+                                  {m.subject}
+                                </span>
+                                <span
+                                  className="ds-tabular"
+                                  style={{
+                                    fontSize: 11,
+                                    color: 'var(--ds-ink-muted)',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {formatRelativeTime(m.receivedAt)}
+                                </span>
+                              </div>
+                              <span
+                                className={expanded ? undefined : 'ds-truncate'}
+                                style={{
+                                  fontSize: 11.5,
+                                  lineHeight: 1.45,
+                                  color: 'var(--ds-ink-muted)',
+                                  whiteSpace: expanded ? 'pre-wrap' : undefined,
+                                  overflowWrap: 'anywhere',
+                                }}
+                              >
+                                {display}
+                              </span>
+                            </button>
+                            {expanded && loadingEmailId === m.id ? (
+                              <span style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
+                                Loading full email…
+                              </span>
+                            ) : null}
+                            {expanded && emailErrors[m.id] ? (
+                              <span style={{ fontSize: 11, color: 'var(--ds-error)' }}>
+                                {emailErrors[m.id]}
+                              </span>
+                            ) : null}
                           </div>
-                        </div>
-                      ),
-                    },
-                  ]
-                : []),
-            ]}
-          />
+                        )
+                      })}
+                    </div>
+                  ) : null}
+
+                  {storeEvents.length === 0 && storeInbox.length === 0 ? (
+                    <span style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)' }}>
+                      No store activity yet.
+                    </span>
+                  ) : null}
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+
+            {store === 'play' && config.notificationEmail ? (
+              <AccordionItem value="notifications">
+                <AccordionTrigger>Email notifications</AccordionTrigger>
+                <AccordionContent>
+                  <div className="ds-col" style={{ gap: 8 }}>
+                    <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)', lineHeight: 1.45 }}>
+                      Add this address under Play Console → Users and permissions → Email recipients
+                      to auto-capture rejections and live notices.
+                    </span>
+                    <div className="ds-row-between" style={{ gap: 8 }}>
+                      <span className="ds-mono ds-truncate" style={{ fontSize: 11.5 }}>
+                        {config.notificationEmail}
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          void copyText(config.notificationEmail!)
+                          showToast('Notification email copied', 'success')
+                        }}
+                      >
+                        Copy
+                      </Button>
+                    </div>
+                  </div>
+                </AccordionContent>
+              </AccordionItem>
+            ) : null}
+          </Accordion>
         </>
       )}
 
@@ -1502,10 +1556,10 @@ function StorePipelineCard({
               </AlertDialog.Close>
               <Button
                 variant="destructive"
-                loading={busy === 'cancel'}
+                disabled={busy === 'cancel'}
                 onClick={() => void handleCancel()}
               >
-                Cancel review
+                {busy === 'cancel' ? 'Canceling…' : 'Cancel review'}
               </Button>
             </div>
           </AlertDialog.Popup>
@@ -1635,9 +1689,9 @@ function PublishingWorkspaceInner({
                   className="ds-pubpage-card"
                   aria-label={`Loading ${store === 'apple' ? 'App Store' : 'Google Play'}`}
                 >
-                  <Skeleton height={24} width={160} />
-                  <Skeleton height={44} />
-                  <Skeleton height={64} />
+                  <Skeleton className="h-6 w-40" />
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-16 w-full" />
                 </section>
               ))}
             </div>

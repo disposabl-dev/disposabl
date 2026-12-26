@@ -1,4 +1,4 @@
-import { Segmented } from '@disposabl/legacy-ui/client/ui'
+import { Segmented } from '../ui/segmented'
 import { platform, useCommand, useCommandShortcut, usePathname, useSafeAreaInsets } from 'one'
 import { Menu, Tooltip } from 'one/ui'
 import { useState, type ReactNode } from 'react'

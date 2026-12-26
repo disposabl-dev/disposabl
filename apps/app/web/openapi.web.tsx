@@ -1,10 +1,11 @@
 import '../components/design/tokens.css'
-import { OpenApiPage } from '@disposabl/legacy-ui/client/openapi'
-import { project } from '@disposabl/legacy-ui/features'
-import { Head, useLoader, watchFile } from 'one'
-import { parseOpenApiSpec } from '@disposabl/legacy-ui/client/openapi/helpers'
+import { OpenApiPage } from '@disposabl/kit/client/openapi'
+import { parseOpenApiSpec } from '@disposabl/kit/client/openapi/helpers'
 import { collectDocs } from '@disposabl/kit/scripts/docs-build'
 import { collectOpenApiSpec } from '@disposabl/kit/scripts/openapi-build'
+import { Head, useLoader, watchFile } from 'one'
+import { DisposablMark } from '../components/design/Brand'
+import { project } from '../lib/features'
 
 export const hydrate = 'intent' as const
 
@@ -30,7 +31,7 @@ export default function OpenApiRoute() {
         <link rel="alternate" type="text/markdown" href="/openapi.md" />
         <link rel="alternate" type="text/plain" href="/llms.txt" />
       </Head>
-      <OpenApiPage document={document} hasDocs={hasDocs} />
+      <OpenApiPage document={document} logo={<DisposablMark size={24} />} hasDocs={hasDocs} />
     </>
   )
 }

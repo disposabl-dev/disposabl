@@ -1,14 +1,3 @@
-import {
-  Badge,
-  Banner,
-  Button,
-  EmptyState,
-  Field,
-  Input,
-  Select,
-  Skeleton,
-  SwitchRow,
-} from '@disposabl/legacy-ui/client/ui'
 import { AlertDialog } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { pickDocuments } from '../../lib/native'
@@ -23,6 +12,59 @@ import {
   type StoreListingSnapshot,
   type StoreMediaAssetItem,
 } from '../../lib/publishingData'
+import { Badge } from '../ui/badge'
+import { Banner } from '../ui/banner'
+import { Button } from '../ui/button'
+import { EmptyState } from '../ui/empty-state'
+import { Field, FieldDescription, FieldLabel } from '../ui/field'
+import { Input } from '../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import { Skeleton } from '../ui/skeleton'
+import { SwitchRow } from '../ui/switch-row'
+
+const BADGE_TONE_CLASS = {
+  neutral: 'border-transparent bg-secondary text-muted-foreground',
+  success: 'border-transparent bg-[light-dark(#e7f5ed,#10261b)] text-[light-dark(#146c43,#34d399)]',
+  warning: 'border-transparent bg-[light-dark(#fef5e1,#2e1f07)] text-[light-dark(#9a4d04,#fbbf24)]',
+  danger: 'border-transparent bg-[light-dark(#fef1f2,#2b1215)] text-[light-dark(#b91c2e,#ff6b7a)]',
+} as const
+
+function OptionSelect({
+  value,
+  options,
+  onChange,
+  disabled,
+  'aria-label': ariaLabel,
+}: {
+  value: string
+  options: ReadonlyArray<{ value: string; label: string }>
+  onChange: (next: string) => void
+  disabled?: boolean
+  'aria-label'?: string
+}) {
+  return (
+    <Select
+      presentation="adaptive"
+      items={options.map((opt) => ({ value: opt.value, label: opt.label }))}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => {
+        if (typeof next === 'string' && next !== value) onChange(next)
+      }}
+    >
+      <SelectTrigger aria-label={ariaLabel}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value} label={opt.label}>
+            {opt.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
 
 export type PickedStoreFile = {
   uri: string
@@ -171,7 +213,13 @@ export function PublishMediaPanel({
           {item.fileName || item.id}
         </span>
         <div className="ds-row-between" style={{ gap: 6 }}>
-          {item.state ? <Badge tone={stateTone(item.state)}>{item.state}</Badge> : <span />}
+          {item.state ? (
+            <Badge variant="secondary" className={BADGE_TONE_CLASS[stateTone(item.state)]}>
+              {item.state}
+            </Badge>
+          ) : (
+            <span />
+          )}
           {subtitle ? (
             <span className="ds-tabular" style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
               {subtitle}
@@ -179,13 +227,9 @@ export function PublishMediaPanel({
           ) : null}
         </div>
       </div>
-      <Button
-        label="Remove"
-        variant="ghost"
-        size="sm"
-        disabled={uploading || deleting}
-        onClick={onRemove}
-      />
+      <Button variant="ghost" size="sm" disabled={uploading || deleting} onClick={onRemove}>
+        Remove
+      </Button>
     </div>
   )
 
@@ -195,16 +239,13 @@ export function PublishMediaPanel({
       <div className="ds-publish-card">
         <div className="ds-row-between" style={{ gap: 8 }}>
           <span className="ds-publish-section-title">Upload screenshots</span>
-          <Button
-            label="Refresh"
-            variant="secondary"
-            size="sm"
-            disabled={loading || uploading}
-            onClick={onRefresh}
-          />
+          <Button variant="secondary" size="sm" disabled={loading || uploading} onClick={onRefresh}>
+            Refresh
+          </Button>
         </div>
-        <Field label={store === 'apple' ? 'Device display' : 'Graphic slot'}>
-          <Select
+        <Field>
+          <FieldLabel>{store === 'apple' ? 'Device display' : 'Graphic slot'}</FieldLabel>
+          <OptionSelect
             aria-label={
               store === 'apple' ? 'Apple screenshot display type' : 'Google Play graphic slot'
             }
@@ -222,13 +263,13 @@ export function PublishMediaPanel({
         />
         <div className="ds-row" style={{ justifyContent: 'flex-end' }}>
           <Button
-            label={uploading ? 'Uploading…' : 'Choose screenshots'}
-            variant="primary"
+            variant="default"
             size="sm"
-            loading={uploading}
             disabled={uploading}
             onClick={() => void handlePickScreenshots()}
-          />
+          >
+            {uploading ? 'Uploading…' : 'Choose screenshots'}
+          </Button>
         </div>
       </div>
 
@@ -240,8 +281,9 @@ export function PublishMediaPanel({
         {store === 'apple' ? (
           <>
             <div className="ds-publish-two-col">
-              <Field label="Preview size">
-                <Select
+              <Field>
+                <FieldLabel>Preview size</FieldLabel>
+                <OptionSelect
                   aria-label="Apple App Preview size"
                   value={previewType}
                   options={[...APPLE_PREVIEW_OPTIONS]}
@@ -249,7 +291,8 @@ export function PublishMediaPanel({
                   disabled={uploading}
                 />
               </Field>
-              <Field label="Poster frame">
+              <Field>
+                <FieldLabel>Poster frame</FieldLabel>
                 <Input
                   aria-label="Poster frame timecode"
                   value={posterTimeCode}
@@ -264,21 +307,19 @@ export function PublishMediaPanel({
                 MP4/MOV · 15–30s · 30 fps · H.264
               </span>
               <Button
-                label={uploading ? 'Uploading…' : 'Upload video'}
                 variant="secondary"
                 size="sm"
-                loading={uploading}
                 disabled={uploading}
                 onClick={() => void handlePickVideo()}
-              />
+              >
+                {uploading ? 'Uploading…' : 'Upload video'}
+              </Button>
             </div>
           </>
         ) : (
           <>
-            <Field
-              label="YouTube URL"
-              hint="Google Play API links promo videos from YouTube rather than raw MP4 uploads."
-            >
+            <Field>
+              <FieldLabel>YouTube URL</FieldLabel>
               <Input
                 aria-label="Google Play promo YouTube URL"
                 value={playVideoUrl}
@@ -286,15 +327,19 @@ export function PublishMediaPanel({
                 placeholder="https://youtu.be/..."
                 className="ds-publish-input"
               />
+              <FieldDescription>
+                Google Play API links promo videos from YouTube rather than raw MP4 uploads.
+              </FieldDescription>
             </Field>
             <div className="ds-row" style={{ justifyContent: 'flex-end' }}>
               <Button
-                label="Save video URL"
                 variant="secondary"
                 size="sm"
                 disabled={uploading}
                 onClick={() => void onSavePlayVideoUrl(playVideoUrl.trim())}
-              />
+              >
+                Save video URL
+              </Button>
             </div>
           </>
         )}
@@ -303,8 +348,8 @@ export function PublishMediaPanel({
       {/* Live uploaded library */}
       {loading && !listing ? (
         <div className="ds-publish-card">
-          <Skeleton height={84} />
-          <Skeleton height={84} />
+          <Skeleton className="h-[84px] w-full" />
+          <Skeleton className="h-[84px] w-full" />
         </div>
       ) : isApple(store, listing) ? (
         <>
@@ -321,7 +366,7 @@ export function PublishMediaPanel({
                 <span className="ds-publish-section-title">
                   {displayTypeLabel('apple', set.displayType)}
                 </span>
-                <Badge tone="neutral">
+                <Badge variant="secondary" className={BADGE_TONE_CLASS.neutral}>
                   <span className="ds-tabular">{set.count}</span>
                 </Badge>
               </div>
@@ -355,7 +400,7 @@ export function PublishMediaPanel({
                 <span className="ds-publish-section-title">
                   Preview · {displayTypeLabel('apple', set.previewType)}
                 </span>
-                <Badge tone="neutral">
+                <Badge variant="secondary" className={BADGE_TONE_CLASS.neutral}>
                   <span className="ds-tabular">{set.count}</span>
                 </Badge>
               </div>
@@ -389,11 +434,10 @@ export function PublishMediaPanel({
               <div className="ds-row-between" style={{ gap: 8 }}>
                 <span className="ds-publish-section-title">{slot.label}</span>
                 <div className="ds-row" style={{ gap: 8 }}>
-                  <Badge tone="neutral">
+                  <Badge variant="secondary" className={BADGE_TONE_CLASS.neutral}>
                     <span className="ds-tabular">{count}</span>
                   </Badge>
                   <Button
-                    label="Clear"
                     variant="ghost"
                     size="sm"
                     disabled={uploading || deleting}
@@ -404,7 +448,9 @@ export function PublishMediaPanel({
                         label: slot.label,
                       })
                     }
-                  />
+                  >
+                    Clear
+                  </Button>
                 </div>
               </div>
               {items.length ? (
@@ -453,12 +499,13 @@ export function PublishMediaPanel({
                 Cancel
               </AlertDialog.Close>
               <Button
-                label={deleting ? 'Removing…' : 'Remove'}
                 variant="destructive"
                 size="sm"
-                loading={deleting}
+                disabled={deleting}
                 onClick={() => void confirmDelete()}
-              />
+              >
+                {deleting ? 'Removing…' : 'Remove'}
+              </Button>
             </div>
           </AlertDialog.Popup>
         </AlertDialog.Viewport>

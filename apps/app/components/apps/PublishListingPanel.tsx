@@ -1,16 +1,3 @@
-import {
-  Badge,
-  Banner,
-  Button,
-  Field,
-  GroupedList,
-  Input,
-  ListRow,
-  Select,
-  Skeleton,
-  SwitchRow,
-  TextArea,
-} from '@disposabl/legacy-ui/client/ui'
 import { useEffect, useMemo, useState } from 'react'
 import {
   type AppleListingSnapshot,
@@ -19,6 +6,59 @@ import {
   type StoreKind,
   type StoreListingSnapshot,
 } from '../../lib/publishingData'
+import { Badge } from '../ui/badge'
+import { Banner } from '../ui/banner'
+import { Button } from '../ui/button'
+import { Field, FieldDescription, FieldLabel } from '../ui/field'
+import { GroupedList, ListRow } from '../ui/grouped-list'
+import { Input } from '../ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import { Skeleton } from '../ui/skeleton'
+import { SwitchRow } from '../ui/switch-row'
+import { Textarea } from '../ui/textarea'
+
+const BADGE_TONE_CLASS = {
+  neutral: 'border-transparent bg-secondary text-muted-foreground',
+  info: 'border-transparent bg-[light-dark(#eef5ff,#111f33)] text-[light-dark(#1d5fb8,#6bb3ff)]',
+  success: 'border-transparent bg-[light-dark(#e7f5ed,#10261b)] text-[light-dark(#146c43,#34d399)]',
+} as const
+
+function OptionSelect({
+  value,
+  options,
+  onChange,
+  disabled,
+  'aria-label': ariaLabel,
+}: {
+  value: string
+  options: ReadonlyArray<{ value: string; label: string }>
+  onChange: (next: string) => void
+  disabled?: boolean
+  'aria-label'?: string
+}) {
+  return (
+    <Select
+      presentation="adaptive"
+      items={options.map((opt) => ({ value: opt.value, label: opt.label }))}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => {
+        if (typeof next === 'string' && next !== value) onChange(next)
+      }}
+    >
+      <SelectTrigger aria-label={ariaLabel}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value} label={opt.label}>
+            {opt.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
 
 function isAppleListing(
   store: StoreKind,
@@ -213,7 +253,7 @@ export function PublishListingPanel({
       <div className="ds-publish-card">
         <div className="ds-row-between" style={{ gap: 8 }}>
           <div style={{ minWidth: 128 }}>
-            <Select
+            <OptionSelect
               aria-label="Store listing locale"
               value={locale}
               options={localeOptions}
@@ -222,38 +262,36 @@ export function PublishListingPanel({
             />
           </div>
           <div className="ds-row" style={{ gap: 8 }}>
+            <Button variant="secondary" size="sm" disabled={loading || saving} onClick={onRefresh}>
+              Refresh
+            </Button>
             <Button
-              label="Refresh"
-              variant="secondary"
+              variant="default"
               size="sm"
-              disabled={loading || saving}
-              onClick={onRefresh}
-            />
-            <Button
-              label={saving ? 'Saving…' : 'Save listing'}
-              variant="primary"
-              size="sm"
-              loading={saving}
               disabled={loading || saving}
               onClick={() => void handleSave()}
-            />
+            >
+              {saving ? 'Saving…' : 'Save listing'}
+            </Button>
           </div>
         </div>
         {store === 'apple' && isAppleListing(store, listing) && listing.versions[0] ? (
           <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <Badge tone="neutral">
+            <Badge variant="secondary" className={BADGE_TONE_CLASS.neutral}>
               <span className="ds-tabular">v{listing.versions[0].versionName}</span>
             </Badge>
-            <Badge tone="info">{listing.versions[0].rawState}</Badge>
+            <Badge variant="secondary" className={BADGE_TONE_CLASS.info}>
+              {listing.versions[0].rawState}
+            </Badge>
           </div>
         ) : null}
       </div>
 
       {loading && !listing ? (
         <div className="ds-publish-card">
-          <Skeleton height={38} />
-          <Skeleton height={38} />
-          <Skeleton height={96} />
+          <Skeleton className="h-[38px] w-full" />
+          <Skeleton className="h-[38px] w-full" />
+          <Skeleton className="h-24 w-full" />
         </div>
       ) : (
         <>
@@ -288,7 +326,7 @@ export function PublishListingPanel({
                 </Field>
                 <Field>
                   <CounterLabel label="Promotional text" count={promotionalText.length} max={170} />
-                  <TextArea
+                  <Textarea
                     aria-label="Promotional text"
                     value={promotionalText}
                     onValueChange={(v) => setPromotionalText(v.slice(0, 170))}
@@ -326,7 +364,7 @@ export function PublishListingPanel({
                 count={description.length}
                 max={4000}
               />
-              <TextArea
+              <Textarea
                 aria-label={store === 'apple' ? 'Description' : 'Full description'}
                 value={description}
                 onValueChange={(v) => setDescription(v.slice(0, 4000))}
@@ -342,15 +380,17 @@ export function PublishListingPanel({
             </span>
             {store === 'play' ? (
               <div className="ds-publish-two-col">
-                <Field label="Track">
-                  <Select
+                <Field>
+                  <FieldLabel>Track</FieldLabel>
+                  <OptionSelect
                     aria-label="Google Play track"
                     value={track}
                     options={trackOptions}
                     onChange={setTrack}
                   />
                 </Field>
-                <Field label="Version code">
+                <Field>
+                  <FieldLabel>Version code</FieldLabel>
                   <Input
                     aria-label="Version code"
                     value={versionCode}
@@ -368,7 +408,7 @@ export function PublishListingPanel({
                 count={whatsNew.length}
                 max={store === 'apple' ? 4000 : 500}
               />
-              <TextArea
+              <Textarea
                 aria-label="Listing What's New"
                 value={whatsNew}
                 onValueChange={(v) => setWhatsNew(v.slice(0, store === 'apple' ? 4000 : 500))}
@@ -380,7 +420,8 @@ export function PublishListingPanel({
             {store === 'apple' ? (
               <>
                 <div className="ds-publish-two-col">
-                  <Field label="Support URL">
+                  <Field>
+                    <FieldLabel>Support URL</FieldLabel>
                     <Input
                       aria-label="Support URL"
                       value={supportUrl}
@@ -389,7 +430,8 @@ export function PublishListingPanel({
                       className="ds-publish-input"
                     />
                   </Field>
-                  <Field label="Marketing URL">
+                  <Field>
+                    <FieldLabel>Marketing URL</FieldLabel>
                     <Input
                       aria-label="Marketing URL"
                       value={marketingUrl}
@@ -399,7 +441,8 @@ export function PublishListingPanel({
                     />
                   </Field>
                 </div>
-                <Field label="Privacy policy URL">
+                <Field>
+                  <FieldLabel>Privacy policy URL</FieldLabel>
                   <Input
                     aria-label="Privacy policy URL"
                     value={privacyPolicyUrl}
@@ -409,7 +452,8 @@ export function PublishListingPanel({
                   />
                 </Field>
                 <div className="ds-publish-two-col">
-                  <Field label="Primary category">
+                  <Field>
+                    <FieldLabel>Primary category</FieldLabel>
                     <Input
                       aria-label="Primary category"
                       value={primaryCategory}
@@ -418,7 +462,8 @@ export function PublishListingPanel({
                       className="ds-publish-input ds-mono"
                     />
                   </Field>
-                  <Field label="Secondary category">
+                  <Field>
+                    <FieldLabel>Secondary category</FieldLabel>
                     <Input
                       aria-label="Secondary category"
                       value={secondaryCategory}
@@ -428,7 +473,8 @@ export function PublishListingPanel({
                     />
                   </Field>
                 </div>
-                <Field label="Copyright">
+                <Field>
+                  <FieldLabel>Copyright</FieldLabel>
                   <Input
                     aria-label="Copyright"
                     value={copyright}
@@ -440,10 +486,8 @@ export function PublishListingPanel({
               </>
             ) : (
               <>
-                <Field
-                  label="Promo video URL"
-                  hint="Google Play requires a public or unlisted YouTube link."
-                >
+                <Field>
+                  <FieldLabel>Promo video URL</FieldLabel>
                   <Input
                     aria-label="Google Play promo video URL"
                     value={videoUrl}
@@ -451,9 +495,13 @@ export function PublishListingPanel({
                     placeholder="https://youtu.be/..."
                     className="ds-publish-input"
                   />
+                  <FieldDescription>
+                    Google Play requires a public or unlisted YouTube link.
+                  </FieldDescription>
                 </Field>
                 <div className="ds-publish-two-col">
-                  <Field label="Default language">
+                  <Field>
+                    <FieldLabel>Default language</FieldLabel>
                     <Input
                       aria-label="Default language"
                       value={defaultLanguage}
@@ -462,7 +510,8 @@ export function PublishListingPanel({
                       className="ds-publish-input"
                     />
                   </Field>
-                  <Field label="Contact phone">
+                  <Field>
+                    <FieldLabel>Contact phone</FieldLabel>
                     <Input
                       aria-label="Contact phone"
                       value={contactPhone}
@@ -473,7 +522,8 @@ export function PublishListingPanel({
                   </Field>
                 </div>
                 <div className="ds-publish-two-col">
-                  <Field label="Contact email">
+                  <Field>
+                    <FieldLabel>Contact email</FieldLabel>
                     <Input
                       aria-label="Contact email"
                       value={contactEmail}
@@ -482,7 +532,8 @@ export function PublishListingPanel({
                       className="ds-publish-input"
                     />
                   </Field>
-                  <Field label="Website">
+                  <Field>
+                    <FieldLabel>Website</FieldLabel>
                     <Input
                       aria-label="Contact website"
                       value={contactWebsite}
@@ -501,7 +552,7 @@ export function PublishListingPanel({
               <span className="ds-publish-section-title">App Review details</span>
               <Field>
                 <CounterLabel label="Reviewer notes" count={reviewNotes.length} max={4000} />
-                <TextArea
+                <Textarea
                   aria-label="Listing reviewer notes"
                   value={reviewNotes}
                   onValueChange={(v) => setReviewNotes(v.slice(0, 4000))}
@@ -517,7 +568,8 @@ export function PublishListingPanel({
               />
               {demoRequired ? (
                 <div className="ds-publish-two-col">
-                  <Field label="Demo username">
+                  <Field>
+                    <FieldLabel>Demo username</FieldLabel>
                     <Input
                       aria-label="Demo account username"
                       value={demoUser}
@@ -526,7 +578,8 @@ export function PublishListingPanel({
                       className="ds-publish-input"
                     />
                   </Field>
-                  <Field label="Demo password">
+                  <Field>
+                    <FieldLabel>Demo password</FieldLabel>
                     <Input
                       aria-label="Demo account password"
                       value={demoPassword}
@@ -543,7 +596,8 @@ export function PublishListingPanel({
                 </div>
               ) : null}
               <div className="ds-publish-two-col">
-                <Field label="First name">
+                <Field>
+                  <FieldLabel>First name</FieldLabel>
                   <Input
                     aria-label="Review contact first name"
                     value={contactFirstName}
@@ -551,7 +605,8 @@ export function PublishListingPanel({
                     className="ds-publish-input"
                   />
                 </Field>
-                <Field label="Last name">
+                <Field>
+                  <FieldLabel>Last name</FieldLabel>
                   <Input
                     aria-label="Review contact last name"
                     value={contactLastName}
@@ -561,7 +616,8 @@ export function PublishListingPanel({
                 </Field>
               </div>
               <div className="ds-publish-two-col">
-                <Field label="Email">
+                <Field>
+                  <FieldLabel>Email</FieldLabel>
                   <Input
                     aria-label="Review contact email"
                     value={contactEmail}
@@ -569,7 +625,8 @@ export function PublishListingPanel({
                     className="ds-publish-input"
                   />
                 </Field>
-                <Field label="Phone">
+                <Field>
+                  <FieldLabel>Phone</FieldLabel>
                   <Input
                     aria-label="Review contact phone"
                     value={contactPhone}
@@ -596,7 +653,14 @@ export function PublishListingPanel({
                       }
                       trailing={
                         top?.versionCodes[0] ? (
-                          <Badge tone={t.track === 'production' ? 'success' : 'neutral'}>
+                          <Badge
+                            variant="secondary"
+                            className={
+                              t.track === 'production'
+                                ? BADGE_TONE_CLASS.success
+                                : BADGE_TONE_CLASS.neutral
+                            }
+                          >
                             <span className="ds-tabular">#{top.versionCodes[0]}</span>
                           </Badge>
                         ) : undefined

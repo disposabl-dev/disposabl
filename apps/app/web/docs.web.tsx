@@ -1,12 +1,13 @@
 import '../components/design/tokens.css'
-import { version as kitVersion } from '../../../node_modules/@disposabl/kit/package.json'
-import { DocsPage } from '@disposabl/legacy-ui/client/docs'
-import { docsMarkdownComponents } from '@disposabl/legacy-ui/client/docs/components'
-import { apiEnabled, project } from '@disposabl/legacy-ui/features'
+import { DocsPage } from '@disposabl/kit/client/docs'
+import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
+import { collectDocs, resolveDocByPath } from '@disposabl/kit/scripts/docs-build'
 import { Head, useLoader, watchFile, type LoaderProps } from 'one'
 import { renderMarkdown } from 'one/markdown'
-import { collectDocs, resolveDocByPath } from '@disposabl/kit/scripts/docs-build'
+import { version as kitVersion } from '../../../node_modules/@disposabl/kit/package.json'
+import { DisposablMark } from '../components/design/Brand'
 import { rewriteAgentDocLinks } from '../lib/agentDocs'
+import { apiEnabled, project } from '../lib/features'
 
 export const hydrate = 'intent' as const
 
@@ -63,7 +64,12 @@ export default function DocsRoute() {
         <link rel="alternate" type="text/markdown" href={page.mdHref} />
         <link rel="alternate" type="text/plain" href="/llms.txt" />
       </Head>
-      <DocsPage site={site} page={page} initialSearchIndex={searchIndex} />
+      <DocsPage
+        site={site}
+        page={page}
+        logo={<DisposablMark size={24} />}
+        initialSearchIndex={searchIndex}
+      />
     </>
   )
 }

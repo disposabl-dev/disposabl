@@ -1,4 +1,4 @@
-import { ModalClose } from '@disposabl/legacy-ui/client/ui'
+import { ModalClose } from '../ui/modal-close'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { Dialog, SafeArea, Scroll } from 'one/ui'
 import { useMemo, useState } from 'react'

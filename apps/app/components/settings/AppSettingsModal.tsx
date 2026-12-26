@@ -1,9 +1,15 @@
 import {
-  AlertDialog as KitAlertDialog,
-  Button,
-  ModalClose,
-  Segmented,
-} from '@disposabl/legacy-ui/client/ui'
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../ui/alert-dialog'
+import { Button } from '../ui/button'
+import { ModalClose } from '../ui/modal-close'
+import { Segmented } from '../ui/segmented'
 import { useAction, useQuery } from 'convex/react'
 import { platform } from 'one'
 import { Dialog, SafeArea, Scroll, Switch } from 'one/ui'
@@ -865,18 +871,33 @@ function AppSettingsContent({
         </div>
       ) : null}
 
-      <KitAlertDialog
+      <AlertDialog
         open={deleteOpen}
         onOpenChange={(next) => {
           if (!deleting) setDeleteOpen(next)
         }}
-        title={`Delete ${app.name}?`}
-        description={`This permanently removes ${app.name} and its deployments.`}
-        confirmLabel={deleting ? 'Deleting…' : 'Delete'}
-        destructive
-        loading={deleting}
-        onConfirm={() => void handleDeleteApp()}
-      />
+        presentation="adaptive"
+      >
+        <AlertDialogContent aria-label={`Delete ${app.name}?`}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {app.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes {app.name} and its deployments.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={deleting}
+              onClick={() => void handleDeleteApp()}
+            >
+              {deleting ? 'Deleting…' : 'Delete'}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

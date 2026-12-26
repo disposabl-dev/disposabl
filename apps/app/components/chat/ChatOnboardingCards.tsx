@@ -1,5 +1,5 @@
 import { useStoreSession } from '@disposabl/legacy-ui/client/payments'
-import { isSubscription, plans, topups, type Product } from '@disposabl/legacy-ui/payments'
+import { isSubscription, plans, topups, type Product } from '../../../../payments'
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { hapticImpact, openExternalUrl } from '../../lib/native'

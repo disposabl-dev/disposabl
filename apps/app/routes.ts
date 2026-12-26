@@ -7,7 +7,7 @@ import {
   legalPaths,
 } from '@disposabl/kit/routes'
 import { discoverContentPaths } from '@disposabl/kit/scripts/docs-build'
-import { features } from '@disposabl/legacy-ui/features'
+import { features } from './lib/features'
 
 const { docsPaths, blogPaths } = discoverContentPaths()
 const accountPaths = getAccountPaths(features, [...emailFlowPaths, '/download'])

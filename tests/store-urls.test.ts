@@ -6,7 +6,7 @@ import {
   resolveLegalPage,
   storeCompliancePages,
 } from '@disposabl/kit/routes'
-import { features } from '../features'
+import { features } from '../apps/app/lib/features'
 
 const webPaths = getWebPaths(features)
 
