@@ -2,6 +2,14 @@
 
 ## 2026-12-26
 
+### Faster preview deployments and release builds
+Platforms: CLI
+
+Web preview deployments, mobile update releases, and automated verification checks now complete faster across pull requests and main branch builds.
+
+- Increased static asset upload parallelism and batched deployment staging and cleanup calls.
+- Skipped redundant runner startups, duplicate checks, and stale dependency caches across build and CLI publishing workflows.
+
 ### Refreshed sign-in, welcome, mobile settings, and billing screens
 Platforms: Web, iOS, Android, Mac
 
