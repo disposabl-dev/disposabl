@@ -24,6 +24,7 @@ import type * as publishing_index from "../publishing/index.js";
 import type * as publishing_media from "../publishing/media.js";
 import type * as states from "../states.js";
 import type * as v2_agent_cubicleClient from "../v2/agent/cubicleClient.js";
+import type * as v2_agent_imageGen from "../v2/agent/imageGen.js";
 import type * as v2_agent_index from "../v2/agent/index.js";
 import type * as v2_agent_internal from "../v2/agent/internal.js";
 import type * as v2_agent_openRouter from "../v2/agent/openRouter.js";
@@ -92,6 +93,7 @@ declare const fullApi: ApiFromModules<{
   "publishing/media": typeof publishing_media;
   states: typeof states;
   "v2/agent/cubicleClient": typeof v2_agent_cubicleClient;
+  "v2/agent/imageGen": typeof v2_agent_imageGen;
   "v2/agent/index": typeof v2_agent_index;
   "v2/agent/internal": typeof v2_agent_internal;
   "v2/agent/openRouter": typeof v2_agent_openRouter;

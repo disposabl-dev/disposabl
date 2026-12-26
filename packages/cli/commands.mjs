@@ -9,6 +9,16 @@ import { runExplicitUpdate } from "./update.mjs";
 
 const output = (result) => console.log(JSON.stringify(result, null, 2));
 const toKebab = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2").toLowerCase();
+export const WHOAMI_OPERATION_PATHS = ["v2/users/profile", "users/profile", "users/me"];
+
+export function findWhoamiOperation(operations) {
+  const list = Array.isArray(operations) ? operations : [];
+  for (const path of WHOAMI_OPERATION_PATHS) {
+    const match = list.find((op) => op?.path === path);
+    if (match) return match;
+  }
+  return undefined;
+}
 
 export function normalizeManifest(raw) {
   if (!raw || typeof raw !== "object") throw new Error("Invalid platforms manifest.");
@@ -330,7 +340,7 @@ export async function runCli({ manifest: rawManifest, pkg, pkgDir, entryPath, ar
     if (showHelp) return console.log(`Usage: ${manifest.bin} whoami\n\nDisplay the currently authenticated account.`);
     if (tail.length) throw new Error(`Unexpected argument "${tail[0]}".`);
     const origin = getOrigin(), authOpts = getAuthOpts(origin);
-    const usersMe = (manifest.operations || []).find((op) => op.path === "users/me");
+    const usersMe = findWhoamiOperation(manifest.operations);
     return output(usersMe ? await callOperation(origin, usersMe, {}, authOpts) : await convexRpc(origin, "query", "auth:account", {}, await sessionToken(origin, authOpts), authOpts.cloudOrigin));
   }
   if (first === "keys") {

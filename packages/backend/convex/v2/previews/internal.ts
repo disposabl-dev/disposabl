@@ -7,8 +7,10 @@ import { brandDeployment, ensure, HttpError } from "../lib/core";
 import { v2Preview } from "../../machines";
 import schema from "../../schema";
 import { resolveAppAccess } from "../apps/access";
-import { latestV2Deployments, v2DeploymentView } from "../deployments/internal";
+import { findV2AppByRepo, latestV2Deployments, v2DeploymentView } from "../deployments/internal";
+import { readAccount } from "../lib/account";
 import { appConvex, pauseConvexDeployment, unpauseConvexDeployment } from "../lib/convex";
+import { appGithub } from "../lib/github";
 
 export const v2PreviewView = v.object({
   previewId: v.id("v2Previews"),
@@ -138,6 +140,33 @@ export const recordPauseResult = internalMutation({
       outcome === "done" ? { type: "PAUSE_SUCCEEDED", archivedAt } : { type: "PAUSE_FAILED", archivedAt, attempt },
     );
     return null;
+  },
+});
+
+export const archiveByBranch = internalMutation({
+  args: { repositoryId: v.number(), installationId: v.string(), branch: v.string() },
+  returns: v.number(),
+  handler: async (ctx, { repositoryId, installationId, branch }) => {
+    const app = await findV2AppByRepo(ctx, repositoryId);
+    if (!app || app.state.kind === "deleting") return 0;
+    const gh = appGithub(app);
+    if (!gh) return 0;
+    if (gh.installationId !== installationId) {
+      const accountGh = (await readAccount(ctx, app.userId))?.github;
+      if (accountGh?.owner.toLowerCase() !== gh.owner.toLowerCase() || accountGh.installationId !== installationId) {
+        return 0;
+      }
+    }
+    const previews = await ctx.db
+      .query("v2Previews")
+      .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch))
+      .collect();
+    let archived = 0;
+    for (const preview of previews) {
+      const res = await v2Preview.trySend(ctx, preview._id, { type: "ARCHIVE" });
+      if (res.status === "done") archived++;
+    }
+    return archived;
   },
 });
 

@@ -323,6 +323,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
 
   test("shared agent instructions enforce installed kit docs, view_image, and bespoke app branding", () => {
     expect(BASE_INSTRUCTIONS).toContain("view_image");
+    expect(BASE_INSTRUCTIONS).toContain("generate_image");
     expect(BASE_INSTRUCTIONS).toContain("node_modules/@disposabl/kit/docs/what-to-use-when.md");
     expect(BASE_INSTRUCTIONS).toContain("apps/app/.one/docs/README.md");
     expect(BASE_INSTRUCTIONS).toContain("packages/backend/node_modules/convex/docs/what-to-use-when.md");

@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
+import { sign } from "@octokit/webhooks-methods";
 import { advanceTime, register as registerStateMachines } from "@convex-dev/state-machines/test";
 import workpoolTest from "@convex-dev/workpool/test";
 import { convexTest } from "convex-test";
@@ -895,6 +896,190 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(afterDelayedA?.state.kind).toBe("deleting");
     if (afterDelayedA?.state.kind === "deleting") {
       expect(afterDelayedA.state.githubDeleted).toBe(true);
+    }
+  });
+
+  test("GitHub /webhooks/github archives previews on pull_request closed and branch delete without polling", async () => {
+    const { t } = setupTest();
+    const prevSecret = process.env.GITHUB_WEBHOOK_SECRET;
+    process.env.GITHUB_WEBHOOK_SECRET = "whsec_preview_test";
+    try {
+      const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+      const authed = t.withIdentity({ subject: userId });
+      const { appId, repoId } = await seedReadyV2App(t, userId, { slug: "prism", repoId: 7711, projectId: 8811 });
+
+      const pausedDeployments: string[] = [];
+      globalThis.fetch = vi.fn(async (input) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "https://api.convex.dev/v1/token_details") {
+          return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+        }
+        if (url === "https://api.convex.dev/v1/projects/8811/list_deployments?deploymentType=preview") {
+          return jsonRes(
+            [
+              {
+                id: 1,
+                name: "preview-pr-42",
+                projectId: 8811,
+                deploymentType: "preview",
+                kind: "cloud",
+                deploymentUrl: "https://preview-pr-42.convex.cloud",
+              },
+              {
+                id: 2,
+                name: "preview-branch-feat",
+                projectId: 8811,
+                deploymentType: "preview",
+                kind: "cloud",
+                deploymentUrl: "https://preview-branch-feat.convex.cloud",
+              },
+            ],
+            200,
+            url,
+          );
+        }
+        if (url.endsWith("/api/v1/pause_deployment")) {
+          pausedDeployments.push(url);
+          return jsonRes({}, 200, url);
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }) as typeof fetch;
+
+      const sendWebhook = async (event: string, payload: unknown, signatureOverride?: string) => {
+        const raw = JSON.stringify(payload);
+        const signature = signatureOverride ?? (await sign("whsec_preview_test", raw));
+        return t.fetch("/webhooks/github", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-GitHub-Event": event,
+            "X-Hub-Signature-256": signature,
+          },
+          body: raw,
+        });
+      };
+
+      // Publish both a PR preview (refs/pull/42/merge) and a branch preview (refs/heads/feat/cards).
+      for (const item of [
+        { branch: "refs/pull/42/merge", slug: "feat-cards-42", url: "https://preview-pr-42.convex.site", sha: "pr42sha", runId: 201 },
+        { branch: "refs/heads/feat/cards", slug: "feat-cards", url: "https://preview-branch-feat.convex.site", sha: "brsha", runId: 202 },
+      ]) {
+        await t.mutation(internal.v2.deployments.internal.reportJob, {
+          event: {
+            repositoryId: repoId,
+            installationId: "101",
+            commitSha: item.sha,
+            runId: item.runId,
+            createdAt: 1_000,
+            updatedAt: 2_000,
+            preview: { branch: item.branch, slug: item.slug },
+            platforms: ["web"],
+            type: "native",
+            status: "success",
+            url: item.url,
+          },
+        });
+      }
+
+      // Invalid signature is rejected with 401.
+      const badSig = await sendWebhook(
+        "pull_request",
+        { installation: { id: 101 }, repository: { id: repoId }, action: "closed", pull_request: { number: 42 } },
+        "sha256=" + "0".repeat(64),
+      );
+      expect(badSig.status).toBe(401);
+
+      // Non-closed PR action & wrong installation ID do not archive anything.
+      expect(
+        (
+          await sendWebhook("pull_request", {
+            installation: { id: 101 },
+            repository: { id: repoId },
+            action: "opened",
+            pull_request: { number: 42 },
+          })
+        ).status,
+      ).toBe(204);
+      expect(
+        (
+          await sendWebhook("pull_request", {
+            installation: { id: 999 },
+            repository: { id: repoId },
+            action: "closed",
+            pull_request: { number: 42 },
+          })
+        ).status,
+      ).toBe(204);
+      const stillPublished = await authed.query(api.v2.previews.index.list, { appId });
+      expect(stillPublished.every((p) => p.preview.status === "published")).toBe(true);
+
+      // Closing PR #42 archives ONLY refs/pull/42/merge and pauses its Convex preview deployment.
+      expect(
+        (
+          await sendWebhook("pull_request", {
+            installation: { id: 101 },
+            repository: { id: repoId },
+            action: "closed",
+            pull_request: { number: 42 },
+          })
+        ).status,
+      ).toBe(204);
+      await advanceTime(t, 1_000);
+      await t.finishInProgressScheduledFunctions();
+      const afterPrClose = await authed.query(api.v2.previews.index.list, { appId });
+      const prPreview = afterPrClose.find((p) => p.preview.branch === "refs/pull/42/merge");
+      expect(prPreview?.preview.status).toBe("archived");
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
+      expect(afterPrClose.find((p) => p.preview.branch === "refs/heads/feat/cards")?.preview.status).toBe("published");
+      expect(pausedDeployments).toEqual(["https://preview-pr-42.convex.cloud/api/v1/pause_deployment"]);
+
+      // Tag delete and default-branch delete are ignored cleanly.
+      expect(
+        (
+          await sendWebhook("delete", {
+            installation: { id: 101 },
+            repository: { id: repoId, default_branch: "main" },
+            ref_type: "tag",
+            ref: "v1.0.0",
+          })
+        ).status,
+      ).toBe(204);
+      expect(
+        (
+          await sendWebhook("delete", {
+            installation: { id: 101 },
+            repository: { id: repoId, default_branch: "main" },
+            ref_type: "branch",
+            ref: "main",
+          })
+        ).status,
+      ).toBe(204);
+      expect(pausedDeployments).toHaveLength(1);
+
+      // Deleting branch feat/cards archives refs/heads/feat/cards and pauses its Convex preview deployment.
+      expect(
+        (
+          await sendWebhook("delete", {
+            installation: { id: 101 },
+            repository: { id: repoId, default_branch: "main" },
+            ref_type: "branch",
+            ref: "feat/cards",
+          })
+        ).status,
+      ).toBe(204);
+      await advanceTime(t, 1_000);
+      await t.finishInProgressScheduledFunctions();
+      const afterBranchDelete = await authed.query(api.v2.previews.index.list, { appId });
+      const branchPreview = afterBranchDelete.find((p) => p.preview.branch === "refs/heads/feat/cards");
+      expect(branchPreview?.preview.status).toBe("archived");
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", branchPreview!.preview.previewId)))?.state.kind).toBe("archived");
+      expect(pausedDeployments).toEqual([
+        "https://preview-pr-42.convex.cloud/api/v1/pause_deployment",
+        "https://preview-branch-feat.convex.cloud/api/v1/pause_deployment",
+      ]);
+    } finally {
+      if (prevSecret === undefined) delete process.env.GITHUB_WEBHOOK_SECRET;
+      else process.env.GITHUB_WEBHOOK_SECRET = prevSecret;
     }
   });
 });

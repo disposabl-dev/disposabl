@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### Built-in image generation, automatic preview archival, and CLI account checks
+Platforms: Web, iOS, Android, Mac, CLI, API
+
+Added native Zero Data Retention image generation for the Disposabl agent, automatic preview cleanup on PR close and branch deletion, and API-key support for `disposabl whoami`.
+
+- **Zero Data Retention image generation:** The Disposabl agent can now generate and edit PNG, JPEG, and WebP app icons, illustrations, and transparent assets directly inside your project workspace with strict Zero Data Retention.
+- **Automatic preview archival on PR close and branch delete:** Closing a pull request or deleting a branch now immediately archives and pauses its preview deployment alongside the existing 14-day idle archive window.
+- **Reliable `disposabl whoami` with API keys:** Running `disposabl whoami` now works cleanly with both signed-in CLI sessions and personal API keys.
+
 ### Store publishing, simplified app settings, and easier icon uploads
 Platforms: Web, iOS, Android, Mac, CLI, MCP, API
 
