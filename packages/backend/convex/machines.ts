@@ -7,14 +7,15 @@ import { deployment } from "./deployments/machine";
 import { appDomain } from "./domains/machine";
 import { preview } from "./previews/machine";
 import schema from "./schema";
+import { v2App } from "./v2/apps/machine";
 import { v2ConnectionFlow } from "./v2/connections/machine";
 
 export const desktopRequest = createDesktopRequestMachine();
-export { appDomain, deployment, preview, v2ConnectionFlow };
+export { appDomain, deployment, preview, v2App, v2ConnectionFlow };
 
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
-  [desktopRequest, preview, deployment, appDomain, v2ConnectionFlow],
+  [desktopRequest, preview, deployment, appDomain, v2ConnectionFlow, v2App],
   {
     component: components.stateMachines,
     functions: internal.machines,

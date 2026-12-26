@@ -2,7 +2,14 @@ import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { ActionCtx } from "../../_generated/server";
 import { ensure, sealSecret } from "../../lib/core";
-import { defined, matchId, p12Input, pemKey, SCOPES, unsealJson, unsealOrThrow } from "./crypto";
+import { defined, matchId, p12Input, pemKey, SCOPES, unsealJson, unsealOrThrow, type AnyAppId } from "./crypto";
+
+type AppleTargetApp = {
+  _id: AnyAppId;
+  platforms: readonly string[];
+  features?: readonly string[];
+  authSettings?: Doc<"apps">["authSettings"];
+};
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const APPLE_ID_RE = /^[A-Z0-9]{10}$/;
@@ -40,7 +47,7 @@ export async function sealAccountAppleAuth(
 
 export async function sealAppAppleAuth(
   userId: Id<"users">,
-  appId: Id<"apps">,
+  appId: AnyAppId,
   input: { servicesId?: string; teamId?: string; keyId?: string; privateKey?: string; fileName?: string },
 ) {
   const keyId = input.keyId ?? extractKeyId(input.fileName);
@@ -115,7 +122,7 @@ export function mergeAppleStore(
 }
 
 export function resolveAppleAuth(
-  app: Doc<"apps">,
+  app: AppleTargetApp,
   account: Doc<"v2Connections"> | null,
   appConn: Doc<"v2AppConnections"> | null,
 ) {
@@ -133,7 +140,7 @@ export function resolveAppleAuth(
 
 export async function collectAppleSecrets(
   userId: Id<"users">,
-  app: Doc<"apps">,
+  app: AppleTargetApp,
   account: Doc<"v2Connections"> | null,
   appConn: Doc<"v2AppConnections"> | null,
   opts: { iap: boolean; clearUnconfiguredAuth: boolean },

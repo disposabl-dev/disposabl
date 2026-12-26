@@ -11,6 +11,7 @@ flowchart LR
   deployment["deployment<br/>deployments.state"]
   appDomain["appDomain<br/>appDomains.state"]
   v2ConnectionFlow["v2ConnectionFlow<br/>v2ConnectionFlows.state"]
+  v2App["v2App<br/>v2Apps.state"]
   deployment -.->|"WEB_PENDING (ignore)"| preview
   deployment -.->|"WEB_PUBLISHED (ignore)"| preview
 ```
@@ -419,7 +420,7 @@ window elapsed.
   pending --> claimed : CLAIM (server) [notExpired] / claim
   pending --> superseded : SUPERSEDE (server)
   pending --> expired : EXPIRE after 10 minutes
-  claimed --> completed : COMPLETE(connection) (server) [notExpired, providerMatches] / complete
+  claimed --> completed : COMPLETE(connection) (server) [notExpired, providerMatches] / complete, starts job resumePausedApps
   claimed --> superseded : SUPERSEDE (server)
   claimed --> expired : EXPIRE at expiresAt
   completed --> [*]
@@ -441,6 +442,135 @@ From `pending`:
 From `claimed`:
 
 - The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if exchange misses the deadline.
-- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Saves verified credentials on v2Connections.
+- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Saves verified credentials on v2Connections and auto-resumes paused v2 app creations.
 - `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow on restart or disconnect.
 - `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if persistence missed the deadline.
+
+## v2App
+
+Resumable v2 app creation lifecycle: provisions GitHub, Convex, and write-ahead keys/secrets without ever recreating completed resources.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "creating_github" as creating_github
+  creating_github : slug, slugAttempt, customPackageName, githubOwner, githubInstallationId, convexTeamId, retryCount, opSeq, deadlineAt
+  note right of creating_github
+Slug is reserved; verifying GitHub and
+Convex access and creating the private
+GitHub repository.
+  end note
+  state "creating_convex" as creating_convex
+  creating_convex : slug, github, convexTeamId, retryCount, opSeq, deadlineAt
+  note right of creating_convex
+GitHub repository is saved permanently;
+creating the Convex production project.
+  end note
+  state "syncing_secrets" as syncing_secrets
+  syncing_secrets : slug, github, convex, retryCount, opSeq, deadlineAt
+  note right of syncing_secrets
+GitHub repository and Convex project are
+saved; minting deploy keys, generating
+OTA/Android keys write-ahead, and
+syncing all secrets.
+  end note
+  state "retry_wait" as retry_wait
+  retry_wait : slug, slugAttempt, customPackageName, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, retryCount, opSeq, errorCode, errorMessage, nextRetryAt
+  note right of retry_wait
+Waiting on an automatic exponential
+backoff timer before resuming the exact
+failed provisioning step.
+  end note
+  state "needs_attention" as needs_attention
+  needs_attention : slug, slugAttempt, customPackageName, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, opSeq, errorCode, errorMessage, pausedAt
+  note right of needs_attention
+Paused on an actionable provider error
+(e.g. revoked OAuth, permissions, or
+Convex 40-project limit) with its
+checkpoint preserved for resume.
+  end note
+  state "ready" as ready
+  ready : slug, github, convex, readyAt
+  note right of ready
+App is fully provisioned with its GitHub
+repository, Convex project, and synced
+secrets.
+  end note
+  [*] --> creating_github : START(slug, customPackageName, githubOwner, githubInstallationId, convexTeamId) (server) / start, starts job enqueueStep
+  creating_github --> creating_github : GITHUB_SLUG_TAKEN(opSeq, nextSlug, nextAttempt) (server) [matchesOp] / bumpSlug, starts job enqueueStep
+  creating_github --> creating_convex : GITHUB_CREATED(opSeq, repositoryId) (server) [matchesOp] / enterConvex, starts job enqueueStep
+  creating_github --> retry_wait : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, canAutoRetry] / enterRetryWait
+  creating_github --> needs_attention : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp] / enterNeedsAttention
+  creating_github --> retry_wait : TIMEOUT at deadlineAt [1. hasRetriesLeft] / timeoutToRetryWait
+  creating_github --> needs_attention : TIMEOUT at deadlineAt [else] / timeoutToNeedsAttention
+  creating_convex --> syncing_secrets : CONVEX_CREATED(opSeq, convex) (server) [matchesOp] / enterSecrets, starts job enqueueStep
+  creating_convex --> retry_wait : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, canAutoRetry] / enterRetryWait
+  creating_convex --> needs_attention : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp] / enterNeedsAttention
+  creating_convex --> retry_wait : TIMEOUT at deadlineAt [1. hasRetriesLeft] / timeoutToRetryWait
+  creating_convex --> needs_attention : TIMEOUT at deadlineAt [else] / timeoutToNeedsAttention
+  syncing_secrets --> ready : SECRETS_SYNCED(opSeq) (server) [matchesOp] / enterReady
+  syncing_secrets --> retry_wait : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, canAutoRetry] / enterRetryWait
+  syncing_secrets --> needs_attention : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp] / enterNeedsAttention
+  syncing_secrets --> retry_wait : TIMEOUT at deadlineAt [1. hasRetriesLeft] / timeoutToRetryWait
+  syncing_secrets --> needs_attention : TIMEOUT at deadlineAt [else] / timeoutToNeedsAttention
+  retry_wait --> creating_github : AUTO_RETRY at nextRetryAt [1. resumeGithub] / resumeGithub, starts job enqueueStep
+  retry_wait --> creating_convex : AUTO_RETRY at nextRetryAt [2. resumeConvex] / resumeConvex, starts job enqueueStep
+  retry_wait --> syncing_secrets : AUTO_RETRY at nextRetryAt [3. resumeSecrets] / resumeSecrets, starts job enqueueStep
+  retry_wait --> needs_attention : AUTO_RETRY at nextRetryAt [else] / fallbackToNeedsAttention
+  retry_wait --> creating_github : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [1. resumeGithub] / resumeGithub, starts job enqueueStep
+  retry_wait --> creating_convex : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [2. resumeConvex] / resumeConvex, starts job enqueueStep
+  retry_wait --> syncing_secrets : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [3. resumeSecrets] / resumeSecrets, starts job enqueueStep
+  needs_attention --> creating_github : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [1. resumeGithub] / resumeGithub, starts job enqueueStep
+  needs_attention --> creating_convex : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [2. resumeConvex] / resumeConvex, starts job enqueueStep
+  needs_attention --> syncing_secrets : RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server) [3. resumeSecrets] / resumeSecrets, starts job enqueueStep
+  ready --> [*]
+```
+
+How a row is born:
+
+- `START(slug, customPackageName, githubOwner, githubInstallationId, convexTeamId) (server)` → `creating_github`. Reserves a unique slug and starts GitHub repository provisioning.
+
+From `creating_github`:
+
+- The clock sends `TIMEOUT` at deadlineAt. Moves stalled GitHub provisioning into retry_wait or needs_attention after 2 minutes.
+- `GITHUB_SLUG_TAKEN(opSeq, nextSlug, nextAttempt) (server)` [matchesOp] stays put. Allocates the next available slug when GitHub reports the repo name already exists.
+- `GITHUB_CREATED(opSeq, repositoryId) (server)` [matchesOp] → `creating_convex`. Persists the created GitHub repository and advances to Convex project provisioning.
+- `STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, canAutoRetry] → `retry_wait`. Schedules an automatic backoff retry after a transient failure during GitHub repository creation.
+- `STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp] → `needs_attention`. Pauses with checkpoint intact when GitHub repository creation hits an actionable error or exhausts retries.
+- `TIMEOUT at deadlineAt` [1. hasRetriesLeft] → `retry_wait`. Schedules an automatic backoff retry after GitHub repository creation timed out.
+- `TIMEOUT at deadlineAt` [else] → `needs_attention`. Pauses provisioning after GitHub repository creation timed out and exhausted auto-retries.
+
+From `creating_convex`:
+
+- The clock sends `TIMEOUT` at deadlineAt. Moves stalled Convex provisioning into retry_wait or needs_attention after 2 minutes.
+- `CONVEX_CREATED(opSeq, convex) (server)` [matchesOp] → `syncing_secrets`. Persists the created Convex project and advances to key generation and secret sync.
+- `STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, canAutoRetry] → `retry_wait`. Schedules an automatic backoff retry after a transient failure during Convex project creation.
+- `STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp] → `needs_attention`. Pauses with checkpoint intact when Convex project creation hits an actionable error or exhausts retries.
+- `TIMEOUT at deadlineAt` [1. hasRetriesLeft] → `retry_wait`. Schedules an automatic backoff retry after Convex project creation timed out.
+- `TIMEOUT at deadlineAt` [else] → `needs_attention`. Pauses provisioning after Convex project creation timed out and exhausted auto-retries.
+
+From `syncing_secrets`:
+
+- The clock sends `TIMEOUT` at deadlineAt. Moves stalled secret sync into retry_wait or needs_attention after 2 minutes.
+- `SECRETS_SYNCED(opSeq) (server)` [matchesOp] → `ready`. Marks the app ready once all deploy keys, signing keys, and connection secrets are synced.
+- `STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, canAutoRetry] → `retry_wait`. Schedules an automatic backoff retry after a transient failure during key generation and secret sync.
+- `STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp] → `needs_attention`. Pauses with checkpoint intact when key generation and secret sync hits an actionable error or exhausts retries.
+- `TIMEOUT at deadlineAt` [1. hasRetriesLeft] → `retry_wait`. Schedules an automatic backoff retry after key generation and secret sync timed out.
+- `TIMEOUT at deadlineAt` [else] → `needs_attention`. Pauses provisioning after key generation and secret sync timed out and exhausted auto-retries.
+
+From `retry_wait`:
+
+- The clock sends `AUTO_RETRY` at nextRetryAt. Automatically resumes provisioning from the saved checkpoint when the backoff window elapses.
+- `AUTO_RETRY at nextRetryAt` [1. resumeGithub] → `creating_github`. Automatically resumes from GitHub repository provisioning.
+- `AUTO_RETRY at nextRetryAt` [2. resumeConvex] → `creating_convex`. Automatically resumes from Convex project provisioning using the saved GitHub repo.
+- `AUTO_RETRY at nextRetryAt` [3. resumeSecrets] → `syncing_secrets`. Automatically resumes from key generation and secret sync using saved resources.
+- `AUTO_RETRY at nextRetryAt` [else] → `needs_attention`. Falls back to needs_attention if the saved checkpoint cannot be resumed automatically.
+- `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [1. resumeGithub] → `creating_github`. Resumes immediately from GitHub repository provisioning.
+- `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [2. resumeConvex] → `creating_convex`. Resumes immediately from Convex project provisioning using the saved GitHub repo.
+- `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [3. resumeSecrets] → `syncing_secrets`. Resumes immediately from key generation and secret sync using saved resources.
+
+From `needs_attention`:
+
+- `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [1. resumeGithub] → `creating_github`. Resumes from GitHub repository provisioning.
+- `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [2. resumeConvex] → `creating_convex`. Resumes from Convex project provisioning using the saved GitHub repo.
+- `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [3. resumeSecrets] → `syncing_secrets`. Resumes from key generation and secret sync using saved resources.

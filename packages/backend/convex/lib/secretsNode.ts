@@ -85,6 +85,25 @@ export const sealGithubSecrets = internalAction({
   handler: async (_, { publicKey, entries }) => sealEntriesForGithub(publicKey, entries),
 });
 
+export const generateAppKeys = internalAction({
+  args: { ota: v.boolean(), androidKeystore: v.boolean() },
+  returns: v.object({
+    otaPem: v.optional(v.string()),
+    androidKeystore: v.optional(v.object({ alias: v.string(), base64: v.string(), password: v.string() })),
+  }),
+  handler: async (_, { ota, androidKeystore }) => ({
+    ...(ota
+      ? { otaPem: generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).toString() }
+      : {}),
+    ...(androidKeystore
+      ? (() => {
+          const { keystoreBase64: base64, password, alias } = generateAndroidKeystore();
+          return { androidKeystore: { alias, base64, password } };
+        })()
+      : {}),
+  }),
+});
+
 export const prepareRepoSecrets = internalAction({
   args: {
     publicKey: v.string(),

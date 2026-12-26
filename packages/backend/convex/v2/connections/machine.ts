@@ -1,5 +1,6 @@
 import { defineMachine } from "@convex-dev/state-machines";
 import { v } from "convex/values";
+import { internal } from "../../_generated/api";
 import schema, { v2Convex, v2Github } from "../../schema";
 
 export const V2_CONNECTION_FLOW_TTL_MS = 10 * 60_000;
@@ -34,7 +35,13 @@ export const v2ConnectionFlow = defineMachine(
         description: "Callback claimed the state hash and is exchanging the authorization code.",
         timers: { EXPIRE: { at: "expiresAt", description: "Expires a claimed flow if exchange misses the deadline." } },
         on: {
-          COMPLETE: { to: "completed", guard: ["notExpired", "providerMatches"], effect: "complete", description: "Saves verified credentials on v2Connections." },
+          COMPLETE: {
+            to: "completed",
+            guard: ["notExpired", "providerMatches"],
+            effect: "complete",
+            job: "resumePausedApps",
+            description: "Saves verified credentials on v2Connections and auto-resumes paused v2 app creations.",
+          },
           SUPERSEDE: { to: "superseded", description: "Invalidates an in-flight claimed flow on restart or disconnect." },
           EXPIRE: { to: "expired", description: "Marks a claimed flow expired if persistence missed the deadline." },
         },
@@ -57,6 +64,11 @@ export const v2ConnectionFlow = defineMachine(
         if (existing) await ctx.db.patch("v2Connections", existing._id, event.connection);
         else await ctx.db.insert("v2Connections", { userId: row.userId, ...event.connection });
         return { kind: "completed", completedAt: Date.now() };
+      },
+    },
+    jobs: {
+      resumePausedApps: async (ctx, { row }) => {
+        await ctx.runMutation(internal.v2.apps.internal.resumePausedForUser, { userId: row.userId });
       },
     },
   },

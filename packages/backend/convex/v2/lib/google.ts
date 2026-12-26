@@ -1,6 +1,13 @@
 import type { Doc, Id } from "../../_generated/dataModel";
 import { ensure, sealSecret } from "../../lib/core";
-import { p12Input, parseJson, SCOPES, unsealJson, unsealOrThrow } from "./crypto";
+import { p12Input, parseJson, SCOPES, unsealJson, unsealOrThrow, type AnyAppId } from "./crypto";
+
+type GoogleTargetApp = {
+  _id: AnyAppId;
+  platforms: readonly string[];
+  features?: readonly string[];
+  authSettings?: Doc<"apps">["authSettings"];
+};
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const ANDROID_KS_VARS = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"] as const;
@@ -37,7 +44,7 @@ export async function sealPlayAccount(userId: Id<"users">, rawJson: string) {
 
 export async function sealAndroidKeystore(
   userId: Id<"users">,
-  appId: Id<"apps">,
+  appId: AnyAppId,
   input: { alias: string; base64: string; password: string },
 ) {
   const alias = input.alias.trim();
@@ -47,7 +54,7 @@ export async function sealAndroidKeystore(
 }
 
 export function resolveGoogleAuth(
-  app: Doc<"apps">,
+  app: GoogleTargetApp,
   account: Doc<"v2Connections"> | null,
   appConn: Doc<"v2AppConnections"> | null,
 ) {
@@ -63,7 +70,7 @@ export function resolveGoogleAuth(
 
 export async function collectGoogleSecrets(
   userId: Id<"users">,
-  app: Doc<"apps">,
+  app: GoogleTargetApp,
   account: Doc<"v2Connections"> | null,
   appConn: Doc<"v2AppConnections"> | null,
   opts: { iap: boolean; clearUnconfiguredAuth: boolean; clearRemovedKeystore: boolean },

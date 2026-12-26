@@ -6457,6 +6457,833 @@
       }
     },
     {
+      "path": "v2/apps/create",
+      "name": "v2_apps_create",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Create a v2 app with optional inline SVG logo and wait for GitHub, Convex, and secret provisioning to finish.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "authentication",
+                "payments"
+              ]
+            }
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "iconSvg": {
+            "type": "string"
+          },
+          "wait": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "authentication",
+                "payments"
+              ]
+            }
+          },
+          "status": {
+            "enum": [
+              "creating_github",
+              "creating_convex",
+              "syncing_secrets",
+              "retry_wait",
+              "needs_attention",
+              "ready"
+            ]
+          },
+          "github": {
+            "type": "object",
+            "properties": {
+              "owner": {
+                "type": "string"
+              },
+              "installationId": {
+                "type": "string"
+              },
+              "repoName": {
+                "type": "string"
+              },
+              "repositoryId": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "owner",
+              "installationId",
+              "repoName",
+              "repositoryId"
+            ],
+            "additionalProperties": false
+          },
+          "convex": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "number"
+              },
+              "projectId": {
+                "type": "number"
+              },
+              "deploymentName": {
+                "type": "string"
+              },
+              "siteUrl": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "teamId",
+              "projectId",
+              "deploymentName",
+              "siteUrl"
+            ],
+            "additionalProperties": false
+          },
+          "url": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "creating_github",
+                  "creating_convex",
+                  "syncing_secrets"
+                ]
+              },
+              "code": {
+                "enum": [
+                  "github_auth_revoked",
+                  "github_permission_denied",
+                  "github_rate_limited",
+                  "github_error",
+                  "slug_exhausted",
+                  "convex_auth_revoked",
+                  "convex_project_limit",
+                  "convex_permission_denied",
+                  "convex_error",
+                  "secrets_sync_error",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "nextRetryAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "stage",
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "createdAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "appId",
+          "name",
+          "slug",
+          "packageName",
+          "platforms",
+          "features",
+          "status",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/apps/get",
+      "name": "v2_apps_get",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "Inspect a v2 app's provisioning status, endpoints, and any actionable creation error.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "appId": {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              },
+              "name": {
+                "type": "string"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "packageName": {
+                "type": "string"
+              },
+              "platforms": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "web",
+                    "android",
+                    "ios",
+                    "macos",
+                    "api",
+                    "mcp",
+                    "cli",
+                    "sdk",
+                    "claude-plugin",
+                    "codex-plugin"
+                  ]
+                }
+              },
+              "features": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "authentication",
+                    "payments"
+                  ]
+                }
+              },
+              "status": {
+                "enum": [
+                  "creating_github",
+                  "creating_convex",
+                  "syncing_secrets",
+                  "retry_wait",
+                  "needs_attention",
+                  "ready"
+                ]
+              },
+              "github": {
+                "type": "object",
+                "properties": {
+                  "owner": {
+                    "type": "string"
+                  },
+                  "installationId": {
+                    "type": "string"
+                  },
+                  "repoName": {
+                    "type": "string"
+                  },
+                  "repositoryId": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "owner",
+                  "installationId",
+                  "repoName",
+                  "repositoryId"
+                ],
+                "additionalProperties": false
+              },
+              "convex": {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "number"
+                  },
+                  "projectId": {
+                    "type": "number"
+                  },
+                  "deploymentName": {
+                    "type": "string"
+                  },
+                  "siteUrl": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "teamId",
+                  "projectId",
+                  "deploymentName",
+                  "siteUrl"
+                ],
+                "additionalProperties": false
+              },
+              "url": {
+                "type": "string"
+              },
+              "iconUrl": {
+                "type": "string"
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "stage": {
+                    "enum": [
+                      "creating_github",
+                      "creating_convex",
+                      "syncing_secrets"
+                    ]
+                  },
+                  "code": {
+                    "enum": [
+                      "github_auth_revoked",
+                      "github_permission_denied",
+                      "github_rate_limited",
+                      "github_error",
+                      "slug_exhausted",
+                      "convex_auth_revoked",
+                      "convex_project_limit",
+                      "convex_permission_denied",
+                      "convex_error",
+                      "secrets_sync_error",
+                      "timeout"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "nextRetryAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "stage",
+                  "code",
+                  "message"
+                ],
+                "additionalProperties": false
+              },
+              "createdAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "appId",
+              "name",
+              "slug",
+              "packageName",
+              "platforms",
+              "features",
+              "status",
+              "createdAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "path": "v2/apps/retryCreate",
+      "name": "v2_apps_retryCreate",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Resume a paused or retrying v2 app creation from its saved checkpoint without recreating completed resources.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "authentication",
+                "payments"
+              ]
+            }
+          },
+          "status": {
+            "enum": [
+              "creating_github",
+              "creating_convex",
+              "syncing_secrets",
+              "retry_wait",
+              "needs_attention",
+              "ready"
+            ]
+          },
+          "github": {
+            "type": "object",
+            "properties": {
+              "owner": {
+                "type": "string"
+              },
+              "installationId": {
+                "type": "string"
+              },
+              "repoName": {
+                "type": "string"
+              },
+              "repositoryId": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "owner",
+              "installationId",
+              "repoName",
+              "repositoryId"
+            ],
+            "additionalProperties": false
+          },
+          "convex": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "number"
+              },
+              "projectId": {
+                "type": "number"
+              },
+              "deploymentName": {
+                "type": "string"
+              },
+              "siteUrl": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "teamId",
+              "projectId",
+              "deploymentName",
+              "siteUrl"
+            ],
+            "additionalProperties": false
+          },
+          "url": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "creating_github",
+                  "creating_convex",
+                  "syncing_secrets"
+                ]
+              },
+              "code": {
+                "enum": [
+                  "github_auth_revoked",
+                  "github_permission_denied",
+                  "github_rate_limited",
+                  "github_error",
+                  "slug_exhausted",
+                  "convex_auth_revoked",
+                  "convex_project_limit",
+                  "convex_permission_denied",
+                  "convex_error",
+                  "secrets_sync_error",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "nextRetryAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "stage",
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "createdAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "appId",
+          "name",
+          "slug",
+          "packageName",
+          "platforms",
+          "features",
+          "status",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/apps/startCreate",
+      "name": "v2_apps_startCreate",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Start resumable creation of a v2 app (reserves slug immediately and provisions GitHub, Convex, and secrets asynchronously).",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "authentication",
+                "payments"
+              ]
+            }
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "idempotencyKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "authentication",
+                "payments"
+              ]
+            }
+          },
+          "status": {
+            "enum": [
+              "creating_github",
+              "creating_convex",
+              "syncing_secrets",
+              "retry_wait",
+              "needs_attention",
+              "ready"
+            ]
+          },
+          "github": {
+            "type": "object",
+            "properties": {
+              "owner": {
+                "type": "string"
+              },
+              "installationId": {
+                "type": "string"
+              },
+              "repoName": {
+                "type": "string"
+              },
+              "repositoryId": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "owner",
+              "installationId",
+              "repoName",
+              "repositoryId"
+            ],
+            "additionalProperties": false
+          },
+          "convex": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "number"
+              },
+              "projectId": {
+                "type": "number"
+              },
+              "deploymentName": {
+                "type": "string"
+              },
+              "siteUrl": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "teamId",
+              "projectId",
+              "deploymentName",
+              "siteUrl"
+            ],
+            "additionalProperties": false
+          },
+          "url": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "creating_github",
+                  "creating_convex",
+                  "syncing_secrets"
+                ]
+              },
+              "code": {
+                "enum": [
+                  "github_auth_revoked",
+                  "github_permission_denied",
+                  "github_rate_limited",
+                  "github_error",
+                  "slug_exhausted",
+                  "convex_auth_revoked",
+                  "convex_project_limit",
+                  "convex_permission_denied",
+                  "convex_error",
+                  "secrets_sync_error",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "nextRetryAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "stage",
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "createdAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "appId",
+          "name",
+          "slug",
+          "packageName",
+          "platforms",
+          "features",
+          "status",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "v2/canvas/heartbeat",
       "name": "v2_canvas_heartbeat",
       "kind": "action",
@@ -6977,8 +7804,16 @@
         "type": "object",
         "properties": {
           "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              }
+            ]
           }
         },
         "required": [
@@ -6992,8 +7827,16 @@
             "type": "object",
             "properties": {
               "appId": {
-                "type": "string",
-                "description": "ID of a document in \"apps\""
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Apps\""
+                  }
+                ]
               },
               "callbacks": {
                 "type": "object",
@@ -7169,8 +8012,16 @@
         "type": "object",
         "properties": {
           "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -7502,8 +8353,16 @@
         "type": "object",
         "properties": {
           "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              }
+            ]
           },
           "appleAuth": {
             "anyOf": [
@@ -7595,8 +8454,16 @@
         "type": "object",
         "properties": {
           "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              }
+            ]
           },
           "synced": {
             "type": "object",
@@ -7656,8 +8523,16 @@
         "type": "object",
         "properties": {
           "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -7770,8 +8645,16 @@
         "type": "object",
         "properties": {
           "appId": {
-            "type": "string",
-            "description": "ID of a document in \"apps\""
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              }
+            ]
           },
           "includeIap": {
             "type": "boolean"
