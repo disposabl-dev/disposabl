@@ -4,8 +4,7 @@ import { basename, resolve } from "node:path";
 function parseFlags(tokens, allowed) {
   const out = {};
   for (let i = 0; i < tokens.length; i++) {
-    const eq = tokens[i].indexOf("=");
-    const name = eq > 0 ? tokens[i].slice(0, eq) : tokens[i];
+    const eq = tokens[i].indexOf("="), name = eq > 0 ? tokens[i].slice(0, eq) : tokens[i];
     if (!allowed.includes(name)) throw new Error(`Unknown option "${name}".`);
     const val = eq > 0 ? tokens[i].slice(eq + 1) : tokens[++i];
     if (val === undefined) throw new Error(`Option ${name} requires a value.`);
@@ -15,59 +14,35 @@ function parseFlags(tokens, allowed) {
 }
 
 export function buildApnsSavePayload(tokens) {
-  const opts = parseFlags(tokens, ["--key", "--team", "--team-id", "--key-id", "--env", "--environment"]);
-  const envVal = (opts["--env"] || opts["--environment"])?.trim().toLowerCase();
-  if (envVal && !["both", "production", "sandbox"].includes(envVal)) {
-    throw new Error(`Invalid APNs environment "${envVal}". Choose both, production, or sandbox.`);
-  }
-  const keyPath = opts["--key"] ? resolve(opts["--key"]) : null;
-  const teamId = opts["--team"] || opts["--team-id"];
-  return {
-    ...(teamId ? { teamId } : {}),
-    ...(opts["--key-id"] ? { keyId: opts["--key-id"] } : {}),
-    ...(keyPath ? { privateKey: readFileSync(keyPath, "utf8"), fileName: basename(keyPath) } : {}),
-    ...(envVal ? { environment: envVal } : {}),
-  };
+  const o = parseFlags(tokens, ["--key", "--team", "--team-id", "--key-id", "--env", "--environment"]);
+  const env = (o["--env"] || o["--environment"])?.trim().toLowerCase();
+  if (env && !["both", "production", "sandbox"].includes(env)) throw new Error(`Invalid APNs environment "${env}". Choose both, production, or sandbox.`);
+  const kp = o["--key"] ? resolve(o["--key"]) : null, teamId = o["--team"] || o["--team-id"];
+  return { ...(teamId ? { teamId } : {}), ...(o["--key-id"] ? { keyId: o["--key-id"] } : {}), ...(kp ? { privateKey: readFileSync(kp, "utf8"), fileName: basename(kp) } : {}), ...(env ? { environment: env } : {}) };
 }
 
 async function resolveApp(appRef, callApi) {
   const clean = appRef?.trim();
   if (!clean) throw new Error("Missing required option --app <slug|id>.");
   const apps = await callApi("apps/list", "GET", {});
-  const hit = (Array.isArray(apps) ? apps : []).find(
-    (e) => e?.app && (e.app.appId === clean || e.app.slug?.toLowerCase() === clean.toLowerCase()),
-  );
+  const hit = (Array.isArray(apps) ? apps : []).find((e) => e?.app && (e.app.appId === clean || e.app.slug?.toLowerCase() === clean.toLowerCase()));
   if (!hit?.app?.appId) throw new Error(`Could not find app "${clean}". Run \`disposabl apps list\` to view your apps.`);
   return hit.app;
 }
 
 function readLocalManifest(manifestPath, app, cwd) {
-  const explicit = Boolean(manifestPath);
-  const fullPath = resolve(cwd, manifestPath || "disposabl.json");
-  if (!existsSync(fullPath)) {
-    if (explicit) throw new Error(`Manifest file not found: ${fullPath}`);
-    return null;
-  }
+  const explicit = Boolean(manifestPath), fullPath = resolve(cwd, manifestPath || "disposabl.json");
+  if (!existsSync(fullPath)) { if (explicit) throw new Error(`Manifest file not found: ${fullPath}`); return null; }
   let p;
-  try { p = JSON.parse(readFileSync(fullPath, "utf8")); } catch {
-    if (explicit) throw new Error(`Invalid JSON in manifest file: ${fullPath}`);
-    return null;
-  }
+  try { p = JSON.parse(readFileSync(fullPath, "utf8")); } catch { if (explicit) throw new Error(`Invalid JSON in manifest file: ${fullPath}`); return null; }
   const str = (v) => (typeof v === "string" ? v.trim() : "");
   if (!explicit) {
-    const slug = app.slug?.toLowerCase();
-    const pkg = app.packageName?.toLowerCase();
-    const matched = (slug && str(p?.scheme).toLowerCase() === slug) || (pkg && [str(p?.id), str(p?.androidId)].map((s) => s.toLowerCase()).includes(pkg));
-    if (!matched) return null;
+    const slug = app.slug?.toLowerCase(), pkg = app.packageName?.toLowerCase();
+    if (!((slug && str(p?.scheme).toLowerCase() === slug) || (pkg && [str(p?.id), str(p?.androidId)].map((s) => s.toLowerCase()).includes(pkg)))) return null;
   }
   const platforms = Array.isArray(p?.platforms) ? p.platforms.map(str).map((s) => s.toLowerCase()).filter(Boolean) : [];
-  const bundleId = str(p?.id);
-  const packageName = str(p?.androidId) || bundleId;
-  return {
-    ...(platforms.length ? { manifestPlatforms: platforms } : {}),
-    ...(bundleId ? { bundleId } : {}),
-    ...(packageName ? { packageName } : {}),
-  };
+  const bundleId = str(p?.id), packageName = str(p?.androidId) || bundleId;
+  return { ...(platforms.length ? { manifestPlatforms: platforms } : {}), ...(bundleId ? { bundleId } : {}), ...(packageName ? { packageName } : {}) };
 }
 
 export async function runNotificationsCommand({ bin, tail, showHelp, callApi, output, logError = (m) => console.error(m), cwd = process.cwd() }) {

@@ -14,6 +14,7 @@ import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
+import { Button } from '../ui/button'
 import { ApnsCredentialsForm } from './ApnsCredentialsForm'
 
 export type SettingsFocusSection = 'overview' | 'apple' | 'google' | 'googleCloud' | 'apns'
@@ -609,19 +610,22 @@ function LiveSettingsBody({
               </div>
               <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
                 {savedGoogleCloud ? (
-                  <button
+                  <Button
                     type="button"
-                    className="ds-btn ds-secondary-pill ds-pill-sm min-h-11 sm:min-h-8"
+                    variant="outline"
+                    size="sm"
+                    className="min-h-11 text-destructive sm:min-h-9"
                     disabled={disconnectingSlot === 'googleCloud'}
-                    style={{ color: 'var(--ds-error)' }}
                     onClick={() => void handleDisconnectOauth('googleCloud')}
                   >
                     {disconnectingSlot === 'googleCloud' ? 'Disconnecting…' : 'Disconnect'}
-                  </button>
+                  </Button>
                 ) : null}
-                <button
+                <Button
                   type="button"
-                  className={`ds-btn ${savedGoogleCloud ? 'ds-secondary-pill' : 'ds-primary-pill'} ds-pill-sm min-h-11 sm:min-h-8`}
+                  variant={savedGoogleCloud ? 'outline' : 'default'}
+                  size="sm"
+                  className="min-h-11 sm:min-h-9"
                   disabled={connectingProvider === 'googleCloud'}
                   onClick={() => void handleConnectOauth('googleCloud')}
                 >
@@ -630,7 +634,7 @@ function LiveSettingsBody({
                     : savedGoogleCloud
                       ? 'Reconnect'
                       : 'Connect'}
-                </button>
+                </Button>
               </div>
             </div>
             {pendingGcFlow && savedGoogleCloud?.connectedAt === pendingGcFlow.prevConnectedAt ? (
@@ -638,10 +642,10 @@ function LiveSettingsBody({
                 <span className="text-xs text-muted-foreground">
                   If your browser blocked the new tab, open Google Cloud authorization directly:
                 </span>
-                <button
+                <Button
                   type="button"
-                  className="ds-btn ds-primary-pill ds-pill-sm min-h-11 sm:min-h-8"
-                  style={{ alignSelf: 'flex-start' }}
+                  size="sm"
+                  className="min-h-11 self-start sm:min-h-9"
                   onClick={() => {
                     hapticSelection()
                     void openExternalUrl(pendingGcFlow.url)
@@ -649,7 +653,7 @@ function LiveSettingsBody({
                 >
                   <span>Open Google Cloud OAuth</span>
                   <Glyph name="external" size={13} />
-                </button>
+                </Button>
               </div>
             ) : null}
           </div>
@@ -669,9 +673,11 @@ function LiveSettingsBody({
               </div>
               <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
                 {savedApns ? <span className="ds-status-pill is-emerald">Saved</span> : null}
-                <button
+                <Button
                   type="button"
-                  className="ds-btn ds-secondary-pill ds-pill-sm min-h-11 sm:min-h-8"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 sm:min-h-9"
                   aria-expanded={apnsOpen}
                   onClick={() => {
                     hapticSelection()
@@ -679,7 +685,7 @@ function LiveSettingsBody({
                   }}
                 >
                   {apnsOpen ? 'Hide' : savedApns ? 'Edit' : 'Configure'}
-                </button>
+                </Button>
               </div>
             </div>
             {apnsOpen && accountConn !== undefined ? (

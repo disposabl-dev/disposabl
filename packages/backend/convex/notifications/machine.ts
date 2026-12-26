@@ -19,19 +19,24 @@ const prevTarget = (s?: ProviderState) => (s && "targetId" in s ? s.targetId : u
 const prevCp = (s?: ProviderState): Checkpoint | undefined => (s && "checkpoint" in s ? s.checkpoint : undefined);
 const optCp = (cp?: Checkpoint) => (cp && Object.values(cp).some(Boolean) ? { checkpoint: cp } : {});
 
-const mergeCp = (prev: Checkpoint | undefined, next: Checkpoint): Checkpoint => ({
-  ...(next.projectId ?? prev?.projectId ? { projectId: next.projectId ?? prev?.projectId } : {}),
-  ...(next.projectNumber ?? prev?.projectNumber ? { projectNumber: next.projectNumber ?? prev?.projectNumber } : {}),
-  ...(next.androidAppId ?? prev?.androidAppId ? { androidAppId: next.androidAppId ?? prev?.androidAppId } : {}),
-  ...(next.bundleResourceId ?? prev?.bundleResourceId ? { bundleResourceId: next.bundleResourceId ?? prev?.bundleResourceId } : {}),
-});
+const mergeCp = (prev: Checkpoint | undefined, next: Checkpoint): Checkpoint => {
+  const base = next.accountKey && prev?.accountKey && next.accountKey !== prev.accountKey ? undefined : prev;
+  const sameProj = !next.projectId || !base?.projectId || next.projectId === base.projectId;
+  return {
+    ...(next.accountKey ?? base?.accountKey ? { accountKey: next.accountKey ?? base?.accountKey } : {}),
+    ...(next.projectId ?? base?.projectId ? { projectId: next.projectId ?? base?.projectId } : {}),
+    ...(next.projectNumber ?? (sameProj ? base?.projectNumber : undefined) ? { projectNumber: next.projectNumber ?? (sameProj ? base?.projectNumber : undefined) } : {}),
+    ...(next.androidAppId ?? (sameProj ? base?.androidAppId : undefined) ? { androidAppId: next.androidAppId ?? (sameProj ? base?.androidAppId : undefined) } : {}),
+    ...(next.bundleResourceId ?? base?.bundleResourceId ? { bundleResourceId: next.bundleResourceId ?? base?.bundleResourceId } : {}),
+  };
+};
 
 function carryCp(state: ProviderState | undefined, nextTarget?: string): Checkpoint | undefined {
   const cp = prevCp(state);
   if (!cp) return undefined;
   const prev = prevTarget(state);
   if (prev && nextTarget && prev === nextTarget) return cp;
-  const kept = { ...(cp.projectId ? { projectId: cp.projectId } : {}), ...(cp.projectNumber ? { projectNumber: cp.projectNumber } : {}) };
+  const kept = { ...(cp.accountKey ? { accountKey: cp.accountKey } : {}), ...(cp.projectId ? { projectId: cp.projectId } : {}), ...(cp.projectNumber ? { projectNumber: cp.projectNumber } : {}) };
   return Object.keys(kept).length ? kept : undefined;
 }
 

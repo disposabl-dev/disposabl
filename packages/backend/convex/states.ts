@@ -260,7 +260,7 @@ export const pushErrorCode = v.union(
 );
 
 export const pushCheckpoint = v.object({
-  projectId: v.optional(v.string()), projectNumber: v.optional(v.string()),
+  accountKey: v.optional(v.string()), projectId: v.optional(v.string()), projectNumber: v.optional(v.string()),
   androidAppId: v.optional(v.string()), bundleResourceId: v.optional(v.string()),
 });
 

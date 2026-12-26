@@ -192,6 +192,7 @@ export const finishProvision = internalMutation({
       const [app, appConn, siblings] = await Promise.all([ctx.db.get("apps", row.appId), ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", row.appId)).unique(), ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", row.appId)).collect()]);
       const connPatch = { ...(result.androidPush ? { androidPush: result.androidPush } : {}), ...(result.applePush ? { applePush: result.applePush } : {}) };
       if (Object.keys(connPatch).length) await (appConn ? ctx.db.patch("appConnections", appConn._id, connPatch) : ctx.db.insert("appConnections", { appId: row.appId, ...connPatch }));
+      if (row.provider === "androidPush" && !result.syncedGithub && app?.state.kind === "ready") await ctx.scheduler.runAfter(0, internal.notifications.internal.reconcileAndroidSecret, { providerId, opSeq });
       const eff = appConn?.notificationPlatforms ?? app?.platforms ?? [];
       const states = new Map(siblings.map((s) => [s.provider, s.state.kind]));
       const req = new Set<MobileProvider>([...(eff.includes("android") ? (["androidPush"] as const) : []), ...(eff.includes("ios") ? (["applePush"] as const) : []), ...(!appConn?.notificationPlatforms ? siblings.filter((s): s is ProviderRow & { provider: MobileProvider } => s.provider !== "web" && s.state.kind !== "disabled").map((s) => s.provider) : [])]);
@@ -234,7 +235,7 @@ async function executeProvision(ctx: ActionCtx, j: { userId: Id<"users">; app: D
       if (!res.ok) return void (await finish({ ok: false, retryable: res.retryable, errorCode: res.code, errorMessage: res.message }));
       for (let pass = 0; pass < 3; pass++) {
         if (j.app.state.kind === "ready") {
-          if (!(await onCheckpoint({ projectId: res.androidPush.projectId, projectNumber: res.androidPush.projectNumber, androidAppId: res.androidPush.androidAppId }))) return;
+          if (!(await onCheckpoint({ accountKey: gc.subject, projectId: res.androidPush.projectId, projectNumber: res.androidPush.projectNumber, androidAppId: res.androidPush.androidAppId }))) return;
           await syncGithubSecrets(ctx, j.app, j.account, [{ name: "GOOGLE_SERVICES_JSON", value: res.plainGoogleServicesJson }]);
         }
         if ((await finish({ ok: true, targetId: res.androidPush.packageName, syncedGithub: j.app.state.kind === "ready", androidPush: res.androidPush })) !== "resync") return;

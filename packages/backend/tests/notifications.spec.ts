@@ -537,12 +537,62 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       slug: "hi",
       packageName: "com.acme.hi",
       googleCloud: gcConn,
-      checkpoint: { projectId: "disposabl-stale-000" },
+      checkpoint: { accountKey: "sub-probe", projectId: "disposabl-stale-000" },
       onRefreshTokens: async () => {},
       onCheckpoint: async () => {},
     });
     expect(createdDisplayName).toBe("Disposabl App");
     expect(res).toMatchObject({ ok: false, code: "android_push_quota_exceeded" });
+
+    // Switching Google Cloud account resets an old account's checkpoint instead of wedging on 403.
+    let createdNewProj = false;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://cloudresourcemanager.googleapis.com/v3/projects" && init?.method === "POST") {
+        createdNewProj = true;
+        return jsonRes({ done: true, error: { code: 8, message: "quota reached" } });
+      }
+      throw new Error(`Unexpected fetch (should not reuse old account's projectNumber): ${url}`);
+    }) as typeof fetch;
+    await provisionAndroidPush({
+      userId,
+      appId,
+      appName: "Pulse",
+      slug: "pulse",
+      packageName: "com.acme.pulse",
+      googleCloud: gcConn,
+      checkpoint: { accountKey: "other-user-sub", projectId: "old-proj", projectNumber: "999" },
+      onRefreshTokens: async () => {},
+      onCheckpoint: async () => {},
+    });
+    expect(createdNewProj).toBe(true);
+
+    // Deleted Apple bundleResourceId (404 on bundleIdCapabilities) clears stale checkpoint and re-registers cleanly.
+    const { provisionApplePush } = await import("../convex/lib/pushProvisioning");
+    const key = await generateEcP256KeyPair();
+    const apnsConn = { teamId: "TEAM123456", production: { keyId: "APNS123456", privateKey: await sealSecret(userId, SCOPES.apnsProduction, key.pem) } };
+    const ascConn = { issuerId: "11111111-1111-1111-1111-111111111111", keyId: "ASCKEY1234", apiKey: await sealSecret(userId, SCOPES.appleApiKey, key.pem) };
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/v1/bundleIds/DELETED_BID/bundleIdCapabilities")) return jsonRes({ errors: [{ detail: "Not found" }] }, 404);
+      if (url.includes("/v1/bundleIds?filter")) return jsonRes({ data: [] });
+      if (url.endsWith("/v1/bundleIds") && init?.method === "POST") return jsonRes({ data: { id: "FRESH_BID" } }, 201);
+      if (url.includes("/v1/bundleIds/FRESH_BID/bundleIdCapabilities")) return jsonRes({ data: [{ attributes: { capabilityType: "PUSH_NOTIFICATIONS" } }] });
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+    const recoveredApple = await provisionApplePush({
+      userId,
+      appName: "Pulse",
+      bundleId: "com.acme.pulse",
+      apns: apnsConn,
+      apple: ascConn,
+      checkpoint: { accountKey: ascConn.issuerId, bundleResourceId: "DELETED_BID" },
+      onCheckpoint: async () => {},
+    });
+    expect(recoveredApple).toEqual({
+      ok: true,
+      applePush: { bundleId: "com.acme.pulse", teamId: "TEAM123456", bundleResourceId: "FRESH_BID" },
+    });
   });
 
   test("state machine enforces opSeq fencing, fires AUTO_RETRY timer, transitions missing ASC to awaiting_connection, and auto-resumes on connect", async () => {

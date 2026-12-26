@@ -78,53 +78,73 @@ export async function provisionAndroidPush(input: {
     return started.ok ? pollGoogleOperation<T>(origin, started.data, token!) : started;
   };
   const reuse = input.existing?.packageName === packageName ? input.existing : undefined;
-  const cp: PushCheckpoint = { projectId: input.checkpoint?.projectId ?? reuse?.projectId, projectNumber: input.checkpoint?.projectNumber ?? reuse?.projectNumber, androidAppId: input.checkpoint?.androidAppId ?? reuse?.androidAppId };
+  const validCp = input.checkpoint && (!input.checkpoint.accountKey || input.checkpoint.accountKey === input.googleCloud.subject) ? input.checkpoint : undefined;
+  const cp: PushCheckpoint = { accountKey: input.googleCloud.subject, projectId: validCp?.projectId ?? reuse?.projectId, projectNumber: validCp?.projectNumber ?? reuse?.projectNumber, androidAppId: validCp?.androidAppId ?? reuse?.androidAppId };
 
   // 1. Recover or create GCP project (checkpointed before downstream APIs so retries never create duplicates).
-  if (cp.projectId && !cp.projectNumber) {
-    const found = await call<{ name?: string }>(`${CRM}/projects/${encodeURIComponent(cp.projectId)}`);
-    if (found.ok) { cp.projectNumber = projectNumber(found.data.name); if (cp.projectNumber) await input.onCheckpoint(cp); }
-    else if (found.status === 404 || found.status === 403) cp.projectId = undefined;
-    else return mapGoogleError(found, "gcp");
-  }
-  if (!cp.projectId || !cp.projectNumber) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      cp.projectId = cp.projectId ?? gcpProjectId(input.slug);
-      await input.onCheckpoint(cp);
-      const created = await runLro<{ name?: string }>(CRM, `${CRM}/projects`, { projectId: cp.projectId, displayName: gcpDisplay(input.appName) });
-      if (!created.ok) { if (created.status === 409 && attempt === 0) { cp.projectId = undefined; continue; } return mapGoogleError(created, "gcp"); }
-      cp.projectNumber = projectNumber(created.data.name);
-      if (!cp.projectNumber) {
-        const fetched = await call<{ name?: string }>(`${CRM}/projects/${encodeURIComponent(cp.projectId)}`);
-        if (!fetched.ok) return mapGoogleError(fetched, "gcp");
-        cp.projectNumber = projectNumber(fetched.data.name);
-      }
-      break;
+  const ensureProject = async (): Promise<{ ok: true; projectId: string; projectNumber: string } | ProvisionFailure> => {
+    if (cp.projectId && !cp.projectNumber) {
+      const found = await call<{ name?: string }>(`${CRM}/projects/${encodeURIComponent(cp.projectId)}`);
+      if (found.ok) { cp.projectNumber = projectNumber(found.data.name); if (cp.projectNumber) await input.onCheckpoint(cp); }
+      else if (found.status === 404 || found.status === 403) cp.projectId = undefined;
+      else return mapGoogleError(found, "gcp");
     }
-    if (!cp.projectId || !cp.projectNumber) return fail("android_push_error", "Google Cloud did not return a numeric project number.");
-    await input.onCheckpoint(cp);
-  }
+    if (!cp.projectId || !cp.projectNumber) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        cp.projectId = cp.projectId ?? gcpProjectId(input.slug);
+        await input.onCheckpoint(cp);
+        const created = await runLro<{ name?: string }>(CRM, `${CRM}/projects`, { projectId: cp.projectId, displayName: gcpDisplay(input.appName) });
+        if (!created.ok) { if (created.status === 409 && attempt === 0) { cp.projectId = undefined; continue; } return mapGoogleError(created, "gcp"); }
+        cp.projectNumber = projectNumber(created.data.name);
+        if (!cp.projectNumber) {
+          const fetched = await call<{ name?: string }>(`${CRM}/projects/${encodeURIComponent(cp.projectId)}`);
+          if (!fetched.ok) return mapGoogleError(fetched, "gcp");
+          cp.projectNumber = projectNumber(fetched.data.name);
+        }
+        break;
+      }
+      if (!cp.projectId || !cp.projectNumber) return fail("android_push_error", "Google Cloud did not return a numeric project number.");
+      await input.onCheckpoint(cp);
+    }
+    return { ok: true, projectId: cp.projectId, projectNumber: cp.projectNumber };
+  };
+  const reusedProject = Boolean(cp.projectId && cp.projectNumber);
+  let proj = await ensureProject();
+  if (!proj.ok) return proj;
 
   // 2. Enable Firebase & FCM APIs using documented numeric parent projects/{projectNumber}.
-  const su = await runLro(SU, `${SU}/projects/${cp.projectNumber}/services:batchEnable`, { serviceIds: ["firebase.googleapis.com", "fcm.googleapis.com"] });
+  const enableApis = (num: string) => runLro(SU, `${SU}/projects/${num}/services:batchEnable`, { serviceIds: ["firebase.googleapis.com", "fcm.googleapis.com"] });
+  let su = await enableApis(proj.projectNumber);
+  if (!su.ok && reusedProject && (su.status === 404 || su.status === 403)) {
+    const check = await call<{ state?: string }>(`${CRM}/projects/${encodeURIComponent(proj.projectId)}`);
+    if ((!check.ok && (check.status === 404 || check.status === 403)) || (check.ok && check.data.state === "DELETE_REQUESTED")) {
+      cp.projectId = undefined; cp.projectNumber = undefined; cp.androidAppId = undefined;
+      proj = await ensureProject();
+      if (!proj.ok) return proj;
+      su = await enableApis(proj.projectNumber);
+    }
+  }
   if (!su.ok) return mapGoogleError(su, "gcp");
 
   // 3. Add Firebase to the GCP project (idempotent on 409).
-  const fb = await runLro<{ projectNumber?: string }>(FB, `${FB}/projects/${encodeURIComponent(cp.projectId)}:addFirebase`, {});
+  const projectId = proj.projectId;
+  let projNum = proj.projectNumber;
+  const fb = await runLro<{ projectNumber?: string }>(FB, `${FB}/projects/${encodeURIComponent(projectId)}:addFirebase`, {});
   if (!fb.ok) {
     if (fb.status !== 409) return mapGoogleError(fb, "firebase");
-    const existingFb = await call<{ projectNumber?: string }>(`${FB}/projects/${encodeURIComponent(cp.projectId)}`);
+    const existingFb = await call<{ projectNumber?: string }>(`${FB}/projects/${encodeURIComponent(projectId)}`);
     if (!existingFb.ok) return mapGoogleError(existingFb, "firebase");
-    if (existingFb.data.projectNumber) cp.projectNumber = String(existingFb.data.projectNumber);
-  } else if (fb.data.projectNumber) cp.projectNumber = String(fb.data.projectNumber);
+    if (existingFb.data.projectNumber) projNum = String(existingFb.data.projectNumber);
+  } else if (fb.data.projectNumber) projNum = String(fb.data.projectNumber);
+  cp.projectNumber = projNum;
 
   // 4. Register Android app (idempotent on 409).
   if (!cp.androidAppId) {
-    const reg = await runLro<{ appId?: string }>(FB, `${FB}/projects/${encodeURIComponent(cp.projectId)}/androidApps`, { displayName: input.appName.trim().slice(0, 64) || packageName, packageName });
+    const reg = await runLro<{ appId?: string }>(FB, `${FB}/projects/${encodeURIComponent(projectId)}/androidApps`, { displayName: input.appName.trim().slice(0, 64) || packageName, packageName });
     if (reg.ok && reg.data.appId) cp.androidAppId = reg.data.appId;
     else if (!reg.ok && reg.status !== 409) return mapGoogleError(reg, "firebase");
     if (!cp.androidAppId) {
-      const listed = await call<{ apps?: Array<{ appId?: string; packageName?: string }> }>(`${FB}/projects/${encodeURIComponent(cp.projectId)}/androidApps`);
+      const listed = await call<{ apps?: Array<{ appId?: string; packageName?: string }> }>(`${FB}/projects/${encodeURIComponent(projectId)}/androidApps`);
       if (!listed.ok) return mapGoogleError(listed, "firebase");
       cp.androidAppId = listed.data.apps?.find((a) => a.packageName === packageName)?.appId;
     }
@@ -133,13 +153,13 @@ export async function provisionAndroidPush(input: {
   }
 
   // 5. Fetch & seal google-services.json (strict failure — never mark ready without build config).
-  const cfg = await call<{ configFileContents?: string }>(`${FB}/projects/${encodeURIComponent(cp.projectId)}/androidApps/${encodeURIComponent(cp.androidAppId)}/config`);
+  const cfg = await call<{ configFileContents?: string }>(`${FB}/projects/${encodeURIComponent(projectId)}/androidApps/${encodeURIComponent(cp.androidAppId)}/config`);
   if (!cfg.ok) return mapGoogleError(cfg, "firebase");
   if (typeof cfg.data.configFileContents !== "string" || !cfg.data.configFileContents.trim()) return fail("android_push_error", "Firebase returned an empty google-services.json config.");
   let decoded: string;
   try { decoded = new TextDecoder().decode(Uint8Array.from(atob(cfg.data.configFileContents.replace(/\s+/g, "")), (c) => c.charCodeAt(0))); }
   catch { return fail("android_push_error", "Firebase returned invalid base64 for google-services.json."); }
-  return { ok: true, plainGoogleServicesJson: decoded, androidPush: { projectId: cp.projectId, projectNumber: cp.projectNumber, androidAppId: cp.androidAppId, packageName, googleServicesJson: await sealSecret(input.userId, SCOPES.appAndroidPush(input.appId), decoded) } };
+  return { ok: true, plainGoogleServicesJson: decoded, androidPush: { projectId, projectNumber: projNum, androidAppId: cp.androidAppId, packageName, googleServicesJson: await sealSecret(input.userId, SCOPES.appAndroidPush(input.appId), decoded) } };
 }
 
 function mapAppleError(res: { status: number; message: string }, bundleId: string): ProvisionFailure {
@@ -164,35 +184,46 @@ export async function provisionApplePush(input: {
     return fail("apple_push_auth_revoked", err instanceof Error ? err.message : "Could not sign App Store Connect JWT.");
   }
 
-  let bundleResourceId = input.checkpoint?.bundleResourceId;
-  if (!bundleResourceId) {
+  const validCp = input.checkpoint && (!input.checkpoint.accountKey || input.checkpoint.accountKey === input.apple.issuerId) ? input.checkpoint : undefined;
+  const resolveBundle = async () => {
     const listed = await ascRequest<{ data?: Array<{ id?: string; attributes?: { identifier?: string } }> }>(token, `/v1/bundleIds?filter[identifier]=${encodeURIComponent(bundleId)}&limit=10`);
-    if (!listed.ok) return mapAppleError(listed, bundleId);
-    bundleResourceId = listed.data.data?.find((b) => b.attributes?.identifier === bundleId)?.id;
-    if (!bundleResourceId) {
-      const created = await ascRequest<{ data?: { id?: string } }>(token, "/v1/bundleIds", {
-        data: { type: "bundleIds", attributes: { identifier: bundleId, name: input.appName.replace(/[^a-zA-Z0-9 ]+/g, " ").trim().slice(0, 60) || "Disposabl App", platform: "IOS" } },
-      });
-      if (!created.ok) return mapAppleError(created, bundleId);
-      bundleResourceId = created.data.data?.id;
+    if (!listed.ok) return { ok: false as const, err: mapAppleError(listed, bundleId) };
+    let id = listed.data.data?.find((b) => b.attributes?.identifier === bundleId)?.id;
+    if (!id) {
+      const created = await ascRequest<{ data?: { id?: string } }>(token, "/v1/bundleIds", { data: { type: "bundleIds", attributes: { identifier: bundleId, name: input.appName.replace(/[^a-zA-Z0-9 ]+/g, " ").trim().slice(0, 60) || "Disposabl App", platform: "IOS" } } });
+      if (!created.ok) return { ok: false as const, err: mapAppleError(created, bundleId) };
+      id = created.data.data?.id;
     }
-    if (!bundleResourceId) return fail("apple_push_error", `App Store Connect did not return a Bundle ID resource for ${bundleId}.`);
-    await input.onCheckpoint({ bundleResourceId });
+    if (!id) return { ok: false as const, err: fail("apple_push_error", `App Store Connect did not return a Bundle ID resource for ${bundleId}.`) };
+    await input.onCheckpoint({ accountKey: input.apple!.issuerId, bundleResourceId: id });
+    return { ok: true as const, id };
+  };
+
+  let bundleResourceId = validCp?.bundleResourceId;
+  const reusedBundle = Boolean(bundleResourceId);
+  if (!bundleResourceId) {
+    const resolved = await resolveBundle();
+    if (!resolved.ok) return resolved.err;
+    bundleResourceId = resolved.id;
   }
 
-  const hasPushCap = async () => {
-    const caps = await ascRequest<{ data?: Array<{ attributes?: { capabilityType?: string } }> }>(token, `/v1/bundleIds/${encodeURIComponent(bundleResourceId)}/bundleIdCapabilities?limit=50`);
+  const hasPushCap = async (id: string) => {
+    const caps = await ascRequest<{ data?: Array<{ attributes?: { capabilityType?: string } }> }>(token, `/v1/bundleIds/${encodeURIComponent(id)}/bundleIdCapabilities?limit=50`);
     return caps.ok ? { ok: true as const, enabled: Boolean(caps.data.data?.some((c) => c.attributes?.capabilityType === "PUSH_NOTIFICATIONS")) } : { ok: false as const, res: caps };
   };
-  const pre = await hasPushCap();
+  let pre = await hasPushCap(bundleResourceId);
+  if (!pre.ok && reusedBundle && pre.res.status === 404) {
+    const resolved = await resolveBundle();
+    if (!resolved.ok) return resolved.err;
+    bundleResourceId = resolved.id;
+    pre = await hasPushCap(bundleResourceId);
+  }
   if (!pre.ok) return mapAppleError(pre.res, bundleId);
   if (!pre.enabled) {
-    const created = await ascRequest<unknown>(token, "/v1/bundleIdCapabilities", {
-      data: { type: "bundleIdCapabilities", attributes: { capabilityType: "PUSH_NOTIFICATIONS" }, relationships: { bundleId: { data: { type: "bundleIds", id: bundleResourceId } } } },
-    });
+    const created = await ascRequest<unknown>(token, "/v1/bundleIdCapabilities", { data: { type: "bundleIdCapabilities", attributes: { capabilityType: "PUSH_NOTIFICATIONS" }, relationships: { bundleId: { data: { type: "bundleIds", id: bundleResourceId } } } } });
     if (!created.ok) {
       if (created.status !== 409) return mapAppleError(created, bundleId);
-      const post = await hasPushCap();
+      const post = await hasPushCap(bundleResourceId);
       if (!post.ok) return mapAppleError(post.res, bundleId);
       if (!post.enabled) return fail("apple_push_error", `App Store Connect rejected enabling Push Notifications (${created.message}).`);
     }
