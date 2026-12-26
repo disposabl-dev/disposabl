@@ -3,7 +3,7 @@ import {
   buildSmoothStrokePath,
   computeStrokeBounds,
   formatAnnotationPrompt,
-} from '../../../apps/app/components/apps/previewAnnotation'
+} from '../apps/app/components/apps/previewAnnotation'
 
 describe('previewAnnotation helpers', () => {
   test('buildSmoothStrokePath creates valid SVG Bezier paths', () => {

@@ -1,8 +1,8 @@
-import codebaseScout from '@disposabl/legacy-ui/client/welcome/codebase-scout.jpg'
-import inboxZero from '@disposabl/legacy-ui/client/welcome/inbox-zero.jpg'
-import neonDrift from '@disposabl/legacy-ui/client/welcome/neon-drift.jpg'
-import pulseStudio from '@disposabl/legacy-ui/client/welcome/pulse-studio.jpg'
-import snowglobe3d from '@disposabl/legacy-ui/client/welcome/snowglobe-3d.jpg'
+import codebaseScout from './showcase/codebase-scout.jpg'
+import inboxZero from './showcase/inbox-zero.jpg'
+import neonDrift from './showcase/neon-drift.jpg'
+import pulseStudio from './showcase/pulse-studio.jpg'
+import snowglobe3d from './showcase/snowglobe-3d.jpg'
 
 export const SHOWCASE_IMAGES = {
   snowglobe3d,

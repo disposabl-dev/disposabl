@@ -1,11 +1,12 @@
 import '../components/design/tokens.css'
-import { BlogIndexPage, BlogPostPage } from '@disposabl/legacy-ui/client/blog'
-import { docsMarkdownComponents } from '@disposabl/legacy-ui/client/docs/components'
-import { apiEnabled, project } from '@disposabl/legacy-ui/features'
-import { Head, useLoader, watchFile, type LoaderProps } from 'one'
-import { renderMarkdown } from 'one/markdown'
+import { BlogIndexPage, BlogPostPage } from '@disposabl/kit/client/blog'
+import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
 import { collectBlog, resolveBlogByPath } from '@disposabl/kit/scripts/blog-build'
 import { collectDocs } from '@disposabl/kit/scripts/docs-build'
+import { Head, useLoader, watchFile, type LoaderProps } from 'one'
+import { renderMarkdown } from 'one/markdown'
+import { DisposablMark } from '../components/design/Brand'
+import { apiEnabled, project } from '../lib/features'
 
 export const hydrate = 'intent' as const
 
@@ -82,7 +83,7 @@ export default function BlogRoute() {
           <link rel="alternate" type="text/markdown" href="/blog.md" />
           <link rel="alternate" type="text/plain" href="/llms.txt" />
         </Head>
-        <BlogIndexPage document={data.index} />
+        <BlogIndexPage document={data.index} logo={<DisposablMark size={24} />} />
       </>
     )
   }
@@ -95,7 +96,13 @@ export default function BlogRoute() {
         <link rel="alternate" type="text/markdown" href={post.mdHref} />
         <link rel="alternate" type="application/rss+xml" href="/blog/rss.xml" />
       </Head>
-      <BlogPostPage appName={appName} post={post} hasDocs={hasDocs} hasOpenApi={hasOpenApi} />
+      <BlogPostPage
+        appName={appName}
+        post={post}
+        logo={<DisposablMark size={24} />}
+        hasDocs={hasDocs}
+        hasOpenApi={hasOpenApi}
+      />
     </>
   )
 }

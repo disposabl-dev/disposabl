@@ -1,4 +1,4 @@
-import { ModalClose } from '@disposabl/legacy-ui/client/ui'
+import { ModalClose } from '../ui/modal-close'
 import { platform, useReducedMotion } from 'one'
 import { Dialog, SafeArea } from 'one/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'

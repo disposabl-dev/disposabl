@@ -8,8 +8,8 @@ import {
   resolveBinaryArtifactUrl,
   resolveStoreUrl,
   sanitizeMobileMarkdownLinks,
-} from '../../../apps/app/lib/appDistribution'
-import type { AppItem } from '../../../apps/app/lib/types'
+} from '../apps/app/lib/appDistribution'
+import type { AppItem } from '../apps/app/lib/types'
 
 const sampleApp: Pick<AppItem, 'slug' | 'deployments'> = {
   slug: 'snowglobe-3d',

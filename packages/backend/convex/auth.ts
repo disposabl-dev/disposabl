@@ -1,6 +1,6 @@
 import { desktopAuth } from "@disposabl/kit/server/auth/desktop";
 import { checkProvider, setupEmailPasswordAuth } from "@disposabl/kit/server/auth/setup";
-import { authenticationEnabled, project } from "@disposabl/legacy-ui/features";
+import { authenticationEnabled, project } from "./features";
 import { components, internal } from "./_generated/api";
 import { env } from "./_generated/server";
 import { mutation, query } from "./functions";

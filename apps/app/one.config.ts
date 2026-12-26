@@ -1,6 +1,6 @@
 import type { OneProjectOptions } from 'one'
 import { resolveApp } from '@disposabl/kit/one'
-import { paymentsEnabled } from '@disposabl/legacy-ui/features'
+import { paymentsEnabled } from './lib/features'
 import project from '../../disposabl.json'
 
 type KitPluginBuilder = {

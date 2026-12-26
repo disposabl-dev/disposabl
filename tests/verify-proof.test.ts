@@ -8,7 +8,7 @@ import {
   shouldIgnoreConsoleError,
   summarizeDesignAudit,
   type TileAudit,
-} from '../../../scripts/verify-proof'
+} from '../scripts/verify-proof'
 
 describe('verify-proof v2 helpers', () => {
   test('parseViewport handles presets and custom WxH bounds', () => {

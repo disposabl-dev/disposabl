@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+### Polished native-feeling controls and refreshed public pages
+Platforms: Web, iOS, Android, Mac
+
+Upgraded modals, segmented controls, pickers, switches, and publishing forms across the app while refreshing Docs, Blog, API Reference, Legal, and Changelog pages with unified styling.
+
 ### Unified visual theme foundation across every device
 Platforms: Web, iOS, Android, Mac
 

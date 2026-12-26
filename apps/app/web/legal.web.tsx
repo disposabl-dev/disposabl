@@ -3,11 +3,11 @@ import {
   PrivacyPolicy,
   SupportPage,
   TermsOfUse,
-} from '@disposabl/legacy-ui/client/legal'
-import { project } from '@disposabl/legacy-ui/features'
+} from '@disposabl/kit/client/legal'
 import { resolveLegalPage } from '@disposabl/kit/routes'
 import { Head, usePathname } from 'one'
 import { PublicPageShell } from '../components/home/PublicPageShell'
+import { developerName, project, supportEmail } from '../lib/features'
 
 export const hydrate = 'intent' as const
 
@@ -29,13 +29,34 @@ export default function LegalRoute() {
       </Head>
       <PublicPageShell activePage="legal">
         {page.id === 'terms' ? (
-          <TermsOfUse embedded />
+          <TermsOfUse
+            appName={project.name}
+            developerName={developerName}
+            supportEmail={supportEmail}
+            embedded
+          />
         ) : page.id === 'delete-account' ? (
-          <DeleteAccountPage embedded dataRequest={dataRequest} />
+          <DeleteAccountPage
+            appName={project.name}
+            developerName={developerName}
+            supportEmail={supportEmail}
+            embedded
+            dataRequest={dataRequest}
+          />
         ) : page.id === 'support' ? (
-          <SupportPage embedded />
+          <SupportPage
+            appName={project.name}
+            developerName={developerName}
+            supportEmail={supportEmail}
+            embedded
+          />
         ) : (
-          <PrivacyPolicy embedded />
+          <PrivacyPolicy
+            appName={project.name}
+            developerName={developerName}
+            supportEmail={supportEmail}
+            embedded
+          />
         )}
       </PublicPageShell>
     </>

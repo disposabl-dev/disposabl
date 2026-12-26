@@ -1,0 +1,69 @@
+import { Accordion as OneAccordion } from 'one/ui'
+import type { ComponentProps } from 'react'
+import { partClassName } from '../../lib/utils'
+
+export function Accordion({ className, ...props }: ComponentProps<typeof OneAccordion.Root>) {
+  return (
+    <OneAccordion.Root className={partClassName('flex w-full flex-col', className)} {...props} />
+  )
+}
+
+export function AccordionItem({ className, ...props }: ComponentProps<typeof OneAccordion.Item>) {
+  return (
+    <OneAccordion.Item
+      className={partClassName('border-b border-border last:border-b-0', className)}
+      {...props}
+    />
+  )
+}
+
+export function AccordionTrigger({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof OneAccordion.Trigger>) {
+  return (
+    <OneAccordion.Header className="m-0 flex">
+      <OneAccordion.Trigger
+        className={partClassName(
+          'group flex min-h-11 flex-1 cursor-pointer items-center justify-between gap-4 border-0 bg-transparent py-3 text-left text-sm font-medium text-foreground transition-colors outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+          className,
+        )}
+        {...props}
+      >
+        <span>{children}</span>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+          className="shrink-0 text-muted-foreground transition-transform duration-200 group-data-[open]:rotate-180"
+        >
+          <path
+            d="M4 6l4 4 4-4"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </OneAccordion.Trigger>
+    </OneAccordion.Header>
+  )
+}
+
+export function AccordionContent({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof OneAccordion.Panel>) {
+  return (
+    <OneAccordion.Panel
+      className={partClassName('pb-4 text-sm leading-relaxed text-muted-foreground', className)}
+      {...props}
+    >
+      {children}
+    </OneAccordion.Panel>
+  )
+}

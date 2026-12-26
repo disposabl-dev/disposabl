@@ -1,4 +1,4 @@
-import { ModalClose } from '@disposabl/legacy-ui/client/ui'
+import { ModalClose } from '../ui/modal-close'
 import { Dialog, SafeArea, Scroll } from 'one/ui'
 import { Glyph } from '../design/Icons'
 import { SettingsView, type SettingsFocusSection } from './SettingsView'

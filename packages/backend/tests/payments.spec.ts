@@ -3,7 +3,7 @@ import { autumnPlanId, billing } from "@disposabl/kit/server/payments/autumn";
 import { storeReady, testStoreEnabled } from "@disposabl/kit/server/payments/config";
 import { verifyLegacyRestore } from "@disposabl/kit/server/payments/legacy";
 import { applePurchase, googlePurchase, notification, verify } from "@disposabl/kit/server/payments/stores";
-import { androidApplicationId, iosBundleId, paymentsEnabled } from "@disposabl/legacy-ui/features";
+import { androidApplicationId, iosBundleId, paymentsEnabled } from "../convex/features";
 import {
   billingConfig,
   catalog,
@@ -15,7 +15,7 @@ import {
   products,
   storeConfig,
   topups,
-} from "@disposabl/legacy-ui/payments";
+} from "../../../payments";
 import { convexTest } from "convex-test";
 import { defineSchema, queryGeneric } from "convex/server";
 import { v } from "convex/values";

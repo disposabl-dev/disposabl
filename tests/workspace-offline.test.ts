@@ -4,7 +4,7 @@ import {
   EMPTY_CONNECTIONS,
   WorkspaceOfflineError,
   createOfflineWorkspaceActions,
-} from '../../../apps/app/lib/workspaceData'
+} from '../apps/app/lib/workspaceData'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -54,11 +54,11 @@ describe('offline and default workspace safety', () => {
 
   test('workspace never seeds dummy messages/apps or silent ConvexFallbackBoundary', () => {
     const workspaceDataSrc = readFileSync(
-      resolve(import.meta.dir, '../../../apps/app/lib/workspaceData.ts'),
+      resolve(import.meta.dir, '../apps/app/lib/workspaceData.ts'),
       'utf8',
     )
     const workspaceContextSrc = readFileSync(
-      resolve(import.meta.dir, '../../../apps/app/components/shell/WorkspaceContext.tsx'),
+      resolve(import.meta.dir, '../apps/app/components/shell/WorkspaceContext.tsx'),
       'utf8',
     )
 
@@ -71,14 +71,14 @@ describe('offline and default workspace safety', () => {
     expect(workspaceContextSrc).not.toContain('aria-label="Loading workspace"')
 
     const nativeAuthSrc = readFileSync(
-      resolve(import.meta.dir, '../client/auth/Native.tsx'),
+      resolve(import.meta.dir, '../packages/legacy-ui/client/auth/Native.tsx'),
       'utf8',
     )
     expect(nativeAuthSrc).toContain('if (loading) return')
     expect(nativeAuthSrc).toContain('[signedIn, loading, open, closingForAuth]')
 
     const newAppSheetSrc = readFileSync(
-      resolve(import.meta.dir, '../../../apps/app/components/apps/NewAppSheet.tsx'),
+      resolve(import.meta.dir, '../apps/app/components/apps/NewAppSheet.tsx'),
       'utf8',
     )
     const sendIdx = newAppSheetSrc.indexOf('await sendChatMessage(fullMessage, uploaded)')

@@ -1,14 +1,15 @@
-import { ChangelogPage } from '@disposabl/legacy-ui/client/changelog'
-import { PublicPageShell } from '../components/home/PublicPageShell'
+import '../components/design/tokens.css'
+import { ChangelogPage } from '@disposabl/kit/client/changelog'
 import {
   entryBodyMarkdown,
   formatFullChangelogMd,
-} from '@disposabl/legacy-ui/client/changelog/helpers'
-import type { ChangelogEntry } from '@disposabl/legacy-ui/client/changelog/types'
+} from '@disposabl/kit/client/changelog/helpers'
+import type { ChangelogEntry } from '@disposabl/kit/client/changelog/types'
 import { collectChangelogs } from '@disposabl/kit/scripts/changelog-build'
-import { project } from '@disposabl/legacy-ui/features'
 import { Head, useLoader, watchFile, type LoaderProps } from 'one'
 import { renderMarkdown } from 'one/markdown'
+import { DisposablMark } from '../components/design/Brand'
+import { project } from '../lib/features'
 
 export const hydrate = 'intent' as const
 
@@ -78,16 +79,14 @@ export default function ChangelogRoute() {
         />
         {!isFull ? <link rel="alternate" type="text/markdown" href="/changelog-full.md" /> : null}
       </Head>
-      <PublicPageShell activePage="changelog">
-        <ChangelogPage
-          embedded
-          defaultTechnical={isFull}
-          document={document}
-          fullDocument={fullDocument}
-          hasFullCommits={hasFullCommits}
-          fullMarkdown={fullMarkdown}
-        />
-      </PublicPageShell>
+      <ChangelogPage
+        logo={<DisposablMark size={26} />}
+        defaultTechnical={isFull}
+        document={document}
+        fullDocument={fullDocument}
+        hasFullCommits={hasFullCommits}
+        fullMarkdown={fullMarkdown}
+      />
     </>
   )
 }

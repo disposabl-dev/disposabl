@@ -1,8 +1,8 @@
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { billing } from "@disposabl/kit/server/payments/autumn";
 import { autumnKey, mobileStore, testStoreEnabled } from "@disposabl/kit/server/payments/config";
-import { paymentsEnabled } from "@disposabl/legacy-ui/features";
-import { billingConfig, isSubscription, productFor, type Store } from "@disposabl/legacy-ui/payments";
+import { paymentsEnabled } from "./features";
+import { billingConfig, isSubscription, productFor, type Store } from "../../../payments";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, env, internalMutation, internalQuery, mutation } from "./_generated/server";

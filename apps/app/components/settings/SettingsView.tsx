@@ -1,4 +1,4 @@
-import { plans } from '@disposabl/legacy-ui/payments'
+import { plans } from '../../../../payments'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { platform } from 'one'
 import { useState } from 'react'
