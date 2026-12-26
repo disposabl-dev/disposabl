@@ -343,7 +343,6 @@ export const applyUpdate = internalMutation({
   returns: v.object({
     ready: v.boolean(),
     needAndroidKeystore: v.boolean(),
-    shouldSync: v.boolean(),
   }),
   handler: async (ctx, { userId, appId, name, platforms, features, iconStorageId, clearIcon }) => {
     const app = await ctx.db.get("v2Apps", appId);
@@ -352,21 +351,19 @@ export const applyUpdate = internalMutation({
     const patch: Partial<Pick<Doc<"v2Apps">, "name" | "platforms" | "features" | "iconStorageId">> = {};
     if (name !== undefined) patch.name = validateAppName(name);
 
-    let platformsChanged = false;
     let nextPlatforms = app.platforms;
     if (platforms !== undefined) {
       nextPlatforms = [...new Set(["web" as const, ...platforms])];
-      platformsChanged =
-        nextPlatforms.length !== app.platforms.length || nextPlatforms.some((p, i) => app.platforms[i] !== p);
-      if (platformsChanged) patch.platforms = nextPlatforms;
+      if (nextPlatforms.length !== app.platforms.length || nextPlatforms.some((p, i) => app.platforms[i] !== p)) {
+        patch.platforms = nextPlatforms;
+      }
     }
 
-    let featuresChanged = false;
     if (features !== undefined) {
       const nextFeatures = normalizeFeatures(features);
-      featuresChanged =
-        nextFeatures.length !== app.features.length || nextFeatures.some((f, i) => app.features[i] !== f);
-      if (featuresChanged) patch.features = nextFeatures;
+      if (nextFeatures.length !== app.features.length || nextFeatures.some((f, i) => app.features[i] !== f)) {
+        patch.features = nextFeatures;
+      }
     }
 
     const prevIcon = app.iconStorageId;
@@ -389,7 +386,6 @@ export const applyUpdate = internalMutation({
     return {
       ready: app.state.kind === "ready",
       needAndroidKeystore: nextPlatforms.includes("android") && !appConn?.androidKeystore,
-      shouldSync: platformsChanged || featuresChanged,
     };
   },
 });
@@ -647,7 +643,7 @@ export const update = platform.internalAction({
       nextIconId = uploadedSvgId;
     }
 
-    let res: { ready: boolean; needAndroidKeystore: boolean; shouldSync: boolean };
+    let res: { ready: boolean; needAndroidKeystore: boolean };
     try {
       res = await ctx.runMutation(internal.v2.apps.internal.applyUpdate, {
         userId,
@@ -682,7 +678,7 @@ export const update = platform.internalAction({
       }
     }
 
-    if (res.ready && (res.shouldSync || createdKeystore)) {
+    if (res.ready && (platforms !== undefined || features !== undefined || createdKeystore)) {
       await runAppSync(ctx, userId, appId);
     }
 
@@ -694,6 +690,7 @@ export const update = platform.internalAction({
 
 const remove = platform.internalAction({
   platforms: true,
+  destructive: true,
   description: "Permanently delete a v2 app along with its GitHub repository, Convex project, previews, deployments, and secrets.",
   args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: deleteAppResult,
@@ -729,20 +726,20 @@ const remove = platform.internalAction({
       );
     }
 
-    const [deletedGithubRepo, deletedConvexProject] = await Promise.all([
+    const deletedGithubRepo =
       gh && account?.github
-        ? deleteGithubRepo(userId, account.github, gh.repoName, gh.repositoryId, async (tokens) => {
+        ? await deleteGithubRepo(userId, account.github, gh.repoName, gh.repositoryId, async (tokens) => {
             await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
               userId,
               installationId: account.github!.installationId,
               ...tokens,
             });
           })
-        : Promise.resolve(false),
+        : false;
+    const deletedConvexProject =
       cxProjectId !== undefined && account?.convex
-        ? deleteConvexProject(userId, account.convex, cxProjectId)
-        : Promise.resolve(false),
-    ]);
+        ? await deleteConvexProject(userId, account.convex, cxProjectId)
+        : false;
 
     let deletedDeployments = 0;
     let deletedPreviews = 0;

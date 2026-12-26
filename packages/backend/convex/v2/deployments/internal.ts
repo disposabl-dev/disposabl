@@ -88,6 +88,22 @@ const latestSuccessfulNative = (
     .order("desc")
     .first();
 
+const latestDownloadableNative = async (
+  ctx: Pick<QueryCtx, "db">,
+  appId: Id<"v2Apps">,
+  previewId: Id<"v2Previews"> | undefined,
+  plat: (typeof PLATFORMS)[number],
+) => {
+  const candidates = await ctx.db
+    .query("v2Deployments")
+    .withIndex("by_target_and_status", (q) =>
+      q.eq("appId", appId).eq("previewId", previewId).eq("platform", plat).eq("type", "native").eq("state.kind", "success"),
+    )
+    .order("desc")
+    .take(10);
+  return candidates.find((d) => d.state.kind === "success" && Boolean(d.state.url || d.state.artifacts?.length)) ?? null;
+};
+
 export async function latestV2Deployments(
   ctx: Pick<QueryCtx, "db">,
   appId: Id<"v2Apps">,
@@ -109,7 +125,7 @@ export async function latestV2Deployments(
       if (!latest) return null;
       const presented = presentV2Deployment(latest);
       if (latest.type === "ota" && !presented.url && (plat === "ios" || plat === "android")) {
-        const native = await latestSuccessfulNative(ctx, appId, previewId, plat);
+        const native = await latestDownloadableNative(ctx, appId, previewId, plat);
         if (native?.state.kind === "success") {
           const fallback = presentV2Deployment(native);
           if (fallback.url) {
@@ -178,13 +194,14 @@ export const reportJob = internalMutation({
     const optUrl = event.url !== undefined ? { url: event.url } : {};
 
     for (const plat of event.platforms) {
-      if (plat !== "web" && (previewId !== undefined || !app.platforms.includes(plat))) continue;
+      if (plat !== "web" && previewId !== undefined) continue;
       const row = await ctx.db
         .query("v2Deployments")
         .withIndex("by_commit", (q) =>
           q.eq("appId", app._id).eq("previewId", previewId).eq("commitSha", event.commitSha).eq("platform", plat).eq("type", event.type),
         )
         .unique();
+      if (!row && plat !== "web" && !app.platforms.includes(plat)) continue;
 
       let depId: Id<"v2Deployments"> | undefined;
       let applied = false;

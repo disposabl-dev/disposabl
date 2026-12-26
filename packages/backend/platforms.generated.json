@@ -6684,8 +6684,8 @@
       "path": "v2/apps/delete",
       "name": "v2_apps_delete",
       "kind": "action",
-      "method": "POST",
-      "destructive": false,
+      "method": "DELETE",
+      "destructive": true,
       "description": "Permanently delete a v2 app along with its GitHub repository, Convex project, previews, deployments, and secrets.",
       "platforms": {
         "api": true,

@@ -66,6 +66,18 @@ async function resolveAppInstallationId(ctx: QueryCtx, app: Doc<"apps">): Promis
   return gh?.owner === app.githubOwner ? gh.installationId : undefined;
 }
 
+async function resolveV2InstallationId(
+  ctx: QueryCtx,
+  userId: Doc<"v2Apps">["userId"],
+  gh: { owner: string; installationId: string },
+): Promise<string> {
+  const accountGh = (await readAccount(ctx, userId))?.github;
+  if (accountGh && accountGh.owner.toLowerCase() === gh.owner.toLowerCase()) {
+    return accountGh.installationId;
+  }
+  return gh.installationId;
+}
+
 function validateRelayPayload(payload: FeedbackRelayPayload): { message: string; title?: string } | null {
   if (!REPORT_ID_RE.test(payload.reportId)) return null;
   const message = payload.message.trim();
@@ -157,12 +169,13 @@ export const resolveTarget = internalQuery({
       const v2App = v2AppMatches[0];
       if (v2App.state.kind !== "ready") return null;
       const gh = v2App.state.github;
+      const installationId = await resolveV2InstallationId(ctx, v2App.userId, gh);
       const selfSite = normalizeIssuerOrigin(env.CONVEX_SITE_URL);
       return {
         githubOwner: gh.owner,
         githubRepoName: gh.repoName,
         githubRepositoryId: gh.repositoryId,
-        installationId: gh.installationId,
+        installationId,
         expectedAudiences: audienceUrls([
           convexSiteUrl,
           appOrigin(v2App.state.slug),
@@ -180,11 +193,12 @@ export const resolveTarget = internalQuery({
     const v2App = await ctx.db.get("v2Apps", v2Preview.appId);
     const gh = v2App ? appGithub(v2App) : undefined;
     if (!v2App || !gh) return null;
+    const installationId = await resolveV2InstallationId(ctx, v2App.userId, gh);
     return {
       githubOwner: gh.owner,
       githubRepoName: gh.repoName,
       githubRepositoryId: gh.repositoryId,
-      installationId: gh.installationId,
+      installationId,
       expectedAudiences: audienceUrls([convexSiteUrl, `https://${v2Preview.hostname}`]),
     };
   },

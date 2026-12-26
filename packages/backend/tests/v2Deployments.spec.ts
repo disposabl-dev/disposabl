@@ -420,4 +420,100 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(await t.run((ctx) => ctx.db.query("v2AppSecrets").collect())).toEqual([]);
     expect(await t.run((ctx) => ctx.db.query("v2AppConnections").collect())).toEqual([]);
   });
+
+  test("handles retryable update sync, OTA fallback past artifact-less builds, removed-platform completion, reinstalled feedback ID, and selected-repo 404", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+    const { appId, repoId } = await seedReadyV2App(t, userId, { slug: "edge", platforms: ["web", "ios"] });
+
+    // 1. Update with transient GitHub 503 on first sync -> retrying identical update STILL pushes Android secrets!
+    let failFirstSync = true;
+    const pushedSecrets: string[] = [];
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.github.com/app/installations/101") {
+        return jsonRes(
+          { id: 101, app_slug: "disposabl-dev", suspended_at: null, repository_selection: "selected", account: { type: "Organization", login: "acme-org" } },
+          200,
+          url,
+        );
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === `https://api.github.com/repositories/${repoId}`) return jsonRes({ message: "Not Found" }, 404, url);
+      if (url.includes("/actions/secrets/public-key")) return jsonRes({ key_id: "pk_1", key: ghPublicKeyBase64 }, 200, url);
+      if (url.includes("/actions/secrets/")) {
+        if (failFirstSync) return jsonRes({ message: "Unavailable" }, 503, url);
+        pushedSecrets.push(url.split("/").pop()!);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    await expect(authed.action(api.v2.apps.index.update, { appId, platforms: ["ios", "android"] })).rejects.toThrow();
+    failFirstSync = false;
+    await authed.action(api.v2.apps.index.update, { appId, platforms: ["ios", "android"] });
+    expect(pushedSecrets.sort()).toEqual(["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"]);
+
+    // 2. Native iOS build #1 has artifact, build #2 succeeds without artifact -> OTA #3 must look past #2 to #1!
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c1", runId: 300, createdAt: 1_000, updatedAt: 1_000, platforms: ["ios"], type: "native", status: "building" },
+    });
+    const ghActions = t.withIdentity({
+      issuer: GITHUB_ACTIONS_ISSUER,
+      event_name: "push",
+      ref: "refs/heads/main",
+      repository: "acme-org/edge",
+      repository_id: String(repoId),
+      run_id: "300",
+      workflow_ref: "acme-org/edge/.github/workflows/pipeline.yml@refs/heads/main",
+      sha: "c1",
+    });
+    await ghActions.mutation(api.v2.deployments.index.generateUploadUrls, { platform: "ios" });
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c1", runId: 300, createdAt: 1_000, updatedAt: 2_000, platforms: ["ios"], type: "native", status: "success" },
+    });
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c2", runId: 301, createdAt: 3_000, updatedAt: 3_000, platforms: ["ios"], type: "native", status: "success" },
+    });
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c3", runId: 302, createdAt: 4_000, updatedAt: 4_000, platforms: ["ios"], type: "ota", status: "success" },
+    });
+    const iosDep = (await authed.query(api.v2.deployments.index.list, { appId })).find((d) => d.platform === "ios");
+    expect(iosDep?.type).toBe("ota");
+    expect(iosDep?.url).toBe(`${TEST_SITE_URL}/download?file=b2_file_1`);
+
+    // 3. Removing Android mid-build must STILL complete the already-in-flight build row
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c4", runId: 303, createdAt: 5_000, updatedAt: 5_000, platforms: ["android"], type: "native", status: "building" },
+    });
+    await authed.action(api.v2.apps.index.update, { appId, platforms: ["ios"] });
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: { repositoryId: repoId, installationId: "101", commitSha: "c4", runId: 303, createdAt: 5_000, updatedAt: 6_000, platforms: ["android"], type: "native", status: "success" },
+    });
+    const androidRow = await t.run((ctx) =>
+      ctx.db
+        .query("v2Deployments")
+        .withIndex("by_commit", (q) => q.eq("appId", appId).eq("previewId", undefined).eq("commitSha", "c4").eq("platform", "android").eq("type", "native"))
+        .unique(),
+    );
+    expect(androidRow?.state.kind).toBe("success");
+
+    // 4. Delete under selected-repositories scope must NOT treat installation 404 as repo deleted (and must NOT call Convex delete)!
+    await expect(authed.action(api.v2.apps.index.delete, { appId })).rejects.toThrow(/selected-repositories scope/i);
+    expect(await authed.query(api.v2.apps.index.get, { appId })).not.toBeNull();
+
+    // 5. Reinstalling GitHub App updates installationId in v2Connections -> feedback relay uses the NEW installation ID!
+    await t.run(async (ctx) => {
+      const conn = await ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
+      await ctx.db.patch("v2Connections", conn!._id, {
+        github: { ...conn!.github!, installationId: "999" },
+      });
+    });
+    const target = await t.query(internal.deployments.feedback.resolveTarget, { issuer: "https://edge-prod.convex.cloud" });
+    expect(target?.installationId).toBe("999");
+  });
 });

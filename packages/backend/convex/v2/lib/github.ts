@@ -27,6 +27,7 @@ const installation = z.object({
   id: positiveId,
   app_slug: z.literal(GITHUB_APP_NAME),
   suspended_at: z.optional(z.null()),
+  repository_selection: z.optional(z.enum(["all", "selected"])),
   account: z.union([z.extend(user, { type: z.literal("User") }), z.object({ type: z.literal("Organization"), login })]),
 });
 const repoPermissions = {
@@ -319,9 +320,10 @@ export async function deleteGithubRepo(
   if (!installToken) throw new HttpError("GitHub did not issue an installation access token.", 502);
 
   const installClient = new GitHub({ auth: installToken });
+  let personalToken: string | null = null;
   if (personal) {
-    const token = await resolvePersonalToken(userId, conn, saveTokens);
-    ensure(token, `GitHub user authorization for ${conn.owner} expired. Reconnect GitHub via v2/connections/startFlow.`);
+    personalToken = await resolvePersonalToken(userId, conn, saveTokens);
+    ensure(personalToken, `GitHub user authorization for ${conn.owner} expired. Reconnect GitHub via v2/connections/startFlow.`);
   } else {
     try {
       const member = await installClient.rest.orgs.getMembershipForUser({ org: conn.owner, username: conn.member.login });
@@ -333,6 +335,25 @@ export async function deleteGithubRepo(
     }
   }
 
+  const verifyAbsentOrThrow = async (): Promise<false> => {
+    if (personalToken) {
+      try {
+        await new GitHub({ auth: personalToken }).request("GET /repositories/{repository_id}", { repository_id: repositoryId });
+      } catch (userErr) {
+        if (userErr instanceof RequestError && userErr.status === 404) return false;
+        const mapped = mapGithubFailure(userErr, `verifying deletion of ${conn.owner}/${repoName}`);
+        throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
+      }
+      throw new ConvexError(
+        `GitHub App installation for ${conn.owner} no longer has access to ${conn.owner}/${repoName}. Re-grant access in GitHub App settings or reconnect via v2/connections/startFlow, then retry delete.`,
+      );
+    }
+    if (current.repository_selection === "all") return false;
+    throw new ConvexError(
+      `GitHub App installation for ${conn.owner} cannot access ${conn.owner}/${repoName} under selected-repositories scope. Re-grant access to the repository in GitHub App settings or reconnect via v2/connections/startFlow, then retry delete.`,
+    );
+  };
+
   let lookup: { id?: number; name?: string; owner?: { login?: string } } | null;
   try {
     lookup = (await installClient.request("GET /repositories/{repository_id}", { repository_id: repositoryId })).data as {
@@ -341,7 +362,7 @@ export async function deleteGithubRepo(
       owner?: { login?: string };
     };
   } catch (err) {
-    if (err instanceof RequestError && err.status === 404) return false;
+    if (err instanceof RequestError && err.status === 404) return verifyAbsentOrThrow();
     const mapped = mapGithubFailure(err, `looking up repository ${conn.owner}/${repoName}`);
     throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
   }
@@ -357,7 +378,7 @@ export async function deleteGithubRepo(
     await installClient.rest.repos.delete({ owner: lookup.owner.login, repo: lookup.name });
     return true;
   } catch (err) {
-    if (err instanceof RequestError && err.status === 404) return false;
+    if (err instanceof RequestError && err.status === 404) return verifyAbsentOrThrow();
     const mapped = mapGithubFailure(err, `deleting repository ${lookup.owner.login}/${lookup.name}`);
     throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
   }
@@ -376,8 +397,8 @@ export async function syncGithubSecrets(
       : { owner: app.githubOwner, repoName: app.githubRepoName, installationId: app.githubInstallationId };
   ensure(ghInfo, "App GitHub repository is not provisioned yet.", 400);
   const installationId =
-    ghInfo.installationId ||
-    (account?.github?.owner.toLowerCase() === ghInfo.owner.toLowerCase() ? account.github.installationId : undefined);
+    (account?.github?.owner.toLowerCase() === ghInfo.owner.toLowerCase() ? account.github.installationId : undefined) ||
+    ghInfo.installationId;
   ensure(installationId, `Connect GitHub for ${ghInfo.owner} to sync GitHub secrets.`, 400);
 
   const gh = await githubRepoSecretsClient(ghInfo.owner, installationId);
