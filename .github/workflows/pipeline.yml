@@ -136,13 +136,6 @@ jobs:
           fetch-depth: '0'
       - uses: oven-sh/setup-bun@v2.2.0
       - *cache-bun
-      - name: Cache Turborepo
-        uses: actions/cache@v5
-        with:
-          path: .turbo
-          key: turbo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ runner.os }}-${{ hashFiles('bun.lock') }}-
       - &resolve-one-version
         name: Resolve One CLI version
         id: one-version
@@ -163,6 +156,13 @@ jobs:
           key: one-cli-${{ runner.os }}-${{ steps.one-version.outputs.version }}
           restore-keys: |
             one-cli-${{ runner.os }}-
+      - name: Cache Turborepo
+        uses: actions/cache@v5
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-
       - &install-one
         name: Ensure One CLI
         shell: bash

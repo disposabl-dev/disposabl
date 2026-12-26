@@ -187,50 +187,52 @@
          if (discarded > 0 || deletedFiles > 0 || queuedBlobIds > 0) {
              console.log(`Recovered ${discarded} abandoned manifest record(s), removed ${deletedFiles} old unreferenced file(s), and queued ${queuedBlobIds} CDN blob(s) for cleanup.`);
          }
-@@ -350,9 +365,11 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
+@@ -350,9 +365,13 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
              // Keep both the Convex array value and the child-process stdout buffer
              // bounded, even for a deployment with thousands of files.
              console.log(`  Generating ${storageFiles.length} upload URLs...`);
 -            const uploadUrls = [];
++            const cliBatchConcurrency = Math.min(concurrency, 4);
 +            const urlBatchCounts = [];
              for (let offset = 0; offset < storageFiles.length; offset += UPLOAD_URL_BATCH_SIZE) {
 -                const count = Math.min(UPLOAD_URL_BATCH_SIZE, storageFiles.length - offset);
 +                urlBatchCounts.push(Math.min(UPLOAD_URL_BATCH_SIZE, storageFiles.length - offset));
 +            }
-+            const urlBatches = await Promise.all(urlBatchCounts.map(async (count) => {
++            const urlBatches = new Array(urlBatchCounts.length);
++            await forEachWithConcurrency(urlBatchCounts, cliBatchConcurrency, async (count, batchIndex) => {
                  const urlsOutput = await convexRunAsync(componentName, "lib:generateUploadUrls", { count });
                  const batch = JSON.parse(urlsOutput);
                  if (!Array.isArray(batch) ||
-@@ -360,8 +377,9 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
+@@ -360,8 +379,9 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
                      !batch.every((url) => typeof url === "string")) {
                      throw new Error("Component returned invalid upload URLs");
                  }
 -                uploadUrls.push(...batch);
 -            }
-+                return batch;
-+            }));
++                urlBatches[batchIndex] = batch;
++            });
 +            const uploadUrls = urlBatches.flat();
              // Step 2: Upload all files in parallel via fetch
              const storageIds = new Array(storageFiles.length);
              await forEachWithConcurrency(storageFiles, concurrency, async (file, idx) => {
-@@ -430,12 +448,10 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
+@@ -430,12 +450,12 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
          const manifestChunks = chunkBySerializedArgument(allAssets, (assets) => ({
              assets,
          }));
 -        for (let index = 0; index < manifestChunks.length; index++) {
 -            console.log(`  Staging manifest chunk ${index + 1}/${manifestChunks.length}...`);
--            await convexRunAsync(componentName, "lib:stageAssets", {
--                assets: manifestChunks[index],
--            });
--        }
 +        console.log(`  Staging ${manifestChunks.length} manifest chunk(s)...`);
-+        await Promise.all(manifestChunks.map((assets) => convexRunAsync(componentName, "lib:stageAssets", {
-+            assets,
-+        })));
++        await forEachWithConcurrency(manifestChunks, Math.min(concurrency, 4), async (assets) => {
+             await convexRunAsync(componentName, "lib:stageAssets", {
+-                assets: manifestChunks[index],
++                assets,
+             });
+-        }
++        });
          // Publish the staged manifest, SPA setting, and old-asset GC in one
          // mutation. The previous deployment stays intact if this call fails.
          console.log("  Publishing deployment...");
-@@ -516,6 +532,7 @@ async function main() {
+@@ -516,6 +536,7 @@ async function main() {
      }
      // Set global prod flag
      useProd = args.prod;
@@ -238,7 +240,7 @@
      // The component knows both its CONVEX_SITE_URL (where the app is served,
      // including the mount prefix) and CONVEX_CLOUD_URL (what the frontend
      // connects to). We fetch both in one call and trust neither hostname. This
-@@ -524,7 +541,6 @@ async function main() {
+@@ -524,7 +545,6 @@ async function main() {
      // Run build if requested
      if (args.build) {
          const basePath = new URL(componentSiteUrl).pathname || "/";
@@ -246,7 +248,7 @@
          console.log(`🔨 Building for ${envLabel}...`);
          console.log(`   Build command: ${args.buildCommand}`);
          console.log(`   VITE_CONVEX_URL=${convexUrl}`);
-@@ -577,7 +593,6 @@ async function main() {
+@@ -577,7 +597,6 @@ async function main() {
          process.exit(1);
      }
      await cleanUpAbandonedUploads(componentName, args.cdnDeleteFunction);
