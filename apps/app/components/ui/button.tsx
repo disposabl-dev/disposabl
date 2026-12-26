@@ -13,10 +13,10 @@ const VARIANT_CLASSES = {
 } as const
 
 const SIZE_CLASSES = {
-  default: 'min-h-10 px-4 py-2 text-sm',
+  default: 'min-h-11 px-4 py-2 text-sm sm:min-h-10',
   sm: 'min-h-9 rounded-md px-3 text-xs',
-  lg: 'min-h-11 rounded-lg px-6 text-base',
-  icon: 'h-10 w-10 p-0',
+  lg: 'min-h-12 rounded-lg px-6 text-base sm:min-h-11',
+  icon: 'h-11 w-11 p-0 sm:h-10 sm:w-10',
 } as const
 
 export type ButtonVariant = keyof typeof VARIANT_CLASSES
