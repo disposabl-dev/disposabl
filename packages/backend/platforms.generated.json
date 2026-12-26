@@ -7549,6 +7549,219 @@
       }
     },
     {
+      "path": "v2/apps/preflight",
+      "name": "v2_apps_preflight",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Run a read-only dry run before creating a v2 app: validates input, verifies GitHub and Convex credentials/permissions in parallel, previews the slug/packageName/URL, and warns if Convex project count is near or at the 40-project free limit.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "authentication",
+                "payments"
+              ]
+            }
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "iconSvg": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "preview": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "packageName": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "githubOwner": {
+                "type": "string"
+              },
+              "platforms": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "web",
+                    "android",
+                    "ios",
+                    "macos",
+                    "api",
+                    "mcp",
+                    "cli",
+                    "sdk",
+                    "claude-plugin",
+                    "codex-plugin"
+                  ]
+                }
+              },
+              "features": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "authentication",
+                    "payments"
+                  ]
+                }
+              },
+              "slugTakenOnGithub": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "slug",
+              "packageName",
+              "url",
+              "githubOwner",
+              "platforms",
+              "features"
+            ],
+            "additionalProperties": false
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "object",
+                "properties": {
+                  "ok": {
+                    "type": "boolean"
+                  },
+                  "errorCode": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ok"
+                ],
+                "additionalProperties": false
+              },
+              "github": {
+                "type": "object",
+                "properties": {
+                  "ok": {
+                    "type": "boolean"
+                  },
+                  "owner": {
+                    "type": "string"
+                  },
+                  "errorCode": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ok"
+                ],
+                "additionalProperties": false
+              },
+              "convex": {
+                "type": "object",
+                "properties": {
+                  "ok": {
+                    "type": "boolean"
+                  },
+                  "teamId": {
+                    "type": "number"
+                  },
+                  "teamSlug": {
+                    "type": "string"
+                  },
+                  "projectCount": {
+                    "type": "number"
+                  },
+                  "projectCountHasMore": {
+                    "type": "boolean"
+                  },
+                  "errorCode": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ok"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "input",
+              "github",
+              "convex"
+            ],
+            "additionalProperties": false
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "checks",
+          "warnings"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "v2/apps/retryCreate",
       "name": "v2_apps_retryCreate",
       "kind": "mutation",

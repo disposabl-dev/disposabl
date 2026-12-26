@@ -8,12 +8,15 @@ import {
   createActionFields,
   createAppFields,
   deleteAppResult,
+  preflightActionFields,
   presentV2App,
   presentV2AppSummary,
   updateAppFields,
+  v2AppPreflightResult,
   v2AppSummary,
   v2AppView,
   type DeleteAppResult,
+  type V2AppPreflightResult,
   type V2AppSummary,
   type V2AppView,
 } from "./internal";
@@ -30,6 +33,13 @@ export const retryCreate = mutation({
   returns: v2AppView,
   handler: async (ctx, { appId }): Promise<V2AppView> =>
     ctx.runMutation(internal.v2.apps.internal.retryCreate, { userId: await requireUserId(ctx), appId }),
+});
+
+export const preflight = action({
+  args: preflightActionFields,
+  returns: v2AppPreflightResult,
+  handler: async (ctx, args): Promise<V2AppPreflightResult> =>
+    ctx.runAction(internal.v2.apps.internal.preflight, { ...args, userId: await requireUserId(ctx) }),
 });
 
 export const create = action({

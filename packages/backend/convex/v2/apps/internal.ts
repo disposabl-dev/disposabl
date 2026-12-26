@@ -1,7 +1,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { components, internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
-import type { QueryCtx } from "../../_generated/server";
+import type { ActionCtx, QueryCtx } from "../../_generated/server";
 import { internalMutation, internalQuery, platform } from "../../functions";
 import {
   ALLOWED_APP_ICON_TYPES,
@@ -9,6 +9,7 @@ import {
   brandDeployment,
   defaultPackageName,
   ensure,
+  HttpError,
   MAX_APP_ICON_BYTES,
   MAX_DNS_LABEL,
   sanitizeSvgIcon,
@@ -18,8 +19,8 @@ import schema, { secretTarget, v2AndroidKeystore } from "../../schema";
 import { appFeature, platform as platformValidator, v2AppConvex, v2AppErrorCode, v2AppGithub, v2AppStage } from "../../states";
 import { runAppSync } from "../connections/internal";
 import { latestV2Deployments, v2DeploymentView, type V2DeploymentView } from "../deployments/internal";
-import { appConvex, deleteConvexProject } from "../lib/convex";
-import { appGithub, deleteGithubRepo } from "../lib/github";
+import { appConvex, CONVEX_FREE_PROJECT_LIMIT, countConvexTeamProjects, deleteConvexProject, verifyConvexToken } from "../lib/convex";
+import { appGithub, checkGithubRepoExists, deleteGithubRepo, verifyGithubAccess } from "../lib/github";
 import { sealAndroidKeystore } from "../lib/google";
 
 const WAIT_TIMEOUT_MS = 25_000;
@@ -37,6 +38,54 @@ export const createActionFields = {
   iconSvg: v.optional(v.string()),
   wait: v.optional(v.boolean()),
 };
+
+export const preflightActionFields = {
+  name: v.optional(v.string()),
+  platforms: v.optional(v.array(platformValidator)),
+  features: v.optional(v.array(appFeature)),
+  iconStorageId: v.optional(v.id("_storage")),
+  iconSvg: v.optional(v.string()),
+};
+
+export const v2AppPreflightResult = v.object({
+  ok: v.boolean(),
+  preview: v.optional(
+    v.object({
+      name: v.string(),
+      slug: v.string(),
+      packageName: v.string(),
+      url: v.string(),
+      githubOwner: v.string(),
+      platforms: v.array(platformValidator),
+      features: v.array(appFeature),
+      slugTakenOnGithub: v.optional(v.boolean()),
+    }),
+  ),
+  checks: v.object({
+    input: v.object({
+      ok: v.boolean(),
+      errorCode: v.optional(v.string()),
+      message: v.optional(v.string()),
+    }),
+    github: v.object({
+      ok: v.boolean(),
+      owner: v.optional(v.string()),
+      errorCode: v.optional(v.string()),
+      message: v.optional(v.string()),
+    }),
+    convex: v.object({
+      ok: v.boolean(),
+      teamId: v.optional(v.number()),
+      teamSlug: v.optional(v.string()),
+      projectCount: v.optional(v.number()),
+      projectCountHasMore: v.optional(v.boolean()),
+      errorCode: v.optional(v.string()),
+      message: v.optional(v.string()),
+    }),
+  }),
+  warnings: v.array(v.string()),
+});
+export type V2AppPreflightResult = Infer<typeof v2AppPreflightResult>;
 
 export const updateAppFields = {
   appId: v.id("v2Apps"),
@@ -694,17 +743,356 @@ export const retryCreate = platform.internalMutation({
   },
 });
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ConvexError && typeof err.data === "string" && err.data.trim()) return err.data;
+  if (err instanceof Error && err.message.trim()) return err.message;
+  return fallback;
+}
+
+const isTransientError = (err: unknown) => err instanceof HttpError && (err.status === 429 || err.status >= 500);
+
+export const getPreflightContext = internalQuery({
+  args: {
+    userId: v.id("users"),
+    name: v.optional(v.string()),
+    iconStorageId: v.optional(v.id("_storage")),
+    idempotencyKey: v.optional(v.string()),
+  },
+  returns: v.object({
+    existingApp: v.union(v2AppView, v.null()),
+    account: v.union(schema.doc("v2Connections"), v.null()),
+    cleanName: v.optional(v.string()),
+    allocatedSlug: v.optional(v.string()),
+    inputIssues: v.array(v.object({ errorCode: v.string(), message: v.string() })),
+  }),
+  handler: async (ctx, { userId, name, iconStorageId, idempotencyKey }) => {
+    ensure(await ctx.db.get("users", userId), "Account unavailable.", 404);
+
+    const trimmedKey = idempotencyKey?.trim();
+    if (trimmedKey) {
+      const existing = await ctx.db
+        .query("v2Apps")
+        .withIndex("by_userId_and_idempotencyKey", (q) => q.eq("userId", userId).eq("idempotencyKey", trimmedKey))
+        .first();
+      if (existing) {
+        return { existingApp: await presentV2App(ctx, existing), account: null, inputIssues: [] };
+      }
+    }
+
+    const account = await ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
+    const inputIssues: Array<{ errorCode: string; message: string }> = [];
+    let cleanName: string | undefined;
+    let allocatedSlug: string | undefined;
+
+    if (name !== undefined) {
+      try {
+        cleanName = validateAppName(name);
+      } catch (err) {
+        inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid app name.") });
+      }
+      if (cleanName) {
+        const allocated = await allocateSlug(ctx, cleanName, 1);
+        if (allocated) {
+          allocatedSlug = allocated.slug;
+        } else {
+          inputIssues.push({
+            errorCode: "slug_exhausted",
+            message: `Could not allocate a unique slug for "${cleanName}". Choose a different app name.`,
+          });
+        }
+      }
+    }
+
+    if (iconStorageId !== undefined) {
+      try {
+        await validateIcon(ctx, iconStorageId);
+      } catch (err) {
+        inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid app icon.") });
+      }
+    }
+
+    return {
+      existingApp: null,
+      account,
+      ...(cleanName !== undefined ? { cleanName } : {}),
+      ...(allocatedSlug !== undefined ? { allocatedSlug } : {}),
+      inputIssues,
+    };
+  },
+});
+
+async function runPreflight(
+  ctx: ActionCtx,
+  input: {
+    userId: Id<"users">;
+    name?: string;
+    platforms?: Array<Infer<typeof platformValidator>>;
+    features?: Array<Infer<typeof appFeature>>;
+    iconStorageId?: Id<"_storage">;
+    iconSvg?: string;
+    idempotencyKey?: string;
+  },
+  opts: { advisory: boolean },
+): Promise<
+  | { existingApp: V2AppView }
+  | {
+      existingApp: null;
+      cleanSvg?: string;
+      githubTransient: boolean;
+      convexTransient: boolean;
+      result: V2AppPreflightResult;
+    }
+> {
+  const pre = await ctx.runQuery(internal.v2.apps.internal.getPreflightContext, {
+    userId: input.userId,
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.iconStorageId !== undefined ? { iconStorageId: input.iconStorageId } : {}),
+    ...(input.idempotencyKey !== undefined ? { idempotencyKey: input.idempotencyKey } : {}),
+  });
+  if (pre.existingApp) return { existingApp: pre.existingApp };
+
+  const inputIssues = [...pre.inputIssues];
+  let cleanSvg: string | undefined;
+  if (!input.iconStorageId && input.iconSvg !== undefined) {
+    try {
+      cleanSvg = sanitizeSvgIcon(input.iconSvg);
+    } catch (err) {
+      inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid SVG icon.") });
+    }
+  }
+
+  const checkGithub = async (): Promise<{
+    ok: boolean;
+    transient: boolean;
+    owner?: string;
+    slugTakenOnGithub?: boolean;
+    errorCode?: string;
+    message?: string;
+  }> => {
+    const gh = pre.account?.github;
+    if (!gh) {
+      return {
+        ok: false,
+        transient: false,
+        errorCode: "github_not_connected",
+        message: 'GitHub is not connected. Call v2/connections/startFlow with provider="github" first.',
+      };
+    }
+    try {
+      const verified = await verifyGithubAccess(input.userId, gh, async (tokens) => {
+        await ctx.runMutation(internal.v2.connections.internal.updateGithubTokens, {
+          userId: input.userId,
+          installationId: gh.installationId,
+          ...tokens,
+        });
+      });
+      if (!verified.ok) {
+        return { ok: false, transient: false, owner: gh.owner, errorCode: verified.errorCode, message: verified.message };
+      }
+      const slugTakenOnGithub =
+        opts.advisory && pre.allocatedSlug
+          ? await checkGithubRepoExists(
+              verified.repoClient,
+              gh.owner,
+              pre.allocatedSlug,
+              verified.personal || verified.repositorySelection === "all",
+            )
+          : undefined;
+      return { ok: true, transient: false, owner: gh.owner, slugTakenOnGithub };
+    } catch (err) {
+      const transient = isTransientError(err);
+      return {
+        ok: false,
+        transient,
+        owner: gh.owner,
+        errorCode: transient ? "github_unavailable" : "github_error",
+        message: extractErrorMessage(err, "GitHub verification failed."),
+      };
+    }
+  };
+
+  const checkConvex = async (): Promise<{
+    ok: boolean;
+    transient: boolean;
+    teamId?: number;
+    teamSlug?: string;
+    projectCount?: number;
+    projectCountHasMore?: boolean;
+    errorCode?: string;
+    message?: string;
+  }> => {
+    const cx = pre.account?.convex;
+    if (!cx) {
+      return {
+        ok: false,
+        transient: false,
+        errorCode: "convex_not_connected",
+        message: 'Convex is not connected. Call v2/connections/startFlow with provider="convex" first.',
+      };
+    }
+    try {
+      const verified = await verifyConvexToken(input.userId, cx);
+      if (!verified.ok) {
+        return {
+          ok: false,
+          transient: false,
+          teamId: cx.teamId,
+          teamSlug: cx.teamSlug,
+          errorCode: verified.errorCode,
+          message: verified.message,
+        };
+      }
+      const counts = opts.advisory ? await countConvexTeamProjects(verified.data, cx.teamId) : null;
+      return {
+        ok: true,
+        transient: false,
+        teamId: cx.teamId,
+        teamSlug: cx.teamSlug,
+        ...(counts ? { projectCount: counts.count, projectCountHasMore: counts.hasMore } : {}),
+      };
+    } catch (err) {
+      const transient = isTransientError(err);
+      return {
+        ok: false,
+        transient,
+        teamId: cx.teamId,
+        teamSlug: cx.teamSlug,
+        errorCode: transient ? "convex_unavailable" : "convex_error",
+        message: extractErrorMessage(err, "Convex verification failed."),
+      };
+    }
+  };
+
+  const [ghCheck, cxCheck] = await Promise.all([checkGithub(), checkConvex()]);
+  const warnings: string[] = [];
+  if (ghCheck.slugTakenOnGithub === true && pre.allocatedSlug && ghCheck.owner) {
+    warnings.push(
+      `Repository ${ghCheck.owner}/${pre.allocatedSlug} already exists on GitHub; creation will automatically allocate the next available suffix.`,
+    );
+  }
+  if (cxCheck.projectCount !== undefined && (cxCheck.projectCount >= CONVEX_FREE_PROJECT_LIMIT || cxCheck.projectCountHasMore)) {
+    const label = cxCheck.projectCountHasMore ? `${cxCheck.projectCount}+` : String(cxCheck.projectCount);
+    warnings.push(
+      `Convex team ${cxCheck.teamSlug} currently has ${label} projects. Free Convex accounts are capped at ${CONVEX_FREE_PROJECT_LIMIT} projects — creation may fail with convex_project_limit unless you delete an unused project or are on a paid plan.`,
+    );
+  }
+
+  const preview =
+    pre.cleanName && pre.allocatedSlug && pre.account?.github
+      ? {
+          name: pre.cleanName,
+          slug: pre.allocatedSlug,
+          packageName: defaultPackageName(pre.account.github.owner, pre.allocatedSlug),
+          url: appOrigin(pre.allocatedSlug),
+          githubOwner: pre.account.github.owner,
+          platforms: [...new Set(["web" as const, ...(input.platforms ?? [])])],
+          features: normalizeFeatures(input.features),
+          ...(ghCheck.slugTakenOnGithub !== undefined ? { slugTakenOnGithub: ghCheck.slugTakenOnGithub } : {}),
+        }
+      : undefined;
+
+  const inputCheck = inputIssues.length
+    ? { ok: false, errorCode: inputIssues[0].errorCode, message: inputIssues.map((i) => i.message).join(" ") }
+    : { ok: true };
+
+  return {
+    existingApp: null,
+    ...(cleanSvg !== undefined ? { cleanSvg } : {}),
+    githubTransient: ghCheck.transient,
+    convexTransient: cxCheck.transient,
+    result: {
+      ok: inputCheck.ok && ghCheck.ok && cxCheck.ok,
+      ...(preview ? { preview } : {}),
+      checks: {
+        input: inputCheck,
+        github: {
+          ok: ghCheck.ok,
+          ...(ghCheck.owner !== undefined ? { owner: ghCheck.owner } : {}),
+          ...(ghCheck.errorCode !== undefined ? { errorCode: ghCheck.errorCode } : {}),
+          ...(ghCheck.message !== undefined ? { message: ghCheck.message } : {}),
+        },
+        convex: {
+          ok: cxCheck.ok,
+          ...(cxCheck.teamId !== undefined ? { teamId: cxCheck.teamId } : {}),
+          ...(cxCheck.teamSlug !== undefined ? { teamSlug: cxCheck.teamSlug } : {}),
+          ...(cxCheck.projectCount !== undefined ? { projectCount: cxCheck.projectCount } : {}),
+          ...(cxCheck.projectCountHasMore !== undefined ? { projectCountHasMore: cxCheck.projectCountHasMore } : {}),
+          ...(cxCheck.errorCode !== undefined ? { errorCode: cxCheck.errorCode } : {}),
+          ...(cxCheck.message !== undefined ? { message: cxCheck.message } : {}),
+        },
+      },
+      warnings,
+    },
+  };
+}
+
+async function waitForCreate(ctx: ActionCtx, userId: Id<"users">, initial: V2AppView): Promise<V2AppView> {
+  let view = initial;
+  const deadline = Date.now() + WAIT_TIMEOUT_MS;
+  for (let delay = 250; view.status !== "ready" && Date.now() < deadline; delay = Math.min(1_000, delay * 1.5)) {
+    if (view.status === "needs_attention" && view.error) {
+      throw new ConvexError(`[${view.error.code}] ${view.error.message} (appId: ${view.appId})`);
+    }
+    await new Promise((r) => setTimeout(r, delay));
+    const latest = await ctx.runQuery(internal.v2.apps.internal.get, { userId, appId: view.appId });
+    if (!latest) break;
+    view = latest;
+  }
+  if (view.status === "needs_attention" && view.error) {
+    throw new ConvexError(`[${view.error.code}] ${view.error.message} (appId: ${view.appId})`);
+  }
+  return view;
+}
+
+export const preflight = platform.internalAction({
+  platforms: true,
+  description:
+    "Run a read-only dry run before creating a v2 app: validates input, verifies GitHub and Convex credentials/permissions in parallel, previews the slug/packageName/URL, and warns if Convex project count is near or at the 40-project free limit.",
+  args: { userId: v.id("users"), ...preflightActionFields },
+  returns: v2AppPreflightResult,
+  handler: async (ctx, input): Promise<V2AppPreflightResult> => {
+    const checked = await runPreflight(ctx, input, { advisory: true });
+    if (checked.existingApp) throw new ConvexError("Unexpected existing app during preflight.");
+    return checked.result;
+  },
+});
+
 export const create = platform.internalAction({
   platforms: true,
   description: "Create a v2 app with optional inline SVG logo and wait for GitHub, Convex, and secret provisioning to finish.",
   args: { userId: v.id("users"), ...createActionFields },
   returns: v2AppView,
   handler: async (ctx, { iconSvg, wait = true, ...fields }): Promise<V2AppView> => {
+    const gate = await runPreflight(ctx, { ...fields, iconSvg }, { advisory: false });
+    if (gate.existingApp) return wait ? waitForCreate(ctx, fields.userId, gate.existingApp) : gate.existingApp;
+
+    const failures: Array<{ errorCode: string; message: string }> = [];
+    if (!gate.result.checks.input.ok && gate.result.checks.input.message) {
+      failures.push({
+        errorCode: gate.result.checks.input.errorCode ?? "invalid_input",
+        message: gate.result.checks.input.message,
+      });
+    }
+    if (!gate.result.checks.github.ok && !gate.githubTransient && gate.result.checks.github.message) {
+      failures.push({
+        errorCode: gate.result.checks.github.errorCode ?? "github_error",
+        message: gate.result.checks.github.message,
+      });
+    }
+    if (!gate.result.checks.convex.ok && !gate.convexTransient && gate.result.checks.convex.message) {
+      failures.push({
+        errorCode: gate.result.checks.convex.errorCode ?? "convex_error",
+        message: gate.result.checks.convex.message,
+      });
+    }
+    if (failures.length) {
+      throw new ConvexError(failures.map((f) => `[${f.errorCode}] ${f.message}`).join(" "));
+    }
+
     let iconStorageId = fields.iconStorageId;
     let uploadedSvgId: Id<"_storage"> | undefined;
-    if (!iconStorageId && iconSvg !== undefined) {
-      const cleanSvg = sanitizeSvgIcon(iconSvg);
-      uploadedSvgId = await ctx.storage.store(new Blob([cleanSvg], { type: "image/svg+xml" }));
+    if (!iconStorageId && gate.cleanSvg !== undefined) {
+      uploadedSvgId = await ctx.storage.store(new Blob([gate.cleanSvg], { type: "image/svg+xml" }));
       iconStorageId = uploadedSvgId;
     }
 
@@ -722,21 +1110,7 @@ export const create = platform.internalAction({
       await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedSvgId, appId: view.appId }).catch(() => {});
     }
 
-    if (!wait) return view;
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
-    for (let delay = 250; view.status !== "ready" && Date.now() < deadline; delay = Math.min(1_000, delay * 1.5)) {
-      if (view.status === "needs_attention" && view.error) {
-        throw new ConvexError(`[${view.error.code}] ${view.error.message} (appId: ${view.appId})`);
-      }
-      await new Promise((r) => setTimeout(r, delay));
-      const latest = await ctx.runQuery(internal.v2.apps.internal.get, { userId: fields.userId, appId: view.appId });
-      if (!latest) break;
-      view = latest;
-    }
-    if (view.status === "needs_attention" && view.error) {
-      throw new ConvexError(`[${view.error.code}] ${view.error.message} (appId: ${view.appId})`);
-    }
-    return view;
+    return wait ? waitForCreate(ctx, fields.userId, view) : view;
   },
 });
 

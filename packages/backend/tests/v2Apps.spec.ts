@@ -671,4 +671,174 @@ describe("v2/apps resumable creation state machine", () => {
     expect(ready?.status).toBe("ready");
     expect(userCheckAttempts).toBe(2);
   });
+
+  test("v2/apps/preflight validates input, GitHub, and Convex in parallel, previews slug/packageName, and warns on repo collision or >=40 Convex projects", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+
+    // 1. Disconnected + invalid input -> returns ALL errors together with zero side effects
+    const allBad = await authed.action(api.v2.apps.index.preflight, {
+      name: "ab",
+      iconSvg: "<script>alert(1)</script>",
+    });
+    expect(allBad.ok).toBe(false);
+    expect(allBad.preview).toBeUndefined();
+    expect(allBad.checks.input.ok).toBe(false);
+    expect(allBad.checks.input.message).toMatch(/3–100 characters/i);
+    expect(allBad.checks.input.message).toMatch(/svg/i);
+    expect(allBad.checks.github).toMatchObject({ ok: false, errorCode: "github_not_connected" });
+    expect(allBad.checks.convex).toMatchObject({ ok: false, errorCode: "convex_not_connected" });
+    expect(await t.run((ctx) => ctx.db.query("v2Apps").collect())).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.system.query("_storage").collect())).toEqual([]);
+
+    // 2. Connected -> previews slug/packageName/URL, detects GitHub repo collision & 40-project Convex free limit warning
+    await seedConnections(t, userId);
+    let repoSelection: "all" | "selected" = "all";
+    let repoExists = true;
+    let convexRevoked = false;
+    let ghOutage = false;
+
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.convex.dev/v1/token_details") {
+        return convexRevoked
+          ? jsonRes({ message: "Token expired" }, 401, url)
+          : jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/teams/42/projects?limit=100") {
+        const items = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, name: `p-${i}`, slug: `p-${i}`, teamId: 42 }));
+        return jsonRes({ items, pagination: { hasMore: false, nextCursor: null } }, 200, url);
+      }
+      if (url === "https://api.github.com/app/installations/101") {
+        if (ghOutage) return jsonRes({ message: "Bad Gateway" }, 502, url);
+        return jsonRes(
+          { id: 101, app_slug: "disposabl-dev", suspended_at: null, repository_selection: repoSelection, account: { type: "Organization", login: "acme-org" } },
+          200,
+          url,
+        );
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === "https://api.github.com/repos/acme-org/pulse") {
+        return repoExists
+          ? jsonRes({ id: 700, name: "pulse", private: true, owner: { login: "acme-org" } }, 200, url)
+          : jsonRes({ message: "Not Found" }, 404, url);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const readyCheck = await authed.action(api.v2.apps.index.preflight, {
+      name: "Pulse",
+      platforms: ["android"],
+      features: ["payments"],
+    });
+    expect(readyCheck.ok).toBe(true);
+    expect(readyCheck.preview).toEqual({
+      name: "Pulse",
+      slug: "pulse",
+      packageName: "com.acmeorg.pulse",
+      url: "https://pulse.disposabl.xyz",
+      githubOwner: "acme-org",
+      platforms: ["web", "android"],
+      features: ["payments", "authentication"],
+      slugTakenOnGithub: true,
+    });
+    expect(readyCheck.checks.convex).toMatchObject({ ok: true, teamId: 42, teamSlug: "acme-team", projectCount: 40, projectCountHasMore: false });
+    expect(readyCheck.warnings).toHaveLength(2);
+    expect(readyCheck.warnings[0]).toMatch(/acme-org\/pulse already exists/i);
+    expect(readyCheck.warnings[1]).toMatch(/40 projects/i);
+
+    // 3. Under selected-repo scope, a 404 on repos.get must NOT falsely report slugTakenOnGithub: false
+    repoSelection = "selected";
+    repoExists = false;
+    const selectedCheck = await authed.action(api.v2.apps.index.preflight, { name: "Pulse" });
+    expect(selectedCheck.ok).toBe(true);
+    expect(selectedCheck.preview?.slugTakenOnGithub).toBeUndefined();
+
+    // 4. Connection-only preflight (no name) + transient GitHub 502 alongside revoked Convex 401 -> both reported cleanly
+    ghOutage = true;
+    convexRevoked = true;
+    const partialFail = await authed.action(api.v2.apps.index.preflight, {});
+    expect(partialFail.ok).toBe(false);
+    expect(partialFail.preview).toBeUndefined();
+    expect(partialFail.checks.input.ok).toBe(true);
+    expect(partialFail.checks.github).toMatchObject({ ok: false, errorCode: "github_unavailable" });
+    expect(partialFail.checks.convex).toMatchObject({ ok: false, errorCode: "convex_auth_revoked" });
+  });
+
+  test("v2/apps/create pre-create gate blocks definitive auth/input errors without creating orphan apps or storage blobs, while allowing idempotent replay", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+    await seedConnections(t, userId);
+
+    let ghRevoked = true;
+    let cxRevoked = true;
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.convex.dev/v1/token_details") {
+        return cxRevoked ? jsonRes({ message: "Unauthorized" }, 401, url) : jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      }
+      if (url === "https://api.github.com/app/installations/101") {
+        return ghRevoked
+          ? jsonRes({ message: "Not Found" }, 404, url)
+          : jsonRes({ id: 101, app_slug: "disposabl-dev", suspended_at: null, account: { type: "Organization", login: "acme-org" } }, 200, url);
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === "https://api.github.com/orgs/acme-org/repos") {
+        return jsonRes({ id: 9400, name: "gated-app", private: true, owner: { login: "acme-org" } }, 201, url);
+      }
+      if (url === "https://api.convex.dev/v1/teams/42/create_project") {
+        return jsonRes({ projectId: 5400, deploymentName: "gated-5400" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/deployments/gated-5400/create_deploy_key") {
+        return jsonRes({ deployKey: "prod:gated-5400|key" }, 200, url);
+      }
+      if (url === "https://api.convex.dev/v1/projects/5400/create_preview_deploy_key") {
+        return jsonRes({ previewDeployKey: "preview:acme-team:gated-app|pkey" }, 200, url);
+      }
+      if (url.includes("/actions/secrets/public-key")) return jsonRes({ key_id: "pk_1", key: ghPublicKeyBase64 }, 200, url);
+      if (url.includes("/actions/secrets/")) return new Response(null, { status: 204 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+
+    // 1. Both GitHub & Convex revoked -> fails immediately with BOTH error codes and creates ZERO apps or icon blobs!
+    await expect(
+      authed.action(api.v2.apps.index.create, { name: "Gated App", iconSvg: svg, idempotencyKey: "gate-1", wait: false }),
+    ).rejects.toThrow(/\[github_auth_revoked\].*\[convex_auth_revoked\]/i);
+    expect(await t.run((ctx) => ctx.db.query("v2Apps").collect())).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.system.query("_storage").collect())).toEqual([]);
+
+    // 2. Fix both -> create succeeds cleanly
+    ghRevoked = false;
+    cxRevoked = false;
+    const created = await authed.action(api.v2.apps.index.create, {
+      name: "Gated App",
+      iconSvg: svg,
+      idempotencyKey: "gate-1",
+      wait: false,
+    });
+    await drainUntil(t, async () => (await authed.query(api.v2.apps.index.get, { appId: created.appId }))?.status === "ready");
+
+    // 3. Idempotent replay MUST still return the existing ready app even if credentials are later revoked!
+    ghRevoked = true;
+    cxRevoked = true;
+    const replayed = await authed.action(api.v2.apps.index.create, {
+      name: "Gated App",
+      iconSvg: svg,
+      idempotencyKey: "gate-1",
+      wait: true,
+    });
+    expect(replayed.appId).toBe(created.appId);
+    expect(replayed.status).toBe("ready");
+    expect(await t.run((ctx) => ctx.db.system.query("_storage").collect())).toHaveLength(1);
+  });
 });
