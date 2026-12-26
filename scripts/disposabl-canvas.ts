@@ -26,6 +26,38 @@ export const SLOTS: DeviceSlot[] = [
 
 export const SLOT_IDS = new Set(SLOTS.map((s) => s.id))
 export const POSTURES = new Set<Posture>(['closed', 'book', 'open', 'laptop', 'tent'])
+
+export function resolveSlotSelection<T extends { id: string; platform: Platform }>(
+  items: readonly T[],
+  sel: string | string[] | undefined,
+): T[] {
+  if (sel == null || sel === 'all') return [...items]
+  const rawParts = Array.isArray(sel) ? sel.flatMap((s) => s.split(',')) : sel.split(',')
+  const parts = rawParts.map((s) => s.trim()).filter(Boolean)
+  if (!parts.length) return []
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const out: T[] = []
+  const seen = new Set<string>()
+  const add = (item: T) => {
+    if (!seen.has(item.id)) {
+      seen.add(item.id)
+      out.push(item)
+    }
+  }
+  for (const tok of parts) {
+    if (tok === 'all') {
+      for (const item of items) add(item)
+    } else if (tok === 'ios' || tok === 'android' || tok === 'duo') {
+      for (const item of items) {
+        if (item.platform === tok) add(item)
+      }
+    } else {
+      const match = byId.get(tok)
+      if (match) add(match)
+    }
+  }
+  return out
+}
 export const SIM_VERBS = new Set([
   'describe', 'do', 'find', 'assert', 'get', 'device', 'settings', 'permissions',
   'location', 'push', 'state', 'defaults', 'reset', 'camera', 'perf', 'shell', 'mode', 'wait', 'storage', 'test',
@@ -182,18 +214,8 @@ function startCanvasServer(rawArgv: string[]) {
     let i = 0; const ordered = orderForPool(slots)
     await Promise.all(Array.from({ length: Math.min(poolConcurrency(), ordered.length) }, async () => { while (i < ordered.length) await worker(ordered[i++]!) }))
   }
-  const resolveSlots = (sel: string | string[] | undefined): SlotState[] => {
-    if (!sel || sel === 'all') return [...slotStates.values()]
-    const parts = Array.isArray(sel) ? sel : sel.split(',').map((s) => s.trim()).filter(Boolean)
-    const out: SlotState[] = [], seen = new Set<string>()
-    const add = (st: SlotState) => { if (!seen.has(st.slot.id)) { seen.add(st.slot.id); out.push(st) } }
-    for (const tok of parts) {
-      if (tok === 'all') for (const st of slotStates.values()) add(st)
-      else if (tok === 'ios' || tok === 'android' || tok === 'duo') for (const st of slotStates.values()) if (st.slot.platform === tok) add(st)
-      else if (slotStates.has(tok)) add(slotStates.get(tok)!)
-    }
-    return out
-  }
+  const resolveSlots = (sel: string | string[] | undefined): SlotState[] =>
+    resolveSlotSelection(SLOTS, sel).map((slot) => slotStates.get(slot.id)!)
   const serializeSlot = (st: SlotState, includeFrame = false) => ({
     id: st.slot.id, name: st.slot.name, platform: st.slot.platform, device: st.slot.device,
     simId: st.simId, status: st.status, appTarget: st.appTarget, appLabel: st.appLabel,
@@ -532,6 +554,7 @@ buildWorld(true);fitAll();connectWs();
         const target = isLoad ? body.target?.trim() : null
         if (isLoad && !target) return Response.json({ error: 'target port or URL is required' }, { status: 400 })
         const chosen = resolveSlots(body.slots)
+        if (!chosen.length) return Response.json({ error: `slot '${String(body.slots)}' not found` }, { status: 404 })
         for (const st of chosen) { st.touched = true; st.loadGen++ }
         await runPool(chosen, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, target ?? null, isLoad ? body.appName : null)))
         const items = chosen.map((s) => serializeSlot(s, false))
@@ -539,10 +562,12 @@ buildWorld(true);fitAll();connectWs();
       }
       if (url.pathname === '/api/capture' && req.method === 'POST') {
         const body = (await req.json().catch(() => ({}))) as { dir?: string; outDir?: string; slots?: string | string[]; fresh?: boolean; includeData?: boolean }
+        const chosen = resolveSlots(body.slots)
+        if (!chosen.length) return Response.json({ error: `slot '${String(body.slots)}' not found` }, { status: 404 })
         const dir = body.dir || body.outDir || '/tmp/disposabl-canvas-shots'
         if (!body.includeData) mkdirSync(dir, { recursive: true })
         const files: Array<{ id: string; name: string; path: string; bytes: number; dataBase64?: string }> = []
-        await runPool(resolveSlots(body.slots), (st) => enqueueSlot(st.slot.id, async (s) => {
+        await runPool(chosen, (st) => enqueueSlot(st.slot.id, async (s) => {
           const bytes = s.context && s.simId ? await captureSlotFrame(s) : body.fresh || !s.frameBase64 ? ((await ensureSlotActive(s)) ? await captureSlotFrame(s) : null) : Buffer.from(s.frameBase64, 'base64')
           if (!bytes) return
           const out = path.join(dir, `${s.slot.id}.png`)

@@ -209,7 +209,7 @@ export function HoldButton({
       className={partClassName(
         cn(
           buttonVariants({ variant, size }),
-          'relative overflow-hidden touch-none motion-reduce:data-[holding]:ring-2 motion-reduce:data-[holding]:ring-ring motion-reduce:data-[holding]:ring-offset-2 motion-reduce:data-[holding]:ring-offset-background',
+          'group/hold relative overflow-hidden touch-none motion-reduce:data-[holding]:ring-2 motion-reduce:data-[holding]:ring-ring motion-reduce:data-[holding]:ring-offset-2 motion-reduce:data-[holding]:ring-offset-background',
           confirmed && 'animate-pulse-confirm',
         ),
         className,
@@ -224,7 +224,9 @@ export function HoldButton({
           HOLD_DURATION_CLASSES[resolvedDurationMs],
         )}
       />
-      <span className="relative z-10 inline-flex items-center gap-2">{label}</span>
+      <span className="relative z-10 inline-flex items-center gap-2 transition-transform duration-150 ease-out group-data-[holding]/hold:scale-[0.97] motion-reduce:transition-none motion-reduce:group-data-[holding]/hold:scale-100">
+        {label}
+      </span>
     </OneButton>
   )
 }
