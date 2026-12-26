@@ -3,6 +3,10 @@
     "one": {
       "command": "one",
       "args": ["mcp"]
+    },
+    "e2e": {
+      "command": "bunx",
+      "args": ["e2e", "mcp"]
     }
   }
 }

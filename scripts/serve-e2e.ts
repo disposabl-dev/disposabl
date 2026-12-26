@@ -1,0 +1,64 @@
+#!/usr/bin/env bun
+import { existsSync, statSync } from 'node:fs'
+import { join, normalize, resolve, sep } from 'node:path'
+
+const portFlagIdx = process.argv.indexOf('--port')
+const rawPort = portFlagIdx >= 0 ? process.argv[portFlagIdx + 1] : process.env.PORT
+const port = Number(rawPort ?? 4173)
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  console.error(`Invalid --port value: ${rawPort}`)
+  process.exit(1)
+}
+
+const distDir = resolve(import.meta.dir, '../apps/app/dist/static')
+const distPrefix = `${distDir}${sep}`
+if (!existsSync(distDir)) {
+  console.error(`Missing static build at ${distDir}. Run \`bun run build\` first.`)
+  process.exit(1)
+}
+
+function resolveStaticFile(pathname: string): string | null {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    return null
+  }
+  const clean = normalize(decoded).replace(/^(\.\.(\/|\\|$))+/, '')
+  const trimmed = clean.replace(/^\/+/, '').replace(/\/+$/, '')
+  const candidates = trimmed
+    ? [
+        join(distDir, trimmed),
+        join(distDir, `${trimmed}.html`),
+        join(distDir, trimmed, 'index.html'),
+      ]
+    : [join(distDir, 'index.html')]
+
+  for (const candidate of candidates) {
+    const resolved = resolve(candidate)
+    if (resolved !== distDir && !resolved.startsWith(distPrefix)) continue
+    if (existsSync(resolved) && statSync(resolved).isFile()) return resolved
+  }
+  const fallback = join(distDir, 'index.html')
+  return existsSync(fallback) ? fallback : null
+}
+
+const server = Bun.serve({
+  hostname: '127.0.0.1',
+  port,
+  fetch(req) {
+    const url = new URL(req.url)
+    const file = resolveStaticFile(url.pathname)
+    if (!file) return new Response('Not found', { status: 404 })
+    return new Response(Bun.file(file))
+  },
+})
+
+console.log(`Serving ${distDir} on http://127.0.0.1:${server.port}`)
+
+const shutdown = () => {
+  server.stop(true)
+  process.exit(0)
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
