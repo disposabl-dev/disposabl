@@ -9785,13 +9785,20 @@
                   "status": {
                     "enum": [
                       "pending",
-                      "published"
+                      "published",
+                      "archived"
                     ]
                   },
                   "siteUrl": {
                     "type": "string"
                   },
                   "publishedAt": {
+                    "type": "number"
+                  },
+                  "archiveAt": {
+                    "type": "number"
+                  },
+                  "archivedAt": {
                     "type": "number"
                   },
                   "createdAt": {
@@ -9931,7 +9938,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "List previews for a v2 app.",
+      "description": "List active and archived previews for a v2 app.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -9980,13 +9987,20 @@
                 "status": {
                   "enum": [
                     "pending",
-                    "published"
+                    "published",
+                    "archived"
                   ]
                 },
                 "siteUrl": {
                   "type": "string"
                 },
                 "publishedAt": {
+                  "type": "number"
+                },
+                "archiveAt": {
+                  "type": "number"
+                },
+                "archivedAt": {
                   "type": "number"
                 },
                 "createdAt": {
@@ -10114,6 +10128,201 @@
           ],
           "additionalProperties": false
         }
+      }
+    },
+    {
+      "path": "v2/previews/resume",
+      "name": "v2_previews_resume",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Resume an archived v2 preview by unpausing its Convex preview deployment.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "previewId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Previews\""
+          }
+        },
+        "required": [
+          "previewId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "preview": {
+            "type": "object",
+            "properties": {
+              "previewId": {
+                "type": "string",
+                "description": "ID of a document in \"v2Previews\""
+              },
+              "appId": {
+                "type": "string",
+                "description": "ID of a document in \"v2Apps\""
+              },
+              "slug": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "hostname": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "pending",
+                  "published",
+                  "archived"
+                ]
+              },
+              "siteUrl": {
+                "type": "string"
+              },
+              "publishedAt": {
+                "type": "number"
+              },
+              "archiveAt": {
+                "type": "number"
+              },
+              "archivedAt": {
+                "type": "number"
+              },
+              "createdAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "previewId",
+              "appId",
+              "slug",
+              "branch",
+              "hostname",
+              "url",
+              "status",
+              "createdAt"
+            ],
+            "additionalProperties": false
+          },
+          "deployments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "_id": {
+                  "type": "string",
+                  "description": "ID of a document in \"v2Deployments\""
+                },
+                "appId": {
+                  "type": "string",
+                  "description": "ID of a document in \"v2Apps\""
+                },
+                "previewId": {
+                  "type": "string",
+                  "description": "ID of a document in \"v2Previews\""
+                },
+                "platform": {
+                  "enum": [
+                    "web",
+                    "android",
+                    "ios",
+                    "macos",
+                    "api",
+                    "mcp",
+                    "cli",
+                    "sdk",
+                    "claude-plugin",
+                    "codex-plugin"
+                  ]
+                },
+                "commitSha": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "ota",
+                    "native"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "pending",
+                    "building",
+                    "success",
+                    "error",
+                    "skipped"
+                  ]
+                },
+                "runId": {
+                  "type": "number"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "artifacts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "fileId": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "fileId",
+                      "name",
+                      "url"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "errorMessage": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "number"
+                },
+                "createdAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "_id",
+                "appId",
+                "platform",
+                "commitSha",
+                "type",
+                "status",
+                "runId",
+                "updatedAt",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "preview",
+          "deployments"
+        ],
+        "additionalProperties": false
       }
     },
     {

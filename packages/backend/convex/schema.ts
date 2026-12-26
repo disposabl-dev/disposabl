@@ -252,7 +252,8 @@ export default defineSchema({
     .index("by_appId_and_state", ["appId", "state.kind"])
     .index("by_appId_and_branch", ["appId", "branch"])
     .index("by_hostname", ["hostname"])
-    .index("by_siteUrl", ["state.siteUrl"]),
+    .index("by_siteUrl", ["state.siteUrl"])
+    .index("by_state_archiveAt", ["state.kind", "state.archiveAt"]),
 
   v2Deployments: defineTable({
     appId: v.id("v2Apps"),

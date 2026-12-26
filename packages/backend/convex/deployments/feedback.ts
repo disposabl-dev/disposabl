@@ -190,6 +190,7 @@ export const resolveTarget = internalQuery({
       .take(2);
     if (v2PreviewMatches.length !== 1) return null;
     const v2Preview = v2PreviewMatches[0];
+    if (v2Preview.state.kind !== "published") return null;
     const v2App = await ctx.db.get("v2Apps", v2Preview.appId);
     const gh = v2App ? appGithub(v2App) : undefined;
     if (!v2App || !gh) return null;

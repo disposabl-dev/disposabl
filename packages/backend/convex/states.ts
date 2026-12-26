@@ -398,7 +398,17 @@ export const v2AppState = v.union(
 // === V2 Previews & Deployments ===
 export const v2PreviewState = v.union(
   v.object({ kind: v.literal("pending") }),
-  v.object({ kind: v.literal("published"), siteUrl: v.string(), publishedAt: v.number() }),
+  v.object({
+    kind: v.literal("published"),
+    siteUrl: v.string(),
+    publishedAt: v.number(),
+    archiveAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("archived"),
+    siteUrl: v.string(),
+    archivedAt: v.number(),
+  }),
 );
 
 export const v2DeploymentArtifact = v.object({

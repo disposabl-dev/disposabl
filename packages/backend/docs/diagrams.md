@@ -602,7 +602,7 @@ From `deleting`:
 
 ## v2Preview
 
-A branch or pull request preview environment for a v2 app, moving from pending to published once its web build succeeds.
+A branch or pull request preview environment for a v2 app, auto-archiving after 14 days of inactivity with one-step Convex resume.
 
 ```mermaid
 stateDiagram-v2
@@ -613,15 +613,26 @@ Preview is registered and waiting for
 its first successful web deployment.
   end note
   state "published" as published
-  published : siteUrl, publishedAt
+  published : siteUrl, publishedAt, archiveAt
   note right of published
-Preview has a live web deployment and
-retains its site origin while newer
-commits build.
+Preview has a live web deployment;
+automatically archives after 14 days
+without a new web publish.
+  end note
+  state "archived" as archived
+  archived : siteUrl, archivedAt
+  note right of archived
+Archived preview older than 14 days; can
+be resumed via Convex unpause or
+republished by a new commit.
   end note
   [*] --> pending : CREATE (server)
   pending --> published : PUBLISH(siteUrl) (server) / publish
   published --> published : PUBLISH(siteUrl) (server) / publish
+  published --> archived : ARCHIVE (server) / archive, starts job pauseRemote
+  published --> archived : ARCHIVE_DUE at archiveAt / archive, starts job pauseRemote
+  archived --> published : RESUME (server) / resume
+  archived --> published : PUBLISH(siteUrl) (server) / publish
 ```
 
 How a row is born:
@@ -630,11 +641,19 @@ How a row is born:
 
 From `pending`:
 
-- `PUBLISH(siteUrl) (server)` → `published`. Marks the preview published and records its live Convex site origin.
+- `PUBLISH(siteUrl) (server)` → `published`. Marks the preview published, records its live Convex site origin, and schedules 14-day archival.
 
 From `published`:
 
-- `PUBLISH(siteUrl) (server)` stays put. Refreshes the live site origin and publish timestamp when a newer web build succeeds.
+- The clock sends `ARCHIVE_DUE` at archiveAt. Archives the preview and pauses its Convex deployment after 14 days.
+- `PUBLISH(siteUrl) (server)` stays put. Refreshes the live site origin and resets the 14-day archival deadline when a newer web build succeeds.
+- `ARCHIVE (server)` → `archived`. Archives the preview and pauses its Convex preview deployment.
+- `ARCHIVE_DUE at archiveAt` → `archived`. Automatically archives the preview and pauses its Convex preview deployment after 14 days.
+
+From `archived`:
+
+- `RESUME (server)` → `published`. Restores the archived preview to published with a fresh 14-day window after unpausing Convex.
+- `PUBLISH(siteUrl) (server)` → `published`. Republishes the archived preview when a new web build succeeds.
 
 ## v2Deployment
 

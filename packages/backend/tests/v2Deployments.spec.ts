@@ -13,6 +13,7 @@ import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
 import { sealSecret } from "../convex/lib/core";
 import schema from "../convex/schema";
 import { V2_DEPLOYMENT_STALE_TIMEOUT_MS } from "../convex/v2/deployments/machine";
+import { V2_PREVIEW_ARCHIVE_MS } from "../convex/v2/previews/machine";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
 const TEST_SITE_URL = "https://some.convex.site";
@@ -569,5 +570,68 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(ghLookups).toBe(1);
     expect(cxDeleteAttempts).toBe(2);
     expect(await authed.query(api.v2.apps.index.get, { appId })).toBeNull();
+  });
+
+  test("v2/previews auto-archives after 14 days (pausing Convex) and resumes via Convex unpause", async () => {
+    const { t } = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+    const { appId, repoId } = await seedReadyV2App(t, userId, { slug: "arch", platforms: ["web"] });
+
+    let pauseCalls = 0;
+    let unpauseCalls = 0;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      if (url === "https://prev-arch.convex.cloud/api/v1/pause_deployment" && init?.method === "POST") {
+        pauseCalls++;
+        return jsonRes({}, 200, url);
+      }
+      if (url === "https://prev-arch.convex.cloud/api/v1/unpause_deployment" && init?.method === "POST") {
+        unpauseCalls++;
+        return jsonRes({}, 200, url);
+      }
+      throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
+    }) as typeof fetch;
+
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: {
+        repositoryId: repoId,
+        installationId: "101",
+        commitSha: "aaa111",
+        runId: 400,
+        createdAt: 1_000,
+        updatedAt: 2_000,
+        preview: { branch: "refs/pull/99/merge", slug: "feat-99" },
+        platforms: ["web"],
+        type: "native",
+        status: "success",
+        url: "https://prev-arch.convex.site",
+      },
+    });
+
+    const [live] = await authed.query(api.v2.previews.index.list, { appId });
+    expect(live.preview.status).toBe("published");
+    expect(live.preview.archiveAt).toBeDefined();
+
+    // Advance 14 days -> ARCHIVE_DUE timer archives preview and pauses Convex preview deployment
+    await advanceTime(t, V2_PREVIEW_ARCHIVE_MS + 1_000);
+    await t.finishInProgressScheduledFunctions();
+
+    const archived = await authed.query(api.v2.previews.index.get, { previewId: live.preview.previewId });
+    expect(archived?.preview.status).toBe("archived");
+    expect(archived?.preview.archivedAt).toBeDefined();
+    expect(pauseCalls).toBe(1);
+    expect(await t.query(api.gateway.index.resolve, { hostname: "arch--feat-99.disposabl.xyz" })).toBeNull();
+    expect(await t.query(internal.deployments.feedback.resolveTarget, { issuer: "https://prev-arch.convex.cloud" })).toBeNull();
+
+    // Calling resume unpauses Convex and restores published status with a fresh 14-day window
+    const resumed = await authed.action(api.v2.previews.index.resume, { previewId: live.preview.previewId });
+    expect(unpauseCalls).toBe(1);
+    expect(resumed.preview.status).toBe("published");
+    expect(resumed.preview.archiveAt).toBeGreaterThan(Date.now());
+    expect(await t.query(api.gateway.index.resolve, { hostname: "arch--feat-99.disposabl.xyz" })).toEqual({
+      origin: "https://prev-arch.convex.site",
+    });
   });
 });
