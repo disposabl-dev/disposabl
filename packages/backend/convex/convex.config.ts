@@ -12,6 +12,7 @@ import { v } from "convex/values";
 import mcp from "@convex-dev/mcp/convex.config.js";
 import stateMachines from "@convex-dev/state-machines/convex.config.js";
 import staticHosting from "@convex-dev/static-hosting/convex.config.js";
+import workpool from "@convex-dev/workpool/convex.config.js";
 import { authEnv, installAuth } from "@disposabl/kit/server/auth/install";
 import { feedbackEnv } from "@disposabl/kit/server/feedback";
 import { paymentEnv } from "@disposabl/kit/server/payments/config";
@@ -48,6 +49,7 @@ app.use(boat, {
 });
 app.use(mcp);
 app.use(stateMachines);
+app.use(workpool, { name: "appProvisioning" });
 app.use(staticHosting);
 app.use(staticHosting, { name: "macosHosting", httpPrefix: "/updates/macos/" });
 app.use(staticHosting, { name: "otaHosting", httpPrefix: "/ota/" });

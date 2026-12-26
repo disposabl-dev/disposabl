@@ -276,7 +276,7 @@ async function configureAuthImpl(
   syncedVars: string[];
 }> {
   let appCtx = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId: input.appId });
-  ensure(appCtx, "App not found.", 404);
+  ensure(appCtx && !("state" in appCtx.app), "App not found.", 404);
   const shouldSync = input.sync ?? true;
   const prev = appCtx.app.authSettings ?? {};
   const envChanges: Array<{ name: string; value: string | null }> = [];
@@ -301,7 +301,7 @@ async function configureAuthImpl(
           appleAuth: sealedApple,
         });
         appCtx = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId: input.appId });
-        ensure(appCtx, "App not found.", 404);
+        ensure(appCtx && !("state" in appCtx.app), "App not found.", 404);
       }
     }
 
@@ -350,7 +350,7 @@ async function configureAuthImpl(
             googleAuth: sealed,
           });
           appCtx = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId: input.appId });
-          ensure(appCtx, "App not found.", 404);
+          ensure(appCtx && !("state" in appCtx.app), "App not found.", 404);
         }
         ensure(appCtx.appConn?.googleAuth, "Google OAuth Client ID and Secret are required for custom mode.", 400);
         const secret = await unsealOrThrow(userId, SCOPES.appGoogleAuth(input.appId), appCtx.appConn.googleAuth.clientSecret, "app Google OAuth secret");
@@ -382,12 +382,12 @@ async function configureAuthImpl(
   }
 
   if (clearAppGoogleAfterSync) {
-    await ctx.runMutation(internal.v2.connections.internal.patchApp, { userId, appId: appCtx.app._id, googleAuth: null });
+    await ctx.runMutation(internal.v2.connections.internal.patchApp, { userId, appId: input.appId, googleAuth: null });
   }
 
   await ctx.runMutation(internal.apps.settings.patchAuthSettings, {
     userId,
-    appId: appCtx.app._id,
+    appId: input.appId,
     authSettings: nextSettings,
   });
 

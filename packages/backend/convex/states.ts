@@ -275,3 +275,112 @@ export const presentedAppDomain = v.object({
   createdAt: v.number(),
   updatedAt: v.number(),
 });
+
+// === V2 Apps ===
+export const appFeature = v.union(v.literal("authentication"), v.literal("payments"));
+
+export const v2AppGithub = v.object({
+  owner: v.string(),
+  installationId: v.string(),
+  repoName: v.string(),
+  repositoryId: v.number(),
+});
+
+export const v2AppConvex = v.object({
+  teamId: v.number(),
+  projectId: v.number(),
+  deploymentName: v.string(),
+  siteUrl: v.string(),
+});
+
+export const v2AppStage = v.union(
+  v.literal("creating_github"),
+  v.literal("creating_convex"),
+  v.literal("syncing_secrets"),
+);
+
+export const v2AppErrorCode = v.union(
+  v.literal("github_auth_revoked"),
+  v.literal("github_permission_denied"),
+  v.literal("github_rate_limited"),
+  v.literal("github_error"),
+  v.literal("slug_exhausted"),
+  v.literal("convex_auth_revoked"),
+  v.literal("convex_project_limit"),
+  v.literal("convex_permission_denied"),
+  v.literal("convex_error"),
+  v.literal("secrets_sync_error"),
+  v.literal("timeout"),
+);
+
+const v2AppTargetMeta = {
+  slug: v.string(),
+  slugAttempt: v.number(),
+  githubOwner: v.string(),
+  githubInstallationId: v.string(),
+  convexTeamId: v.number(),
+};
+
+export const v2AppState = v.union(
+  v.object({
+    kind: v.literal("creating_github"),
+    ...v2AppTargetMeta,
+    retryCount: v.number(),
+    opSeq: v.number(),
+    deadlineAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("creating_convex"),
+    slug: v.string(),
+    github: v2AppGithub,
+    convexTeamId: v.number(),
+    convexAttemptedAt: v.optional(v.number()),
+    convexPendingProjectId: v.optional(v.number()),
+    retryCount: v.number(),
+    opSeq: v.number(),
+    deadlineAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("syncing_secrets"),
+    slug: v.string(),
+    github: v2AppGithub,
+    convex: v2AppConvex,
+    retryCount: v.number(),
+    opSeq: v.number(),
+    deadlineAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("retry_wait"),
+    ...v2AppTargetMeta,
+    resumeStage: v2AppStage,
+    github: v.optional(v2AppGithub),
+    convex: v.optional(v2AppConvex),
+    convexAttemptedAt: v.optional(v.number()),
+    convexPendingProjectId: v.optional(v.number()),
+    retryCount: v.number(),
+    opSeq: v.number(),
+    errorCode: v2AppErrorCode,
+    errorMessage: v.string(),
+    nextRetryAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("needs_attention"),
+    ...v2AppTargetMeta,
+    resumeStage: v2AppStage,
+    github: v.optional(v2AppGithub),
+    convex: v.optional(v2AppConvex),
+    convexAttemptedAt: v.optional(v.number()),
+    convexPendingProjectId: v.optional(v.number()),
+    opSeq: v.number(),
+    errorCode: v2AppErrorCode,
+    errorMessage: v.string(),
+    pausedAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("ready"),
+    slug: v.string(),
+    github: v2AppGithub,
+    convex: v2AppConvex,
+    readyAt: v.number(),
+  }),
+);

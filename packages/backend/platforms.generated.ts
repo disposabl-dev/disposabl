@@ -9,9 +9,10 @@ import * as module6 from "./convex/previews/internal";
 import * as module7 from "./convex/publishing/index";
 import * as module8 from "./convex/publishing/media";
 import * as module9 from "./convex/v2/agent/internal";
-import * as module10 from "./convex/v2/canvas";
-import * as module11 from "./convex/v2/connections/internal";
-import * as module12 from "./convex/v2/users";
+import * as module10 from "./convex/v2/apps/internal";
+import * as module11 from "./convex/v2/canvas";
+import * as module12 from "./convex/v2/connections/internal";
+import * as module13 from "./convex/v2/users";
 
 export default {
   "apps/actions": module0,
@@ -24,7 +25,8 @@ export default {
   "publishing/index": module7,
   "publishing/media": module8,
   "v2/agent/internal": module9,
-  "v2/canvas": module10,
-  "v2/connections/internal": module11,
-  "v2/users": module12,
+  "v2/apps/internal": module10,
+  "v2/canvas": module11,
+  "v2/connections/internal": module12,
+  "v2/users": module13,
 };

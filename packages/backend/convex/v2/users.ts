@@ -5,7 +5,7 @@ import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import { query } from "../_generated/server";
 import { internalMutation, mutation, platform } from "../functions";
-import { appDomain, deployment, desktopRequest, preview, v2ConnectionFlow } from "../machines";
+import { appDomain, deployment, desktopRequest, preview, v2App, v2ConnectionFlow } from "../machines";
 
 export const me = query({
   args: {},
@@ -94,10 +94,10 @@ export const purgeAccount = internalMutation({
     );
 
     // Purge all user-owned apps, their child tables (deployments, previews, secrets, domains, publishing), and stored blobs.
-    const apps = await ctx.db
-      .query("apps")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .collect();
+    const [apps, v2Apps] = await Promise.all([
+      ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect(),
+    ]);
     for (const app of apps) {
       const [deployments, previews, v2AppConns, v2Secrets, domains] = await Promise.all([
         ctx.db.query("deployments").withIndex("by_commit", (q) => q.eq("appId", app._id)).collect(),
@@ -129,6 +129,20 @@ export const purgeAccount = internalMutation({
       }
       await ctx.runMutation(components.publishing.lib.purgeApp, { appId: String(app._id) });
       await ctx.db.delete("apps", app._id);
+    }
+    for (const app of v2Apps) {
+      const [v2AppConns, v2Secrets] = await Promise.all([
+        ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", app._id)).collect(),
+        ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", app._id)).collect(),
+      ]);
+      await Promise.all([
+        ...v2AppConns.map((c) => ctx.db.delete("v2AppConnections", c._id)),
+        ...v2Secrets.map((s) => ctx.db.delete("v2AppSecrets", s._id)),
+      ]);
+      if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {
+        await ctx.storage.delete(app.iconStorageId);
+      }
+      await v2App.purge(ctx, app._id, { force: true });
     }
 
     // Purge all pending/claimed/completed OAuth connection flows so in-flight callbacks cannot recreate credentials.

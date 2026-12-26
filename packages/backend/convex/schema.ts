@@ -5,6 +5,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
   appDomainState,
+  appFeature,
   connectionFlowState,
   deploymentState,
   deploymentType,
@@ -16,6 +17,7 @@ import {
   previewState,
   previewVerification,
   proofItem,
+  v2AppState,
 } from "./states";
 
 export const appAuthSettings = v.object({
@@ -25,6 +27,7 @@ export const appAuthSettings = v.object({
   googleMode: v.optional(v.union(v.literal("account"), v.literal("custom"))),
 });
 export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.literal("both"));
+export const v2AppId = v.union(v.id("apps"), v.id("v2Apps"));
 
 // === V2 Connections ===
 const sealed = v.string();
@@ -185,6 +188,24 @@ export default defineSchema({
   }).index("by_ts", ["ts"]),
 
   // === V2 ===
+  v2Apps: defineTable({
+    userId: v.id("users"),
+    idempotencyKey: v.string(),
+    name: v.string(),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- custom app icon is optional in every app state
+    iconStorageId: v.optional(v.id("_storage")),
+    platforms: v.array(platform),
+    features: v.array(appFeature),
+    state: v2AppState,
+  })
+    .index("by_userId_and_state", ["userId", "state.kind"])
+    .index("by_userId_and_idempotencyKey", ["userId", "idempotencyKey"])
+    .index("by_slug", ["state.slug"])
+    .index("by_githubRepositoryId", ["state.github.repositoryId"])
+    .index("by_convexSiteUrl", ["state.convex.siteUrl"])
+    .index("by_state_deadlineAt", ["state.kind", "state.deadlineAt"])
+    .index("by_state_nextRetryAt", ["state.kind", "state.nextRetryAt"]),
+
   v2Connections: defineTable({
     userId: v.id("users"),
     github: v.optional(v2Github),
@@ -196,7 +217,7 @@ export default defineSchema({
   }).index("by_userId", ["userId"]),
 
   v2AppConnections: defineTable({
-    appId: v.id("apps"),
+    appId: v2AppId,
     appleAuth: v.optional(v2AppAppleAuth),
     googleAuth: v.optional(v2GoogleAuth),
     androidKeystore: v.optional(v2AndroidKeystore),
@@ -212,7 +233,7 @@ export default defineSchema({
     .index("by_state_expiresAt", ["state.kind", "state.expiresAt"]),
 
   v2AppSecrets: defineTable({
-    appId: v.id("apps"),
+    appId: v2AppId,
     name: v.string(),
     value: sealed,
     target: secretTarget,
