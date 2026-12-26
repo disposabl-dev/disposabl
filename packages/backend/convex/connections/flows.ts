@@ -9,6 +9,8 @@ import { checkGithub, githubAuthorizationUrl, githubInstallationUrl, listEligibl
 import { connectionFlow } from "../machines";
 import { convex, github } from "../schema";
 import { oauthProvider } from "../states";
+import { fromLibConvex } from "../v2/lib/convex";
+import { fromLibGithub } from "../v2/lib/github";
 import { connectionKey, getConnections } from "./internal";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
@@ -115,7 +117,9 @@ export function callback(provider: Provider) {
       ensure(code && code.length <= 512, `Invalid ${name} authorization code.`, 400);
       const stateHash = await hashState(state);
       if (provider === "github" && !id) {
-        const expiresAt = await ctx.runQuery(internal.connections.flows.checkPending, { provider, stateHash });
+        const expiresAt =
+          (await ctx.runQuery(internal.connections.flows.checkPending, { provider, stateHash })) ??
+          (await ctx.runQuery(internal.v2.connections.internal.checkPendingFlow, { provider, stateHash }));
         ensure(expiresAt !== null && expiresAt > Date.now(), EXPIRED_MSG);
         const eligible = await listEligibleInstallations(code);
         if (eligible.length === 0) {
@@ -123,8 +127,23 @@ export function callback(provider: Provider) {
         }
         return renderGithubPicker(state, eligible);
       }
-      const { flowId, userId } = await ctx.runMutation(internal.connections.flows.claim, { provider, stateHash });
-      await ctx.runMutation(internal.connections.flows.save, { flowId, connection: provider === "github" ? { github: await verifyInstallation(code, userId, id) } : { convex: await verifyTeam(code, userId) } });
+      const isV2 = (await ctx.runQuery(internal.v2.connections.internal.checkPendingFlow, { provider, stateHash })) !== null;
+      if (isV2) {
+        const { flowId, userId } = await ctx.runMutation(internal.v2.connections.internal.claimFlow, { provider, stateHash });
+        await ctx.runMutation(internal.v2.connections.internal.saveFlow, {
+          flowId,
+          connection:
+            provider === "github"
+              ? { github: fromLibGithub(await verifyInstallation(code, userId, id)) }
+              : { convex: fromLibConvex(await verifyTeam(code, userId)) },
+        });
+      } else {
+        const { flowId, userId } = await ctx.runMutation(internal.connections.flows.claim, { provider, stateHash });
+        await ctx.runMutation(internal.connections.flows.save, {
+          flowId,
+          connection: provider === "github" ? { github: await verifyInstallation(code, userId, id) } : { convex: await verifyTeam(code, userId) },
+        });
+      }
       return text(`${name} connected. You may close this window.`);
     } catch (e) {
       if (e instanceof HttpError) return text(e.data, e.status);

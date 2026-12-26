@@ -5,7 +5,7 @@ import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import { query } from "../_generated/server";
 import { internalMutation, mutation, platform } from "../functions";
-import { appDomain, connectionFlow, deployment, desktopRequest, preview } from "../machines";
+import { appDomain, connectionFlow, deployment, desktopRequest, preview, v2ConnectionFlow } from "../machines";
 
 export const me = query({
   args: {},
@@ -99,10 +99,12 @@ export const purgeAccount = internalMutation({
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .collect();
     for (const app of apps) {
-      const [deployments, previews, secrets, domains] = await Promise.all([
+      const [deployments, previews, secrets, v2AppConns, v2Secrets, domains] = await Promise.all([
         ctx.db.query("deployments").withIndex("by_commit", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", app._id)).collect(),
+        ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", app._id)).collect(),
+        ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id)).collect(),
       ]);
       for (const dep of deployments) {
@@ -116,7 +118,11 @@ export const purgeAccount = internalMutation({
         }
         await preview.purge(ctx, prev._id, { force: true });
       }
-      await Promise.all(secrets.map((s) => ctx.db.delete("appSecrets", s._id)));
+      await Promise.all([
+        ...secrets.map((s) => ctx.db.delete("appSecrets", s._id)),
+        ...v2AppConns.map((c) => ctx.db.delete("v2AppConnections", c._id)),
+        ...v2Secrets.map((s) => ctx.db.delete("v2AppSecrets", s._id)),
+      ]);
       for (const dom of domains) {
         await appDomain.purge(ctx, dom._id, { force: true });
       }
@@ -130,25 +136,37 @@ export const purgeAccount = internalMutation({
     // Purge all pending/claimed/completed OAuth connection flows so in-flight callbacks cannot recreate credentials.
     for (const provider of ["github", "convex"] as const) {
       for (const kind of ["pending", "claimed", "completed", "superseded", "expired"] as const) {
-        const flows = await ctx.db
-          .query("connectionFlows")
-          .withIndex("by_userId_and_provider_and_state", (q) =>
-            q.eq("userId", userId).eq("provider", provider).eq("state.kind", kind),
-          )
-          .collect();
+        const [flows, v2Flows] = await Promise.all([
+          ctx.db
+            .query("connectionFlows")
+            .withIndex("by_userId_and_provider_and_state", (q) =>
+              q.eq("userId", userId).eq("provider", provider).eq("state.kind", kind),
+            )
+            .collect(),
+          ctx.db
+            .query("v2ConnectionFlows")
+            .withIndex("by_userId_and_provider_and_state", (q) =>
+              q.eq("userId", userId).eq("provider", provider).eq("state.kind", kind),
+            )
+            .collect(),
+        ]);
         for (const flow of flows) {
           await connectionFlow.purge(ctx, flow._id, { force: true });
+        }
+        for (const flow of v2Flows) {
+          await v2ConnectionFlow.purge(ctx, flow._id, { force: true });
         }
       }
     }
 
     // Delete desktop approval links, credentials, store accounts, rate limits, and users doc.
-    const [userDesktopRequests, connections, storeAccounts, rateLimits] = await Promise.all([
+    const [userDesktopRequests, connections, v2Conns, storeAccounts, rateLimits] = await Promise.all([
       ctx.db
         .query("desktopRequests")
         .withIndex("by_user", (q) => q.eq("state.userId", userId))
         .collect(),
       ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("storeAccounts").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("domainSearchRateLimits").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
     ]);
@@ -157,6 +175,7 @@ export const purgeAccount = internalMutation({
     }
     await Promise.all([
       ...connections.map((r) => ctx.db.delete("connections", r._id)),
+      ...v2Conns.map((r) => ctx.db.delete("v2Connections", r._id)),
       ...storeAccounts.map((r) => ctx.db.delete("storeAccounts", r._id)),
       ...rateLimits.map((r) => ctx.db.delete("domainSearchRateLimits", r._id)),
     ]);

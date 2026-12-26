@@ -238,6 +238,15 @@ export const purgeRecords = internalMutation({
       await ctx.db.delete("appSecrets", s._id);
     }
     if (secrets.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+    const v2Secrets = await ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).take(50);
+    for (const s of v2Secrets) {
+      await ctx.db.delete("v2AppSecrets", s._id);
+    }
+    if (v2Secrets.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+    const v2AppConns = await ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).collect();
+    for (const c of v2AppConns) {
+      await ctx.db.delete("v2AppConnections", c._id);
+    }
     const domains = await ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).take(25);
     for (const dom of domains) {
       await appDomainMachine.purge(ctx, dom._id, { force: true });
