@@ -261,7 +261,6 @@ describe("gateway/index:resolve", () => {
       }),
     );
 
-    // Verified apex -> www resolves
     await seedDomain(t, {
       userId: ownerId,
       appId: apexAppId,
@@ -269,7 +268,6 @@ describe("gateway/index:resolve", () => {
       isApex: true,
       verified: true,
     });
-    // Verified non-apex subdomain -> www.<sub.domain> must NOT resolve
     await seedDomain(t, {
       userId: ownerId,
       appId: subAppId,
@@ -278,7 +276,6 @@ describe("gateway/index:resolve", () => {
       isApex: false,
       verified: true,
     });
-    // Unverified apex -> www must NOT resolve
     await seedDomain(t, {
       userId: ownerId,
       appId: unverifiedAppId,
@@ -287,7 +284,6 @@ describe("gateway/index:resolve", () => {
       verified: false,
     });
 
-    // Explicit verified www row overrides verified apex
     await seedDomain(t, {
       userId: ownerId,
       appId: apexAppId,
@@ -304,7 +300,6 @@ describe("gateway/index:resolve", () => {
       verified: true,
     });
 
-    // Explicit verified www row pointing to a non-ready app must NOT fall back to apex
     await seedDomain(t, {
       userId: ownerId,
       appId: apexAppId,
@@ -321,7 +316,6 @@ describe("gateway/index:resolve", () => {
       verified: true,
     });
 
-    // Unverified foreign www row must NOT DoS a verified apex domain's www traffic
     await seedDomain(t, {
       userId: ownerId,
       appId: apexAppId,
@@ -481,7 +475,6 @@ describe("gateway/index:resolve", () => {
       verified: true,
     });
 
-    // Duplicate rows fail closed
     await seedDomain(t, {
       userId,
       appId: readyAppId,
@@ -515,7 +508,6 @@ describe("gateway/index:resolve", () => {
       verified: false,
     });
 
-    // Duplicate verified www rows fail closed rather than falling back to apex
     await seedDomain(t, {
       userId,
       appId: readyAppId,
@@ -569,7 +561,6 @@ describe("gateway/index:resolve", () => {
       verified: true,
     });
 
-    // Even if reserved platform hostnames exist in the domains table, gateway must never resolve them
     for (const reserved of [
       "disposabl.xyz",
       "a.b.disposabl.xyz",

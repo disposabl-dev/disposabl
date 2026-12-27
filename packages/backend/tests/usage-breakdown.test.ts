@@ -221,7 +221,6 @@ describe("usage breakdown helpers", () => {
 
   test("aggregateUsageBreakdown excludes pending and zero-cost requests, splits AI vs compute, and groups by thread", () => {
     const requests: UsageRequestRecord[] = [
-      // Pending (no finishedAt) -> excluded
       {
         _id: "req_pending",
         model: "subquadratic/subq-savant-1.5",
@@ -229,7 +228,6 @@ describe("usage breakdown helpers", () => {
         costNanos: 50_000_000,
         status: "pending",
       },
-      // Zero-cost settled -> excluded
       {
         _id: "req_zero",
         model: "subquadratic/subq-savant-1.5",
@@ -237,7 +235,6 @@ describe("usage breakdown helpers", () => {
         costNanos: 0,
         finishedAt: 1_700_000_100_000,
       },
-      // Settled AI call 1 (older finishedAt)
       {
         _id: "req_ai_1",
         model: "subquadratic/subq-savant-1.5",
@@ -247,22 +244,20 @@ describe("usage breakdown helpers", () => {
           { dimension: "thread", value: "thread_a" },
           { dimension: "app", value: "app_1" },
         ],
-        costNanos: 124_000_000, // 12.4 cr
+        costNanos: 124_000_000,
         promptTokens: 10_000,
         completionTokens: 2_500,
-        cachedTokens: 6_000, // subset of promptTokens, must NOT double-count
+        cachedTokens: 6_000,
         finishedAt: 1_700_000_200_000,
       },
-      // Settled sandbox compute slot (middle finishedAt)
       {
         _id: "req_compute_1",
         model: "cubicle/sandbox-compute",
         actionName: "agent.v2.sandbox",
         tags: [{ dimension: "kind", value: "compute" }],
-        costNanos: 100_000_000, // 10.0 cr
+        costNanos: 100_000_000,
         finishedAt: 1_700_000_300_000,
       },
-      // Settled AI web search on same thread (newest finishedAt)
       {
         _id: "req_ai_2",
         model: "parallel/search",
@@ -272,7 +267,7 @@ describe("usage breakdown helpers", () => {
           { dimension: "purpose", value: "web_search" },
           { dimension: "thread", value: "thread_a" },
         ],
-        costNanos: 5_000_000, // 0.5 cr
+        costNanos: 5_000_000,
         finishedAt: 1_700_000_400_000,
       },
     ];
@@ -290,7 +285,6 @@ describe("usage breakdown helpers", () => {
     expect(result.computePct).toBe(44);
     expect(result.totalTokens).toBe(12_500);
 
-    // Entries sorted newest finishedAt first
     expect(result.entries.map((e) => e.id)).toEqual(["req_ai_2", "req_compute_1", "req_ai_1"]);
     expect(result.entries[0]).toEqual({
       id: "req_ai_2",
@@ -321,7 +315,6 @@ describe("usage breakdown helpers", () => {
       finishedAt: 1_700_000_200_000,
     });
 
-    // Thread attribution summary
     expect(result.byThread).toEqual([
       {
         threadId: "thread_a",
@@ -337,21 +330,18 @@ describe("usage breakdown helpers", () => {
   });
 
   test("aggregateUsageBreakdown keeps percentages summing to 100% across edge ratios and caps entries to 20", () => {
-    // 100% AI
     const aiOnly = aggregateUsageBreakdown([
       { _id: "a1", model: "openai/gpt-5", costNanos: 10_000_000, finishedAt: 100 },
     ]);
     expect(aiOnly.aiPct).toBe(100);
     expect(aiOnly.computePct).toBe(0);
 
-    // 100% compute
     const computeOnly = aggregateUsageBreakdown([
       { _id: "c1", model: "boat/sandbox-compute", costNanos: 10_000_000, finishedAt: 100 },
     ]);
     expect(computeOnly.aiPct).toBe(0);
     expect(computeOnly.computePct).toBe(100);
 
-    // Tiny non-zero AI + large compute -> clamped to 1% / 99% so both stay visible and sum to 100%
     const skewed = aggregateUsageBreakdown([
       { _id: "a_tiny", model: "openai/gpt-5", costNanos: 10_000, finishedAt: 100 },
       { _id: "c_huge", model: "cubicle/sandbox-compute", costNanos: 100_000_000, finishedAt: 200 },
@@ -360,7 +350,6 @@ describe("usage breakdown helpers", () => {
     expect(skewed.computePct).toBe(99);
     expect(skewed.aiPct + skewed.computePct).toBe(100);
 
-    // 25 settled entries -> sampledCount 25, entries capped at 20
     const many: UsageRequestRecord[] = Array.from({ length: 25 }, (_, idx) => ({
       _id: `req_${idx}`,
       model: idx % 2 === 0 ? "openai/gpt-5" : "cubicle/sandbox-compute",
@@ -441,7 +430,7 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
       await t.run((ctx) =>
         budget.settle(ctx, {
           requestId: aiReq.requestId,
-          costNanos: 30_000_000, // 3.0 cr
+          costNanos: 30_000_000,
           promptTokens: 4_000,
           completionTokens: 1_200,
         }),
@@ -449,13 +438,13 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
       await t.run((ctx) =>
         budget.settle(ctx, {
           requestId: computeReq.requestId,
-          costNanos: 70_000_000, // 7.0 cr
+          costNanos: 70_000_000,
         }),
       );
       await t.run((ctx) =>
         budget.settle(ctx, {
           requestId: bobReq.requestId,
-          costNanos: 90_000_000, // 9.0 cr (belongs to Bob, must not leak to Alice)
+          costNanos: 90_000_000,
         }),
       );
     }
@@ -483,7 +472,6 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
 
-    // 1. Begin an AI request and settle through internal.billing.settle
     const aiAdmission = await t.run((ctx) =>
       budget.begin(ctx, {
         userId,
@@ -506,12 +494,11 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
       userId,
       requestId: aiAdmission.requestId,
       latencyMs: 320,
-      costNanos: 40_000_000, // 4.0 cr
+      costNanos: 40_000_000,
       promptTokens: 3_000,
       completionTokens: 800,
     });
 
-    // Verify persisted in usageEvents AND idempotent on repeated recordEvent call
     const storedBefore = await t.run((ctx) =>
       ctx.db
         .query("usageEvents")
@@ -536,19 +523,17 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
     });
     expect(duplicateInserted).toBe(false);
 
-    // 2. Also persist an older sandbox compute event that has NO live aiBudget row (simulating >1h retention wipe!)
     const oldComputeInserted = await t.mutation(internal.usage.recordEvent, {
       userId,
       requestId: "wiped-compute-req-1",
       kind: "compute",
-      costNanos: 60_000_000, // 6.0 cr
+      costNanos: 60_000_000,
       model: "cubicle/sandbox-compute",
       actionName: "agent.v2.sandbox",
-      finishedAt: Date.now() - 4 * 60 * 60 * 1000, // 4 hours ago
+      finishedAt: Date.now() - 4 * 60 * 60 * 1000,
     });
     expect(oldComputeInserted).toBe(true);
 
-    // 3. Also have a pre-existing live aiBudget row NOT yet in usageEvents
     const liveOnly = await t.run((ctx) =>
       budget.begin(ctx, {
         userId,
@@ -570,8 +555,6 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
       );
     }
 
-    // Breakdown must deduplicate aiAdmission (present in both usageEvents and aiBudget),
-    // retain wiped-compute-req-1 (only in usageEvents), and include liveOnly (only in aiBudget).
     const result = await authed.query(api.usage.breakdown, {});
     expect(result).not.toBeNull();
     expect(result?.sampledCount).toBe(3);
@@ -604,7 +587,7 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
       kind: "compute",
       costNanos: 50_000_000,
       model: "cubicle/sandbox-compute",
-      finishedAt: now - 2 * 24 * 60 * 60 * 1000, // 2 days ago
+      finishedAt: now - 2 * 24 * 60 * 60 * 1000,
     });
 
     const deleted = await t.mutation(internal.usage.pruneOldEvents, {});
@@ -670,7 +653,6 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
     expect(victimRows).toEqual([]);
     expect(otherRows.map((r) => r.requestId)).toEqual(["other-usage-1"]);
 
-    // In-flight sandbox.tick / billing.settle arriving after purgeAccount must not recreate rows for a deleted user
     const lateInsert = await t.mutation(internal.usage.recordEvent, {
       userId: victimId,
       requestId: "victim-late-compute-after-delete",

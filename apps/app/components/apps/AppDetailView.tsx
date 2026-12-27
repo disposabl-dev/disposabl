@@ -1,5 +1,5 @@
 import { platform } from 'one'
-import { MediaViewer } from 'one/ui'
+import { Button, MediaViewer } from 'one/ui'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import {
   Badge,
@@ -166,7 +166,7 @@ const ReleaseRow = (p: RowP) => (
     className="flex w-full flex-col border-b border-border py-1 hover:bg-accent data-[selected=true]:bg-muted"
   >
     <div className="flex w-full min-w-0 items-center justify-between gap-2.5">
-      <button type="button" aria-expanded={p.expanded} onClick={p.onClick} className={ROW_BTN}>
+      <Button aria-expanded={p.expanded} onClick={p.onClick} className={ROW_BTN}>
         <PreviewStatusIcon status={p.status} size={16} />
         <MetaStack
           title={p.title}
@@ -180,7 +180,7 @@ const ReleaseRow = (p: RowP) => (
             </div>
           }
         />
-      </button>
+      </Button>
       <div className="flex shrink-0 items-center gap-0.5">{p.trailing}</div>
     </div>
     {p.children}

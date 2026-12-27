@@ -1,6 +1,7 @@
 import { useMcpApp } from '@disposabl/kit/client/mcp'
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { platform as currentPlatform } from 'one'
+import { Button } from 'one/ui'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
 import {
@@ -383,15 +384,18 @@ export function AppsListView<T extends AppsListViewItem>(p: AppsListViewProps<T>
                   selected ? 'rounded-xl bg-ds-selected px-2.5 py-3' : 'px-1.5 py-3',
                 )}
               >
-                <button
-                  type="button"
+                <Button
                   className={cn(ROW_HIT, selected && 'rounded-xl')}
                   aria-label={`Open ${app.name} details`}
                   onClick={() => {
                     p.onSelectionFeedback?.()
                     selectApp?.(app)
                   }}
-                />
+                >
+                  {currentPlatform === 'web' ? (
+                    <span className="sr-only">Open {app.name} details</span>
+                  ) : null}
+                </Button>
                 <div className="pointer-events-none relative z-[1] flex min-w-0 flex-[1_1_180px] items-center gap-3 text-start">
                   {p.renderCover ? (
                     p.renderCover(app)
@@ -425,21 +429,26 @@ export function AppsListView<T extends AppsListViewItem>(p: AppsListViewProps<T>
                     aria-label={`${app.name} platforms`}
                     className="flex flex-wrap items-center justify-start gap-1 @[520px]:justify-end"
                   >
-                    {rowPlats.map((plat) => (
-                      <button
-                        key={plat}
-                        type="button"
-                        className={PLAT_BTN}
-                        aria-label={`${isStore ? 'Open' : 'Install or open'} ${app.name} on ${PLATFORM_DISPLAY_NAMES[plat] ?? plat}`}
-                        onClick={() => onPlat(plat)}
-                      >
-                        <PlatformStatusGlyph
-                          platform={plat}
-                          status={app.deployments?.find((d) => d.platform === plat)?.status}
-                          size={22}
-                        />
-                      </button>
-                    ))}
+                    {rowPlats.map((plat) => {
+                      const platLabel = `${isStore ? 'Open' : 'Install or open'} ${app.name} on ${PLATFORM_DISPLAY_NAMES[plat] ?? plat}`
+                      return (
+                        <Button
+                          key={plat}
+                          className={PLAT_BTN}
+                          aria-label={platLabel}
+                          onClick={() => onPlat(plat)}
+                        >
+                          <PlatformStatusGlyph
+                            platform={plat}
+                            status={app.deployments?.find((d) => d.platform === plat)?.status}
+                            size={22}
+                          />
+                          {currentPlatform === 'web' ? (
+                            <span className="sr-only">{platLabel}</span>
+                          ) : null}
+                        </Button>
+                      )
+                    })}
                   </div>
                   {building && !rowPlats.length ? <DisposablInlineLoader /> : null}
                   <span

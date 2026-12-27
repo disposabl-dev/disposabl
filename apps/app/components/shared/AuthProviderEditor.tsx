@@ -1,4 +1,5 @@
 import { platform } from 'one'
+import { TextArea } from 'one/ui'
 import { extractAppleKeyIdFromFilename, extractGoogleFromJson } from '../../lib/settingsData'
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { ActionBtn, ErrorText, INPUT_CLS, TextField } from './SettingRow'
@@ -89,12 +90,12 @@ export const FileArea = (p: {
       <span>{p.label}</span>
       <FileUploadBtn label={p.btn} accept={p.accept} onPick={p.onPick} />
     </div>
-    <textarea
+    <TextArea
       className={cn(INPUT_CLS, 'min-h-16 resize-none')}
       rows={p.rows}
       placeholder={p.placeholder}
       value={p.value}
-      onChange={(e) => p.onChange(e.target.value)}
+      onValueChange={p.onChange}
     />
   </div>
 )

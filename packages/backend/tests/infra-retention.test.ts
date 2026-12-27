@@ -161,8 +161,6 @@ describe("B2 native build artifact retention", () => {
     );
     const appId = await seedReadyApp(t, ownerId, "orbit", 9001);
 
-    // Seed 7 existing successful downloadable iOS native builds (runId 101..107),
-    // plus non-target rows that must remain completely untouched.
     const iosIds: Record<number, Id<"deployments">> = {};
     let previewId!: Id<"previews">;
     const previewIosIds: Record<number, Id<"deployments">> = {};
@@ -189,7 +187,6 @@ describe("B2 native build artifact retention", () => {
         });
       }
 
-      // A URL-only iOS success build (no B2 artifacts) must NOT consume one of the 5 retained B2 slots.
       urlOnlyIosId = await ctx.db.insert("deployments", {
         appId,
         platform: "ios",
@@ -270,7 +267,6 @@ describe("B2 native build artifact retention", () => {
         },
       });
 
-      // Separate preview bucket with 6 iOS builds (tested via pruneAll below).
       previewId = await ctx.db.insert("previews", {
         appId,
         slug: "feat-prev",
@@ -299,8 +295,6 @@ describe("B2 native build artifact retention", () => {
       }
     });
 
-    // Complete an 8th production iOS native build through the real production entrypoints:
-    // reportJob(building) -> generateUploadUrls (GitHub OIDC) -> reportJob(success) -> scheduleArtifactRetention.
     await t.mutation(internal.deployments.internal.reportJob, {
       event: {
         repositoryId: 9001,
@@ -343,7 +337,6 @@ describe("B2 native build artifact retention", () => {
       },
     });
 
-    // Drain zero-delay scheduled jobs (pruneForTarget -> deleteFiles) without advancing 2 hours to building TIMEOUT.
     const flushImmediateScheduled = async () => {
       for (let i = 0; i < 6; i++) {
         vi.advanceTimersByTime(10);
@@ -371,7 +364,6 @@ describe("B2 native build artifact retention", () => {
 
     expect(MAX_RETAINED_NATIVE_BUILDS).toBe(5);
 
-    // Newest 5 downloadable iOS builds (104..108) retained; oldest 3 (101..103) pruned.
     for (const runId of [104, 105, 106, 107, 108]) {
       const row = await t.run((ctx) => ctx.db.get("deployments", iosIds[runId]));
       expect(row?.state.kind).toBe("success");
@@ -406,7 +398,6 @@ describe("B2 native build artifact retention", () => {
     expect(deletedProdFiles).toEqual(["file_ios_101", "file_ios_102", "file_ios_103"]);
     expect(deletedBatches.every((b) => b.userId === ownerId)).toBe(true);
 
-    // Non-target rows and preview bucket are completely untouched by production iOS retention.
     const [urlOnly, android, web, ota, building, errored] = await t.run((ctx) =>
       Promise.all([
         ctx.db.get("deployments", urlOnlyIosId),
@@ -430,7 +421,6 @@ describe("B2 native build artifact retention", () => {
     );
     expect(errored?.state.kind).toBe("error");
 
-    // Re-running pruneForTarget is idempotent and schedules no additional deletes.
     deletedBatches.length = 0;
     const secondRun = await t.mutation(internal.deployments.retention.pruneForTarget, {
       appId,
@@ -440,7 +430,6 @@ describe("B2 native build artifact retention", () => {
     await flushImmediateScheduled();
     expect(deletedBatches).toEqual([]);
 
-    // Daily pruneAll backfills the preview bucket too (pruning oldest preview build 201 while keeping 202..206).
     const sweepRes = await t.mutation(internal.deployments.retention.pruneAll, {});
     expect(sweepRes.scannedApps).toBe(1);
     await flushImmediateScheduled();
@@ -508,14 +497,12 @@ describe("sandbox template isolation across deployments", () => {
     expect(isProductionConvexDeployment("https://test.convex.cloud")).toBe(false);
     expect(isProductionConvexDeployment(undefined)).toBe(false);
 
-    // Production keeps canonical snapshot and allows scheduled refreshes.
     expect(resolveSandboxSnapshot(prodUrl)).toBe(SANDBOX_SNAPSHOT);
     expect(cubicleTemplateBoxName(resolveSandboxSnapshot(prodUrl))).toBe(
       "disposabl-template-disposabl-environment",
     );
     expect(shouldAutoRefreshTemplates(prodUrl)).toBe(true);
 
-    // PR preview resolves an isolated snapshot name and distinct Cubicle box name, and skips cron refresh.
     const previewSnapshot = resolveSandboxSnapshot(previewUrl);
     expect(previewSnapshot).toBe("disposabl-env-happy-otter-42");
     const previewBoxName = cubicleTemplateBoxName(previewSnapshot);
@@ -524,7 +511,6 @@ describe("sandbox template isolation across deployments", () => {
     expect(previewBoxName.length).toBeLessThanOrEqual(63);
     expect(shouldAutoRefreshTemplates(previewUrl)).toBe(false);
 
-    // Very long deployment slug still respects Cubicle's 63-char box name limit.
     const longSnapshot = resolveSandboxSnapshot(
       "https://extraordinarily-loquacious-chinchilla-1234567890.convex.cloud",
     );
@@ -532,12 +518,10 @@ describe("sandbox template isolation across deployments", () => {
     expect(longBoxName.length).toBeLessThanOrEqual(63);
     expect(longBoxName).toMatch(/^[a-z0-9][a-z0-9-]{0,62}$/);
 
-    // Explicit non-prod override enables refresh on preview; pointing override at prod snapshot still fails closed.
     expect(resolveSandboxSnapshot(previewUrl, "Staging_Box_1")).toBe("staging-box-1");
     expect(shouldAutoRefreshTemplates(previewUrl, "Staging_Box_1")).toBe(true);
     expect(shouldAutoRefreshTemplates(previewUrl, SANDBOX_SNAPSHOT)).toBe(false);
 
-    // Empty / non-cloud URLs fail closed for cron refresh.
     expect(shouldAutoRefreshTemplates(undefined)).toBe(false);
     expect(shouldAutoRefreshTemplates("")).toBe(false);
     expect(shouldAutoRefreshTemplates("https://test.convex.cloud")).toBe(false);
@@ -576,7 +560,6 @@ describe("sandbox template isolation across deployments", () => {
     const boatErr = (status: number, code: string) =>
       new ConvexError({ boat: true, status, code, message: code });
 
-    // Production returns SANDBOX_SNAPSHOT directly without querying getSnapshot.
     const prodSpy = vi.fn();
     expect(
       await resolveBoatCreateSnapshot(dummyCtx, {
@@ -586,7 +569,6 @@ describe("sandbox template isolation across deployments", () => {
     ).toBe(SANDBOX_SNAPSHOT);
     expect(prodSpy).not.toHaveBeenCalled();
 
-    // Fresh PR preview whose isolated snapshot does not exist (404 not_found or snapshot_not_found) falls back cleanly.
     for (const code of ["not_found", "snapshot_not_found"]) {
       const checked: string[] = [];
       expect(
@@ -601,7 +583,6 @@ describe("sandbox template isolation across deployments", () => {
       expect(checked).toEqual(["disposabl-env-happy-otter-42"]);
     }
 
-    // Isolated snapshot still saving or failed falls back to immutable SANDBOX_SNAPSHOT.
     expect(
       await resolveBoatCreateSnapshot(dummyCtx, {
         activeSnapshot: "disposabl-env-happy-otter-42",
@@ -609,7 +590,6 @@ describe("sandbox template isolation across deployments", () => {
       }),
     ).toBe(SANDBOX_SNAPSHOT);
 
-    // Isolated snapshot that is ready is used directly.
     expect(
       await resolveBoatCreateSnapshot(dummyCtx, {
         activeSnapshot: "disposabl-env-happy-otter-42",
@@ -617,7 +597,6 @@ describe("sandbox template isolation across deployments", () => {
       }),
     ).toBe("disposabl-env-happy-otter-42");
 
-    // Transient server errors (500) are propagated rather than silently swallowed.
     await expect(
       resolveBoatCreateSnapshot(dummyCtx, {
         activeSnapshot: "disposabl-env-happy-otter-42",
@@ -683,7 +662,6 @@ describe("sandbox template isolation across deployments", () => {
       "getSnapshot:disposabl-env-happy-otter-42",
       "create:disposabl-env-happy-otter-42",
     ]);
-    // On create-time 404 race, boat.destroy clears the unlinked creating record before retrying fallback create.
     expect(await runEnsureBoat("race_deleted_before_create")).toEqual([
       "getSnapshot:disposabl-env-happy-otter-42",
       "create:disposabl-env-happy-otter-42",
@@ -722,8 +700,6 @@ describe("sandbox template isolation across deployments", () => {
       return { t, destroyedBoatKeys };
     };
 
-    // 1. PR preview deployment: purges ALL deployment-local Boat sandboxes (active + legacy + prior custom override),
-    //    but NEVER touches legacy `disposabl-environment` Cubicle boxes in the shared org namespace.
     process.env.CONVEX_CLOUD_URL = "https://happy-otter-42.convex.cloud";
     process.env.BOAT_API_KEY = "boat_key";
     process.env.CUBICLE_API_KEY = "cubicle_key";
@@ -787,7 +763,6 @@ describe("sandbox template isolation across deployments", () => {
     expect(previewCubicleLookups).not.toContain(prodLegacyBox);
     expect(previewCubicleLookups).not.toContain(prodLegacyV2Box);
 
-    // 2. Production deployment (even with DISPOSABL_SANDBOX_SNAPSHOT override): purges BOTH active AND legacy Cubicle boxes.
     process.env.CONVEX_CLOUD_URL = `https://${PROD_CONVEX_DEPLOYMENT}.convex.cloud`;
     process.env.DISPOSABL_SANDBOX_SNAPSHOT = "prod-v2";
 

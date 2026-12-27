@@ -374,7 +374,6 @@ describe("cleanupPreviewDeployment flows", () => {
     expect(notices[0]).toContain("CONVEX_TEAM_TOKEN");
     expect(notices[0]).toContain("DeploymentQuotaReached");
 
-    // Missing preview returns clean no-op without throwing
     const notFoundFetch = (async () =>
       Response.json({ code: "DeploymentNotFound", message: "Preview deployment not found" }, { status: 404 })) as typeof fetch;
     expect(
@@ -395,7 +394,6 @@ describe("cleanupPreviewDeployment flows", () => {
       alreadyMissing: [],
     });
 
-    // Rejects spoofed/non-convex URLs and redacts echoed secrets
     const evilUrlFetch = (async () =>
       Response.json({
         deploymentName: "calm-koala-77",
@@ -430,7 +428,6 @@ describe("cleanupPreviewDeployment flows", () => {
       }),
     ).rejects.toThrow(/\[REDACTED\]/);
 
-    // Secret crossing byte 240 in plain-text or JSON-fallback error bodies must be redacted BEFORE slicing (zero prefix leak).
     const longSecret = "preview:disposabl-dev:disposabl|BOUNDARY_SECRET_TOKEN_XYZ_987654321";
     const plainBodyCrossing240 = `${"x".repeat(230)}${longSecret}${"y".repeat(40)}`;
     const jsonFallbackCrossing240 = JSON.stringify({ detail: `${"z".repeat(218)}${longSecret}` });
@@ -485,15 +482,10 @@ describe("cleanupPreviewDeployment flows", () => {
         events.push(`list_runs:${new URL(url).searchParams.get("branch")}`);
         return Response.json({
           workflow_runs: [
-            // Active Pipeline run matching PR #171
             { id: 5001, path: ".github/workflows/pipeline.yml", status: "in_progress", head_sha: "oldsha", pull_requests: [{ number: 171 }] },
-            // Active Pipeline run with empty pull_requests matching PR_HEAD_SHA
             { id: 5002, path: ".github/workflows/pipeline.yml", status: "queued", head_sha: "abc123def", pull_requests: [] },
-            // Already completed run -> skip
             { id: 5003, path: ".github/workflows/pipeline.yml", status: "completed", head_sha: "abc123def", pull_requests: [{ number: 171 }] },
-            // Cleanup workflow itself -> skip
             { id: 5004, path: ".github/workflows/cleanup-preview.yml", status: "in_progress", head_sha: "abc123def", pull_requests: [{ number: 171 }] },
-            // Different PR #999 sharing same head_sha -> must NOT cancel
             { id: 5005, path: ".github/workflows/pipeline.yml", status: "in_progress", head_sha: "abc123def", pull_requests: [{ number: 999 }] },
           ],
         });
@@ -553,7 +545,6 @@ describe("cleanupPreviewDeployment flows", () => {
     });
 
     expect(result.deleted).toEqual(["happy-otter-42"]);
-    // Active runs 5001 & 5002 must be cancelled and observed completed BEFORE Convex API calls begin.
     expect(events).toContain("cancel:5001");
     expect(events).toContain("cancel:5002");
     expect(events).not.toContain("cancel:5003");

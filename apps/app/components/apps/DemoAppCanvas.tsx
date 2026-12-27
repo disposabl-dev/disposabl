@@ -1,3 +1,4 @@
+import { Button } from 'one/ui'
 import { useState, type ReactNode } from 'react'
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
@@ -175,8 +176,7 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
         }
         footer={
           <div className="flex flex-row gap-2">
-            <button
-              type="button"
+            <Button
               className={PRI_BTN}
               onClick={act(
                 racing
@@ -185,14 +185,13 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
               )}
             >
               {racing ? 'Finish lap' : 'Run ghost lap'}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
               className={SEC_BTN}
               onClick={act({ ...drift, mode: drift.mode === 'garage' ? 'ready' : 'garage' })}
             >
               {drift.mode === 'garage' ? 'Track' : 'Garage'}
-            </button>
+            </Button>
           </div>
         }
       />
@@ -225,9 +224,8 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
         >
           <div className="flex flex-col gap-2 overflow-hidden">
             {visible.slice(0, compact ? 3 : 4).map((item) => (
-              <button
+              <Button
                 key={item.id}
-                type="button"
                 onClick={() => {
                   hapticSelection()
                   update((s) => ({
@@ -262,7 +260,7 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
                   />
                 </div>
                 <Glyph name="chevron-right" size={12} color="var(--ds-ink-muted)" />
-              </button>
+              </Button>
             ))}
           </div>
           {!compact ? (
@@ -294,9 +292,9 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
         <div className="flex justify-center pt-1">
           <div className="inline-flex items-center gap-1 rounded-[10px] border border-ds-border bg-ds-surface-2 p-1">
             {(['all', 'open', 'done'] as const).map((tab) => (
-              <button
+              <Button
                 key={tab}
-                type="button"
+                aria-pressed={filter === tab}
                 onClick={() => {
                   hapticSelection()
                   update((s) => ({ ...s, filter: tab }))
@@ -310,7 +308,7 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
                 )}
               >
                 {tab}
-              </button>
+              </Button>
             ))}
           </div>
         </div>

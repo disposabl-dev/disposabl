@@ -1,4 +1,5 @@
 import { useAction, useQuery } from 'convex/react'
+import { Button, Input } from 'one/ui'
 import { useState, type ReactNode } from 'react'
 import { Badge, Switch } from '@disposabl/kit/client/ui'
 import { api } from '../../../../packages/backend/convex/_generated/api'
@@ -289,13 +290,13 @@ function AppSettingsContent(p: {
                   <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
                     <span>Services ID (required)</span>
                     <div className="flex items-center gap-2">
-                      <input
+                      <Input
                         type="text"
                         className={`${INPUT_CLS} flex-1`}
                         placeholder={`dev.${cleanSlug}.auth`}
                         autoCapitalize="none"
                         value={appleSvcId}
-                        onChange={(e) => setAppleSvcId(e.target.value)}
+                        onValueChange={setAppleSvcId}
                       />
                       <ActionBtn
                         variant="default"
@@ -484,15 +485,14 @@ function AppSettingsContent(p: {
           )}
           {managedSecrets.length > 0 ? (
             <div className="flex flex-col gap-1.5">
-              <button
-                type="button"
+              <Button
                 aria-expanded={showSys}
                 onClick={() => setShowSys((v) => !v)}
                 className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-md border-0 bg-transparent px-1.5 py-1 text-xs text-muted-foreground hover:text-foreground"
               >
                 <Glyph name={showSys ? 'chevron-down' : 'chevron-right'} size={13} />
                 Managed deploy &amp; auth secrets ({managedSecrets.length})
-              </button>
+              </Button>
               {showSys ? (
                 <SecretList
                   items={managedSecrets}

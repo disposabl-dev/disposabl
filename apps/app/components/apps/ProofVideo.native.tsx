@@ -1,5 +1,6 @@
 import { Android } from 'one/android'
 import { iOS } from 'one/ios'
+import { Button } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { MaterialSurface } from '../design/MaterialSurface'
@@ -19,14 +20,13 @@ export function ProofVideo({ url, label }: { url: string; label?: string }) {
   const isAndroid = process.env.ONE_PLATFORM === 'android'
   if (!isIos && !isAndroid)
     return (
-      <button
-        type="button"
+      <Button
         onClick={openVideo}
         className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-ds-border bg-ds-surface-2 px-3.5 py-2.5 text-[13px] font-semibold text-ds-ink hover:bg-ds-hover active:opacity-80"
       >
         <span>{label ?? 'Verification video'}</span>
         <span className="text-xs text-ds-emerald">Play</span>
-      </button>
+      </Button>
     )
 
   const Player = isIos ? iOS.VideoPlayer : Android.VideoPlayer
