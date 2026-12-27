@@ -57,8 +57,6 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-v2-${{ runner.os }}-
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile --ignore-scripts
       - &resolve-target
@@ -134,7 +132,7 @@ jobs:
       convex_url: ${{ steps.run_web.outputs.convex_url }}
       site_url: ${{ steps.run_web.outputs.site_url }}
       preview_url: ${{ steps.run_web.outputs.preview_url }}
-      tests_passed: ${{ steps.run_web.outputs.tests_passed }}
+      tests_passed: ${{ steps.checks.outputs.tests_passed }}
       needs_fallback: ${{ steps.gate.outputs.needs_fallback }}
       required_routes: ${{ steps.gate.outputs.required_routes }}
       ota_failed: ${{ steps.ota_publish.outputs.failed }}
@@ -194,15 +192,12 @@ jobs:
           key: turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-
-            turbo-${{ runner.os }}-
       - name: Cache One OTA runtime support
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: actions/cache@v5
         with:
           path: ~/.one/native
           key: one-ota-${{ runner.os }}-${{ steps.one-version.outputs.version }}-v1
-          restore-keys: |
-            one-ota-${{ runner.os }}-
       - &install-one
         name: Ensure One CLI
         shell: bash
@@ -218,148 +213,43 @@ jobs:
       - name: Generate platform contract once
         run: bun run --cwd packages/backend generate:platforms
 
-      - name: Verify, deploy web, and sign mobile OTA in parallel
-        id: run_web
+      - name: Run static checks, lint, tests, and formatting in parallel
+        id: checks
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          IS_MAIN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
-          IS_SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
           GITHUB_BASE_REF: ${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.number }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          PREVIEW_BRANCH: ${{ github.head_ref || github.ref_name }}
-          CONVEX_DEPLOY_KEY_PREVIEW: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          OTA_PLATFORMS: ${{ steps.plan.outputs.ota_platforms }}
-          OTA_POST_NATIVE: ${{ steps.plan.outputs.ota_post_native }}
-          OTA_RUNTIME: ${{ steps.resolve.outputs.runtime }}
-          OTA_CONVEX_URL: ${{ steps.resolve.outputs.convex_url }}
-          OTA_SITE_URL: ${{ steps.resolve.outputs.site_url }}
-          OTA_PUBLIC_KEY: ${{ steps.resolve.outputs.public_key }}
-          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
         run: |
           set -uo pipefail
-          log_dir=$(mktemp -d "$RUNNER_TEMP/web-parallel.XXXXXX")
-          ota_key=""
+          log_dir=$(mktemp -d "$RUNNER_TEMP/web-checks.XXXXXX")
           cleanup() {
             rm -rf "$log_dir"
-            [[ -n "$ota_key" ]] && rm -f "$ota_key"
           }
           trap cleanup EXIT
 
-          # Write OTA key to a 0600 temp file before spawning any check/build processes.
-          ota_should_sign=false
-          if [[ "$IS_MAIN" == "true" && -n "$CONVEX_DEPLOY_KEY" && -n "$OTA_PLATFORMS" && -z "$OTA_POST_NATIVE" && -n "$OTA_PUBLIC_KEY" && -n "$OTA_SIGNING_KEY_PEM" && -n "$OTA_RUNTIME" ]]; then
-            ota_key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
-            chmod 600 "$ota_key"
-            printf '%s' "$OTA_SIGNING_KEY_PEM" > "$ota_key"
-            ota_should_sign=true
-          fi
-          unset OTA_SIGNING_KEY_PEM
-
-          # Clean stale exported assets before build/export so old chunks never bloat static uploads.
-          rm -rf apps/app/dist
-
-          # 1. Static checks, lint, unit tests, format, and PR changelog (read-only after generate:platforms)
-          env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run check >"$log_dir/check.log" 2>&1 &
+          # Static checks, backend eslint (without duplicate generate:platforms), unit tests, format, and PR changelog.
+          bun run check >"$log_dir/check.log" 2>&1 &
           pid_check=$!
 
-          env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run --cwd packages/backend lint >"$log_dir/lint.log" 2>&1 &
+          (
+            cd packages/backend
+            bun lint --no-script -c "$(../../node_modules/.bin/disposabl-kit eslint-config)" convex \
+              --report-unused-disable-directives --max-warnings 0
+          ) >"$log_dir/lint.log" 2>&1 &
           pid_lint=$!
 
-          env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun test ./tests >"$log_dir/tests.log" 2>&1 &
+          bun test ./tests >"$log_dir/tests.log" 2>&1 &
           pid_tests=$!
 
-          env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run --cwd apps/app format --check >"$log_dir/format.log" 2>&1 &
+          bun run --cwd apps/app format --check >"$log_dir/format.log" 2>&1 &
           pid_format=$!
 
           pid_changelog=""
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW ./node_modules/.bin/disposabl-kit check-changelog >"$log_dir/changelog.log" 2>&1 &
+            ./node_modules/.bin/disposabl-kit check-changelog >"$log_dir/changelog.log" 2>&1 &
             pid_changelog=$!
-          fi
-
-          # 2. Deploy web preview (PR), deploy production web (main), or build without deployment
-          deploy_meta="$log_dir/deploy.env"
-          (
-            set -euo pipefail
-            if [[ "$IS_SAME_REPO_PR" == "true" && -n "$CONVEX_DEPLOY_KEY_PREVIEW" ]]; then
-              [[ "$CONVEX_DEPLOY_KEY_PREVIEW" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
-              branch=$(printf '%s' "${PREVIEW_BRANCH:-$GITHUB_HEAD_REF}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
-              export CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY_PREVIEW"
-              export CONVEX_PREVIEW_NAME="${branch:-preview}${PR_NUMBER:+-$PR_NUMBER}"
-              unset CONVEX_DEPLOY_KEY_PREVIEW
-              cd packages/backend
-              bun run deploy | tee "$log_dir/deploy-raw.log"
-              site=$(tr -d '\r' < "$log_dir/deploy-raw.log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-              if [[ -z "$site" ]]; then
-                site=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)
-              fi
-              {
-                echo "preview_url=$site"
-                echo "deployed=true"
-              } > "$deploy_meta"
-            elif [[ "$IS_MAIN" == "true" && -n "$CONVEX_DEPLOY_KEY" ]]; then
-              if [[ ! "$CONVEX_DEPLOY_KEY" =~ ^prod:([a-z0-9-]+)\|[^[:space:]\|]+$ ]]; then
-                echo "::error::Expected a Convex production key"
-                exit 1
-              fi
-              # Copies deploy their own projects. Only Disposabl may deploy the controller.
-              deployment=${BASH_REMATCH[1]}
-              if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then
-                [[ "$deployment" == patient-giraffe-483 ]] || { echo "::error::Expected the Disposabl production key"; exit 1; }
-              elif [[ "$deployment" == patient-giraffe-483 ]]; then
-                echo "::error::Use this app's own production key"
-                exit 1
-              fi
-              unset CONVEX_DEPLOY_KEY_PREVIEW
-              cd packages/backend
-              bun run deploy | tee "$log_dir/deploy-raw.log"
-              site=$(tr -d '\r' < "$log_dir/deploy-raw.log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-              cloud=$(tr -d '\r' < "$log_dir/deploy-raw.log" | sed -nE 's/^[[:space:]]*VITE_CONVEX_URL=(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-              if [[ -z "$site" || -z "$cloud" ]]; then
-                urls=$(bunx convex run --component staticHosting lib:getUrls '{}')
-                cloud="${cloud:-$(jq -er .cloudUrl <<< "$urls")}"
-                site="${site:-$(jq -er .siteUrl <<< "$urls")}"
-              fi
-              {
-                echo "convex_url=$cloud"
-                echo "site_url=$site"
-                echo "deployed=true"
-              } > "$deploy_meta"
-            else
-              if [[ "$IS_SAME_REPO_PR" == "true" ]]; then
-                echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
-              elif [[ "$IS_MAIN" == "true" ]]; then
-                echo "::notice::Set CONVEX_DEPLOY_KEY to enable production web deployment."
-              fi
-              env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
-            fi
-          ) >"$log_dir/deploy.log" 2>&1 &
-          pid_deploy=$!
-
-          # 3. Sign mobile OTA bundles concurrently on main pushes
-          ota_pids=()
-          ota_names=()
-          if [[ "$ota_should_sign" == "true" ]]; then
-            rm -rf "$RUNNER_TEMP/ota"
-            mkdir -p "$RUNNER_TEMP/ota"
-            echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
-            for platform in $OTA_PLATFORMS; do
-              (
-                cd apps/app
-                env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW \
-                  VITE_CONVEX_URL="$OTA_CONVEX_URL" \
-                  CONVEX_SITE_URL="$OTA_SITE_URL" \
-                  ONE_UPDATES_PUBLIC_KEY="$OTA_PUBLIC_KEY" \
-                  one updates publish --target "$platform" --out "$RUNNER_TEMP/ota/$platform/$OTA_RUNTIME" \
-                    --signing-key "$ota_key" --metadata "gitCommit=$GITHUB_SHA"
-              ) >"$log_dir/ota-${platform}.log" 2>&1 &
-              ota_pids+=("$!")
-              ota_names+=("$platform")
-            done
           fi
 
           wait_and_print() {
@@ -377,7 +267,6 @@ jobs:
             return "$rc"
           }
 
-          # Wait for static checks first so failures abort deploy/OTA early.
           check_failed=0
           wait_and_print "bun run check" "$pid_check" "$log_dir/check.log" || check_failed=1
           wait_and_print "backend lint" "$pid_lint" "$log_dir/lint.log" || check_failed=1
@@ -387,48 +276,103 @@ jobs:
             wait_and_print "check-changelog" "$pid_changelog" "$log_dir/changelog.log" || check_failed=1
           fi
 
-          passed=$(grep -Eo '[0-9]+ pass' "$log_dir/tests.log" | awk '{s+=$1} END {print s+0}')
+          passed=$({ grep -Eo '[0-9]+ pass' "$log_dir/tests.log" || true; } | awk '{s+=$1} END {print s+0}')
           echo "tests_passed=${passed:-0}" >> "$GITHUB_OUTPUT"
+          exit "$check_failed"
 
-          if (( check_failed != 0 )); then
-            pkill -P "$pid_deploy" 2>/dev/null || true
-            kill "$pid_deploy" 2>/dev/null || true
-            if (( ${#ota_pids[@]} > 0 )); then
-              for pid in "${ota_pids[@]}"; do
-                pkill -P "$pid" 2>/dev/null || true
-                kill "$pid" 2>/dev/null || true
-              done
-              for pid in "${ota_pids[@]}"; do
-                wait "$pid" 2>/dev/null || true
-              done
+      - name: Deploy web preview or production
+        id: run_web
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IS_MAIN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+          IS_SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PREVIEW_BRANCH: ${{ github.head_ref || github.ref_name }}
+          CONVEX_DEPLOY_KEY_PREVIEW: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          deploy_log=""
+          cleanup() {
+            if [[ -n "$deploy_log" ]]; then rm -f "$deploy_log"; fi
+          }
+          trap cleanup EXIT
+
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            changed_files=$(git diff --name-only --no-renames "origin/${GITHUB_BASE_REF}" HEAD)
+            app_changed=false
+            if printf '%s\n' "$changed_files" | grep -q '^apps/app/'; then
+              app_changed=true
             fi
-            wait "$pid_deploy" 2>/dev/null || true
-            echo "::group::Web deploy / build (stopped after check failure)"
-            cat "$log_dir/deploy.log" || true
-            echo "::endgroup::"
-            exit 1
-          fi
+            has_preview_label=$(printf '%s' "${PR_LABELS:-[]}" | jq -r '(if type == "array" then . else [] end) | any(.[]; tostring | ascii_downcase == "preview")')
 
-          deploy_rc=0
-          wait_and_print "Web deploy / build" "$pid_deploy" "$log_dir/deploy.log" || deploy_rc=1
+            if [[ "$app_changed" != "true" && "$has_preview_label" != "true" ]]; then
+              echo "::notice::Skipping web preview deploy and app build (no apps/app/ changes and no 'preview' label)."
+              exit 0
+            fi
 
-          if [[ -f "$deploy_meta" ]]; then
-            cat "$deploy_meta" >> "$GITHUB_OUTPUT"
-          fi
-
-          ota_sign_failed=0
-          if (( ${#ota_pids[@]} > 0 )); then
-            for i in "${!ota_pids[@]}"; do
-              wait_and_print "Sign mobile OTA (${ota_names[$i]})" "${ota_pids[$i]}" "$log_dir/ota-${ota_names[$i]}.log" || ota_sign_failed=1
-            done
-            if (( ota_sign_failed == 0 )); then
-              echo "ota_signed=true" >> "$GITHUB_OUTPUT"
+            rm -rf apps/app/dist
+            if [[ "$IS_SAME_REPO_PR" == "true" && -n "$CONVEX_DEPLOY_KEY_PREVIEW" ]]; then
+              [[ "$CONVEX_DEPLOY_KEY_PREVIEW" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
+              branch=$(printf '%s' "${PREVIEW_BRANCH:-$GITHUB_HEAD_REF}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+              export CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY_PREVIEW"
+              export CONVEX_PREVIEW_NAME="${branch:-preview}${PR_NUMBER:+-$PR_NUMBER}"
+              unset CONVEX_DEPLOY_KEY_PREVIEW
+              deploy_log=$(mktemp "$RUNNER_TEMP/deploy-preview.log.XXXXXX")
+              cd packages/backend
+              bun run deploy | tee "$deploy_log"
+              site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
+              if [[ -z "$site" ]]; then
+                site=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)
+              fi
+              echo "preview_url=$site" >> "$GITHUB_OUTPUT"
+              echo "deployed=true" >> "$GITHUB_OUTPUT"
             else
-              echo "ota_sign_failed=true" >> "$GITHUB_OUTPUT"
+              if [[ "$IS_SAME_REPO_PR" == "true" ]]; then
+                echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
+              fi
+              env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
             fi
+          elif [[ "$IS_MAIN" == "true" ]]; then
+            rm -rf apps/app/dist
+            if [[ -n "$CONVEX_DEPLOY_KEY" ]]; then
+              if [[ ! "$CONVEX_DEPLOY_KEY" =~ ^prod:([a-z0-9-]+)\|[^[:space:]\|]+$ ]]; then
+                echo "::error::Expected a Convex production key"
+                exit 1
+              fi
+              # Copies deploy their own projects. Only Disposabl may deploy the controller.
+              deployment=${BASH_REMATCH[1]}
+              if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then
+                [[ "$deployment" == patient-giraffe-483 ]] || { echo "::error::Expected the Disposabl production key"; exit 1; }
+              elif [[ "$deployment" == patient-giraffe-483 ]]; then
+                echo "::error::Use this app's own production key"
+                exit 1
+              fi
+              unset CONVEX_DEPLOY_KEY_PREVIEW
+              deploy_log=$(mktemp "$RUNNER_TEMP/deploy-prod.log.XXXXXX")
+              cd packages/backend
+              bun run deploy | tee "$deploy_log"
+              site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
+              cloud=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^[[:space:]]*VITE_CONVEX_URL=(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
+              if [[ -z "$site" || -z "$cloud" ]]; then
+                urls=$(bunx convex run --component staticHosting lib:getUrls '{}')
+                cloud="${cloud:-$(jq -er .cloudUrl <<< "$urls")}"
+                site="${site:-$(jq -er .siteUrl <<< "$urls")}"
+              fi
+              echo "convex_url=$cloud" >> "$GITHUB_OUTPUT"
+              echo "site_url=$site" >> "$GITHUB_OUTPUT"
+              echo "deployed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice::Set CONVEX_DEPLOY_KEY to enable production web deployment."
+              env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
+            fi
+          else
+            rm -rf apps/app/dist
+            env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
           fi
-
-          exit "$deploy_rc"
 
       - name: Published web at ${{ steps.run_web.outputs.preview_url || steps.run_web.outputs.site_url }}
         if: steps.run_web.outputs.deployed == 'true'
@@ -436,29 +380,72 @@ jobs:
           SITE_URL: ${{ steps.run_web.outputs.preview_url || steps.run_web.outputs.site_url }}
         run: echo "[Open deployed site]($SITE_URL)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish mobile updates to Convex (OTA)
+      - name: Sign and publish mobile updates to Convex (OTA)
         id: ota_publish
         if: >-
           steps.run_web.outputs.deployed == 'true' &&
           steps.resolve.outputs.public_key != '' &&
           steps.plan.outputs.ota_platforms != '' &&
           steps.plan.outputs.ota_post_native == ''
-        working-directory: packages/backend
         shell: bash
         env:
+          OTA_PLATFORMS: ${{ steps.plan.outputs.ota_platforms }}
+          OTA_RUNTIME: ${{ steps.resolve.outputs.runtime }}
+          OTA_CONVEX_URL: ${{ steps.resolve.outputs.convex_url }}
           CONVEX_SITE_URL: ${{ steps.resolve.outputs.site_url }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
           ONE_UPDATES_PUBLIC_KEY: ${{ steps.resolve.outputs.public_key }}
-          OTA_SIGN_FAILED: ${{ steps.run_web.outputs.ota_sign_failed }}
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
         run: |
-          if [[ "$OTA_SIGN_FAILED" == "true" ]]; then
+          set -euo pipefail
+          ota_key=""
+          cleanup() {
+            if [[ -n "$ota_key" ]]; then rm -f "$ota_key"; fi
+          }
+          trap cleanup EXIT
+
+          if [[ -z "$OTA_SIGNING_KEY_PEM" || -z "$OTA_RUNTIME" ]]; then
             echo "failed=true" >> "$GITHUB_OUTPUT"
-            echo "::error::Mobile OTA signing failed; triggering native fallback if configured."
+            echo "::error::Missing OTA signing key or runtime version; triggering native fallback if configured."
             exit 1
           fi
+
+          ota_key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
+          chmod 600 "$ota_key"
+          printf '%s' "$OTA_SIGNING_KEY_PEM" > "$ota_key"
+          unset OTA_SIGNING_KEY_PEM
+
+          rm -rf "$RUNNER_TEMP/ota"
+          mkdir -p "$RUNNER_TEMP/ota"
+          echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
+
+          for platform in $OTA_PLATFORMS; do
+            echo "::group::Sign mobile OTA (${platform})"
+            if ! (
+              cd apps/app
+              env -u CONVEX_DEPLOY_KEY \
+                VITE_CONVEX_URL="$OTA_CONVEX_URL" \
+                CONVEX_SITE_URL="$CONVEX_SITE_URL" \
+                ONE_UPDATES_PUBLIC_KEY="$ONE_UPDATES_PUBLIC_KEY" \
+                one updates publish --target "$platform" --out "$RUNNER_TEMP/ota/$platform/$OTA_RUNTIME" \
+                  --signing-key "$ota_key" --metadata "gitCommit=$GITHUB_SHA"
+            ); then
+              echo "::endgroup::"
+              echo "failed=true" >> "$GITHUB_OUTPUT"
+              echo "::error::Mobile OTA signing failed for ${platform}; triggering native fallback if configured."
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+
+          cd packages/backend
           if ! ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"; then
-            echo "failed=true" >> "$GITHUB_OUTPUT"
-            exit 1
+            echo "::warning::publish-ota failed on attempt 1; retrying once after 5s..."
+            sleep 5
+            if ! ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"; then
+              echo "failed=true" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
           fi
 
       - name: Verify Layer-1 proof manifest & Proof Contract (fast gate)
@@ -473,7 +460,7 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: origin/${{ github.base_ref }}
-          TESTS_PASSED: ${{ steps.run_web.outputs.tests_passed || '0' }}
+          TESTS_PASSED: ${{ steps.checks.outputs.tests_passed || '0' }}
         run: |
           cat > "$RUNNER_TEMP/web-checks.json" <<EOF
           {"checkErrors":0,"verifyPassed":0,"verifyFailed":0,"overflows":0,"propertyTestsPassed":${TESTS_PASSED},"propertyTestsFailed":0}
@@ -602,8 +589,6 @@ jobs:
         with:
           path: ~/.one/native
           key: one-ota-${{ runner.os }}-${{ steps.one-version.outputs.version }}-v1
-          restore-keys: |
-            one-ota-${{ runner.os }}-
       - *install-one
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Sign mobile updates
@@ -617,31 +602,36 @@ jobs:
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
         shell: bash
         run: |
+          set -euo pipefail
+          key=""
+          cleanup() {
+            if [[ -n "$key" ]]; then rm -f "$key"; fi
+          }
+          trap cleanup EXIT
           key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
           chmod 600 "$key"
-          trap 'rm -f "$key"' EXIT
           printf '%s' "$OTA_SIGNING_KEY_PEM" > "$key"
           unset OTA_SIGNING_KEY_PEM
+          rm -rf "$RUNNER_TEMP/ota"
           mkdir -p "$RUNNER_TEMP/ota"
           echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
-          pids=()
           for platform in $PLATFORMS; do
             one updates publish --target "$platform" --out "$RUNNER_TEMP/ota/$platform/$RUNTIME" \
-              --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA" &
-            pids+=("$!")
+              --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA"
           done
-          failed=0
-          for pid in "${pids[@]}"; do
-            wait "$pid" || failed=1
-          done
-          exit "$failed"
       - name: Publish updates to Convex
         working-directory: packages/backend
+        shell: bash
         env:
           CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
           ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
-        run: ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"
+        run: |
+          if ! ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"; then
+            echo "::warning::publish-ota failed on attempt 1; retrying once after 5s..."
+            sleep 5
+            ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"
+          fi
 
   native:
     name: native-${{ matrix.platform }}
@@ -670,7 +660,18 @@ jobs:
           fetch-depth: '0'
           filter: blob:none
       - uses: oven-sh/setup-bun@v2.2.0
-      - *cache-bun
+      - name: Cache Bun packages (Linux)
+        if: matrix.platform == 'android'
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - name: Restore Bun packages (macOS)
+        if: matrix.platform != 'android'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - *resolve-one-version
       - *cache-one-cli
       - name: Cache One native runtime and dex cache
@@ -680,24 +681,18 @@ jobs:
             ~/.one/native
             ~/.one/cache
           key: one-native-${{ runner.os }}-${{ matrix.platform }}-${{ steps.one-version.outputs.version }}-v1
-          restore-keys: |
-            one-native-${{ runner.os }}-${{ matrix.platform }}-
       - name: Cache macOS Sparkle toolchain
         if: matrix.platform == 'macos'
         uses: actions/cache@v5
         with:
           path: apps/app/.one/sparkle
           key: sparkle-${{ runner.os }}-2.10.1-v1
-          restore-keys: |
-            sparkle-${{ runner.os }}-
       - name: Cache Android SDK
         if: matrix.platform == 'android'
         uses: actions/cache@v5
         with:
           path: ~/android-sdk
-          key: android-sdk-${{ runner.os }}-api37-ndk27-v2
-          restore-keys: |
-            android-sdk-${{ runner.os }}-api37-ndk27-
+          key: android-sdk-home-${{ runner.os }}-api37-ndk27-v2
       - name: Cache Android Gradle build cache
         if: matrix.platform == 'android'
         uses: actions/cache@v5
@@ -787,8 +782,8 @@ jobs:
           CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
           ONE_UPDATES_PUBLIC_KEY: ${{ contains(needs.plan.outputs.mobile, matrix.platform) && needs.plan.outputs.public_key || '' }}
           ANDROID_KEYSTORE_BASE64: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
-          ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ONE_ANDROID_KEY_ALIAS || '' }}
-          ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ONE_ANDROID_KEYSTORE_PASSWORD || '' }}
+          ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
           APP_STORE_CONNECT_KEY_ID: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_PRIVATE_KEY || '' }}
@@ -834,7 +829,7 @@ jobs:
                 alias=$(keytool -J-Duser.language=en -list -v -keystore "$store" -storepass:env ONE_ANDROID_KEYSTORE_PASSWORD \
                   | awk '/^Alias name: /{a=substr($0,13)} /^Entry type: PrivateKeyEntry$/{print a}')
                 [[ $(printf '%s\n' "$alias" | grep -c .) -eq 1 ]] || {
-                  echo "::error::Set ONE_ANDROID_KEY_ALIAS to choose a key from the keystore."
+                  echo "::error::Set ANDROID_KEY_ALIAS to choose a key from the keystore."
                   exit 1
                 }
               fi
@@ -930,10 +925,12 @@ jobs:
             ) &
             pid_store=$!
           fi
-          wait "$pid_b2"
+          rc=0
+          wait "$pid_b2" || rc=$?
           if [[ -n "$pid_store" ]]; then
-            wait "$pid_store"
+            wait "$pid_store" || rc=$?
           fi
+          exit "$rc"
       - name: Record per-platform native baseline
         if: github.ref == 'refs/heads/main'
         env:

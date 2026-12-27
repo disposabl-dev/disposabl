@@ -41,8 +41,6 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-v2-${{ runner.os }}-
       - name: Install workspace dependencies
         working-directory: .
         run: bun install --frozen-lockfile --ignore-scripts

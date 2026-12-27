@@ -242,14 +242,23 @@ const loadChecksFromFile = (filePath: string | undefined, cwd: string): Partial<
   try { return JSON.parse(readFileSync(resolved, 'utf8')) as Partial<CheckMetrics> } catch { return null }
 }
 
-function analyzeGitDiff(repoRoot: string, baseRef: string, prTitle?: string, prBody?: string, labels?: string[]) {
-  const filesRes = runCmd(['git', 'diff', '--name-only', '--no-renames', baseRef, 'HEAD'], repoRoot, 15_000)
-  const changedFiles = filesRes.ok ? filesRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean) : []
-  const diffRes = runCmd(['git', 'diff', '--unified=0', baseRef, 'HEAD'], repoRoot, 20_000)
-  const statRes = runCmd(['git', 'diff', '--shortstat', baseRef, 'HEAD'], repoRoot, 10_000)
+function analyzeGitDiff(repoRoot: string, baseRef: string, prTitle?: string, prBody?: string, labels?: string[], headRef = 'HEAD') {
+  const filesRes = runCmd(['git', 'diff', '--name-only', '--no-renames', baseRef, headRef], repoRoot, 15_000)
+  if (!filesRes.ok) {
+    throw new Error(`git diff --name-only ${baseRef} ${headRef} failed (exit ${filesRes.code}): ${filesRes.stderr.trim() || 'unknown error'}`)
+  }
+  const changedFiles = filesRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+  const diffRes = runCmd(['git', 'diff', '--unified=0', baseRef, headRef], repoRoot, 20_000)
+  if (!diffRes.ok) {
+    throw new Error(`git diff --unified=0 ${baseRef} ${headRef} failed (exit ${diffRes.code}): ${diffRes.stderr.trim() || 'unknown error'}`)
+  }
+  const statRes = runCmd(['git', 'diff', '--shortstat', baseRef, headRef], repoRoot, 10_000)
+  if (!statRes.ok) {
+    throw new Error(`git diff --shortstat ${baseRef} ${headRef} failed (exit ${statRes.code}): ${statRes.stderr.trim() || 'unknown error'}`)
+  }
   const linesChanged = Number(/(\d+)\s+insertion/.exec(statRes.stdout)?.[1] ?? 0) + Number(/(\d+)\s+deletion/.exec(statRes.stdout)?.[1] ?? 0)
   const contract = compileProofContract({ changedFiles, prTitle, prBody, labels, linesChanged })
-  const tamperingFindings = scanDiffForTampering(diffRes.ok ? diffRes.stdout : '', changedFiles)
+  const tamperingFindings = scanDiffForTampering(diffRes.stdout, changedFiles)
   return { changedFiles, contract, tamperingFindings }
 }
 
@@ -324,9 +333,27 @@ async function withChromeCdp<T>(chromeBin: string, viewport: ViewportConfig, fn:
 async function startLocalOneDev(appDir: string): Promise<{ url: string; getServerErrors: () => string[]; stop: () => void } | null> {
   const port = await findFreePort(), devProc = Bun.spawn(['bunx', 'one', 'dev', '--port', String(port)], { cwd: appDir, stdout: 'ignore', stderr: 'pipe' })
   const serverErrors: string[] = []
-  void new Response(devProc.stderr).text().then((text) => {
-    for (const line of text.split('\n').map((l) => l.trim())) if (line && /\b(?:error|exception|unhandled|fatal|crash)\b/i.test(line) && serverErrors.length < 40) serverErrors.push(line.slice(0, 240))
-  }).catch(() => { /* ignore */ })
+  const recordErrLine = (raw: string) => {
+    const line = raw.trim()
+    if (line && /\b(?:error|exception|unhandled|fatal|crash)\b/i.test(line) && serverErrors.length < 40) serverErrors.push(line.slice(0, 240))
+  }
+  void (async () => {
+    try {
+      const reader = devProc.stderr.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        const lines = buf.split('\n')
+        buf = lines.pop() ?? ''
+        for (const line of lines) recordErrLine(line)
+      }
+      buf += decoder.decode()
+      if (buf) recordErrLine(buf)
+    } catch { /* dev server ended */ }
+  })()
   const url = `http://127.0.0.1:${port}`
   for (let i = 0; i < 60; i++) {
     try { const r = await fetch(`${url}/`, { signal: AbortSignal.timeout(500) }); if (r.ok || r.status < 500) return { url, getServerErrors: () => [...serverErrors], stop: () => { try { devProc.kill() } catch { /* ignore */ } } } } catch { /* wait for boot */ }
@@ -397,17 +424,34 @@ async function resolveClickTarget(cdp: CdpSession, step: { selector?: string; te
   return null
 }
 
-async function captureWebStage(opts: { outDir: string; stage: 'before' | 'after'; viewport: ViewportConfig; routes: string[] | null; steps: ScriptStep[] | null; baseUrl: string }) {
-  const { outDir, stage, viewport, routes, steps } = opts, chromeBin = findChromeBinary()
-  if (!chromeBin) return { images: [] as ProofImage[], consoleErrors: null as number | null, designAudit: null as DesignAuditSummary | null, stepTrace: [] as StepTraceV2[], networkErrors: [] as NetworkErrorV2[], assertionsPassed: 0, assertionsFailed: 0 }
+async function capturePageStateFingerprint(cdp: CdpSession): Promise<string> {
+  const val = await cdp
+    .eval<string>(`(() => {
+      const aria = [...document.querySelectorAll('[aria-expanded],[aria-selected],[aria-checked],[aria-pressed],[aria-current],[role="dialog"],[open]')].slice(0, 40).map((e) => [e.tagName, e.getAttribute('aria-expanded'), e.getAttribute('aria-selected'), e.getAttribute('aria-checked'), e.getAttribute('aria-pressed'), e.getAttribute('aria-current'), e.hasAttribute('open')]);
+      const inputs = [...document.querySelectorAll('input,select,textarea')].slice(0, 30).map((e) => e.type === 'checkbox' || e.type === 'radio' ? Boolean(e.checked) : String(e.value ?? '').slice(0, 40));
+      const text = document.body?.innerText || '';
+      return JSON.stringify({ href: location.href, len: text.length, head: text.slice(0, 400), nodes: document.querySelectorAll('*').length, active: document.activeElement?.tagName ?? '', aria, inputs });
+    })()`)
+    .catch(() => null)
+  return val ?? ''
+}
 
+async function captureWebStage(opts: { repoRoot: string; outDir: string; stage: 'before' | 'after'; viewport: ViewportConfig; routes: string[] | null; steps: ScriptStep[] | null; baseUrl: string; recordVideo?: boolean; captureScreenshots?: boolean }) {
+  const { repoRoot, outDir, stage, viewport, routes, steps, recordVideo = false, captureScreenshots = true } = opts, chromeBin = findChromeBinary()
+  if (!chromeBin) return { videoFile: null as string | null, images: [] as ProofImage[], consoleErrors: null as number | null, designAudit: null as DesignAuditSummary | null, stepTrace: [] as StepTraceV2[], networkErrors: [] as NetworkErrorV2[], assertionsPassed: 0, assertionsFailed: 0 }
+
+  const ffmpeg = recordVideo ? Bun.which('ffmpeg') : null
+  const shouldRecord = Boolean(recordVideo && ffmpeg)
   const baseUrl = opts.baseUrl.replace(/\/+$/, ''), shotDir = join(outDir, stage)
-  mkdirSync(shotDir, { recursive: true })
-  const images: ProofImage[] = [], tileAudits: TileAudit[] = [], stepTrace: StepTraceV2[] = []
+  const framesDir = shouldRecord ? join(tmpdir(), `disposabl-frames-${stage}-${Date.now()}-${Math.floor(Math.random() * 10_000)}`) : null
+  if (captureScreenshots) mkdirSync(shotDir, { recursive: true })
+  if (framesDir) mkdirSync(framesDir, { recursive: true })
+  const images: ProofImage[] = [], frames: Array<{ file: string; tsMs: number }> = [], tileAudits: TileAudit[] = [], stepTrace: StepTraceV2[] = []
   const networkLog: Array<{ url: string; status: number; method: string; tsOffsetMs: number }> = [], networkErrors: NetworkErrorV2[] = []
   const reqMethods = new Map<string, string>()
-  let consoleErrorCount = 0, stepErrors: string[] = [], assertionsPassed = 0, assertionsFailed = 0
+  let consoleErrorCount = 0, stepErrors: string[] = [], assertionsPassed = 0, assertionsFailed = 0, seq = 0
   const startMs = performance.now(), vpMeta = { width: viewport.width, height: viewport.height, dpr: viewport.scale }
+  const videoOut = join(outDir, `${stage}-raw.mp4`)
 
   try {
     await withChromeCdp(chromeBin, viewport, async (cdp) => {
@@ -421,15 +465,33 @@ async function captureWebStage(opts: { outDir: string; stage: 'before' | 'after'
       attachConsoleErrorListener(cdp, (msg) => { consoleErrorCount++; stepErrors.push(msg) })
 
       let currentRoute = routes?.[0] ?? '/', currentTheme: 'dark' | 'light' = 'dark'
+      const pushFrame = (b64: string, tsSec?: number) => {
+        if (!framesDir) return
+        const file = join(framesDir, `frame-${String(seq++).padStart(5, '0')}.jpg`)
+        writeFileSync(file, Buffer.from(b64, 'base64'))
+        frames.push({ file, tsMs: tsSec ? tsSec * 1000 : performance.now() })
+      }
+      if (shouldRecord) {
+        cdp.on('Page.screencastFrame', (p) => {
+          if (typeof p.sessionId === 'number') void cdp.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => null)
+          if (typeof p.data === 'string') pushFrame(p.data, (p.metadata as { timestamp?: number } | undefined)?.timestamp)
+        })
+      }
       const setTheme = async (value: 'dark' | 'light') => { currentTheme = value; await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }) }
       const clickAt = async (pt: { x: number; y: number }) => {
         await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(pt.x), y: Math.round(pt.y), button: 'left', clickCount: 1 })
         await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(pt.x), y: Math.round(pt.y), button: 'left', clickCount: 1 })
       }
       const captureShot = async (slug: string) => {
+        if (shouldRecord) {
+          const jpg = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 92 }).catch(() => null)
+          if (jpg?.data) pushFrame(jpg.data)
+        }
         const pngPath = join(shotDir, `${slug}.png`)
-        writeFileSync(pngPath, Buffer.from((await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
-        images.push({ file: pngPath, device: slug, label: `${stage.toUpperCase()} · ${slug}`, stage, viewport: vpMeta })
+        if (captureScreenshots) {
+          writeFileSync(pngPath, Buffer.from((await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+          images.push({ file: pngPath, device: slug, label: `${stage.toUpperCase()} · ${slug}`, stage, viewport: vpMeta })
+        }
         tileAudits.push(await runDomDesignAudit(cdp, { tile: slug, route: currentRoute, viewport, theme: currentTheme, file: pngPath, consoleErrors: stepErrors }))
         stepErrors = []
       }
@@ -437,6 +499,7 @@ async function captureWebStage(opts: { outDir: string; stage: 'before' | 'after'
       await setTheme('dark')
       await cdp.send('Page.navigate', { url: `${baseUrl}${currentRoute}` })
       await waitForAppReady(cdp)
+      if (shouldRecord) await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, everyNthFrame: 1 })
       await captureShot(`${viewport.label}-dark`)
 
       if (steps?.length) {
@@ -454,21 +517,35 @@ async function captureWebStage(opts: { outDir: string; stage: 'before' | 'after'
             stepTrace.push({ index: idx, action: step.action, ...(step.action === 'goto' ? { target: currentRoute } : {}), ok: true, tsOffsetMs })
           } else if (step.action === 'click') {
             const target = step.selector ?? step.text ?? `${step.x},${step.y}`, pt = await resolveClickTarget(cdp, step)
-            if (pt) { await clickAt(pt); await Bun.sleep(250) }
-            stepTrace.push({ index: idx, action: 'click', target, ok: Boolean(pt) || stage !== 'after', effectDetected: Boolean(pt), ...(pt ? {} : { detail: `Not found: ${target}` }), tsOffsetMs })
+            if (pt) {
+              const beforeFp = await capturePageStateFingerprint(cdp), netCountBefore = networkLog.length
+              await clickAt(pt)
+              await Bun.sleep(shouldRecord ? 450 : 300)
+              const afterFp = await capturePageStateFingerprint(cdp)
+              const effectDetected = (beforeFp !== '' && afterFp !== beforeFp) || networkLog.length > netCountBefore
+              stepTrace.push({ index: idx, action: 'click', target, ok: true, effectDetected, ...(effectDetected ? {} : { detail: `No DOM/URL/network change after clicking ${target}` }), tsOffsetMs })
+            } else {
+              stepTrace.push({ index: idx, action: 'click', target, ok: stage !== 'after', effectDetected: false, detail: `Not found: ${target}`, tsOffsetMs })
+            }
           } else if (step.action === 'type') {
             const pt = step.selector ? await resolveClickTarget(cdp, { selector: step.selector }) : { x: 0, y: 0 }
-            if (step.selector && pt) await clickAt(pt)
             if (pt) {
+              const beforeFp = await capturePageStateFingerprint(cdp), netCountBefore = networkLog.length
+              if (step.selector) await clickAt(pt)
               if (step.clear) await cdp.eval(`(() => { const a = document.activeElement; if (a && 'value' in a) { a.value = ''; a.dispatchEvent(new Event('input', { bubbles: true })); } })()`)
-              await cdp.send('Input.insertText', { text: step.text }); await Bun.sleep(150)
+              await cdp.send('Input.insertText', { text: step.text }); await Bun.sleep(shouldRecord ? 300 : 150)
+              const afterFp = await capturePageStateFingerprint(cdp)
+              const effectDetected = (beforeFp !== '' && afterFp !== beforeFp) || networkLog.length > netCountBefore
+              stepTrace.push({ index: idx, action: 'type', target: step.selector, ok: true, effectDetected, tsOffsetMs })
+            } else {
+              stepTrace.push({ index: idx, action: 'type', target: step.selector, ok: stage !== 'after', effectDetected: false, detail: `Not found: ${step.selector}`, tsOffsetMs })
             }
-            stepTrace.push({ index: idx, action: 'type', target: step.selector, ok: Boolean(pt) || stage !== 'after', effectDetected: Boolean(pt), tsOffsetMs })
           } else if (step.action === 'scroll') {
             await cdp.eval(`window.scrollTo(0, ${typeof step.y === 'number' ? Math.max(0, Math.round(step.y)) : 480})`).catch(() => null)
+            if (shouldRecord) await Bun.sleep(300)
             stepTrace.push({ index: idx, action: 'scroll', ok: true, tsOffsetMs })
           } else if (step.action === 'theme') {
-            await setTheme(step.value); await Bun.sleep(150); stepTrace.push({ index: idx, action: 'theme', target: step.value, ok: true, tsOffsetMs })
+            await setTheme(step.value); await Bun.sleep(shouldRecord ? 400 : 150); stepTrace.push({ index: idx, action: 'theme', target: step.value, ok: true, tsOffsetMs })
           } else if (step.action === 'wait') {
             await Bun.sleep(Math.min(5_000, Math.max(50, step.ms ?? 250))); stepTrace.push({ index: idx, action: 'wait', ok: true, tsOffsetMs })
           } else if (step.action === 'snap') {
@@ -490,19 +567,43 @@ async function captureWebStage(opts: { outDir: string; stage: 'before' | 'after'
         }
         await captureShot(`${viewport.label}-final-${currentTheme}`)
       } else {
+        if (shouldRecord) {
+          await Bun.sleep(500)
+          await cdp.eval(`window.scrollTo({ top: Math.min(480, Math.max(0, document.body.scrollHeight - window.innerHeight)), behavior: 'smooth' })`).catch(() => null)
+          await Bun.sleep(400)
+        }
         for (const r of (routes ?? []).slice(1, 4)) {
           currentRoute = r.startsWith('/') ? r : `/${r}`
           await cdp.send('Page.navigate', { url: `${baseUrl}${currentRoute}` })
           await waitForAppReady(cdp, 6_000)
           await captureShot(`${viewport.label}-${r.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'view'}`)
+          if (shouldRecord) await Bun.sleep(450)
         }
-        await setTheme('light'); await Bun.sleep(150); await captureShot(`${viewport.label}-light`)
+        await setTheme('light'); await Bun.sleep(shouldRecord ? 450 : 150); await captureShot(`${viewport.label}-light`)
+        if (shouldRecord) await Bun.sleep(500)
       }
+      if (shouldRecord) await cdp.send('Page.stopScreencast').catch(() => null)
     })
-    return { images, consoleErrors: consoleErrorCount, designAudit: tileAudits.length ? summarizeDesignAudit(tileAudits) : null, stepTrace, networkErrors, assertionsPassed, assertionsFailed }
+
+    let videoFile: string | null = null
+    if (shouldRecord && ffmpeg && framesDir && frames.length >= 2) {
+      const concatLines = ['ffconcat version 1.0']
+      for (let i = 0; i < frames.length; i++) {
+        const dur = i < frames.length - 1 ? Math.max(0.016, Math.min(2.0, (frames[i + 1].tsMs - frames[i].tsMs) / 1000)) : 0.45
+        concatLines.push(`file '${frames[i].file.replace(/'/g, "'\\''")}'`, `duration ${dur.toFixed(4)}`)
+      }
+      concatLines.push(`file '${frames[frames.length - 1].file.replace(/'/g, "'\\''")}'`)
+      const concatFile = join(framesDir, 'concat.txt')
+      writeFileSync(concatFile, `${concatLines.join('\n')}\n`)
+      const enc = runCmd([ffmpeg, '-y', '-f', 'concat', '-safe', '0', '-i', concatFile, '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-fps_mode', 'cfr', '-r', '30', '-c:v', 'libx264', '-preset', 'fast', '-crf', '23', '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-movflags', '+faststart', '-an', videoOut], repoRoot, 120_000)
+      if (enc.ok && existsSync(videoOut) && statSync(videoOut).size > 0) videoFile = videoOut
+    }
+    return { videoFile, images, consoleErrors: consoleErrorCount, designAudit: tileAudits.length ? summarizeDesignAudit(tileAudits) : null, stepTrace, networkErrors, assertionsPassed, assertionsFailed }
   } catch (err) {
     console.warn(`[verify-proof] Web capture skipped (${stage}):`, err instanceof Error ? err.message : err)
-    return { images, consoleErrors: null, designAudit: null, stepTrace, networkErrors, assertionsPassed, assertionsFailed }
+    return { videoFile: null, images, consoleErrors: null, designAudit: null, stepTrace, networkErrors, assertionsPassed, assertionsFailed }
+  } finally {
+    if (framesDir) rmSync(framesDir, { recursive: true, force: true })
   }
 }
 
@@ -595,8 +696,8 @@ async function captureDisposablCanvas(repoRoot: string, outDir: string, stage: '
   return { consoleErrors, images, videoFile }
 }
 
-const beforeCacheEntryDir = (cacheDir: string, baseSha: string, viewport: ViewportConfig, routes: string[] | null, beforeUrl: string) =>
-  join(cacheDir, `${baseSha.slice(0, 12)}-${sha256Text(`${viewport.label}|${(routes ?? ['/']).join(',')}|${beforeUrl}`).slice(0, 12)}`)
+const beforeCacheEntryDir = (cacheDir: string, baseSha: string, viewport: ViewportConfig, routes: string[] | null, steps: ScriptStep[] | null, beforeUrl: string) =>
+  join(cacheDir, `${baseSha.slice(0, 12)}-${sha256Text(`${viewport.label}|${(routes ?? ['/']).join(',')}|${JSON.stringify(steps ?? [])}|${beforeUrl}`).slice(0, 12)}`)
 
 function loadCachedBeforeStage(entryDir: string, outDir: string, ref: string, fullSha: string): StageResult | null {
   const metaFile = join(entryDir, 'meta.json')
@@ -652,8 +753,34 @@ async function runRedOnBaseCheck(repoRoot: string, baseRef: string, changedFiles
   return { checked: true, passed: result, testedFiles: changedTests, detail: result ? `Regression test(s) failed on ${baseRef} and passed on HEAD (${changedTests.join(', ')}).` : `Regression test(s) already passed on ${baseRef} (${changedTests.join(', ')}).` }
 }
 
-async function runStage(opts: { repoRoot: string; outDir: string; stage: 'before' | 'after'; ref: string; explicitSha?: string; slots: string; viewport: ViewportConfig; routes: string[] | null; steps: ScriptStep[] | null; previewUrl?: string; beforeUrl?: string; skipChecks: boolean; precomputedChecks?: Partial<CheckMetrics> | null; skipVerify: boolean; skipCanvas: boolean; skipVideo: boolean }): Promise<StageResult> {
-  const { repoRoot, outDir, stage, ref, explicitSha, slots, viewport, routes, steps, previewUrl, beforeUrl, skipChecks, precomputedChecks, skipVerify, skipCanvas, skipVideo } = opts
+function parseVerifyOutput(vj: Record<string, unknown> | null, ok: boolean) {
+  if (!vj) return { verifyPassed: ok ? 1 : 0, verifyFailed: ok ? 0 : 1, overflows: 0, slowFramePct: null as number | null }
+  const audits = Array.isArray(vj.audits) ? (vj.audits as Array<Record<string, unknown>>) : []
+  const tests = Array.isArray(vj.tests) ? (vj.tests as Array<Record<string, unknown>>) : []
+  let verifyPassed = 0, verifyFailed = 0, overflows = 0
+  const slowPcts: number[] = []
+  for (const a of audits) {
+    if (a.passed === true) verifyPassed++
+    else if (a.passed === false) verifyFailed++
+    if (Array.isArray(a.overflow)) overflows += a.overflow.length
+    if (Array.isArray(a.dynamicTypeOverflow)) overflows += a.dynamicTypeOverflow.length
+    const pct = (a.scroll as { performance?: { overRefreshPct?: number } } | undefined)?.performance?.overRefreshPct
+    if (typeof pct === 'number') slowPcts.push(pct)
+  }
+  for (const t of tests) {
+    if (t.passed === true || t.status === 'passed') verifyPassed++
+    else if (t.passed === false || t.status === 'failed') verifyFailed++
+  }
+  if (!audits.length && !tests.length) {
+    verifyPassed = vj.passed === true || ok ? 1 : 0
+    verifyFailed = verifyPassed ? 0 : 1
+  }
+  if (!ok && verifyFailed === 0) verifyFailed = 1
+  return { verifyPassed, verifyFailed, overflows, slowFramePct: slowPcts.length ? Number((slowPcts.reduce((s, n) => s + n, 0) / slowPcts.length).toFixed(1)) : null }
+}
+
+async function runStage(opts: { repoRoot: string; outDir: string; stage: 'before' | 'after'; ref: string; explicitSha?: string; slots: string; viewport: ViewportConfig; routes: string[] | null; steps: ScriptStep[] | null; previewUrl?: string; beforeUrl?: string; skipChecks: boolean; precomputedChecks?: Partial<CheckMetrics> | null; skipVerify: boolean; skipCanvas: boolean; skipVideo: boolean; recordWebVideo: boolean }): Promise<StageResult> {
+  const { repoRoot, outDir, stage, ref, explicitSha, slots, viewport, routes, steps, previewUrl, beforeUrl, skipChecks, precomputedChecks, skipVerify, skipCanvas, skipVideo, recordWebVideo } = opts
   const appDir = join(repoRoot, 'apps/app'), shaRes = explicitSha ? { ok: true, stdout: explicitSha } : runCmd(['git', 'rev-parse', stage === 'before' ? ref : 'HEAD'], repoRoot, 10_000)
   const fullSha = (shaRes.ok ? shaRes.stdout : runCmd(['git', 'rev-parse', 'HEAD'], repoRoot, 10_000).stdout).trim() || ref
 
@@ -661,31 +788,35 @@ async function runStage(opts: { repoRoot: string; outDir: string; stage: 'before
   if (stage === 'after' && precomputedChecks) {
     ({ checkErrors = 0, verifyPassed = 0, verifyFailed = 0, overflows = 0, slowFramePct = null, propertyTestsPassed = null, propertyTestsFailed = null } = precomputedChecks)
   } else if (!skipChecks) {
-    const [checkRes, verifyRes, testRes] = await Promise.all([
+    const testEnv = { ...process.env, CONVEX_SITE_URL: process.env.CONVEX_SITE_URL || 'https://example.convex.site' }
+    const testCmds: Array<Promise<{ ok: boolean; code: number; stdout: string; stderr: string }>> = []
+    if (existsSync(join(repoRoot, 'tests'))) testCmds.push(runCmdAsync(['bun', 'test', './tests'], repoRoot, 120_000, testEnv))
+    if (existsSync(join(repoRoot, 'packages/backend/package.json'))) testCmds.push(runCmdAsync(['bun', 'run', '--cwd', 'packages/backend', 'test'], repoRoot, 120_000, testEnv))
+
+    const [checkRes, verifyRes, testRuns] = await Promise.all([
       runCmdAsync(['bunx', 'one', 'check', '--format', 'json'], appDir, 120_000),
       skipVerify ? Promise.resolve(null) : runCmdAsync(['bunx', 'one', 'verify', '--fps', '--json'], appDir, 180_000),
-      runCmdAsync(['bun', 'test', './tests'], repoRoot, 120_000, { ...process.env, CONVEX_SITE_URL: process.env.CONVEX_SITE_URL || 'https://example.convex.site' }),
+      Promise.all(testCmds),
     ])
     const cj = parseJsonSafe(checkRes.stdout)
     checkErrors = typeof cj?.errors === 'number' ? cj.errors : Array.isArray(cj?.errors) ? cj.errors.length : checkRes.ok ? 0 : 1
     if (verifyRes) {
-      const vj = parseJsonSafe(verifyRes.stdout)
-      const audits = Array.isArray(vj?.audits) ? (vj.audits as Array<Record<string, unknown>>) : []
-      const slowPcts: number[] = []
-      for (const a of audits) {
-        if (a.passed === true) verifyPassed++
-        else if (a.passed === false) verifyFailed++
-        if (Array.isArray(a.overflow)) overflows += a.overflow.length
-        if (Array.isArray(a.dynamicTypeOverflow)) overflows += a.dynamicTypeOverflow.length
-        const pct = (a.scroll as { performance?: { overRefreshPct?: number } } | undefined)?.performance?.overRefreshPct
-        if (typeof pct === 'number') slowPcts.push(pct)
-      }
-      if (slowPcts.length) slowFramePct = Number((slowPcts.reduce((s, n) => s + n, 0) / slowPcts.length).toFixed(1))
-      if (!audits.length) { verifyPassed = verifyRes.ok ? 1 : 0; verifyFailed = verifyRes.ok ? 0 : 1 }
+      ({ verifyPassed, verifyFailed, overflows, slowFramePct } = parseVerifyOutput(parseJsonSafe(verifyRes.stdout), verifyRes.ok))
     }
-    const txt = `${testRes.stdout}\n${testRes.stderr}`
-    propertyTestsPassed = Number(/(\d+)\s+pass/i.exec(txt)?.[1] ?? (testRes.ok ? 1 : 0))
-    propertyTestsFailed = Number(/(\d+)\s+fail/i.exec(txt)?.[1] ?? (testRes.ok ? 0 : 1))
+    if (testRuns.length) {
+      let passed = 0, failed = 0
+      for (const r of testRuns) {
+        const txt = `${r.stdout}\n${r.stderr}`
+        const passMatches = [...txt.matchAll(/^\s*(\d+)\s+pass\b/gim)]
+        const failMatches = [...txt.matchAll(/^\s*(\d+)\s+fail\b/gim)]
+        const runPassed = passMatches.length ? passMatches.reduce((s, m) => s + Number(m[1]), 0) : (r.ok ? 1 : 0)
+        const runFailed = failMatches.length ? failMatches.reduce((s, m) => s + Number(m[1]), 0) : (r.ok ? 0 : 1)
+        passed += runPassed
+        failed += !r.ok && runFailed === 0 ? 1 : runFailed
+      }
+      propertyTestsPassed = passed
+      propertyTestsFailed = failed
+    }
   }
 
   let images: ProofImage[] = [], videoFile: string | null = null, consoleErrors: number | null = null, designAudit: DesignAuditSummary | null = null, stepTrace: StepTraceV2[] = [], networkErrors: NetworkErrorV2[] = [], serverErrors: string[] = [], assertionsPassed = 0, assertionsFailed = 0
@@ -694,10 +825,13 @@ async function runStage(opts: { repoRoot: string; outDir: string; stage: 'before
   try {
     if (!skipCanvas && dev) { const c = await captureDisposablCanvas(repoRoot, outDir, stage, slots, dev.url, !skipVideo); images = c.images; videoFile = c.videoFile; consoleErrors = c.consoleErrors }
     const targetUrl = remoteTargetUrl ?? dev?.url
-    if (targetUrl && !images.length) {
-      console.log(`[verify-proof] Capturing ${stage} web proof (${viewport.label})...`)
-      const web = await captureWebStage({ outDir, stage, viewport, routes, steps, baseUrl: targetUrl })
-      images = web.images; consoleErrors = consoleErrors ?? web.consoleErrors; designAudit = web.designAudit; stepTrace = web.stepTrace; networkErrors = web.networkErrors; assertionsPassed = web.assertionsPassed; assertionsFailed = web.assertionsFailed
+    const needWebVideo = recordWebVideo && !videoFile
+    if (targetUrl && (!images.length || needWebVideo)) {
+      console.log(`[verify-proof] ${needWebVideo ? 'Recording' : 'Capturing'} ${stage} web proof (${viewport.label})...`)
+      const web = await captureWebStage({ repoRoot, outDir, stage, viewport, routes, steps, baseUrl: targetUrl, recordVideo: needWebVideo, captureScreenshots: images.length === 0 })
+      if (!images.length) images = web.images
+      if (!videoFile && web.videoFile) videoFile = web.videoFile
+      consoleErrors = consoleErrors ?? web.consoleErrors; designAudit = web.designAudit; stepTrace = web.stepTrace; networkErrors = web.networkErrors; assertionsPassed = web.assertionsPassed; assertionsFailed = web.assertionsFailed
     }
     if (dev) serverErrors = dev.getServerErrors()
   } finally { dev?.stop() }
@@ -705,15 +839,21 @@ async function runStage(opts: { repoRoot: string; outDir: string; stage: 'before
   return { ref, commitSha: fullSha.slice(0, 7), fullSha, images, videoFile, designAudit, stepTrace, networkErrors, serverErrors, checks: { checkErrors, verifyPassed, verifyFailed, overflows, slowFramePct, consoleErrors, propertyTestsPassed, propertyTestsFailed, designScore: designAudit?.score ?? null, p0Count: designAudit?.p0Count ?? null, p1Count: designAudit?.p1Count ?? null, assertionsPassed, assertionsFailed } }
 }
 
-function buildClaimVerdicts(opts: { contract: ReturnType<typeof compileProofContract>; producer: CanvasProducer; checks: CheckMetrics; hasVisual: boolean; hasCanvasCaptures: boolean; imageCount: number; networkErrorCount: number; stepsOk: boolean; redOnBase?: RedOnBaseResult }) {
-  const { contract, producer, checks, hasVisual, hasCanvasCaptures, imageCount, networkErrorCount, stepsOk, redOnBase } = opts
+function buildClaimVerdicts(opts: { contract: ReturnType<typeof compileProofContract>; producer: CanvasProducer; checks: CheckMetrics; hasVisual: boolean; hasCanvasCaptures: boolean; imageCount: number; networkErrorCount: number; stepsOk: boolean; nonVisualSkip?: boolean; redOnBase?: RedOnBaseResult }) {
+  const { contract, producer, checks, hasVisual, hasCanvasCaptures, imageCount, networkErrorCount, stepsOk, nonVisualSkip = false, redOnBase } = opts
   return contract.claims.map((claim): { id: string; verdict: ClaimVerdict; evidence: string } => {
     if (claim.id === 'deterministic-checks') return { id: claim.id, verdict: checks.checkErrors === 0 && checks.verifyFailed === 0 && (checks.propertyTestsFailed ?? 0) === 0 ? 'held' : 'broken', evidence: `check=${checks.checkErrors}err, tests=${checks.propertyTestsPassed ?? 0}pass/${checks.propertyTestsFailed ?? 0}fail` }
-    if (claim.id === 'web-visual-proof') return !hasVisual ? { id: claim.id, verdict: 'unverified', evidence: 'No web video or screenshot proof captured' } : { id: claim.id, verdict: (checks.p0Count ?? 0) === 0 && checks.overflows === 0 && checks.assertionsFailed === 0 && (checks.consoleErrors ?? 0) === 0 && networkErrorCount === 0 && stepsOk ? 'held' : 'broken', evidence: `design=${checks.designScore ?? 'n/a'}/100, netErr=${networkErrorCount}` }
-    if (claim.id === 'native-platform-proof') return hasCanvasCaptures || producer === 'agent-canvas' ? { id: claim.id, verdict: (checks.consoleErrors ?? 0) === 0 ? 'held' : 'broken', evidence: `Disposabl Canvas/native captures verified (${imageCount} shots)` } : { id: claim.id, verdict: 'unverified', evidence: 'Web-only capture (`ci-smoke`); native Disposabl Canvas/simulator capture required for auto-merge' }
+    if (claim.id === 'web-visual-proof') {
+      if (nonVisualSkip) return { id: claim.id, verdict: 'held', evidence: 'No visual UI modified' }
+      return !hasVisual ? { id: claim.id, verdict: 'unverified', evidence: 'No web video or screenshot proof captured' } : { id: claim.id, verdict: (checks.p0Count ?? 0) === 0 && checks.overflows === 0 && checks.assertionsFailed === 0 && (checks.consoleErrors ?? 0) === 0 && networkErrorCount === 0 && stepsOk ? 'held' : 'broken', evidence: `design=${checks.designScore ?? 'n/a'}/100, netErr=${networkErrorCount}` }
+    }
+    if (claim.id === 'native-platform-proof') {
+      if (nonVisualSkip) return { id: claim.id, verdict: 'held', evidence: 'No visual UI modified' }
+      return hasCanvasCaptures || producer === 'agent-canvas' ? { id: claim.id, verdict: (checks.consoleErrors ?? 0) === 0 ? 'held' : 'broken', evidence: `Disposabl Canvas/native captures verified (${imageCount} shots)` } : { id: claim.id, verdict: 'unverified', evidence: 'Web-only capture (`ci-smoke`); native Disposabl Canvas/simulator capture required for auto-merge' }
+    }
     if (claim.id === 'bugfix-red-on-base') return !redOnBase?.checked ? { id: claim.id, verdict: 'unverified', evidence: redOnBase?.detail ?? 'Red-on-base check not executed' } : { id: claim.id, verdict: redOnBase.passed ? 'held' : 'broken', evidence: redOnBase.detail }
     if (claim.id === 'protected-surface-signoff') return { id: claim.id, verdict: 'needs_human', evidence: `Protected paths: ${contract.protectedPaths.join(', ')}` }
-    return { id: claim.id, verdict: 'held', evidence: 'No visual UI modified' }
+    return { id: claim.id, verdict: 'unverified', evidence: `Unhandled claim (${claim.id})` }
   })
 }
 
@@ -795,9 +935,9 @@ function postOrUpdatePrComment(opts: { repoRoot: string; outDir: string; reportP
   console[r.ok ? 'log' : 'warn'](`[verify-proof] ${r.ok ? `Posted PR #${num} verification comment.` : `Failed to post PR comment: ${r.stderr}`}`)
 }
 
-async function runVerifyManifestMode(opts: { repoRoot: string; baseRef: string; headSha: string; explicitPr?: string; checksFrom?: string; runRedOnBase: boolean; allowFallback: boolean }) {
-  const { repoRoot, baseRef, headSha, explicitPr, checksFrom, runRedOnBase, allowFallback } = opts
-  const { changedFiles, contract, tamperingFindings } = analyzeGitDiff(repoRoot, baseRef, process.env.PR_TITLE, process.env.PR_BODY, parseLabelsEnv())
+async function runVerifyManifestMode(opts: { repoRoot: string; baseRef: string; headRef: string; headSha: string; explicitPr?: string; checksFrom?: string; runRedOnBase: boolean; allowFallback: boolean }) {
+  const { repoRoot, baseRef, headRef, headSha, explicitPr, checksFrom, runRedOnBase, allowFallback } = opts
+  const { changedFiles, contract, tamperingFindings } = analyzeGitDiff(repoRoot, baseRef, process.env.PR_TITLE, process.env.PR_BODY, parseLabelsEnv(), headRef)
   const precomputed = loadChecksFromFile(checksFrom, repoRoot)
   const redOnBase = runRedOnBase && contract.redOnBaseRequired ? await runRedOnBaseCheck(repoRoot, baseRef, changedFiles) : undefined
 
@@ -822,7 +962,7 @@ async function runVerifyManifestMode(opts: { repoRoot: string; baseRef: string; 
 
   if (!contract.needsVisualProof) {
     const checks: CheckMetrics = { checkErrors: precomputed?.checkErrors ?? 0, verifyPassed: precomputed?.verifyPassed ?? 0, verifyFailed: precomputed?.verifyFailed ?? 0, overflows: 0, slowFramePct: null, consoleErrors: 0, propertyTestsPassed: precomputed?.propertyTestsPassed ?? null, propertyTestsFailed: precomputed?.propertyTestsFailed ?? 0, designScore: null, p0Count: 0, p1Count: 0, assertionsPassed: 0, assertionsFailed: 0 }
-    const claimVerdicts = buildClaimVerdicts({ contract, producer: 'ci-smoke', checks, hasVisual: false, hasCanvasCaptures: false, imageCount: 0, networkErrorCount: 0, stepsOk: true, redOnBase })
+    const claimVerdicts = buildClaimVerdicts({ contract, producer: 'ci-smoke', checks, hasVisual: false, hasCanvasCaptures: false, imageCount: 0, networkErrorCount: 0, stepsOk: true, nonVisualSkip: true, redOnBase })
     const confidence = evaluateProofConfidence({ contract, producer: 'ci-smoke', checks, claimVerdicts, tamperingFindings, stepTrace: [], networkErrors: [], serverErrors: [], redOnBase, headShaMatches: true })
     console.log(`[pr-gate] Non-UI PR (${contract.classes.join(', ')}) — skipping visual proof. Score ${confidence.score}/100, tier=${confidence.tier}`)
     writeGithubOutput({ proof_status: 'not_required', needs_fallback: 'false', needs_visual_proof: 'false', confidence_score: String(confidence.score), merge_tier: confidence.tier, verdict: confidence.verdict })
@@ -864,8 +1004,9 @@ async function main() {
   const baseRef = getFlag(argv, '--base'), explicitPr = getFlag(argv, '--pr'), checksFrom = getFlag(argv, '--checks-from')
 
   if (mode === 'verify-manifest') {
-    const headSha = getFlag(argv, '--head-sha') ?? runCmd(['git', 'rev-parse', 'HEAD'], repoRoot, 10_000).stdout.trim()
-    await runVerifyManifestMode({ repoRoot, baseRef: baseRef ?? 'origin/main', headSha, explicitPr, checksFrom, runRedOnBase: argv.includes('--red-on-base'), allowFallback: argv.includes('--allow-fallback') })
+    const headRef = getFlag(argv, '--head') ?? 'HEAD'
+    const headSha = getFlag(argv, '--head-sha') ?? runCmd(['git', 'rev-parse', headRef], repoRoot, 10_000).stdout.trim()
+    await runVerifyManifestMode({ repoRoot, baseRef: baseRef ?? 'origin/main', headRef, headSha, explicitPr, checksFrom, runRedOnBase: argv.includes('--red-on-base'), allowFallback: argv.includes('--allow-fallback') })
     return
   }
 
@@ -890,21 +1031,22 @@ async function main() {
   const currentRef = branchRes.ok && branchRes.stdout.trim() !== 'HEAD' ? branchRes.stdout.trim() : process.env.GITHUB_HEAD_REF || 'HEAD'
   const explicitHeadSha = getFlag(argv, '--head-sha'), baseSha = baseRef ? runCmd(['git', 'rev-parse', baseRef], repoRoot, 10_000).stdout.trim() || baseRef : ''
   const commonStage = { outDir, slots, viewport, routes, steps, skipChecks, precomputedChecks: loadChecksFromFile(checksFrom, repoRoot), skipVerify, skipCanvas, skipVideo: skipVideo || Boolean(customVideoPath) }
-  const cacheEntry = beforeCacheDir && beforeUrl && baseSha ? beforeCacheEntryDir(resolve(repoRoot, beforeCacheDir), baseSha, viewport, routes, beforeUrl) : null
+  const recordWebVideo = mode === 'record' && !commonStage.skipVideo
+  const cacheEntry = beforeCacheDir && beforeUrl && baseSha ? beforeCacheEntryDir(resolve(repoRoot, beforeCacheDir), baseSha, viewport, routes, steps, beforeUrl) : null
 
   const runBeforeStage = async (): Promise<StageResult | null> => {
     if (cacheEntry) { const hit = loadCachedBeforeStage(cacheEntry, outDir, baseRef ?? 'main', baseSha); if (hit) { console.log(`[verify-proof] Reused cached before proof for ${baseSha.slice(0, 7)} (${hit.images.length} shots).`); return hit } }
-    if (beforeUrl) { const res = await runStage({ ...commonStage, repoRoot, stage: 'before', ref: baseRef ?? 'main', explicitSha: baseSha || undefined, beforeUrl, skipChecks: true, precomputedChecks: null }); if (cacheEntry && res.images.length) saveCachedBeforeStage(cacheEntry, res); return res }
-    return baseRef ? withBaseWorktree(repoRoot, baseRef, (wtDir) => runStage({ ...commonStage, repoRoot: wtDir, stage: 'before', ref: baseRef, explicitSha: baseSha || undefined, skipChecks: true, precomputedChecks: null })) : null
+    if (beforeUrl) { const res = await runStage({ ...commonStage, repoRoot, stage: 'before', ref: baseRef ?? 'main', explicitSha: baseSha || undefined, beforeUrl, skipChecks: true, precomputedChecks: null, skipVideo: true, recordWebVideo: false }); if (cacheEntry && res.images.length) saveCachedBeforeStage(cacheEntry, res); return res }
+    return baseRef ? withBaseWorktree(repoRoot, baseRef, (wtDir) => runStage({ ...commonStage, repoRoot: wtDir, stage: 'before', ref: baseRef, explicitSha: baseSha || undefined, skipChecks: true, precomputedChecks: null, skipVideo: true, recordWebVideo: false })) : null
   }
 
   let after: StageResult, before: StageResult | null = null
-  if (skipCanvas && (beforeUrl || baseRef)) [after, before] = await Promise.all([runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, explicitSha: explicitHeadSha, previewUrl }), runBeforeStage()])
-  else { after = await runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, explicitSha: explicitHeadSha, previewUrl }); before = await runBeforeStage() }
+  if (skipCanvas && (beforeUrl || baseRef)) [after, before] = await Promise.all([runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, explicitSha: explicitHeadSha, previewUrl, recordWebVideo }), runBeforeStage()])
+  else { after = await runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, explicitSha: explicitHeadSha, previewUrl, recordWebVideo }); before = await runBeforeStage() }
 
   const videoSrc = customVideoPath ? resolve(repoRoot, customVideoPath) : after.videoFile
   const video = !skipVideo || customVideoPath ? prepareProofVideo({ repoRoot, outDir, srcPath: videoSrc, label: customVideoPath ? basename(customVideoPath) : `After (${after.ref})`, maxSeconds, maxBytes }) : null
-  for (const f of ['before-canvas.mp4', 'after-canvas.mp4']) rmSync(join(outDir, f), { force: true })
+  for (const f of ['before-canvas.mp4', 'after-canvas.mp4', 'before-raw.mp4', 'after-raw.mp4']) rmSync(join(outDir, f), { force: true })
 
   const { changedFiles, contract, tamperingFindings } = analyzeGitDiff(repoRoot, baseRef ?? 'origin/main', process.env.PR_TITLE, process.env.PR_BODY, parseLabelsEnv())
   const redOnBase = argv.includes('--red-on-base') && baseRef ? await runRedOnBaseCheck(repoRoot, baseRef, changedFiles) : undefined
