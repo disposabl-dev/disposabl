@@ -134,14 +134,14 @@ describe("MCP and signed relay invariants", () => {
   });
 
   test("UI component callTool targets match registered MCP tools in platforms.generated.json", () => {
-    const manifest = JSON.parse(readFileSync(resolve(process.cwd(), "platforms.generated.json"), "utf8")) as {
+    const manifest = JSON.parse(readFileSync(resolve(import.meta.dir, "../platforms.generated.json"), "utf8")) as {
       operations: Array<{ path: string; platforms?: { mcp?: boolean }; ui?: { target?: string } }>;
     };
     const mcpTools = new Set(manifest.operations.filter((op) => op.platforms?.mcp !== false).map((op) => op.path.replace(/\//g, "_")));
     const uiComponents = new Set(manifest.operations.map((op) => op.ui?.target).filter((c): c is string => Boolean(c)));
     expect(uiComponents.size).toBeGreaterThan(0);
 
-    const appDir = resolve(process.cwd(), "../../apps/app");
+    const appDir = resolve(import.meta.dir, "../../../apps/app");
     const called: Array<{ component: string; tool: string }> = [];
     for (const component of uiComponents) {
       for (const match of readFileSync(resolve(appDir, `${component}.tsx`), "utf8").matchAll(/\.callTool\(\s*['"]([^'"]+)['"]/g)) {

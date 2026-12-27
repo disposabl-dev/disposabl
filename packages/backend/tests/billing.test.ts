@@ -2,7 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { register as registerAiBudget } from "@convex-dev/ai-budget/test";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import workpoolTest from "@convex-dev/workpool/test";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { convexTest } from "convex-test";
 import { defineSchema, queryGeneric } from "convex/server";
 import { v } from "convex/values";
@@ -62,6 +62,7 @@ describe("billing and provisioning gates", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     globalThis.fetch = originalFetch;
     for (const k of ENV_KEYS) {
       if (savedEnv[k] === undefined) delete process.env[k];
@@ -70,6 +71,7 @@ describe("billing and provisioning gates", () => {
   });
 
   test("zero-credit balance blocks credit checks and canvas heartbeat", async () => {
+    vi.useFakeTimers();
     const state = { credits: 0 };
     globalThis.fetch = mockBillingFetch(state);
     const t = setupTest();
