@@ -13,7 +13,7 @@ import { useStoryKeyboard, type StoryKeyAction } from './useStoryKeyboard'
 const SLIDE_MS = 5200
 const EDGES = ['top', 'left', 'right', 'bottom'] as const
 const ACT =
-  'inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-[10px] text-sm font-medium select-none active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  'inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-[10px] text-sm font-medium select-none active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none'
 const S = {
   ctrl: 'inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border bg-secondary text-foreground select-none active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
   cta: `${ACT} border-0 bg-brand text-brand-foreground transition-opacity duration-150 hover:opacity-90`,
@@ -34,7 +34,8 @@ const S = {
 export function StoryPlayer() {
   const { activeStoryId, openStory, markGuideWatched, launchPromptInChat } = useWorkspace()
   const mobile = platform === 'ios' || platform === 'android'
-  const auto = mobile && !useReducedMotion()
+  const reducedMotion = useReducedMotion()
+  const auto = mobile && !reducedMotion
   const storyIdx = GUIDE_STORIES.findIndex((s) => s.id === activeStoryId)
   const story = storyIdx >= 0 ? GUIDE_STORIES[storyIdx] : null
 

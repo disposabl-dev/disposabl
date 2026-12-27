@@ -47,7 +47,7 @@ export const MENU_CLS = {
   label: 'px-2 py-1 text-xs font-medium text-muted-foreground',
 } as const
 const SW =
-  'inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150'
+  'inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150 motion-reduce:transition-none'
 const CHK = <Glyph name="check" size={14} />
 
 const Row = (p: { icon: ReactNode; ios: Sym; label: string; tail?: ReactNode }) => (

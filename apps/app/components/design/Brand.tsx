@@ -19,8 +19,7 @@ const SQ_A =
   'M20 16h6a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-6a4 4 0 0 1-4-4v-6a4 4 0 0 1 4-4ZM38 34h6a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-6a4 4 0 0 1-4-4v-6a4 4 0 0 1 4-4Z'
 const SQ_B =
   'M38 16h6a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-6a4 4 0 0 1-4-4v-6a4 4 0 0 1 4-4ZM20 34h6a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4h-6a4 4 0 0 1-4-4v-6a4 4 0 0 1 4-4Z'
-const WEB_GLASS =
-  'border border-input bg-[light-dark(rgba(255,255,255,0.82),rgba(22,23,27,0.8))] shadow-xs'
+const WEB_GLASS = 'border border-input shadow-xs'
 const TILE_CLS =
   'inline-flex shrink-0 items-center justify-center overflow-hidden border border-border'
 const SPIN_CLS = 'absolute inset-0 animate-spin motion-reduce:animate-none'
@@ -160,8 +159,9 @@ export function DsGlass({
     <Glass
       variant={variant}
       interactive={interactive}
+      tint={platform === 'web' ? 'var(--ds-glass-bg)' : undefined}
       className={cn(platform === 'web' && WEB_GLASS, className)}
-      style={style}
+      style={platform === 'web' ? { colorScheme: 'inherit', ...style } : style}
     >
       {children}
     </Glass>

@@ -2,11 +2,11 @@ import { useSystemScheme } from 'one'
 import { Android } from 'one/android'
 import type { ReactNode } from 'react'
 import { useAppScheme } from '../../lib/useScheme'
-import { cn, type HostProps } from '../../lib/utils'
+import type { HostProps } from '../../lib/utils'
 
 const FALLBACK = {
-  light: { low: 'bg-[#f2f0eb]', container: 'bg-[#efedf1]', high: 'bg-[#e7e4ec]' },
-  dark: { low: 'bg-[#141518]', container: 'bg-[#1c1d21]', high: 'bg-[#25262b]' },
+  light: { low: '#f2f0eb', container: '#efedf1', high: '#e7e4ec' },
+  dark: { low: '#141518', container: '#1c1d21', high: '#25262b' },
 } as const
 type Level = 'low' | 'container' | 'high'
 type Props = {
@@ -34,8 +34,8 @@ export function MaterialSurface({ children, className, style, level = 'container
   const bg = scheme === useSystemScheme() ? readBg(level) : undefined
   return (
     <div
-      className={cn(!bg && FALLBACK[scheme][level], 'shadow-none', className)}
-      style={bg ? { backgroundColor: bg, ...style } : style}
+      className={className}
+      style={{ backgroundColor: bg ?? FALLBACK[scheme][level], boxShadow: 'none', ...style }}
     >
       {children}
     </div>

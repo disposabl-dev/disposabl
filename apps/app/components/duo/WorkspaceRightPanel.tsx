@@ -16,12 +16,12 @@ import { useWorkspace } from '../shell/WorkspaceContext'
 import { Button } from '../ui/button'
 
 const BTN =
-  'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 select-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none'
+  'inline-flex cursor-pointer items-center justify-center border-0 select-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none'
 const S = {
-  icon: `${BTN} h-9 w-9 min-h-9 min-w-9 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:opacity-80`,
-  switcher: `${BTN} min-h-9 min-w-0 shrink gap-2 bg-transparent px-2 text-[13.5px] font-semibold text-foreground hover:bg-accent active:opacity-80`,
-  reset: `${BTN} min-h-8 max-w-[148px] shrink gap-1.5 bg-secondary px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground active:opacity-80`,
-  vp: `${BTN} h-8 w-[34px] rounded-[7px]`,
+  icon: `${BTN} h-9 w-9 min-h-9 min-w-9 shrink-0 rounded-lg bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:opacity-80`,
+  switcher: `${BTN} min-h-9 min-w-0 shrink gap-2 rounded-lg bg-transparent px-2 text-[13.5px] font-semibold text-foreground hover:bg-accent active:opacity-80`,
+  reset: `${BTN} min-h-8 max-w-[148px] shrink gap-1.5 rounded-lg bg-secondary px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground active:opacity-80`,
+  vp: `${BTN} h-8 w-[34px] shrink-0 rounded-[7px]`,
   hdr: 'box-border flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-background pb-1.5 ps-3.5',
   pane: 'flex min-h-0 min-w-0 flex-1 flex-col bg-background',
 }
