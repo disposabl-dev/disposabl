@@ -241,7 +241,7 @@ jobs:
             for p in $PLATFORMS; do
               dep_hash=""; [[ "$p" == android ]] && dep_hash="$ANDROID_DEPS_HASH"; [[ "$p" == ios ]] && dep_hash="$IOS_DEPS_HASH"
               extra=(); [[ -n "$dep_hash" ]] && extra=(--metadata "nativeDepsHash=$dep_hash")
-              (cd apps/app && one updates publish --target "$p" --out "$RUNNER_TEMP/ota/$p/$RUNTIME" --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA" "${extra[@]}") &
+              (cd apps/app && env -u CONVEX_DEPLOY_KEY one updates publish --target "$p" --out "$RUNNER_TEMP/ota/$p/$RUNTIME" --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA" "${extra[@]}") &
               pids+=("$!")
             done
             failed=0; for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
