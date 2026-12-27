@@ -381,10 +381,11 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
     });
     expect((await t.query(internal.notifications.internal.status, { userId, appId }))!.providers.androidPush.state).toBe("ready");
 
-    // 2. Older configSeq must be ignored after a newer platform update.
+    // 2. Older configSeq must be ignored after a newer platform update, and clearing appConnections via patchApp must not drop the counter.
     await t.run(async (ctx) => {
+      await ctx.db.patch("apps", appId, { notificationConfigSeq: 5 });
       const conn = await ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique();
-      await ctx.db.patch("appConnections", conn!._id, { notificationConfigSeq: 5, notificationPlatforms: ["web", "android"] });
+      await ctx.db.patch("appConnections", conn!._id, { notificationPlatforms: ["web", "android"] });
     });
     const staleJobs = await t.mutation(internal.notifications.internal.prepareEnable, {
       userId,

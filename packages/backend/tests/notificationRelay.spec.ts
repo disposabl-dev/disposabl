@@ -265,6 +265,19 @@ test("purgeAppReceipts removes relay receipts for a deleted app and reserve refu
   expect(
     await t.run((ctx) => ctx.db.query("pushReceipts").collect()),
   ).toHaveLength(0);
+  // Recording a result after a receipt was purged mid-flight must be a clean no-op instead of throwing.
+  const reserved = await t.mutation(internal.notifications.relay.reserve, {
+    appId,
+    site: "https://pulse-prod.convex.site",
+    deliveryId: "purged-mid-flight",
+    attempt: 1,
+    digest: "d0",
+  });
+  await t.mutation(internal.notifications.relay.purgeAppReceipts, { appId });
+  await t.mutation(internal.notifications.relay.record, {
+    receipt: reserved.receipt!,
+    result: { status: "accepted", code: "fcm", providerId: "msg" },
+  });
   await t.run((ctx) => ctx.db.delete("apps", appId));
   const late = await t.mutation(internal.notifications.relay.reserve, {
     appId,

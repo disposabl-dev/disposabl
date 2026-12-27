@@ -123,7 +123,9 @@ export const record = internalMutation({
   args: { receipt, result },
   returns: v.null(),
   handler: async (ctx, { receipt, result }) => {
-    await ctx.db.patch("pushReceipts", receipt, { result });
+    if (await ctx.db.get("pushReceipts", receipt)) {
+      await ctx.db.patch("pushReceipts", receipt, { result });
+    }
     return null;
   },
 });

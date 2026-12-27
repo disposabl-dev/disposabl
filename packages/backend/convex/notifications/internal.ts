@@ -133,10 +133,9 @@ const platformsMatch = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((item, i) => item === b[i]);
 
 export async function bumpNotificationConfigSeq(ctx: Pick<MachineCtx, "db">, appId: Id<"apps">): Promise<number> {
-  const appConn = await ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique();
-  const next = (appConn?.notificationConfigSeq ?? 0) + 1;
-  if (appConn) await ctx.db.patch("appConnections", appConn._id, { notificationConfigSeq: next });
-  else await ctx.db.insert("appConnections", { appId, notificationConfigSeq: next });
+  const app = await ctx.db.get("apps", appId);
+  const next = (app?.notificationConfigSeq ?? 0) + 1;
+  if (app) await ctx.db.patch("apps", appId, { notificationConfigSeq: next });
   return next;
 }
 
@@ -159,13 +158,15 @@ export const prepareEnable = internalMutation({
     ]);
     // Fence delayed automatic setup jobs so an older job cannot restore removed platforms or overwrite a newer manual/automatic update.
     if (automatic) {
-      if (expectedConfigSeq !== undefined && (appConn?.notificationConfigSeq ?? 0) !== expectedConfigSeq) return [];
+      if (expectedConfigSeq !== undefined && (app.notificationConfigSeq ?? 0) !== expectedConfigSeq) return [];
       if (expectedConfigSeq === undefined && snapshotPlatforms && !platformsMatch(app.platforms, snapshotPlatforms)) return [];
     }
-    if (!app.features.includes("notifications")) await ctx.db.patch("apps", appId, { features: [...app.features, "notifications"] });
-    const nextSeq = automatic ? appConn?.notificationConfigSeq : (appConn?.notificationConfigSeq ?? 0) + 1;
-    if (appConn) await ctx.db.patch("appConnections", appConn._id, { notificationPlatforms: platforms, ...(nextSeq !== undefined ? { notificationConfigSeq: nextSeq } : {}) });
-    else await ctx.db.insert("appConnections", { appId, notificationPlatforms: platforms, ...(nextSeq !== undefined ? { notificationConfigSeq: nextSeq } : {}) });
+    const appPatch: Partial<Pick<Doc<"apps">, "features" | "notificationConfigSeq">> = {};
+    if (!app.features.includes("notifications")) appPatch.features = [...app.features, "notifications"];
+    if (!automatic) appPatch.notificationConfigSeq = (app.notificationConfigSeq ?? 0) + 1;
+    if (Object.keys(appPatch).length) await ctx.db.patch("apps", appId, appPatch);
+    if (appConn) await ctx.db.patch("appConnections", appConn._id, { notificationPlatforms: platforms });
+    else await ctx.db.insert("appConnections", { appId, notificationPlatforms: platforms });
     for (const r of existing) if ((r.provider === "androidPush" && !platforms.includes("android")) || (r.provider === "applePush" && !platforms.includes("ios"))) await notificationProviderMachine.trySend(ctx, r._id, { type: "DISABLE" });
 
     // Re-check live account credentials atomically so a stale waiting decision never downgrades a newly connected provider.
@@ -372,7 +373,7 @@ async function enableProviders(ctx: ActionCtx, { userId, appId, manifestPlatform
     const data = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
     if (automatic) {
       if (!data || data.app.state.kind !== "ready" || !data.app.features.includes("notifications")) return null;
-      if (configSeq !== undefined && (data.appConn?.notificationConfigSeq ?? 0) !== configSeq) return null;
+      if (configSeq !== undefined && (data.app.notificationConfigSeq ?? 0) !== configSeq) return null;
     }
     ensure(data, "App not found.", 404);
     ensure(data.app.state.kind !== "deleting", "Cannot enable notifications while an app is being deleted.", 409);

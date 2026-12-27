@@ -80,6 +80,8 @@ export default defineSchema({
     platforms: v.array(platform),
     features: v.array(appFeature),
     visibility: appVisibility,
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- monotonic notification config sequence is optional in every app state
+    notificationConfigSeq: v.optional(v.number()),
     state: appState,
   })
     .index("by_userId_and_state", ["userId", "state.kind"])
@@ -124,7 +126,6 @@ export default defineSchema({
     androidPush: v.optional(androidPushConnection),
     applePush: v.optional(applePushConnection),
     notificationPlatforms: v.optional(v.array(platform)),
-    notificationConfigSeq: v.optional(v.number()),
   }).index("by_appId", ["appId"]),
 
   connectionFlows: defineTable({
