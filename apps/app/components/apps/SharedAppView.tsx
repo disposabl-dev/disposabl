@@ -6,12 +6,16 @@ import type { AppItem, PlatformKey } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AppGlyphTile, DisposablLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
-import { PublicPageShell } from '../home/PublicPageShell'
-import { useWorkspace } from '../shell/WorkspaceContext'
+import {
+  PUB_ACCENT_CTA_CLASS,
+  PUB_SECONDARY_CTA_CLASS,
+  PublicPageShell,
+} from '../home/PublicPageShell'
+import { useWorkspaceActions } from '../shell/WorkspaceContext'
 import { AppDetailView } from './AppDetailView'
 
 function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedded?: boolean }) {
-  const { selectApp } = useWorkspace()
+  const { selectApp } = useWorkspaceActions()
   const result = useQuery(api.apps.index.getPublic, { appId })
 
   const mappedApp = useMemo<AppItem | null>(() => {
@@ -73,11 +77,11 @@ function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedde
             <>
               <a
                 href={`/sign-in?redirectTo=${encodeURIComponent(`/apps/${appId}`)}`}
-                className="ds-pub-accent-cta"
+                className={PUB_ACCENT_CTA_CLASS}
               >
                 Sign in
               </a>
-              <Link href="/showcase" className="ds-pub-secondary-cta">
+              <Link href="/showcase" className={PUB_SECONDARY_CTA_CLASS}>
                 Browse Showcase
               </Link>
             </>
@@ -107,15 +111,13 @@ function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedde
           <div className="ds-col" style={{ gap: 10, width: '100%' }}>
             <a
               href={`/sign-up?redirectTo=${redirectTarget}`}
-              className="ds-pub-accent-cta"
-              style={{ width: '100%' }}
+              className={`${PUB_ACCENT_CTA_CLASS} w-full`}
             >
               Accept Invite
             </a>
             <a
               href={`/sign-in?redirectTo=${redirectTarget}`}
-              className="ds-pub-secondary-cta"
-              style={{ width: '100%' }}
+              className={`${PUB_SECONDARY_CTA_CLASS} w-full`}
             >
               Sign in
             </a>
@@ -145,7 +147,7 @@ export function SharedAppView({ appId, embedded = false }: { appId: string; embe
 export function SharedAppPage({ appId }: { appId: string }) {
   return (
     <PublicPageShell activePage="showcase">
-      <div className="ds-pub-shared-wrap">
+      <div className="w-full max-w-[820px] mx-auto">
         <SharedAppView appId={appId} />
       </div>
     </PublicPageShell>

@@ -10,7 +10,12 @@ import { useAppScheme } from '../../lib/useScheme'
 import { AppGlyphTile, DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph, type GlyphName } from '../design/Icons'
 import { useWidthAtLeast } from '../duo/useDuoLayout'
-import { useWorkspace } from './WorkspaceContext'
+import {
+  useWorkspaceActions,
+  useWorkspaceApps,
+  useWorkspaceBilling,
+  useWorkspaceUI,
+} from './WorkspaceContext'
 
 const SIDEBAR_PREF_KEY = 'disposabl.sidebar.expanded'
 const NAV_TABS: ReadonlyArray<{ id: TabId; label: string; icon: GlyphName; commandId: string }> = [
@@ -114,25 +119,11 @@ export function DesktopRail({
   onToggleDuo: () => void
   unreadGuidesCount: number
 }) {
-  const {
-    activeTab,
-    setActiveTab,
-    apps,
-    activeApp,
-    selectedAppSlug,
-    selectApp,
-    appSection,
-    openAppSection,
-    startNewApp,
-    chatActive,
-    credits,
-    openPlans,
-    isAuthenticated,
-    userLabel,
-    onOpenSettings,
-    settingsPageOpen,
-    setSettingsPageOpen,
-  } = useWorkspace()
+  const { activeTab, onOpenSettings, settingsPageOpen } = useWorkspaceUI()
+  const { apps, activeApp, selectedAppSlug, appSection, chatActive } = useWorkspaceApps()
+  const { credits, isAuthenticated, userLabel } = useWorkspaceBilling()
+  const { setActiveTab, selectApp, openAppSection, startNewApp, openPlans, setSettingsPageOpen } =
+    useWorkspaceActions()
   const pathname = usePathname()
   const isSettingsActive = settingsPageOpen || pathname === '/settings'
   const initials = getUserInitials(userLabel)
@@ -538,7 +529,9 @@ export function DesktopRail({
 }
 
 export function WebFlushTabBar(_props: { unreadGuidesCount: number }) {
-  const { activeTab, setActiveTab, chatActive, selectApp } = useWorkspace()
+  const { activeTab } = useWorkspaceUI()
+  const { chatActive } = useWorkspaceApps()
+  const { setActiveTab, selectApp } = useWorkspaceActions()
   return (
     <nav className="ds-web-tabbar" aria-label="Primary navigation">
       {NAV_TABS.map((tab) => {
@@ -582,7 +575,7 @@ export function DesktopTopBar({
   onBack?: () => void
   splitPaneHeader?: boolean
 }) {
-  const { actions } = useWorkspace()
+  const { actions } = useWorkspaceUI()
 
   if (showBack && onBack) {
     return (
@@ -683,18 +676,10 @@ export function TopChromeBar({
   noSafeTop?: boolean
   topPad?: number
 }) {
-  const {
-    activeTab,
-    setActiveTab,
-    apps,
-    credits,
-    openPlans,
-    setPreviewSheetOpen,
-    actions,
-    isAuthenticated,
-    userLabel,
-    onOpenSettings,
-  } = useWorkspace()
+  const { activeTab, actions, onOpenSettings } = useWorkspaceUI()
+  const { apps } = useWorkspaceApps()
+  const { credits, isAuthenticated, userLabel } = useWorkspaceBilling()
+  const { setActiveTab, openPlans, setPreviewSheetOpen } = useWorkspaceActions()
   const initials = getUserInitials(userLabel)
   const isRegularWidth = useWidthAtLeast(768)
   const insets =

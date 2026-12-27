@@ -1,4 +1,3 @@
-import '../../components/studio.web.css'
 import { useWebAuth } from '@disposabl/kit/client/auth/web'
 import { useConvexAuth } from 'convex/react'
 import { Head, Link } from 'one'

@@ -21,7 +21,7 @@ import {
 import type { AppItem } from '../../lib/types'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
-import { useWorkspace } from '../shell/WorkspaceContext'
+import { useWorkspaceActions } from '../shell/WorkspaceContext'
 
 type InstallPhase = 'idle' | 'downloading' | 'signing' | 'installing' | 'done' | 'error'
 
@@ -42,7 +42,7 @@ export function NearbyInstallModal({
   androidUrl?: string
   initialPlatform?: 'ios' | 'android'
 }) {
-  const { showToast } = useWorkspace()
+  const { showToast } = useWorkspaceActions()
   const [platform, setPlatform] = useState<'ios' | 'android'>(
     initialPlatform ?? (iosUrl || app.platforms.includes('ios') ? 'ios' : 'android'),
   )
@@ -268,7 +268,7 @@ export function NearbyInstallModal({
                     <button
                       key={dev.id}
                       type="button"
-                      className="ds-btn ds-app-row"
+                      className="ds-btn ds-app-row cursor-pointer"
                       onClick={() => {
                         hapticSelection()
                         setSelectedDeviceId(dev.id)
@@ -369,7 +369,7 @@ export function NearbyInstallModal({
                       <button
                         key={ident.id}
                         type="button"
-                        className="ds-btn ds-app-row"
+                        className="ds-btn ds-app-row cursor-pointer"
                         onClick={() => setSelectedIdentityId(ident.id)}
                         style={{
                           minHeight: 42,

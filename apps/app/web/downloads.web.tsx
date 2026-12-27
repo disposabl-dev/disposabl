@@ -1,6 +1,12 @@
 import { Head } from 'one'
 import { PlatformIcon } from '../components/design/Icons'
-import { PublicPageShell } from '../components/home/PublicPageShell'
+import {
+  PUB_ACCENT_CTA_CLASS,
+  PUB_H1_CLASS,
+  PUB_HERO_CLASS,
+  PUB_SUBTITLE_CLASS,
+  PublicPageShell,
+} from '../components/home/PublicPageShell'
 import { STORE_DOWNLOADS } from '../lib/storeDownloads'
 
 export default function DownloadsPage() {
@@ -14,35 +20,40 @@ export default function DownloadsPage() {
         />
       </Head>
       <PublicPageShell activePage="downloads">
-        <section className="ds-pub-hero">
-          <h1 className="ds-pub-h1">Disposabl on every device</h1>
-          <p className="ds-pub-subtitle">
+        <section className={PUB_HERO_CLASS}>
+          <h1 className={PUB_H1_CLASS}>Disposabl on every device</h1>
+          <p className={PUB_SUBTITLE_CLASS}>
             Install on iPhone, Android, or Mac, or open the studio in your browser
           </p>
-          <div className="ds-pub-hero-cta">
-            <a href="/login" className="ds-pub-accent-cta">
+          <div className="pt-2">
+            <a href="/login" className={PUB_ACCENT_CTA_CLASS}>
               Sign in on web
             </a>
           </div>
         </section>
 
-        <section className="ds-pub-downloads-list" aria-label="Native apps">
+        <section
+          className="w-full max-w-[640px] mx-auto border-t border-ds-border flex flex-col"
+          aria-label="Native apps"
+        >
           {STORE_DOWNLOADS.map((item) => (
             <a
               key={item.key}
               href={item.href}
               target="_blank"
               rel="noopener noreferrer"
-              className="ds-pub-download-row"
+              className="flex flex-row flex-wrap items-center justify-between gap-x-4 gap-y-3 py-5 px-2 border-b border-ds-border no-underline text-inherit transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
             >
-              <div className="ds-pub-download-info">
+              <div className="flex flex-row items-center gap-4 min-w-0">
                 <PlatformIcon platform={item.key} size={24} monochrome />
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span className="ds-pub-download-title">{item.name}</span>
-                  <span className="ds-pub-download-sub">{item.subtitle}</span>
+                <div className="flex flex-col gap-1">
+                  <span className="text-base font-medium text-ds-ink">{item.name}</span>
+                  <span className="text-sm text-ds-ink-muted">{item.subtitle}</span>
                 </div>
               </div>
-              <span className="ds-pub-download-action">Get</span>
+              <span className="inline-flex items-center min-h-9 px-4 rounded-lg bg-ds-surface-2 border border-ds-border text-ds-ink text-sm font-medium">
+                Get
+              </span>
             </a>
           ))}
         </section>

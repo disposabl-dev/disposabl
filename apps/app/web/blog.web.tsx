@@ -1,4 +1,3 @@
-import '../components/design/tokens.css'
 import { BlogIndexPage, BlogPostPage } from '@disposabl/kit/client/blog'
 import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
 import { collectBlog, resolveBlogByPath } from '@disposabl/kit/scripts/blog-build'

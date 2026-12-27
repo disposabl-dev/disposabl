@@ -6,7 +6,7 @@ import { copyText, hapticNotification, hapticSelection, openExternalUrl } from '
 import { settingsErrorMessage } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
 import { Glyph, PlatformIcon } from '../design/Icons'
-import { useWorkspace } from '../shell/WorkspaceContext'
+import { useWorkspaceActions } from '../shell/WorkspaceContext'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { ApnsCredentialsForm } from './ApnsCredentialsForm'
@@ -22,7 +22,7 @@ const BADGE = {
 const BTN = 'min-h-11 sm:min-h-9'
 
 function LiveAppNotificationsTab({ app }: { app: AppItem }) {
-  const { connectProvider, showToast } = useWorkspace()
+  const { connectProvider, showToast } = useWorkspaceActions()
   const appId = app._id as Id<'apps'>
   const status = useQuery(api.notifications.index.status, { appId })
   const account = useQuery(api.connections.index.get, {})

@@ -17,12 +17,21 @@ import { AttachTrigger } from '../chat/AttachTrigger'
 import { DictationButton } from '../chat/DictationControls'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { PLATFORM_LABELS, PlatformTargetsDropdown } from '../design/PlatformSelector'
-import { PublicPageShell } from './PublicPageShell'
+import {
+  PUB_H1_CLASS,
+  PUB_HERO_CLASS,
+  PUB_SUBTITLE_CLASS,
+  PublicPageShell,
+} from './PublicPageShell'
 
 const SHOWCASE_APPS = SAMPLE_APPS.filter(
   (app) => app.slug === 'snowglobe-3d' || app.slug === 'neon-drift',
 )
 const DEFAULT_TARGETS: PlatformKey[] = ['web', 'ios', 'android']
+const SHOWCASE_SWITCH_CLASS =
+  'inline-flex items-center gap-1 p-1 rounded-xl bg-ds-surface-2 border border-ds-border'
+const SHOWCASE_TAB_CLASS =
+  'min-h-8 px-4 border-0 rounded-lg bg-transparent text-ds-ink-muted font-sans text-[13px] font-medium cursor-pointer transition-[background-color,color] duration-[140ms] ease-ds aria-[pressed=true]:bg-ds-surface aria-[pressed=true]:text-ds-ink aria-[pressed=true]:shadow-ds-sm motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 
 export function LandingPage({
   canSignIn,
@@ -103,18 +112,21 @@ export function LandingPage({
       onBackToStudio={onBackToStudio}
       onSignIn={onSignIn}
     >
-      <section className="ds-pub-hero" aria-label="Start building">
-        <h1 className="ds-pub-h1">Build native apps from one prompt</h1>
-        <p className="ds-pub-subtitle">
+      <section className={PUB_HERO_CLASS} aria-label="Start building">
+        <h1 className={PUB_H1_CLASS}>Build native apps from one prompt</h1>
+        <p className={PUB_SUBTITLE_CLASS}>
           Built for 3D apps, games, and agents with Astra 6.3 and Opus 5.6 — ship to iPhone,
           Android, Mac, and web
         </p>
       </section>
 
-      <section className="ds-pub-composer-wrap" aria-label="Prompt composer">
-        <div className="ds-pub-composer">
+      <section
+        className="w-full max-w-[680px] mx-auto flex flex-col gap-3"
+        aria-label="Prompt composer"
+      >
+        <div className="rounded-2xl bg-ds-surface border border-ds-border-strong pt-4 px-4 pb-3 shadow-ds-md flex flex-col gap-3 transition-[border-color] duration-[140ms] ease-ds focus-within:border-[light-dark(rgba(16,26,50,0.28),rgba(248,245,239,0.28))] motion-reduce:transition-none">
           {pendingFiles.length > 0 ? (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingBottom: 8 }}>
+            <div className="flex flex-wrap gap-2 pb-2">
               {pendingFiles.map((att) => (
                 <div
                   key={att.id}
@@ -125,9 +137,7 @@ export function LandingPage({
                   ) : (
                     <>
                       <Glyph name="attach" size={14} />
-                      <span className="ds-truncate" style={{ fontSize: 12, maxWidth: 120 }}>
-                        {att.filename}
-                      </span>
+                      <span className="ds-truncate text-xs max-w-[120px]">{att.filename}</span>
                     </>
                   )}
                   <button
@@ -146,7 +156,7 @@ export function LandingPage({
             </div>
           ) : null}
           <textarea
-            className="ds-pub-textarea"
+            className="w-full min-h-16 max-h-[180px] border-0 outline-none focus:outline-none focus-visible:outline-none bg-transparent text-ds-ink text-base leading-normal font-sans placeholder:text-ds-ink-muted"
             aria-label="Describe what you want to build"
             placeholder={
               voice.phase === 'listening' ? 'Listening…' : 'Describe what you want to build'
@@ -160,9 +170,9 @@ export function LandingPage({
               }
             }}
           />
-          <div className="ds-pub-composer-bar">
+          <div className="flex flex-row flex-wrap items-center justify-between gap-3">
             <AttachTrigger count={pendingFiles.length} onAdd={handleAddFiles} onError={() => {}} />
-            <div className="ds-pub-composer-actions">
+            <div className="inline-flex items-center gap-2">
               <PlatformTargetsDropdown value={targets} onChange={setTargets} align="end" />
               <DictationButton
                 phase={voice.phase}
@@ -182,12 +192,16 @@ export function LandingPage({
           </div>
         </div>
 
-        <div className="ds-pub-starters" role="group" aria-label="Starter prompts">
+        <div
+          className="flex flex-row items-center justify-center flex-wrap gap-x-2 gap-y-1"
+          role="group"
+          aria-label="Starter prompts"
+        >
           {STARTER_IDEAS.map((item) => (
             <button
               key={item.id}
               type="button"
-              className="ds-pub-starter-link"
+              className="inline-flex items-center min-h-9 px-3 rounded-lg border-0 bg-transparent text-ds-ink-secondary text-[13px] font-normal font-sans cursor-pointer transition-[background-color,color] duration-[140ms] ease-ds hover:bg-ds-hover hover:text-ds-ink motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
               onClick={() => setPrompt(item.prompt)}
             >
               {item.label}
@@ -197,16 +211,19 @@ export function LandingPage({
       </section>
 
       {showcaseApp ? (
-        <section className="ds-pub-showcase" aria-label="Live cross-platform preview">
-          <div className="ds-pub-showcase-bar">
-            <div className="ds-pub-showcase-switch" role="group" aria-label="Example apps">
+        <section
+          className="w-full max-w-[960px] mx-auto flex flex-col items-center gap-5"
+          aria-label="Live cross-platform preview"
+        >
+          <div className="w-full flex flex-row flex-wrap items-center justify-between gap-3">
+            <div className={SHOWCASE_SWITCH_CLASS} role="group" aria-label="Example apps">
               {SHOWCASE_APPS.map((app) => {
                 const active = app.slug === showcaseApp.slug
                 return (
                   <button
                     key={app.slug}
                     type="button"
-                    className="ds-pub-showcase-tab"
+                    className={SHOWCASE_TAB_CLASS}
                     aria-pressed={active}
                     onClick={() => setShowcaseSlug(app.slug as 'snowglobe-3d' | 'neon-drift')}
                   >
@@ -216,19 +233,19 @@ export function LandingPage({
               })}
             </div>
 
-            <div className="ds-pub-sync-caption">
-              <span className="ds-pub-sync-dot" aria-hidden="true" />
+            <div className="inline-flex items-center gap-2 text-xs font-mono text-ds-ink-muted">
+              <span className="w-1.5 h-1.5 rounded-full bg-ds-emerald" aria-hidden="true" />
               <span>Tap either screen — state syncs live</span>
             </div>
 
             <div
-              className="ds-pub-showcase-switch ds-pub-mobile-device-switch"
+              className={`${SHOWCASE_SWITCH_CLASS} md:hidden`}
               role="group"
               aria-label="Preview device"
             >
               <button
                 type="button"
-                className="ds-pub-showcase-tab"
+                className={SHOWCASE_TAB_CLASS}
                 aria-pressed={mobileDevice === 'ios'}
                 onClick={() => setMobileDevice('ios')}
               >
@@ -236,7 +253,7 @@ export function LandingPage({
               </button>
               <button
                 type="button"
-                className="ds-pub-showcase-tab"
+                className={SHOWCASE_TAB_CLASS}
                 aria-pressed={mobileDevice === 'web'}
                 onClick={() => setMobileDevice('web')}
               >
@@ -245,19 +262,21 @@ export function LandingPage({
             </div>
           </div>
 
-          <div className="ds-pub-stage">
+          <div className="w-full flex flex-col items-center gap-6 md:flex-row md:items-stretch md:justify-center">
             <div
-              className="ds-pub-device-browser"
+              className="flex w-full flex-[1.5] min-w-0 min-h-[400px] rounded-2xl bg-ds-surface border border-ds-border-strong shadow-ds-md overflow-hidden flex-col data-[mobile-hidden=true]:hidden md:data-[mobile-hidden=true]:flex"
               data-mobile-hidden={mobileDevice !== 'web' ? 'true' : undefined}
               aria-label={`${showcaseApp.name} on the web`}
             >
-              <div className="ds-pub-browser-bar">
-                <div className="ds-pub-browser-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
+              <div className="flex items-center justify-center relative h-9 px-4 border-b border-ds-border bg-ds-surface-2 shrink-0">
+                <div className="absolute left-4 inline-flex items-center gap-2" aria-hidden="true">
+                  <span className="w-2 h-2 rounded-full bg-ds-border-strong" />
+                  <span className="w-2 h-2 rounded-full bg-ds-border-strong" />
+                  <span className="w-2 h-2 rounded-full bg-ds-border-strong" />
                 </div>
-                <span className="ds-pub-browser-host">{showcaseApp.slug}.disposabl.dev</span>
+                <span className="text-xs font-mono font-normal text-ds-ink-muted">
+                  {showcaseApp.slug}.disposabl.dev
+                </span>
               </div>
               <DemoAppCanvas
                 key={`web-${showcaseApp.slug}`}
@@ -272,12 +291,15 @@ export function LandingPage({
             </div>
 
             <div
-              className="ds-pub-device-phone"
+              className="w-[min(312px,100%)] min-h-[400px] rounded-[32px] p-3 bg-[light-dark(#101a32,#181a1e)] border border-ds-border-strong shadow-ds-md flex flex-col shrink-0 data-[mobile-hidden=true]:hidden md:data-[mobile-hidden=true]:flex"
               data-mobile-hidden={mobileDevice !== 'ios' ? 'true' : undefined}
               aria-label={`${showcaseApp.name} on iPhone`}
             >
-              <div className="ds-pub-phone-screen">
-                <div className="ds-pub-phone-island" aria-hidden="true" />
+              <div className="flex-1 min-h-0 rounded-[20px] bg-ds-screen overflow-hidden flex flex-col">
+                <div
+                  className="w-[68px] h-4 rounded-full bg-[light-dark(#101a32,#000000)] mx-auto mt-2 mb-1 shrink-0"
+                  aria-hidden="true"
+                />
                 <DemoAppCanvas
                   key={`ios-${showcaseApp.slug}`}
                   app={showcaseApp}
@@ -293,10 +315,17 @@ export function LandingPage({
             </div>
           </div>
 
-          <div className="ds-pub-store-quiet" aria-label="Native Disposabl apps">
-            <span className="ds-pub-store-label">Native apps for</span>
+          <div
+            className="flex flex-row items-center justify-center flex-wrap gap-x-5 gap-y-2 pt-2"
+            aria-label="Native Disposabl apps"
+          >
+            <span className="text-[13px] text-ds-ink-muted">Native apps for</span>
             {STORE_DOWNLOADS.map((item) => (
-              <a key={item.key} href={item.href} className="ds-pub-store-link">
+              <a
+                key={item.key}
+                href={item.href}
+                className="inline-flex items-center gap-2 min-h-10 no-underline text-sm font-medium text-ds-ink transition-opacity duration-[140ms] ease-ds hover:opacity-72 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
+              >
                 <PlatformIcon platform={item.key} size={16} monochrome />
                 <span>{item.cta}</span>
               </a>

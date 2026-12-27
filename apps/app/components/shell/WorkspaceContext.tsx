@@ -101,29 +101,13 @@ export type ToastNotice = {
   tone?: 'neutral' | 'success' | 'error'
 }
 
-export type WorkspaceContextValue = {
-  activeTab: TabId
+export type WorkspaceActionsValue = {
   setActiveTab: (tab: TabId) => void
-  isSplit: boolean
-  selectedAppSlug: string | null
   selectApp: (slug: string | null, openAppsTab?: boolean) => void
-  appSection: AppSection
   openAppSection: (appOrSlug: AppItem | string, section: AppSection) => void
-  demoWorkspaceOpen: boolean
   setDemoWorkspaceOpen: (open: boolean) => void
-  pendingAppsSearchFocus: boolean
   focusAppsSearch: () => void
   consumeAppsSearchFocus: () => void
-  activeApp: AppItem | null
-  activeAppPreviews: AppPreviewItem[]
-  apps: AppItem[]
-  appsLoading: boolean
-  isDemo: boolean
-  isAuthenticated: boolean
-  authLoading: boolean
-  userLabel: string | null
-  credits: number | null
-  activePlan: string | null
   createApp: (input: {
     name: string
     platforms: PlatformKey[]
@@ -132,14 +116,11 @@ export type WorkspaceContextValue = {
   deleteApp: (appId: string) => Promise<void>
   updateAppVisibility: (appId: string, visibility: AppVisibility) => Promise<void>
   resumePreview: (previewId: string) => Promise<void>
-  connections: ConnectionsState
-  connectionsLoaded: boolean
   connectProvider: (
     provider: 'github' | 'convex' | 'googleCloud',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
   openCheckout: (productId: string) => Promise<string | null>
   refreshBalance: () => Promise<void>
-  chatActive: boolean
   sendChatMessage: (
     text: string,
     attachments?: SendAttachmentInput[],
@@ -154,38 +135,25 @@ export type WorkspaceContextValue = {
   } | null>
   setChatDraft: (next: string | ((prev: string) => string)) => void
   launchPromptInChat: (prompt: string, options?: { autoSend?: boolean }) => void
-  watchedGuides: string[]
   markGuideWatched: (id: string) => void
-  activeStoryId: string | null
   openStory: (id: string | null) => void
-  previewSheetOpen: boolean
   setPreviewSheetOpen: (open: boolean) => void
-  newAppSheetOpen: boolean
   setNewAppSheetOpen: (open: boolean) => void
-  webLandingOpen: boolean
   setWebLandingOpen: (open: boolean) => void
   startNewApp: () => void
-  plansModalOpen: boolean
   setPlansModalOpen: (open: boolean) => void
   openPlans: () => void
-  installSheet: InstallSheetRequest | null
   openInstallSheet: (req: InstallSheetRequest) => void
   closeInstallSheet: () => void
-  domainsSheet: DomainsSheetRequest | null
   openDomainsSheet: (req: DomainsSheetRequest) => void
   closeDomainsSheet: () => void
-  appSettingsSheet: AppSettingsSheetRequest | null
   openAppSettingsSheet: (req: AppSettingsSheetRequest) => void
   closeAppSettingsSheet: () => void
-  shareSheet: ShareSheetRequest | null
   openShareSheet: (req: ShareSheetRequest) => void
   closeShareSheet: () => void
-  connectionsModal: { open: boolean; section: SettingsFocusSection }
   openConnectionsModal: (section?: SettingsFocusSection) => void
   closeConnectionsModal: () => void
-  settingsPageOpen: boolean
   setSettingsPageOpen: (open: boolean) => void
-  nearbySheet: NearbySheetRequest | null
   openNearbySheet: (req: NearbySheetRequest) => void
   closeNearbySheet: () => void
   openAppPlatform: (
@@ -193,14 +161,68 @@ export type WorkspaceContextValue = {
     target: PlatformKey,
     opts?: { dep?: AppDeployment; isPreview?: boolean; branchLabel?: string },
   ) => void
-  actions?: ReactNode
-  onOpenSettings?: () => void
-  onOpenLogin?: () => void
-  toast: ToastNotice | null
   showToast: (text: string, tone?: ToastNotice['tone']) => void
 }
 
-const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
+export type WorkspaceAppsValue = {
+  selectedAppSlug: string | null
+  appSection: AppSection
+  activeApp: AppItem | null
+  activeAppPreviews: AppPreviewItem[]
+  apps: AppItem[]
+  appsLoading: boolean
+  isDemo: boolean
+  chatActive: boolean
+}
+
+export type WorkspaceBillingValue = {
+  isAuthenticated: boolean
+  authLoading: boolean
+  userLabel: string | null
+  credits: number | null
+  activePlan: string | null
+  connections: ConnectionsState
+  connectionsLoaded: boolean
+}
+
+export type WorkspaceUIValue = {
+  activeTab: TabId
+  isSplit: boolean
+  demoWorkspaceOpen: boolean
+  pendingAppsSearchFocus: boolean
+  watchedGuides: string[]
+  activeStoryId: string | null
+  previewSheetOpen: boolean
+  newAppSheetOpen: boolean
+  webLandingOpen: boolean
+  plansModalOpen: boolean
+  installSheet: InstallSheetRequest | null
+  domainsSheet: DomainsSheetRequest | null
+  appSettingsSheet: AppSettingsSheetRequest | null
+  shareSheet: ShareSheetRequest | null
+  connectionsModal: { open: boolean; section: SettingsFocusSection }
+  settingsPageOpen: boolean
+  nearbySheet: NearbySheetRequest | null
+  actions?: ReactNode
+  onOpenSettings?: () => void
+  onOpenLogin?: () => void
+}
+
+export type WorkspaceToastValue = {
+  toast: ToastNotice | null
+}
+
+export type WorkspaceContextValue = WorkspaceActionsValue &
+  WorkspaceAppsValue &
+  WorkspaceBillingValue &
+  WorkspaceUIValue &
+  WorkspaceToastValue
+
+const WorkspaceActionsContext = createContext<WorkspaceActionsValue | null>(null)
+const WorkspaceAppsContext = createContext<WorkspaceAppsValue | null>(null)
+const WorkspaceBillingContext = createContext<WorkspaceBillingValue | null>(null)
+const WorkspaceUIContext = createContext<WorkspaceUIValue | null>(null)
+const WorkspaceToastContext = createContext<WorkspaceToastValue | null>(null)
 const ChatMessagesContext = createContext<WorkspaceChatData | null>(null)
 const ChatDraftContext = createContext<{
   chatDraft: string
@@ -251,6 +273,7 @@ function WorkspaceProviderInner({
   const effectiveTab = routeTab ?? activeTab
   const [chatDraft, setChatDraftState] = useState<string>('')
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null)
   const storyClosedAtRef = useRef(0)
   const openStory = useCallback((id: string | null) => {
@@ -324,13 +347,16 @@ function WorkspaceProviderInner({
   useEffect(() => {
     return () => {
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current)
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     }
   }, [])
 
   const showToast = useCallback((text: string, tone: ToastNotice['tone'] = 'neutral') => {
     const id = Date.now()
     setToast({ id, text, tone })
-    setTimeout(() => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null
       setToast((curr) => (curr?.id === id ? null : curr))
     }, 2400)
   }, [])
@@ -630,168 +656,209 @@ function WorkspaceProviderInner({
     }
   }, [apps, pendingInstallTarget])
 
-  const draftValue = useMemo(() => ({ chatDraft, setChatDraft }), [chatDraft, setChatDraft])
+  // Keep a synchronously-updated ref of all action implementations so
+  // WorkspaceActionsContext exposes stable identities that never re-render
+  // action-only consumers.
+  const latestActionsRef = useRef<WorkspaceActionsValue>(null!)
+  latestActionsRef.current = {
+    setActiveTab,
+    selectApp,
+    openAppSection,
+    setDemoWorkspaceOpen,
+    focusAppsSearch,
+    consumeAppsSearchFocus,
+    createApp,
+    deleteApp,
+    updateAppVisibility,
+    resumePreview,
+    connectProvider,
+    openCheckout,
+    refreshBalance,
+    sendChatMessage,
+    stopChatMessage,
+    reportContent,
+    generateUploadUrl,
+    setChatDraft,
+    launchPromptInChat,
+    markGuideWatched,
+    openStory,
+    setPreviewSheetOpen,
+    setNewAppSheetOpen,
+    setWebLandingOpen,
+    startNewApp,
+    setPlansModalOpen,
+    openPlans,
+    openInstallSheet: setInstallSheet,
+    closeInstallSheet,
+    openDomainsSheet: setDomainsSheet,
+    closeDomainsSheet,
+    openAppSettingsSheet,
+    closeAppSettingsSheet,
+    openShareSheet: setShareSheet,
+    closeShareSheet,
+    openConnectionsModal,
+    closeConnectionsModal,
+    setSettingsPageOpen,
+    openNearbySheet: setNearbySheet,
+    closeNearbySheet,
+    openAppPlatform,
+    showToast,
+  }
 
-  const value = useMemo<WorkspaceContextValue>(
+  const stableActions = useMemo<WorkspaceActionsValue>(
     () => ({
-      activeTab: effectiveTab,
-      setActiveTab,
-      isSplit: Boolean(isSplit),
+      setActiveTab: (tab) => latestActionsRef.current.setActiveTab(tab),
+      selectApp: (slug, openAppsTab) => latestActionsRef.current.selectApp(slug, openAppsTab),
+      openAppSection: (appOrSlug, section) =>
+        latestActionsRef.current.openAppSection(appOrSlug, section),
+      setDemoWorkspaceOpen: (open) => latestActionsRef.current.setDemoWorkspaceOpen(open),
+      focusAppsSearch: () => latestActionsRef.current.focusAppsSearch(),
+      consumeAppsSearchFocus: () => latestActionsRef.current.consumeAppsSearchFocus(),
+      createApp: (input) => latestActionsRef.current.createApp(input),
+      deleteApp: (appId) => latestActionsRef.current.deleteApp(appId),
+      updateAppVisibility: (appId, visibility) =>
+        latestActionsRef.current.updateAppVisibility(appId, visibility),
+      resumePreview: (previewId) => latestActionsRef.current.resumePreview(previewId),
+      connectProvider: (provider) => latestActionsRef.current.connectProvider(provider),
+      openCheckout: (productId) => latestActionsRef.current.openCheckout(productId),
+      refreshBalance: () => latestActionsRef.current.refreshBalance(),
+      sendChatMessage: (text, attachments) =>
+        latestActionsRef.current.sendChatMessage(text, attachments),
+      stopChatMessage: () => latestActionsRef.current.stopChatMessage(),
+      reportContent: (messageId, excerpt) =>
+        latestActionsRef.current.reportContent(messageId, excerpt),
+      generateUploadUrl: (contentType) => latestActionsRef.current.generateUploadUrl(contentType),
+      setChatDraft: (next) => latestActionsRef.current.setChatDraft(next),
+      launchPromptInChat: (prompt, options) =>
+        latestActionsRef.current.launchPromptInChat(prompt, options),
+      markGuideWatched: (id) => latestActionsRef.current.markGuideWatched(id),
+      openStory: (id) => latestActionsRef.current.openStory(id),
+      setPreviewSheetOpen: (open) => latestActionsRef.current.setPreviewSheetOpen(open),
+      setNewAppSheetOpen: (open) => latestActionsRef.current.setNewAppSheetOpen(open),
+      setWebLandingOpen: (open) => latestActionsRef.current.setWebLandingOpen(open),
+      startNewApp: () => latestActionsRef.current.startNewApp(),
+      setPlansModalOpen: (open) => latestActionsRef.current.setPlansModalOpen(open),
+      openPlans: () => latestActionsRef.current.openPlans(),
+      openInstallSheet: (req) => latestActionsRef.current.openInstallSheet(req),
+      closeInstallSheet: () => latestActionsRef.current.closeInstallSheet(),
+      openDomainsSheet: (req) => latestActionsRef.current.openDomainsSheet(req),
+      closeDomainsSheet: () => latestActionsRef.current.closeDomainsSheet(),
+      openAppSettingsSheet: (req) => latestActionsRef.current.openAppSettingsSheet(req),
+      closeAppSettingsSheet: () => latestActionsRef.current.closeAppSettingsSheet(),
+      openShareSheet: (req) => latestActionsRef.current.openShareSheet(req),
+      closeShareSheet: () => latestActionsRef.current.closeShareSheet(),
+      openConnectionsModal: (section) => latestActionsRef.current.openConnectionsModal(section),
+      closeConnectionsModal: () => latestActionsRef.current.closeConnectionsModal(),
+      setSettingsPageOpen: (open) => latestActionsRef.current.setSettingsPageOpen(open),
+      openNearbySheet: (req) => latestActionsRef.current.openNearbySheet(req),
+      closeNearbySheet: () => latestActionsRef.current.closeNearbySheet(),
+      openAppPlatform: (app, target, opts) =>
+        latestActionsRef.current.openAppPlatform(app, target, opts),
+      showToast: (text, tone) => latestActionsRef.current.showToast(text, tone),
+    }),
+    [],
+  )
+
+  const appsValue = useMemo<WorkspaceAppsValue>(
+    () => ({
       selectedAppSlug,
-      selectApp,
       appSection,
-      openAppSection,
-      demoWorkspaceOpen,
-      setDemoWorkspaceOpen,
-      pendingAppsSearchFocus,
-      focusAppsSearch,
-      consumeAppsSearchFocus,
       activeApp,
       activeAppPreviews,
       apps,
       appsLoading,
       isDemo,
-      isAuthenticated,
-      authLoading,
-      userLabel,
-      credits,
-      activePlan,
-      createApp,
-      deleteApp,
-      updateAppVisibility,
-      resumePreview,
-      connections,
-      connectionsLoaded,
-      connectProvider,
-      openCheckout,
-      refreshBalance,
       chatActive,
-      sendChatMessage,
-      stopChatMessage,
-      reportContent,
-      generateUploadUrl,
-      setChatDraft,
-      launchPromptInChat,
-      watchedGuides,
-      markGuideWatched,
-      activeStoryId,
-      openStory,
-      previewSheetOpen,
-      setPreviewSheetOpen,
-      newAppSheetOpen,
-      setNewAppSheetOpen,
-      webLandingOpen,
-      setWebLandingOpen,
-      startNewApp,
-      plansModalOpen,
-      setPlansModalOpen,
-      openPlans,
-      installSheet,
-      openInstallSheet: setInstallSheet,
-      closeInstallSheet,
-      domainsSheet,
-      openDomainsSheet: setDomainsSheet,
-      closeDomainsSheet,
-      appSettingsSheet,
-      openAppSettingsSheet,
-      closeAppSettingsSheet,
-      shareSheet,
-      openShareSheet: setShareSheet,
-      closeShareSheet,
-      connectionsModal,
-      openConnectionsModal,
-      closeConnectionsModal,
-      settingsPageOpen,
-      setSettingsPageOpen,
-      nearbySheet,
-      openNearbySheet: setNearbySheet,
-      closeNearbySheet,
-      openAppPlatform,
-      actions,
-      onOpenSettings,
-      onOpenLogin,
-      toast,
-      showToast,
     }),
     [
-      actions,
+      selectedAppSlug,
+      appSection,
       activeApp,
       activeAppPreviews,
-      activePlan,
-      activeStoryId,
-      appSection,
-      appSettingsSheet,
       apps,
       appsLoading,
-      authLoading,
-      closeAppSettingsSheet,
-      closeShareSheet,
-      shareSheet,
-      closeConnectionsModal,
-      connectionsModal,
-      demoWorkspaceOpen,
-      openAppSection,
-      openAppSettingsSheet,
-      openConnectionsModal,
-      settingsPageOpen,
-      chatActive,
-      closeInstallSheet,
-      closeNearbySheet,
-      closeDomainsSheet,
-      connectProvider,
-      connections,
-      connectionsLoaded,
-      consumeAppsSearchFocus,
-      createApp,
-      credits,
-      deleteApp,
-      updateAppVisibility,
-      resumePreview,
-      effectiveTab,
-      focusAppsSearch,
-      generateUploadUrl,
-      installSheet,
-      isAuthenticated,
       isDemo,
-      isSplit,
-      launchPromptInChat,
-      markGuideWatched,
-      nearbySheet,
-      newAppSheetOpen,
-      onOpenLogin,
-      onOpenSettings,
-      openAppPlatform,
-      openCheckout,
-      refreshBalance,
-      openPlans,
-      openStory,
-      pendingAppsSearchFocus,
-      plansModalOpen,
-      previewSheetOpen,
-      domainsSheet,
-      reportContent,
-      selectApp,
-      selectedAppSlug,
-      sendChatMessage,
-      setActiveTab,
-      setChatDraft,
-      setPreviewSheetOpen,
-      showToast,
-      startNewApp,
-      stopChatMessage,
-      toast,
-      userLabel,
-      watchedGuides,
-      webLandingOpen,
+      chatActive,
     ],
   )
 
+  const billingValue = useMemo<WorkspaceBillingValue>(
+    () => ({
+      isAuthenticated,
+      authLoading,
+      userLabel,
+      credits,
+      activePlan,
+      connections,
+      connectionsLoaded,
+    }),
+    [isAuthenticated, authLoading, userLabel, credits, activePlan, connections, connectionsLoaded],
+  )
+
+  const uiValue = useMemo<WorkspaceUIValue>(
+    () => ({
+      activeTab: effectiveTab,
+      isSplit: Boolean(isSplit),
+      demoWorkspaceOpen,
+      pendingAppsSearchFocus,
+      watchedGuides,
+      activeStoryId,
+      previewSheetOpen,
+      newAppSheetOpen,
+      webLandingOpen,
+      plansModalOpen,
+      installSheet,
+      domainsSheet,
+      appSettingsSheet,
+      shareSheet,
+      connectionsModal,
+      settingsPageOpen,
+      nearbySheet,
+      actions,
+      onOpenSettings,
+      onOpenLogin,
+    }),
+    [
+      effectiveTab,
+      isSplit,
+      demoWorkspaceOpen,
+      pendingAppsSearchFocus,
+      watchedGuides,
+      activeStoryId,
+      previewSheetOpen,
+      newAppSheetOpen,
+      webLandingOpen,
+      plansModalOpen,
+      installSheet,
+      domainsSheet,
+      appSettingsSheet,
+      shareSheet,
+      connectionsModal,
+      settingsPageOpen,
+      nearbySheet,
+      actions,
+      onOpenSettings,
+      onOpenLogin,
+    ],
+  )
+
+  const toastValue = useMemo<WorkspaceToastValue>(() => ({ toast }), [toast])
+  const draftValue = useMemo(() => ({ chatDraft, setChatDraft }), [chatDraft, setChatDraft])
+
   return (
-    <WorkspaceContext.Provider value={value}>
-      <ChatMessagesContext.Provider value={chat}>
-        <ChatDraftContext.Provider value={draftValue}>{children}</ChatDraftContext.Provider>
-      </ChatMessagesContext.Provider>
-    </WorkspaceContext.Provider>
+    <WorkspaceActionsContext.Provider value={stableActions}>
+      <WorkspaceAppsContext.Provider value={appsValue}>
+        <WorkspaceBillingContext.Provider value={billingValue}>
+          <WorkspaceUIContext.Provider value={uiValue}>
+            <WorkspaceToastContext.Provider value={toastValue}>
+              <ChatMessagesContext.Provider value={chat}>
+                <ChatDraftContext.Provider value={draftValue}>{children}</ChatDraftContext.Provider>
+              </ChatMessagesContext.Provider>
+            </WorkspaceToastContext.Provider>
+          </WorkspaceUIContext.Provider>
+        </WorkspaceBillingContext.Provider>
+      </WorkspaceAppsContext.Provider>
+    </WorkspaceActionsContext.Provider>
   )
 }
 
@@ -933,10 +1000,52 @@ export function WorkspaceProvider(props: ProviderShellProps) {
   )
 }
 
-export function useWorkspace(): WorkspaceContextValue {
-  const ctx = useContext(WorkspaceContext)
-  if (!ctx) throw new Error('useWorkspace must be used inside WorkspaceProvider')
+export function useWorkspaceActions(): WorkspaceActionsValue {
+  const ctx = useContext(WorkspaceActionsContext)
+  if (!ctx) throw new Error('useWorkspaceActions must be used inside WorkspaceProvider')
   return ctx
+}
+
+export function useWorkspaceApps(): WorkspaceAppsValue {
+  const ctx = useContext(WorkspaceAppsContext)
+  if (!ctx) throw new Error('useWorkspaceApps must be used inside WorkspaceProvider')
+  return ctx
+}
+
+export function useWorkspaceBilling(): WorkspaceBillingValue {
+  const ctx = useContext(WorkspaceBillingContext)
+  if (!ctx) throw new Error('useWorkspaceBilling must be used inside WorkspaceProvider')
+  return ctx
+}
+
+export function useWorkspaceUI(): WorkspaceUIValue {
+  const ctx = useContext(WorkspaceUIContext)
+  if (!ctx) throw new Error('useWorkspaceUI must be used inside WorkspaceProvider')
+  return ctx
+}
+
+export function useWorkspaceToast(): WorkspaceToastValue {
+  const ctx = useContext(WorkspaceToastContext)
+  if (!ctx) throw new Error('useWorkspaceToast must be used inside WorkspaceProvider')
+  return ctx
+}
+
+export function useWorkspace(): WorkspaceContextValue {
+  const actions = useWorkspaceActions()
+  const apps = useWorkspaceApps()
+  const billing = useWorkspaceBilling()
+  const ui = useWorkspaceUI()
+  const { toast } = useWorkspaceToast()
+  return useMemo<WorkspaceContextValue>(
+    () => ({
+      ...actions,
+      ...apps,
+      ...billing,
+      ...ui,
+      toast,
+    }),
+    [actions, apps, billing, ui, toast],
+  )
 }
 
 export function useChatMessages(): WorkspaceChatData {

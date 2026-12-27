@@ -1,10 +1,10 @@
 import { ChatScreen } from '../../components/chat/ChatScreen'
-import { useWorkspace } from '../../components/shell/WorkspaceContext'
+import { useWorkspaceActions } from '../../components/shell/WorkspaceContext'
 import { TabPage, useDuoState } from '../../components/shell/WorkspaceShell'
 
 export default function IndexTab() {
   const duo = useDuoState()
-  const { setPreviewSheetOpen } = useWorkspace()
+  const { setPreviewSheetOpen } = useWorkspaceActions()
   return (
     <TabPage tab="chat">
       <ChatScreen

@@ -5,7 +5,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { hapticImpact, openExternalUrl } from '../../lib/native'
 import { DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
-import { useWorkspace } from '../shell/WorkspaceContext'
+import {
+  useWorkspaceActions,
+  useWorkspaceApps,
+  useWorkspaceBilling,
+} from '../shell/WorkspaceContext'
 
 const IS_MOBILE = platform === 'ios' || platform === 'android'
 
@@ -61,7 +65,7 @@ function SequentialConnectionStep({
   subtitle: string
   onConnect: () => Promise<{ url: string; fallbackUrl?: string } | null>
 }) {
-  const { showToast } = useWorkspace()
+  const { showToast } = useWorkspaceActions()
   const [busy, setBusy] = useState(false)
   const [pendingUrl, setPendingUrl] = useState<string | null>(null)
   const name = provider === 'github' ? 'GitHub' : 'Convex'
@@ -167,7 +171,9 @@ export function ChatConnectionsCard({
   wasBlocked?: boolean
   onAutoStart?: () => void
 }) {
-  const { connections, connectionsLoaded, connectProvider, chatActive } = useWorkspace()
+  const { connections, connectionsLoaded } = useWorkspaceBilling()
+  const { chatActive } = useWorkspaceApps()
+  const { connectProvider } = useWorkspaceActions()
   const githubReady = Boolean(connections.github)
   const convexReady = Boolean(connections.convex)
   const allReady = connectionsLoaded && githubReady && convexReady
@@ -248,16 +254,9 @@ export function ChatBillingCard({
   isLatest?: boolean
   onAutoStart?: () => void
 }) {
-  const {
-    credits,
-    activePlan,
-    connections,
-    connectionsLoaded,
-    openCheckout,
-    refreshBalance,
-    chatActive,
-    showToast,
-  } = useWorkspace()
+  const { credits, activePlan, connections, connectionsLoaded } = useWorkspaceBilling()
+  const { chatActive } = useWorkspaceApps()
+  const { openCheckout, refreshBalance, showToast } = useWorkspaceActions()
   const storeSession = usePaymentsSession()
   const [pendingProductId, setPendingProductId] = useState<string | null>(null)
   const [awaitingWebCheckout, setAwaitingWebCheckout] = useState(false)

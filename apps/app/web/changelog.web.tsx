@@ -1,4 +1,3 @@
-import '../components/design/tokens.css'
 import { ChangelogPage } from '@disposabl/kit/client/changelog'
 import { entryBodyMarkdown, formatFullChangelogMd } from '@disposabl/kit/client/changelog/helpers'
 import type { ChangelogEntry } from '@disposabl/kit/client/changelog/types'
