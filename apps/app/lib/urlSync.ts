@@ -2,62 +2,44 @@ import type { TabId } from './types'
 
 export type InstallQueryTarget = 'ios' | 'android'
 export type AppSection = 'details' | 'settings'
-
-export function appShareUrl(appId: string): string {
-  return `https://www.disposabl.dev/apps/${encodeURIComponent(appId)}`
-}
-
-export function extractAppIdFromPath(pathname: string): string | null {
-  const clean = pathname.replace(/\/+$/, '') || '/'
-  const match = /^\/apps\/([^/]+)(?:\/settings)?$/i.exec(clean)
-  if (!match?.[1]) return null
-  try {
-    return decodeURIComponent(match[1])
-  } catch {
-    return match[1]
-  }
-}
-
-export function isEmbeddedFrame(): boolean {
-  return false
-}
-
-export function readInitialRoute(): {
+export type InitialRoute = {
   tab: TabId
   hasExplicitTab: boolean
   appSlug: string | null
   appSection: AppSection
   installTarget: InstallQueryTarget | null
   demoRequested: boolean
-} {
-  return {
-    tab: 'chat',
-    hasExplicitTab: false,
-    appSlug: null,
-    appSection: 'details',
-    installTarget: null,
-    demoRequested: false,
+}
+
+const DEFAULT_ROUTE: InitialRoute = {
+  tab: 'chat',
+  hasExplicitTab: false,
+  appSlug: null,
+  appSection: 'details',
+  installTarget: null,
+  demoRequested: false,
+}
+
+export const appShareUrl = (appId: string) =>
+  `https://www.disposabl.dev/apps/${encodeURIComponent(appId)}`
+
+export function extractAppIdFromPath(pathname: string): string | null {
+  const m = /^\/apps\/([^/]+)(?:\/settings)?$/i.exec(pathname.replace(/\/+$/, '') || '/')
+  if (!m?.[1]) return null
+  try {
+    return decodeURIComponent(m[1])
+  } catch {
+    return m[1]
   }
 }
 
-export function syncRouteUrl(
+export const isEmbeddedFrame = () => false
+export const readInitialRoute = (): InitialRoute => ({ ...DEFAULT_ROUTE })
+export const syncRouteUrl = (
   _tab: TabId,
   _appSlug: string | null,
   _section: AppSection = 'details',
-) {
-  // No-op on native platforms.
-}
-
-export function subscribeRoutePop(
-  _handler: (route: ReturnType<typeof readInitialRoute>) => void,
-): () => void {
-  return () => {}
-}
-
-export function loadDraftPrompt(): string {
-  return ''
-}
-
-export function saveDraftPrompt(_text: string) {
-  // Handled in memory on native.
-}
+) => {}
+export const subscribeRoutePop = (_handler: (route: InitialRoute) => void) => () => {}
+export const loadDraftPrompt = () => ''
+export const saveDraftPrompt = (_text: string) => {}

@@ -1,26 +1,20 @@
-export type MobileSettingsExtraItem = {
-  label: string
-  summary?: string
-  onOpen: () => void
-}
+export type MobileSettingsExtraItem = { label: string; summary?: string; onOpen: () => void }
 
 let currentItem: MobileSettingsExtraItem | null = null
 const listeners = new Set<() => void>()
+const notify = () => listeners.forEach((fn) => fn())
 
 export function registerMobileSettingsItem(item: MobileSettingsExtraItem): () => void {
   currentItem = item
-  for (const listener of listeners) listener()
+  notify()
   return () => {
-    if (currentItem === item) {
-      currentItem = null
-      for (const listener of listeners) listener()
-    }
+    if (currentItem !== item) return
+    currentItem = null
+    notify()
   }
 }
 
-export function getMobileSettingsItem(): MobileSettingsExtraItem | null {
-  return currentItem
-}
+export const getMobileSettingsItem = () => currentItem
 
 export function subscribeMobileSettingsItem(listener: () => void): () => void {
   listeners.add(listener)

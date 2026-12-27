@@ -1,9 +1,9 @@
 import { usePaymentsSession } from '@disposabl/kit/client/payments'
-import { isSubscription, plans, topups, type Product } from '../../../../payments'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { isSubscription, plans, topups, type Product } from '../../../../payments'
 import { hapticImpact, openExternalUrl } from '../../lib/native'
-import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import {
@@ -13,20 +13,27 @@ import {
 } from '../shell/WorkspaceContext'
 
 const IS_MOBILE = platform === 'ios' || platform === 'android'
-const BTN_BASE =
+const BTN =
   'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none active:opacity-80 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
-const GATE_COLLAPSED_CLASS =
-  'flex w-full max-w-[440px] items-center justify-between gap-2.5 rounded-[14px] border border-ds-border bg-ds-surface px-[13px] py-2.5 box-border'
-const GATE_DONE_ICON_CLASS =
-  'inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-ds-emerald-soft text-ds-emerald'
-const GATE_PLAN_CLASS = cn(
-  BTN_BASE,
+const PLAN_BTN = cn(
+  BTN,
   'w-full justify-between gap-3 rounded-xl border bg-ds-surface p-3 text-start hover:bg-ds-hover',
 )
-const CTA_PILL_BASE =
+const PILL =
   'inline-flex min-h-9 shrink-0 items-center justify-center rounded-[10px] px-3.5 text-xs font-medium'
-const CTA_CORAL_PILL = cn(CTA_PILL_BASE, 'bg-ds-coral text-ds-accent-ink')
-const CTA_SECONDARY_PILL = cn(CTA_PILL_BASE, 'border border-ds-border bg-ds-surface-2 text-ds-ink')
+
+const CONN_COPY = {
+  github: [
+    'GitHub',
+    'One quick step before we build.',
+    'Connect GitHub so every line of code stays in your control.',
+  ],
+  convex: [
+    'Convex',
+    'Last step.',
+    'Connect Convex so your database and auth stay in your control.',
+  ],
+} as const
 
 export type ChatGateKind = 'billing' | 'connections' | null
 
@@ -36,54 +43,83 @@ export function parseChatGate(text: string): {
 } {
   if (text.includes('[[disposabl:billing]]') || /out of credits/i.test(text)) {
     const checkoutUrls: Partial<Record<string, string>> = {}
-    const taggedMatches = text.matchAll(
+    for (const m of text.matchAll(
       /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)\s*<!--\s*product:([^\s]+)\s*-->/g,
-    )
-    for (const match of taggedMatches) {
-      const url = match[2]
-      const productId = match[3]
-      if (url && productId) checkoutUrls[productId] = url
+    )) {
+      if (m[2] && m[3]) checkoutUrls[m[3]] = m[2]
     }
     if (!Object.keys(checkoutUrls).length) {
-      const fallbackMatches = text.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)
-      const allProducts: readonly Product[] = [...plans, ...topups]
-      for (const match of fallbackMatches) {
-        const label = (match[1] ?? '').toLowerCase()
-        const url = match[2]
-        if (!url) continue
-        const found = allProducts.find((p) => label.includes(p.name.toLowerCase()))
-        if (found) checkoutUrls[found.id] = url
+      const all: readonly Product[] = [...plans, ...topups]
+      for (const m of text.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)) {
+        const found =
+          m[2] && all.find((p) => (m[1] ?? '').toLowerCase().includes(p.name.toLowerCase()))
+        if (found) checkoutUrls[found.id] = m[2]
       }
     }
     return { kind: 'billing', checkoutUrls }
   }
-  if (text.includes('[[disposabl:connections]]')) {
-    return { kind: 'connections', checkoutUrls: {} }
+  return {
+    kind: text.includes('[[disposabl:connections]]') ? 'connections' : null,
+    checkoutUrls: {},
   }
-  return { kind: null, checkoutUrls: {} }
 }
 
-type ProviderKey = 'github' | 'convex'
+const GateDone = ({ text }: { text: string }) => (
+  <div className="flex w-full max-w-[440px] items-center justify-between gap-2.5 rounded-[14px] border border-ds-border bg-ds-surface px-[13px] py-2.5 box-border">
+    <div className="flex min-w-0 items-center gap-2">
+      <span
+        className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-ds-emerald-soft text-ds-emerald"
+        aria-hidden="true"
+      >
+        <Glyph name="check" size={12} />
+      </span>
+      <span className="text-[13.5px] font-medium text-ds-ink">{text}</span>
+    </div>
+  </div>
+)
 
-function SequentialConnectionStep({
+function useAutoStart(
+  ready: boolean,
+  blocked: boolean,
+  isLatest: boolean,
+  wasBlocked: boolean,
+  chatActive: boolean,
+  onAutoStart?: () => void,
+) {
+  const seenBlockedRef = useRef(wasBlocked || blocked)
+  const autoStartedRef = useRef(false)
+  useEffect(() => {
+    if (blocked) seenBlockedRef.current = true
+  }, [blocked])
+  useEffect(() => {
+    if (
+      ready &&
+      isLatest &&
+      seenBlockedRef.current &&
+      !autoStartedRef.current &&
+      !chatActive &&
+      onAutoStart
+    ) {
+      autoStartedRef.current = true
+      onAutoStart()
+    }
+  }, [ready, isLatest, chatActive, onAutoStart])
+  return { seenBlockedRef, autoStartedRef }
+}
+
+function ConnectionStep({
   provider,
   connected,
-  connectedLabel,
-  headline,
-  subtitle,
-  onConnect,
+  label,
 }: {
-  provider: ProviderKey
+  provider: 'github' | 'convex'
   connected: boolean
-  connectedLabel?: string | null
-  headline: string
-  subtitle: string
-  onConnect: () => Promise<{ url: string; fallbackUrl?: string } | null>
+  label?: string | null
 }) {
-  const { showToast } = useWorkspaceActions()
+  const { connectProvider, showToast } = useWorkspaceActions()
   const [busy, setBusy] = useState(false)
   const [pendingUrl, setPendingUrl] = useState<string | null>(null)
-  const name = provider === 'github' ? 'GitHub' : 'Convex'
+  const [name, headline, subtitle] = CONN_COPY[provider]
 
   useEffect(() => {
     if (connected) {
@@ -105,13 +141,10 @@ function SequentialConnectionStep({
     }
     setBusy(true)
     try {
-      const flow = await onConnect()
-      if (flow?.url) {
-        setPendingUrl(flow.url)
-        await openExternalUrl(flow.url)
-      } else {
-        showToast(`Couldn't start ${name} connection`, 'error')
-      }
+      const flow = await connectProvider(provider)
+      if (!flow?.url) return showToast(`Couldn't start ${name} connection`, 'error')
+      setPendingUrl(flow.url)
+      await openExternalUrl(flow.url)
     } catch {
       showToast(`Couldn't connect ${name}`, 'error')
     } finally {
@@ -119,34 +152,20 @@ function SequentialConnectionStep({
     }
   }
 
-  if (connected) {
-    return (
-      <div className={GATE_COLLAPSED_CLASS}>
-        <div className="flex min-w-0 items-center gap-2">
-          <span className={GATE_DONE_ICON_CLASS} aria-hidden="true">
-            <Glyph name="check" size={12} />
-          </span>
-          <span className="text-[13.5px] font-medium text-ds-ink">
-            {connectedLabel ? `${name} connected (${connectedLabel})` : `${name} connected`}
-          </span>
-        </div>
-      </div>
-    )
-  }
-
+  if (connected)
+    return <GateDone text={label ? `${name} connected (${label})` : `${name} connected`} />
   return (
     <div className="flex flex-col gap-2.5">
       <div className="wrap-anywhere text-[15px] leading-[1.6] text-ds-ink">
         <strong className="font-semibold">{headline}</strong>{' '}
         <span className="text-ds-ink-secondary">{subtitle}</span>
       </div>
-
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           className={cn(
-            BTN_BASE,
-            'min-h-[42px] rounded-xl border-0 bg-ds-inverse px-4 text-[13px] font-medium text-ds-inverse-ink hover:opacity-90',
+            BTN,
+            'min-h-11 rounded-xl border-0 bg-ds-inverse px-4 text-[13px] font-medium text-ds-inverse-ink hover:opacity-90',
           )}
           disabled={busy}
           onClick={() => void startOrReopen(false)}
@@ -156,27 +175,25 @@ function SequentialConnectionStep({
             {busy ? `Opening ${name}…` : pendingUrl ? `Open ${name} link again` : `Connect ${name}`}
           </span>
         </button>
-
-        {pendingUrl ? (
+        {pendingUrl && (
           <button
             type="button"
             className={cn(
-              BTN_BASE,
-              'min-h-[42px] rounded-xl border border-ds-border bg-ds-surface-2 px-[13px] text-[13px] font-medium text-ds-ink hover:bg-ds-surface-3',
+              BTN,
+              'min-h-11 rounded-xl border border-ds-border bg-ds-surface-2 px-[13px] text-[13px] font-medium text-ds-ink hover:bg-ds-surface-3',
             )}
             disabled={busy}
             onClick={() => void startOrReopen(true)}
           >
             <span>New link</span>
           </button>
-        ) : null}
+        )}
       </div>
-
-      {pendingUrl ? (
+      {pendingUrl && (
         <span className="text-[12.5px] leading-[1.4] text-ds-ink-muted" role="status">
           Waiting for {name} authorization — updates automatically once finished.
         </span>
-      ) : null}
+      )}
     </div>
   )
 }
@@ -192,74 +209,40 @@ export function ChatConnectionsCard({
 }) {
   const { connections, connectionsLoaded } = useWorkspaceBilling()
   const { chatActive } = useWorkspaceApps()
-  const { connectProvider } = useWorkspaceActions()
   const githubReady = Boolean(connections.github)
   const convexReady = Boolean(connections.convex)
   const allReady = connectionsLoaded && githubReady && convexReady
-
-  const seenIncompleteRef = useRef(wasBlocked || (connectionsLoaded && !allReady))
-  const autoStartedRef = useRef(false)
-
-  useEffect(() => {
-    if (connectionsLoaded && !allReady) {
-      seenIncompleteRef.current = true
-    }
-  }, [connectionsLoaded, allReady])
-
-  useEffect(() => {
-    if (
-      allReady &&
-      isLatest &&
-      seenIncompleteRef.current &&
-      !autoStartedRef.current &&
-      !chatActive &&
-      onAutoStart
-    ) {
-      autoStartedRef.current = true
-      onAutoStart()
-    }
-  }, [allReady, isLatest, chatActive, onAutoStart])
+  const { autoStartedRef } = useAutoStart(
+    allReady,
+    connectionsLoaded && !allReady,
+    isLatest,
+    wasBlocked,
+    chatActive,
+    onAutoStart,
+  )
 
   if (!connectionsLoaded) return null
-
   if (allReady) {
     return (
-      <div className={GATE_COLLAPSED_CLASS}>
-        <div className="flex min-w-0 items-center gap-2">
-          <span className={GATE_DONE_ICON_CLASS} aria-hidden="true">
-            <Glyph name="check" size={12} />
-          </span>
-          <span className="text-[13.5px] font-medium text-ds-ink">
-            {autoStartedRef.current
-              ? 'GitHub & Convex connected · Starting your build…'
-              : 'GitHub & Convex connected · Your data stays in your control'}
-          </span>
-        </div>
-      </div>
+      <GateDone
+        text={
+          autoStartedRef.current
+            ? 'GitHub & Convex connected · Starting your build…'
+            : 'GitHub & Convex connected · Your data stays in your control'
+        }
+      />
     )
   }
-
   return (
     <div className="flex flex-col gap-2.5" role="region" aria-label="Connect accounts">
-      <SequentialConnectionStep
-        provider="github"
-        connected={githubReady}
-        connectedLabel={connections.github?.owner}
-        headline="One quick step before we build."
-        subtitle="Connect GitHub so every line of code stays in your control."
-        onConnect={() => connectProvider('github')}
-      />
-
-      {githubReady ? (
-        <SequentialConnectionStep
+      <ConnectionStep provider="github" connected={githubReady} label={connections.github?.owner} />
+      {githubReady && (
+        <ConnectionStep
           provider="convex"
           connected={convexReady}
-          connectedLabel={connections.convex?.teamSlug}
-          headline="Last step."
-          subtitle="Connect Convex so your database and auth stay in your control."
-          onConnect={() => connectProvider('convex')}
+          label={connections.convex?.teamSlug}
         />
-      ) : null}
+      )}
     </div>
   )
 }
@@ -283,228 +266,152 @@ export function ChatBillingCard({
   const effectiveCredits = storeSession?.status?.credits ?? credits
   const effectivePlanId = storeSession?.status?.plan ?? activePlan
   const paymentComplete = effectiveCredits !== null && effectiveCredits > 0
+  const needsConnections = connectionsLoaded && (!connections.github || !connections.convex)
 
-  // On Web & macOS, sync live balance when returning from Stripe checkout (focus/active/poll)
   useEffect(() => {
     if (IS_MOBILE || !awaitingWebCheckout || paymentComplete) return
-    const syncNow = () => void refreshBalance()
-    const interval = setInterval(syncNow, 4000)
+    const sync = () => void refreshBalance()
+    const interval = setInterval(sync, 4000)
     const stopTimer = setTimeout(() => setAwaitingWebCheckout(false), 120_000)
-    const unsubApp = One.AppState.subscribe((state) => {
-      if (state === 'active') syncNow()
-    })
-    let cleanupDom: (() => void) | undefined
-    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-      const onVis = () => {
-        if (document.visibilityState === 'visible') syncNow()
-      }
-      window.addEventListener('focus', syncNow)
+    const unsubApp = One.AppState.subscribe((s) => s === 'active' && sync())
+    const onVis = () => document.visibilityState === 'visible' && sync()
+    const hasDom = typeof window !== 'undefined' && typeof document !== 'undefined'
+    if (hasDom) {
+      window.addEventListener('focus', sync)
       document.addEventListener('visibilitychange', onVis)
-      cleanupDom = () => {
-        window.removeEventListener('focus', syncNow)
-        document.removeEventListener('visibilitychange', onVis)
-      }
     }
     return () => {
       clearInterval(interval)
       clearTimeout(stopTimer)
       unsubApp()
-      cleanupDom?.()
+      if (hasDom) {
+        window.removeEventListener('focus', sync)
+        document.removeEventListener('visibilitychange', onVis)
+      }
     }
   }, [awaitingWebCheckout, paymentComplete, refreshBalance])
 
-  const seenUnpaidRef = useRef(!paymentComplete)
-  const autoStartedRef = useRef(false)
+  const { seenBlockedRef, autoStartedRef } = useAutoStart(
+    paymentComplete && connectionsLoaded && !needsConnections,
+    !paymentComplete,
+    isLatest,
+    !paymentComplete,
+    chatActive,
+    onAutoStart,
+  )
 
-  useEffect(() => {
-    if (!paymentComplete) seenUnpaidRef.current = true
-  }, [paymentComplete])
-
-  const needsConnections = connectionsLoaded && (!connections.github || !connections.convex)
-
-  // If user already had GitHub & Convex connected, auto-start immediately once payment completes
-  useEffect(() => {
-    if (
-      paymentComplete &&
-      connectionsLoaded &&
-      !needsConnections &&
-      isLatest &&
-      seenUnpaidRef.current &&
-      !autoStartedRef.current &&
-      !chatActive &&
-      onAutoStart
-    ) {
-      autoStartedRef.current = true
-      onAutoStart()
-    }
-  }, [paymentComplete, connectionsLoaded, needsConnections, isLatest, chatActive, onAutoStart])
-
-  // Price-driven plan selection (zero hardcoded plan IDs or names)
   const { upgradePlans, highestPlanId, isExistingSubscriber } = useMemo(() => {
     const sorted = [...plans].sort((a, b) => a.dollars - b.dollars)
     const current = sorted.find((p) => p.id === effectivePlanId) ?? null
-    const eligible = current ? sorted.filter((p) => p.dollars > current.dollars) : sorted
-    const highest = sorted[sorted.length - 1]?.id ?? null
     return {
-      upgradePlans: eligible,
-      highestPlanId: highest,
+      upgradePlans: current ? sorted.filter((p) => p.dollars > current.dollars) : sorted,
+      highestPlanId: sorted[sorted.length - 1]?.id ?? null,
       isExistingSubscriber: current !== null,
     }
   }, [effectivePlanId])
 
-  const handleSelectProduct = async (product: Product) => {
+  const handleSelect = async (product: Product) => {
     if (pendingProductId || storeSession?.busy) return
     hapticImpact('medium')
-
-    if (IS_MOBILE) {
-      if (!storeSession) {
-        showToast('Sign in to subscribe or add credits', 'error')
-        return
-      }
-      setPendingProductId(product.id)
-      try {
-        await storeSession.buy(product)
-      } finally {
-        setPendingProductId(null)
-      }
-      return
-    }
-
+    if (IS_MOBILE && !storeSession) return showToast('Sign in to subscribe or add credits', 'error')
     setPendingProductId(product.id)
     try {
-      const prebuilt = checkoutUrls[product.id]
-      if (prebuilt) {
-        setAwaitingWebCheckout(true)
-        await openExternalUrl(prebuilt)
+      if (IS_MOBILE) {
+        await storeSession!.buy(product)
       } else {
-        const url = await openCheckout(product.id)
-        if (url) {
-          setAwaitingWebCheckout(true)
-          await openExternalUrl(url)
-        } else {
-          showToast('Could not open checkout', 'error')
-        }
+        const url = checkoutUrls[product.id] ?? (await openCheckout(product.id))
+        if (!url) return showToast('Could not open checkout', 'error')
+        setAwaitingWebCheckout(true)
+        await openExternalUrl(url)
       }
     } catch {
-      showToast('Could not open checkout', 'error')
+      if (!IS_MOBILE) showToast('Could not open checkout', 'error')
     } finally {
       setPendingProductId(null)
     }
   }
 
-  const priceLabel = (product: Product) => {
-    const suffix = isSubscription(product) ? '/mo' : ''
-    if (IS_MOBILE && storeSession?.storeEnabled) {
-      const local = storeSession.offers?.[product.id]?.price
-      if (local) return `${local}${suffix}`
-    }
-    return `$${product.dollars}${suffix}`
-  }
-
   if (paymentComplete) {
+    const count = Math.floor(effectiveCredits).toLocaleString()
     return (
       <div className="flex flex-col gap-3">
-        <div className={GATE_COLLAPSED_CLASS}>
-          <div className="flex min-w-0 items-center gap-2">
-            <span className={GATE_DONE_ICON_CLASS} aria-hidden="true">
-              <Glyph name="check" size={12} />
-            </span>
-            <span className="text-[13.5px] font-medium text-ds-ink">
-              {autoStartedRef.current
-                ? `Payment complete · ${Math.floor(effectiveCredits).toLocaleString()} credits ready · Starting…`
-                : `Payment complete · ${Math.floor(effectiveCredits).toLocaleString()} credits ready`}
-            </span>
-          </div>
-        </div>
-        {needsConnections ? (
+        <GateDone
+          text={`Payment complete · ${count} credits ready${autoStartedRef.current ? ' · Starting…' : ''}`}
+        />
+        {needsConnections && (
           <ChatConnectionsCard
             isLatest={isLatest}
-            wasBlocked={seenUnpaidRef.current}
+            wasBlocked={seenBlockedRef.current}
             onAutoStart={onAutoStart}
           />
-        ) : null}
+        )}
       </div>
     )
   }
 
   const busy = Boolean(pendingProductId || storeSession?.busy)
-  const heading = isExistingSubscriber
-    ? upgradePlans.length > 0
+  const heading = !isExistingSubscriber
+    ? 'Add credits to start building.'
+    : upgradePlans.length > 0
       ? 'Out of credits. Upgrade your plan or top up to continue.'
       : 'Out of credits. Add a credit pack to continue.'
-    : 'Add credits to start building.'
 
   return (
     <div className="flex flex-col gap-2.5" role="region" aria-label="Choose a plan or top up">
       <div className="wrap-anywhere text-[15px] leading-[1.6] text-ds-ink">{heading}</div>
-
-      {storeSession?.notice ? (
+      {storeSession?.notice && (
         <div
           className="rounded-[10px] bg-ds-surface-2 px-[11px] py-[9px] text-[12.5px] text-ds-ink-secondary"
           role="status"
         >
           {storeSession.notice}
         </div>
-      ) : null}
-
+      )}
       <div className="flex max-w-[420px] flex-col gap-2">
-        {upgradePlans.map((plan) => {
-          const isFeatured = upgradePlans.length > 1 && plan.id === highestPlanId
-          const isLoading = pendingProductId === plan.id
-          const cta = isExistingSubscriber ? `Upgrade · ${priceLabel(plan)}` : priceLabel(plan)
+        {[...upgradePlans, ...topups].map((product) => {
+          const sub = isSubscription(product)
+          const featured = sub
+            ? upgradePlans.length > 1 && product.id === highestPlanId
+            : upgradePlans.length === 0 && product.id === topups[0]?.id
+          const local =
+            IS_MOBILE && storeSession?.storeEnabled
+              ? storeSession.offers?.[product.id]?.price
+              : undefined
+          const price = `${local ?? `$${product.dollars}`}${sub ? '/mo' : ''}`
+          const cta = sub
+            ? isExistingSubscriber
+              ? `Upgrade · ${price}`
+              : price
+            : `Top up · ${price}`
           return (
             <button
-              key={plan.id}
+              key={product.id}
               type="button"
-              className={cn(GATE_PLAN_CLASS, isFeatured ? 'border-ds-ink' : 'border-ds-border')}
+              className={cn(PLAN_BTN, featured ? 'border-ds-ink' : 'border-ds-border')}
               disabled={busy}
-              aria-label={`${plan.name} — ${cta}`}
-              onClick={() => void handleSelectProduct(plan)}
+              aria-label={`${product.name} — ${sub ? cta : `Top up ${price}`}`}
+              onClick={() => void handleSelect(product)}
             >
               <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
                 <div className="flex items-center gap-1.5">
-                  <DisposablMark size={15} />
-                  <strong className="text-[14.5px] font-semibold text-ds-ink">{plan.name}</strong>
+                  {sub && <DisposablMark size={15} />}
+                  <strong className="text-[14.5px] font-semibold text-ds-ink">
+                    {product.name}
+                  </strong>
                 </div>
                 <span className="text-[12.5px] tabular-nums text-ds-ink-secondary">
-                  {plan.credits.toLocaleString()} credits / mo
+                  {product.credits.toLocaleString()} {sub ? 'credits / mo' : 'credits · One-time'}
                 </span>
               </div>
               <span
-                className={
-                  isFeatured || upgradePlans.length === 1 ? CTA_CORAL_PILL : CTA_SECONDARY_PILL
-                }
-              >
-                {isLoading ? <DisposablInlineLoader /> : <span>{cta}</span>}
-              </span>
-            </button>
-          )
-        })}
-
-        {topups.map((pack, idx) => {
-          const isLoading = pendingProductId === pack.id
-          const onlyTopup = upgradePlans.length === 0 && idx === 0
-          return (
-            <button
-              key={pack.id}
-              type="button"
-              className={cn(GATE_PLAN_CLASS, onlyTopup ? 'border-ds-ink' : 'border-ds-border')}
-              disabled={busy}
-              aria-label={`${pack.name} — Top up ${priceLabel(pack)}`}
-              onClick={() => void handleSelectProduct(pack)}
-            >
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
-                <strong className="text-[14.5px] font-semibold text-ds-ink">{pack.name}</strong>
-                <span className="text-[12.5px] tabular-nums text-ds-ink-secondary">
-                  {pack.credits.toLocaleString()} credits · One-time
-                </span>
-              </div>
-              <span className={onlyTopup ? CTA_CORAL_PILL : CTA_SECONDARY_PILL}>
-                {isLoading ? (
-                  <DisposablInlineLoader />
-                ) : (
-                  <span>{`Top up · ${priceLabel(pack)}`}</span>
+                className={cn(
+                  PILL,
+                  featured || (sub && upgradePlans.length === 1)
+                    ? 'bg-ds-coral text-ds-accent-ink'
+                    : 'border border-ds-border bg-ds-surface-2 text-ds-ink',
                 )}
+              >
+                {pendingProductId === product.id ? <DisposablInlineLoader /> : <span>{cta}</span>}
               </span>
             </button>
           )

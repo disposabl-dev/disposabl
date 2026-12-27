@@ -1,12 +1,12 @@
-import { ModalClose } from '../ui/modal-close'
-import { plans, topups } from '../../../../payments'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { platform } from 'one'
 import { Dialog } from 'one/ui'
 import { lazy, Suspense } from 'react'
+import { plans, topups } from '../../../../payments'
 import { openExternalUrl } from '../../lib/native'
-import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
+import { ModalClose } from '../ui/modal-close'
 import { useWorkspace } from './WorkspaceContext'
 
 const LazyPayments = lazy(() => import('../payments/PaymentsPanel'))
@@ -14,12 +14,7 @@ const LazyPayments = lazy(() => import('../payments/PaymentsPanel'))
 export function PlansModal() {
   const { plansModalOpen, setPlansModalOpen, isAuthenticated, onOpenLogin } = useWorkspace()
   if (!plansModalOpen) return null
-
-  const handleSignIn = () => {
-    setPlansModalOpen(false)
-    if (onOpenLogin) onOpenLogin()
-    else if (platform === 'web') void openExternalUrl('/sign-in')
-  }
+  const maxDollars = Math.max(...plans.map((p) => p.dollars))
 
   return (
     <Dialog.Root open presentation="adaptive" onOpenChange={setPlansModalOpen}>
@@ -47,14 +42,13 @@ export function PlansModal() {
             <div className="flex flex-col gap-2.5">
               <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2.5">
                 {plans.map((plan) => {
-                  const isFeatured =
-                    plans.length > 1 && plan.dollars === Math.max(...plans.map((p) => p.dollars))
+                  const featured = plans.length > 1 && plan.dollars === maxDollars
                   return (
                     <div
                       key={plan.id}
                       className={cn(
                         'flex flex-col gap-2.5 rounded-2xl bg-ds-surface-2 p-4',
-                        isFeatured ? 'border-[1.5px] border-ds-ink' : 'border border-ds-border',
+                        featured ? 'border-[1.5px] border-ds-ink' : 'border border-ds-border',
                       )}
                     >
                       <div className="flex items-center justify-between gap-2.5">
@@ -62,11 +56,11 @@ export function PlansModal() {
                           <DisposablMark size={17} />
                           <strong className="text-[15px] tracking-[-0.015em]">{plan.name}</strong>
                         </div>
-                        {isFeatured ? (
+                        {featured && (
                           <span className="rounded-md bg-ds-inverse px-2 py-0.5 text-xs font-medium text-ds-inverse-ink">
                             Popular
                           </span>
-                        ) : null}
+                        )}
                       </div>
                       <div className="flex items-baseline gap-0.5">
                         <span className="text-[28px] leading-none font-medium tracking-[-0.02em] tabular-nums">
@@ -103,7 +97,11 @@ export function PlansModal() {
               <button
                 type="button"
                 className="mt-1 inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-ds-coral px-4 font-sans text-[13px] font-medium text-ds-accent-ink select-none transition-colors duration-[140ms] ease-ds hover:bg-ds-accent-hover active:opacity-80 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
-                onClick={handleSignIn}
+                onClick={() => {
+                  setPlansModalOpen(false)
+                  if (onOpenLogin) onOpenLogin()
+                  else if (platform === 'web') void openExternalUrl('/sign-in')
+                }}
               >
                 <span>Sign in</span>
               </button>

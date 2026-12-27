@@ -1,7 +1,6 @@
 import type { AuthApi, EmailAuthApi } from '@disposabl/kit/client/auth'
 import { useAccount } from '@disposabl/kit/client/auth/hooks'
-import type { ReactNode } from 'react'
-import { api as backendApi } from '../../../../packages/backend/convex/_generated/api'
+import { AuthAlert } from '@disposabl/kit/client/auth/ui/AccountActions'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -12,6 +11,9 @@ import {
   AlertDialogTitle,
   Button,
 } from '@disposabl/kit/client/ui'
+import type { ReactNode } from 'react'
+import { api as backendApi } from '../../../../packages/backend/convex/_generated/api'
+
 export function AccountActions({
   api,
   onSignedOut,
@@ -24,21 +26,14 @@ export function AccountActions({
   })
   return (
     <div className="flex flex-col gap-2">
-      {state.error && !state.confirmingDelete && (
-        <p
-          role="alert"
-          className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-        >
-          {state.error}
-        </p>
-      )}
+      {state.error && !state.confirmingDelete && <AuthAlert>{state.error}</AuthAlert>}
       <SessionActions state={state} onSignedOut={onSignedOut} />
     </div>
   )
 }
 
 export function SessionActions({
-  state,
+  state: s,
   onSignedOut,
   children,
 }: {
@@ -53,27 +48,22 @@ export function SessionActions({
         variant="outline"
         size="lg"
         className="w-full"
-        disabled={state.pending}
-        onClick={() => void state.signOut(onSignedOut)}
+        disabled={s.pending}
+        onClick={() => void s.signOut(onSignedOut)}
       >
-        {state.pending && !state.deletingAccount ? 'Signing out…' : 'Sign out'}
+        {s.pending && !s.deletingAccount ? 'Signing out…' : 'Sign out'}
       </Button>
-      {state.canDeleteAccount && (
+      {s.canDeleteAccount && (
         <AlertDialog
-          open={state.confirmingDelete}
-          onOpenChange={(next) => {
-            if (!state.pending) {
-              if (next) state.startDeleteAccount()
-              else state.cancelDeleteAccount()
-            }
-          }}
+          open={s.confirmingDelete}
+          onOpenChange={(n) => !s.pending && (n ? s.startDeleteAccount() : s.cancelDeleteAccount())}
         >
           <Button
             variant="ghost"
             size="sm"
             className="w-full text-destructive hover:text-destructive"
-            disabled={state.pending}
-            onClick={state.startDeleteAccount}
+            disabled={s.pending}
+            onClick={s.startDeleteAccount}
           >
             Delete account
           </Button>
@@ -85,24 +75,17 @@ export function SessionActions({
                 subscriptions should be canceled in your store settings.
               </AlertDialogDescription>
             </AlertDialogHeader>
-            {state.deleteAccountError ? (
-              <p
-                role="alert"
-                className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-              >
-                {state.deleteAccountError}
-              </p>
-            ) : null}
+            {s.deleteAccountError && <AuthAlert>{s.deleteAccountError}</AuthAlert>}
             <AlertDialogFooter>
-              <AlertDialogCancel disabled={state.pending} onClick={state.cancelDeleteAccount}>
+              <AlertDialogCancel disabled={s.pending} onClick={s.cancelDeleteAccount}>
                 Cancel
               </AlertDialogCancel>
               <Button
                 variant="destructive"
-                disabled={state.pending}
-                onClick={() => void state.deleteAccount(onSignedOut)}
+                disabled={s.pending}
+                onClick={() => void s.deleteAccount(onSignedOut)}
               >
-                {state.deletingAccount ? 'Deleting…' : 'Delete account'}
+                {s.deletingAccount ? 'Deleting…' : 'Delete account'}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>
