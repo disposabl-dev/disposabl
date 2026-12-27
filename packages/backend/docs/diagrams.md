@@ -450,30 +450,31 @@ late terminal result or a newer job.
   end note
   [*] --> pending : START_PENDING(runId, updatedAt) (server) / enterPending
   [*] --> building : START_BUILDING(runId, updatedAt) (server) / enterBuilding
-  [*] --> success : START_SUCCEEDED(runId, updatedAt, url?) (server) / enterSuccess
+  [*] --> success : START_SUCCEEDED(runId, updatedAt, url?) (server) / enterSuccess, starts job scheduleArtifactRetention
   [*] --> error : START_ERRORED(runId, updatedAt, errorMessage) (server) / enterError
   [*] --> skipped : START_SKIPPED(runId, updatedAt) (server) / enterSkipped
   pending --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterBuilding
-  pending --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  pending --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess, starts job scheduleArtifactRetention
   pending --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
   pending --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
   pending --> error : TIMEOUT at staleAt / timeoutPending
   building --> building : REGISTER_ARTIFACTS(runId, artifacts) (githubActions) [matchesActiveRun, noArtifactsYet] / registerArtifacts
   building --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
-  building --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / succeedFromBuilding
+  building --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / succeedFromBuilding, starts job scheduleArtifactRetention
   building --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
   building --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
   building --> error : TIMEOUT at staleAt / timeoutBuilding
   success --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
-  success --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isNewerJob] / enterSuccess
+  success --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isNewerJob] / enterSuccess, starts job scheduleArtifactRetention
   success --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isNewerJob] / enterError
   success --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isNewerJob] / enterSkipped
+  success --> success : PRUNE_ARTIFACTS (server) [hasArtifacts] / pruneArtifacts
   error --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterBuilding
-  error --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  error --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess, starts job scheduleArtifactRetention
   error --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
   error --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
   skipped --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
-  skipped --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  skipped --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess, starts job scheduleArtifactRetention
   skipped --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
 ```
 
@@ -510,6 +511,7 @@ From `success`:
 - `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isNewerJob] stays put. Updates the deployment when a newer CI job succeeds.
 - `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isNewerJob] → `error`. Records an error from a newer CI job.
 - `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isNewerJob] → `skipped`. Marks skipped for a newer CI job.
+- `PRUNE_ARTIFACTS (server)` [hasArtifacts] stays put. Prunes superseded native build artifacts from Backblaze B2 while keeping the deployment history row.
 
 From `error`:
 

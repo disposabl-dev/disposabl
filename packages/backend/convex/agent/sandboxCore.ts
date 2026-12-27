@@ -42,6 +42,36 @@ export const isBoatMissing = (err: unknown) => {
   return b !== null && ((b.status === 404 && (b.code === "not_found" || b.code === "sandbox_not_found")) || b.status === 410);
 };
 
+export const isBoatSnapshotMissing = (err: unknown) => {
+  const b = boatError(err);
+  return b !== null && (b.status === 404 || b.status === 410);
+};
+
+/**
+ * Resolves the Boat base snapshot to clone when creating a new user sandbox.
+ * Production always uses `SANDBOX_SNAPSHOT`. Non-production deployments (e.g. PR previews)
+ * prefer their isolated snapshot when ready, falling back cleanly to immutable read-only
+ * `SANDBOX_SNAPSHOT` when the isolated snapshot does not exist yet (never mutating prod).
+ */
+export async function resolveBoatCreateSnapshot(
+  ctx: ActionCtx,
+  opts?: {
+    activeSnapshot?: string;
+    getSnapshot?: (name: string) => Promise<{ status: string }>;
+  },
+): Promise<string> {
+  const snapshot = opts?.activeSnapshot ?? getActiveSnapshot();
+  if (snapshot === SANDBOX_SNAPSHOT) return SANDBOX_SNAPSHOT;
+  const readSnapshot = opts?.getSnapshot ?? ((name: string) => boat.getSnapshot(ctx, { name }));
+  try {
+    const snap = await readSnapshot(snapshot);
+    if (snap.status === "ready") return snapshot;
+  } catch (err) {
+    if (!isBoatSnapshotMissing(err)) throw err;
+  }
+  return SANDBOX_SNAPSHOT;
+}
+
 export function scheduleNextTick(ctx: ActionCtx, userId: Id<"users">, provider: SandboxProvider, slot: number, opts?: { sinceMs?: number; sessionId?: string }) {
   return ctx.scheduler.runAfter(Math.max(60_000, slot * SLOT_MS - Date.now()), internal.agent.sandbox.tick, {
     userId, provider, slot, ...(opts?.sessionId ? { sinceMs: opts.sinceMs, sessionId: opts.sessionId } : {}),
@@ -113,9 +143,18 @@ export async function ensureBoat(
     await onStarting();
     if (k === "recreate") await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
     kind = k;
-    return k === "resume"
-      ? boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } })
-      : boat.create(ctx, { ...ref, options: { ...BOAT_OPTS, from: SANDBOX_SNAPSHOT } });
+    if (k === "resume") return boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } });
+    const from = await resolveBoatCreateSnapshot(ctx);
+    try {
+      return await boat.create(ctx, { ...ref, options: { ...BOAT_OPTS, from } });
+    } catch (err) {
+      if (from !== SANDBOX_SNAPSHOT && isBoatSnapshotMissing(err)) {
+        // Clear the unlinked `creating` record so the fallback create gets a fresh Idempotency-Key.
+        await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
+        return await boat.create(ctx, { ...ref, options: { ...BOAT_OPTS, from: SANDBOX_SNAPSHOT } });
+      }
+      throw err;
+    }
   };
   if (!row?.sandboxId) row = await boot("create");
   else if (READY_STATES.has(row.state)) {
@@ -157,7 +196,7 @@ async function createCubicle(ref: SandboxRef, sessionId: string): Promise<Cubicl
   const client = getCubicleClient();
   const params = { name: cubicleBoxName(ref.ownerId, ref.key), pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS, wait: true };
   const labels = { app: "disposabl", owner: ref.ownerId, session: sessionId };
-  const template = cubicleBoxRef(cubicleTemplateBoxName(SANDBOX_SNAPSHOT), env.CUBICLE_ORG);
+  const template = cubicleBoxRef(cubicleTemplateBoxName(getActiveSnapshot()), env.CUBICLE_ORG);
   for (let attempt = 0, includeMemory = true; ; attempt++) {
     try {
       return await client.forkBox(template, { ...params, labels: { ...TEMPLATE_CLEANUP_LABELS, ...labels }, includeMemory });
