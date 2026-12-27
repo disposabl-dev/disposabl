@@ -18,16 +18,21 @@ async function purgeUserTablesBatch(ctx: Parameters<typeof purgeAppRecordsBatch>
   let hasMore = apps.length === PURGE_APP_BATCH_SIZE;
   for (const app of apps) if (!(await purgeAppRecordsBatch(ctx, userId, app)).done) { hasMore = true; break; }
 
-  const [memberships, flows, desktopReqs, conns, domains, notifProviders] = await Promise.all([
+  const [memberships, flows, desktopReqs, conns, domains, notifProviders, usageEvents] = await Promise.all([
     verifiedEmail ? ctx.db.query("appMembers").withIndex("by_email", (q) => q.eq("email", verifiedEmail)).take(PURGE_USER_ROW_BATCH) : Promise.resolve([]),
     ctx.db.query("connectionFlows").withIndex("by_userId_and_provider_and_state", (q) => q.eq("userId", userId)).take(PURGE_USER_ROW_BATCH),
     ctx.db.query("desktopRequests").withIndex("by_user", (q) => q.eq("state.userId", userId)).take(PURGE_USER_ROW_BATCH),
     ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).take(50),
     ctx.db.query("domains").withIndex("by_userId", (q) => q.eq("userId", userId)).take(100),
     ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId)).take(100),
+    ctx.db.query("usageEvents").withIndex("by_userId_and_finishedAt", (q) => q.eq("userId", userId)).take(PURGE_USER_ROW_BATCH),
   ]);
-  if (memberships.length === PURGE_USER_ROW_BATCH || flows.length === PURGE_USER_ROW_BATCH || desktopReqs.length === PURGE_USER_ROW_BATCH || conns.length === 50 || domains.length === 100 || notifProviders.length === 100) hasMore = true;
-  await Promise.all([...memberships.map((m) => ctx.db.delete("appMembers", m._id)), ...conns.map((r) => ctx.db.delete("connections", r._id))]);
+  if (memberships.length === PURGE_USER_ROW_BATCH || flows.length === PURGE_USER_ROW_BATCH || desktopReqs.length === PURGE_USER_ROW_BATCH || conns.length === 50 || domains.length === 100 || notifProviders.length === 100 || usageEvents.length === PURGE_USER_ROW_BATCH) hasMore = true;
+  await Promise.all([
+    ...memberships.map((m) => ctx.db.delete("appMembers", m._id)),
+    ...conns.map((r) => ctx.db.delete("connections", r._id)),
+    ...usageEvents.map((u) => ctx.db.delete("usageEvents", u._id)),
+  ]);
   for (const f of flows) await connectionFlowMachine.purge(ctx, f._id, { force: true });
   for (const r of desktopReqs) await desktopRequest.purge(ctx, r._id, { force: true });
   for (const d of domains) await domainMachine.purge(ctx, d._id, { force: true });
