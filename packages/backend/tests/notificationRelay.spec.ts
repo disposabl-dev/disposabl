@@ -253,7 +253,7 @@ test("TestFlight requires production APNs even if sandbox is configured", async 
   expect(requests.filter((x) => !x.endsWith("jwks.json"))).toEqual([]);
 });
 
-test("purgeAppReceipts removes relay receipts for a deleted app", async () => {
+test("purgeAppReceipts removes relay receipts for a deleted app and reserve refuses deleted apps", async () => {
   const { t, appId, sign, send, body } = await setup();
   expect(await (await send(await sign(body))).json()).toMatchObject({
     status: "accepted",
@@ -262,6 +262,20 @@ test("purgeAppReceipts removes relay receipts for a deleted app", async () => {
     await t.run((ctx) => ctx.db.query("pushReceipts").collect()),
   ).toHaveLength(1);
   await t.mutation(internal.notifications.relay.purgeAppReceipts, { appId });
+  expect(
+    await t.run((ctx) => ctx.db.query("pushReceipts").collect()),
+  ).toHaveLength(0);
+  await t.run((ctx) => ctx.db.delete("apps", appId));
+  const late = await t.mutation(internal.notifications.relay.reserve, {
+    appId,
+    site: "https://pulse-prod.convex.site",
+    deliveryId: "late-after-delete",
+    attempt: 1,
+    digest: "d1",
+  });
+  expect(late).toEqual({
+    result: { status: "failed", code: "provider_disabled" },
+  });
   expect(
     await t.run((ctx) => ctx.db.query("pushReceipts").collect()),
   ).toHaveLength(0);

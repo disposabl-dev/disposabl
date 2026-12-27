@@ -66,7 +66,11 @@ export const send = internalAction({
       message.endpoint.platform !== "android"
     )
       return unavailable;
+    const deadline = Date.now() + 35_000;
     for (const forceRefresh of [false, true]) {
+      if (Date.now() >= deadline) {
+        return { status: "retry", code: "provider_timeout" };
+      }
       const current = account;
       const accessToken = await resolveGoogleCloudAccessToken(
         userId,
@@ -86,6 +90,9 @@ export const send = internalAction({
         { forceRefresh },
       );
       if (!accessToken) break;
+      if (Date.now() >= deadline) {
+        return { status: "retry", code: "provider_timeout" };
+      }
       const sent = await sendNative(message, {
         platform: "android",
         projectId: android.projectId,

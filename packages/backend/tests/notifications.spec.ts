@@ -274,8 +274,84 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
   test("automatic re-enable does not pull an already-ready provider back to provisioning", async () => {
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-    const appId = await seedApp(t, userId, ["web", "android"]);
+    const appId = await seedApp(t, userId, ["web", "android", "ios"]);
+    const gcToken = await sealSecret(userId, "googleCloud:sub-auto", "gc-access");
+    await t.run(async (ctx) => {
+      await ctx.db.patch("apps", appId, { features: ["notifications"] });
+      await ctx.db.insert("connections", {
+        userId,
+        googleCloud: { email: "a@b.com", subject: "sub-auto", accessToken: gcToken, scopes: [], connectedAt: Date.now() },
+      });
+    });
+    const [job] = await t.mutation(internal.notifications.internal.prepareEnable, {
+      userId,
+      appId,
+      platforms: ["web", "android", "ios"],
+      webOnly: false,
+      waiting: [{ provider: "applePush", targetId: "dev.pulse", errorCode: "apns_not_connected", errorMessage: "Missing APNs" }],
+      start: [{ provider: "androidPush", targetId: "dev.pulse" }],
+    });
+    await t.mutation(internal.notifications.internal.finishProvision, {
+      providerId: job.providerId,
+      opSeq: job.opSeq,
+      result: {
+        ok: true,
+        targetId: "dev.pulse",
+        syncedGithub: true,
+        androidPush: { projectId: "p1", projectNumber: "1", androidAppId: "a1", packageName: "dev.pulse" },
+      },
+    });
+    const beforeSwitch = await t.query(internal.notifications.internal.status, { userId, appId });
+    expect(beforeSwitch!.enabled).toBe(false);
+    expect(beforeSwitch!.providers.web.state).toBe("disabled");
+    expect(beforeSwitch!.providers.androidPush.state).toBe("ready");
+    expect(beforeSwitch!.providers.applePush.state).toBe("awaiting_connection");
+
+    const autoJobs = await t.mutation(internal.notifications.internal.prepareEnable, {
+      userId,
+      appId,
+      platforms: ["web", "android", "ios"],
+      automatic: true,
+      webOnly: false,
+      waiting: [{ provider: "applePush", targetId: "dev.pulse", errorCode: "apns_not_connected", errorMessage: "Missing APNs" }],
+      start: [{ provider: "androidPush", targetId: "dev.pulse" }],
+    });
+    expect(autoJobs).toEqual([]);
+    const st = await t.query(internal.notifications.internal.status, { userId, appId });
+    expect(st!.providers.androidPush.state).toBe("ready");
+    expect(st!.providers.applePush.state).toBe("awaiting_connection");
+
+    // Removing iOS so only the already-ready Android provider remains must mark web ready (app becomes enabled).
+    const androidOnlyJobs = await t.mutation(internal.notifications.internal.prepareEnable, {
+      userId,
+      appId,
+      platforms: ["web", "android"],
+      automatic: true,
+      webOnly: false,
+      waiting: [],
+      start: [{ provider: "androidPush", targetId: "dev.pulse" }],
+    });
+    expect(androidOnlyJobs).toEqual([]);
+    const readyStatus = await t.query(internal.notifications.internal.status, { userId, appId });
+    expect(readyStatus!.enabled).toBe(true);
+    expect(readyStatus!.providers.web.state).toBe("ready");
+    expect(readyStatus!.providers.applePush.state).toBe("disabled");
+  });
+
+  test("stale automatic jobs cannot restore removed platforms, downgrade newly connected credentials, or throw on deleted apps", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await seedApp(t, userId, ["web", "android", "ios"]);
     await t.run((ctx) => ctx.db.patch("apps", appId, { features: ["notifications"] }));
+    const gcToken = await sealSecret(userId, "googleCloud:sub-live", "gc-access");
+    await t.run((ctx) =>
+      ctx.db.insert("connections", {
+        userId,
+        googleCloud: { email: "a@b.com", subject: "sub-live", accessToken: gcToken, scopes: [], connectedAt: Date.now() },
+      }),
+    );
+
+    // 1. Stale waiting entry must NOT downgrade a provider once Google Cloud is live in the DB.
     const [job] = await t.mutation(internal.notifications.internal.prepareEnable, {
       userId,
       appId,
@@ -294,19 +370,43 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
         androidPush: { projectId: "p1", projectNumber: "1", androidAppId: "a1", packageName: "dev.pulse" },
       },
     });
-    const autoJobs = await t.mutation(internal.notifications.internal.prepareEnable, {
+    await t.mutation(internal.notifications.internal.prepareEnable, {
+      userId,
+      appId,
+      platforms: ["web", "android"],
+      automatic: true,
+      webOnly: false,
+      waiting: [{ provider: "androidPush", targetId: "dev.pulse", errorCode: "google_cloud_not_connected", errorMessage: "stale" }],
+      start: [],
+    });
+    expect((await t.query(internal.notifications.internal.status, { userId, appId }))!.providers.androidPush.state).toBe("ready");
+
+    // 2. Older configSeq must be ignored after a newer platform update.
+    await t.run(async (ctx) => {
+      const conn = await ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique();
+      await ctx.db.patch("appConnections", conn!._id, { notificationConfigSeq: 5, notificationPlatforms: ["web", "android"] });
+    });
+    const staleJobs = await t.mutation(internal.notifications.internal.prepareEnable, {
       userId,
       appId,
       platforms: ["web", "android", "ios"],
       automatic: true,
+      expectedConfigSeq: 4,
       webOnly: false,
-      waiting: [{ provider: "applePush", targetId: "dev.pulse", errorCode: "apns_not_connected", errorMessage: "Missing APNs" }],
-      start: [{ provider: "androidPush", targetId: "dev.pulse" }],
+      waiting: [{ provider: "applePush", targetId: "dev.pulse", errorCode: "apns_not_connected", errorMessage: "stale ios" }],
+      start: [],
     });
-    expect(autoJobs).toEqual([]);
-    const st = await t.query(internal.notifications.internal.status, { userId, appId });
-    expect(st!.providers.androidPush.state).toBe("ready");
-    expect(st!.providers.applePush.state).toBe("awaiting_connection");
+    expect(staleJobs).toEqual([]);
+    const afterStale = await t.query(internal.notifications.internal.status, { userId, appId });
+    expect(afterStale!.platforms).toEqual(["web", "android"]);
+    expect(afterStale!.providers.applePush.state).toBe("disabled");
+
+    // 3. Deleted app returns null cleanly from configureGeneratedApp without throwing or fetching GitHub.
+    const fetchSpy = vi.fn();
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+    await t.run((ctx) => ctx.db.delete("apps", appId));
+    expect(await t.action(internal.notifications.internal.configureGeneratedApp, { userId, appId })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   test("web-only enables immediately; missing mobile prerequisites stay disabled and report both errors simultaneously", async () => {

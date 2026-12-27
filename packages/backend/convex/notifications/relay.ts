@@ -49,15 +49,29 @@ export const lookup = internalQuery({
 });
 
 const receipt = v.id("pushReceipts");
+// Strictly exceeds max bounded sender runtime (OAuth 10s + FCM 15s across up to 2 passes <= 60s)
+// while staying under the starter's 90s delivery watchdog timeout.
+const IN_FLIGHT_WINDOW_MS = 75_000;
 export const reserve = internalMutation({
   args: {
     appId: binding.appId,
+    site: v.optional(v.string()),
     deliveryId: v.string(),
     attempt: v.number(),
     digest: v.string(),
   },
   returns: v.union(v.object({ receipt }), v.object({ result })),
-  handler: async (ctx, { appId, deliveryId, attempt, digest }) => {
+  handler: async (ctx, { appId, site, deliveryId, attempt, digest }) => {
+    const app = await ctx.db.get("apps", appId);
+    if (
+      !app ||
+      app.state.kind !== "ready" ||
+      (site && app.state.convex.siteUrl !== site)
+    ) {
+      return {
+        result: { status: "failed" as const, code: "provider_disabled" },
+      };
+    }
     const last = await ctx.db
       .query("pushReceipts")
       .withIndex("by_delivery", (q) =>
@@ -75,15 +89,13 @@ export const reserve = internalMutation({
         (last.result.status !== "retry" || last.attempt >= attempt)
       )
         return { result: last.result };
-      if (
-        last.attempt >= attempt ||
-        (!last.result && last._creationTime + 45000 > Date.now())
-      )
+      const remaining = last._creationTime + IN_FLIGHT_WINDOW_MS - Date.now();
+      if (last.attempt >= attempt || (!last.result && remaining > 0))
         return {
           result: {
             status: "retry" as const,
             code: "in_flight",
-            retryAfterMs: 45000,
+            retryAfterMs: Math.max(5_000, remaining),
           },
         };
     }
@@ -205,6 +217,7 @@ export const relay = httpAction(async (ctx, request): Promise<Response> => {
   }
   const claim = await ctx.runMutation(internal.notifications.relay.reserve, {
     appId: target.appId,
+    site: issuer.replace(/\.cloud$/, ".site"),
     deliveryId: reportId,
     attempt: message.attempt,
     digest: await sha256Base64Url(body),

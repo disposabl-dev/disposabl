@@ -6,6 +6,7 @@ import { internalAction } from "../_generated/server";
 import { internalMutation } from "../functions";
 import { HttpError, sealSecret } from "../lib/core";
 import { appMachine } from "../machines";
+import { bumpNotificationConfigSeq } from "../notifications/internal";
 import { appConvexInfo, appErrorCode, appStage } from "../states";
 import { runAppSync } from "../connections/internal";
 import { createConvexProject, findExistingConvexProject, mintConvexDeployKeys, resolveConvexProject, verifyConvexToken } from "../lib/convex";
@@ -309,7 +310,8 @@ export const onStepComplete = internalMutation({
       if (res.status === "done") {
         const ready = await ctx.db.get("apps", appId);
         if (ready?.features.includes("notifications")) {
-          await ctx.scheduler.runAfter(0, internal.notifications.internal.configureGeneratedApp, { userId: ready.userId, appId });
+          const configSeq = await bumpNotificationConfigSeq(ctx, appId);
+          await ctx.scheduler.runAfter(0, internal.notifications.internal.configureGeneratedApp, { userId: ready.userId, appId, configSeq });
         }
         const [row, customGs] = await Promise.all([
           ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", appId).eq("provider", "androidPush")).unique(),
