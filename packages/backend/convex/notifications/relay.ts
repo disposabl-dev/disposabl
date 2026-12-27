@@ -9,8 +9,10 @@ import {
 import {
   validateContent,
   validateEndpoint,
+  validateReceipt,
 } from "@disposabl/kit/server/notifications/message";
 import {
+  notificationReceiptPath,
   pushRequest,
   relayUrl,
   result,
@@ -214,6 +216,20 @@ export const relay = httpAction(async (ctx, request): Promise<Response> => {
       return error(400);
     validateEndpoint(message.endpoint);
     validateContent(message.content);
+    validateReceipt(message.receiptToken, message.receiptUrl);
+    if (
+      message.receiptUrl !== undefined ||
+      message.receiptToken !== undefined
+    ) {
+      const expectedReceiptUrl =
+        issuer.replace(/\.cloud$/, ".site") + notificationReceiptPath;
+      if (
+        !message.receiptToken ||
+        message.receiptUrl !== expectedReceiptUrl ||
+        message.endpoint.platform !== "ios"
+      )
+        return error(400);
+    }
   } catch {
     return error(400);
   }

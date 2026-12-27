@@ -245,11 +245,28 @@ test("TestFlight requires production APNs even if sandbox is configured", async 
       environment: "production",
       token: "a".repeat(64),
     },
+    receiptToken: "tok_1234567890abcdef",
+    receiptUrl: "https://pulse-prod.convex.site/notifications/receipt",
   });
   expect(await (await send(await sign(ios), ios)).json()).toEqual({
     status: "failed",
     code: "check_apns_production",
   });
+  // Cross-origin or spoofed receiptUrl must be rejected with 400 before dispatching.
+  const spoofedReceipt = JSON.stringify({
+    ...JSON.parse(ios),
+    receiptUrl: "https://attacker.example/notifications/receipt",
+  });
+  expect((await send(await sign(spoofedReceipt), spoofedReceipt)).status).toBe(
+    400,
+  );
+  const partialReceipt = JSON.stringify({
+    ...JSON.parse(ios),
+    receiptUrl: undefined,
+  });
+  expect((await send(await sign(partialReceipt), partialReceipt)).status).toBe(
+    400,
+  );
   expect(requests.filter((x) => !x.endsWith("jwks.json"))).toEqual([]);
 });
 

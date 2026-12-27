@@ -12,12 +12,40 @@ index 0c0e6b3e2c2fb4f72f6259fdc1ce6bc35188811e..3d8c502dc64d5ddf43240c1ffe017bf1
      "./server/files/convex.config.js": "./server/files/convex.config.ts",
 diff --git a/server/notifications/message.ts b/server/notifications/message.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..89a064a9d1b322559143c06fa6c00b51dd68f910
+index 0000000000000000000000000000000000000000..b96ee49a9e31b6ca0cc9170326a840cb54f09a54
 --- /dev/null
 +++ b/server/notifications/message.ts
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,201 @@
 +import { ConvexError } from "convex/values";
-+import type { Content, Endpoint, Result } from "./schema";
++import {
++  notificationReceiptPath,
++  type Content,
++  type Endpoint,
++  type Result,
++} from "./schema";
++
++export type ReceiptContext = {
++  deliveryId: string;
++  receiptToken?: string;
++  receiptUrl?: string;
++};
++
++export function validateReceipt(receiptToken?: string, receiptUrl?: string) {
++  if (receiptToken !== undefined && !/^[A-Za-z0-9_-]{16,64}$/.test(receiptToken))
++    throw new ConvexError("Invalid receipt token.");
++  if (receiptUrl !== undefined) {
++    const url = parseUrl(receiptUrl, "Invalid receipt URL.");
++    if (
++      url.protocol !== "https:" ||
++      url.username ||
++      url.password ||
++      url.search ||
++      url.hash ||
++      url.pathname !== notificationReceiptPath
++    )
++      throw new ConvexError("Invalid receipt URL.");
++  }
++}
 +
 +function parseUrl(raw: string, message: string) {
 +  try {
@@ -92,11 +120,14 @@ index 0000000000000000000000000000000000000000..89a064a9d1b322559143c06fa6c00b51
 +  e: Endpoint,
 +  ttl: number,
 +  packageName?: string,
++  receipt?: ReceiptContext,
 +) {
 +  const { title, body, image, url, sound, badge, group, category, data } = c;
 +  const tag = c.collapseId ?? id;
-+  const custom = { notificationId: id, url, image, data };
-+  if (e.platform === "ios")
++  const deliveryId = receipt?.deliveryId;
++  const custom = { notificationId: id, deliveryId, url, image, data };
++  if (e.platform === "ios") {
++    const hasReceipt = Boolean(receipt?.receiptToken && receipt?.receiptUrl);
 +    return JSON.stringify({
 +      aps: {
 +        alert: { title, subtitle: c.subtitle, body },
@@ -104,12 +135,16 @@ index 0000000000000000000000000000000000000000..89a064a9d1b322559143c06fa6c00b51
 +        badge,
 +        category,
 +        "thread-id": group,
-+        "mutable-content": image ? 1 : undefined,
++        "mutable-content": image || hasReceipt ? 1 : undefined,
 +        "interruption-level": c.ios?.interruption,
 +        "relevance-score": c.ios?.relevance,
 +      },
 +      ...custom,
++      ...(hasReceipt
++        ? { receiptToken: receipt!.receiptToken, receiptUrl: receipt!.receiptUrl }
++        : {}),
 +    });
++  }
 +  if (e.platform === "android")
 +    return JSON.stringify({
 +      message: {
@@ -117,6 +152,7 @@ index 0000000000000000000000000000000000000000..89a064a9d1b322559143c06fa6c00b51
 +        notification: { title, body, image },
 +        data: {
 +          notificationId: id,
++          deliveryId,
 +          url,
 +          image,
 +          data: data && JSON.stringify(data),
@@ -141,7 +177,14 @@ index 0000000000000000000000000000000000000000..89a064a9d1b322559143c06fa6c00b51
 +        },
 +      },
 +    });
-+  return JSON.stringify({ title, body, tag, ...custom, ...c.web });
++  return JSON.stringify({
++    title,
++    body,
++    tag,
++    ...custom,
++    ...(receipt?.receiptToken ? { receiptToken: receipt.receiptToken } : {}),
++    ...c.web,
++  });
 +}
 +
 +export function classify(
@@ -176,16 +219,17 @@ index 0000000000000000000000000000000000000000..89a064a9d1b322559143c06fa6c00b51
 +}
 diff --git a/server/notifications/native.ts b/server/notifications/native.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb8a9acd5af579353ec5a7c54ab4e8a3e4ac63b8
+index 0000000000000000000000000000000000000000..fdb7b38d87be20cb9aa4d7bb934b5f4563b19723
 --- /dev/null
 +++ b/server/notifications/native.ts
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,141 @@
 +import { connect } from "node:http2";
 +import {
 +  classify,
 +  payload,
 +  validateContent,
 +  validateEndpoint,
++  validateReceipt,
 +} from "./message";
 +import type { PushRequest, Result } from "./schema";
 +
@@ -205,6 +249,7 @@ index 0000000000000000000000000000000000000000..cb8a9acd5af579353ec5a7c54ab4e8a3
 +  const { endpoint: e, content: c, expiresAt, notificationId } = req;
 +  validateEndpoint(e);
 +  validateContent(c);
++  validateReceipt(req.receiptToken, req.receiptUrl);
 +  const ttl = Math.ceil((expiresAt - Date.now()) / 1000);
 +  if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > 2419200)
 +    return { status: "failed", code: "invalid_ttl" };
@@ -214,6 +259,11 @@ index 0000000000000000000000000000000000000000..cb8a9acd5af579353ec5a7c54ab4e8a3
 +    e,
 +    ttl,
 +    auth.platform === "android" ? auth.packageName : undefined,
++    {
++      deliveryId: req.deliveryId,
++      receiptToken: req.receiptToken,
++      receiptUrl: req.receiptUrl,
++    },
 +  );
 +  if (Buffer.byteLength(body) > 4096)
 +    return { status: "failed", code: "payload_too_large" };
@@ -316,10 +366,10 @@ index 0000000000000000000000000000000000000000..cb8a9acd5af579353ec5a7c54ab4e8a3
 +}
 diff --git a/server/notifications/schema.ts b/server/notifications/schema.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..cbfd1bdeb028dfce656f37c330a81c281cf44d2f
+index 0000000000000000000000000000000000000000..ee673fe52202783bdf68990563c4689c4594bb0b
 --- /dev/null
 +++ b/server/notifications/schema.ts
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,192 @@
 +import { defineTable } from "convex/server";
 +import { v, type Infer } from "convex/values";
 +
@@ -395,6 +445,19 @@ index 0000000000000000000000000000000000000000..cbfd1bdeb028dfce656f37c330a81c28
 +  retryAfterMs: v.optional(v.number()),
 +});
 +export type Result = Infer<typeof result>;
++export const deliveryReceiptSource = v.union(
++  v.literal("web_push"),
++  v.literal("ios_extension"),
++  v.literal("foreground"),
++  v.literal("open"),
++);
++export type DeliveryReceiptSource = Infer<typeof deliveryReceiptSource>;
++export const platformKind = v.union(
++  v.literal("ios"),
++  v.literal("android"),
++  v.literal("web"),
++);
++export type PlatformKind = Infer<typeof platformKind>;
 +export const notificationTables = {
 +  notificationDevices: defineTable({
 +    owner: v.string(),
@@ -427,6 +490,7 @@ index 0000000000000000000000000000000000000000..cbfd1bdeb028dfce656f37c330a81c28
 +  notificationDeliveries: defineTable({
 +    notificationId: v.id("notifications"),
 +    deviceId: v.id("notificationDevices"),
++    platform: platformKind,
 +    state: v.union(
 +      v.object({
 +        kind: v.literal("queued"),
@@ -457,12 +521,28 @@ index 0000000000000000000000000000000000000000..cbfd1bdeb028dfce656f37c330a81c28
 +    .index("by_notification", ["notificationId"])
 +    .index("by_state_dueAt", ["state.kind", "state.dueAt"])
 +    .index("by_state_deadlineAt", ["state.kind", "state.deadlineAt"]),
++  notificationReceipts: defineTable({
++    notificationId: v.id("notifications"),
++    deliveryId: v.id("notificationDeliveries"),
++    deviceId: v.id("notificationDevices"),
++    owner: v.string(),
++    platform: platformKind,
++    tokenHashes: v.array(v.string()),
++    deliveredAt: v.optional(v.number()),
++    deliveredVia: v.optional(deliveryReceiptSource),
++    openedAt: v.optional(v.number()),
++    actionId: v.optional(v.string()),
++  })
++    .index("by_delivery", ["deliveryId"])
++    .index("by_notification_device", ["notificationId", "deviceId"])
++    .index("by_owner", ["owner"]),
 +  notificationKeys: defineTable({
 +    publicKey: v.string(),
 +    privateKey: v.string(),
 +  }),
 +};
 +
++export const notificationReceiptPath = "/notifications/receipt";
 +export const pushRequest = v.object({
 +  endpoint,
 +  content,
@@ -470,6 +550,8 @@ index 0000000000000000000000000000000000000000..cbfd1bdeb028dfce656f37c330a81c28
 +  notificationId: v.string(),
 +  deliveryId: v.string(),
 +  attempt: v.number(),
++  receiptToken: str,
++  receiptUrl: str,
 +});
 +export type PushRequest = Infer<typeof pushRequest>;
 +export const relayUrl = "https://www.disposabl.dev/api/notifications";
