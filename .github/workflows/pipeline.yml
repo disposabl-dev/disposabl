@@ -587,6 +587,8 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-v2-${{ runner.os }}-
       - *resolve-one-version
       - *cache-one-cli
       - name: Cache One native runtime and dex cache
@@ -596,6 +598,8 @@ jobs:
             ~/.one/native
             ~/.one/cache
           key: one-native-${{ runner.os }}-${{ matrix.platform }}-${{ steps.one-version.outputs.version }}-v1
+          restore-keys: |
+            one-native-${{ runner.os }}-${{ matrix.platform }}-
       - name: Cache macOS Sparkle toolchain
         if: matrix.platform == 'macos'
         uses: actions/cache@v5

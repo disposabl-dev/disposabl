@@ -62,7 +62,7 @@ export type AppPreviewVerification = {
   baseRef?: string
   baseSha?: string
   commitSha?: string
-  producer?: 'agent-peach' | 'agent-web' | 'dev-local' | 'ci-smoke'
+  producer?: 'agent-web' | 'dev-local' | 'ci-smoke'
   confidenceScore?: number
   mergeTier?: 'auto_merge' | 'auto_fix' | 'human_review'
   verdict?: 'held' | 'broken' | 'needs_human' | 'unverified'

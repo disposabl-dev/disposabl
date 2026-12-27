@@ -56,7 +56,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          published=$(npm view @disposabl/cli@latest --prefer-online --json 2>/dev/null || true)
+          published=""
+          for attempt in 1 2 3; do
+            err_file=$(mktemp)
+            if published=$(timeout 15 npm view @disposabl/cli@latest --prefer-online --fetch-retries=1 --fetch-timeout=5000 --json 2>"$err_file"); then
+              rm -f "$err_file"
+              break
+            fi
+            if grep -q "E404" "$err_file"; then
+              rm -f "$err_file"
+              published=""
+              break
+            fi
+            cat "$err_file" >&2
+            rm -f "$err_file"
+            if (( attempt == 3 )); then
+              echo "::error::Failed to query npm for @disposabl/cli@latest after 3 attempts"
+              exit 1
+            fi
+            sleep $((attempt * 3))
+          done
           version=$(printf '%s' "$published" | node ../../node_modules/@disposabl/kit/scripts/semver.mjs --allow-unrelated --paths ':(top)packages/cli' ':(top)packages/backend/platforms.generated.json')
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Pack the CLI
