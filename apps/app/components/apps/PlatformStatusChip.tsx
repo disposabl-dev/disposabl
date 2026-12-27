@@ -1,4 +1,4 @@
-import { Popover } from 'one/ui'
+import { Button, Popover } from 'one/ui'
 import { useState } from 'react'
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
@@ -33,9 +33,9 @@ export function PlatformStatusChip({
 
   if (!pending && !err)
     return (
-      <button type="button" className={CHIP} aria-label={ariaLabel} onClick={onReadyPress}>
+      <Button className={CHIP} aria-label={ariaLabel} onClick={onReadyPress}>
         {glyph}
-      </button>
+      </Button>
     )
 
   return (

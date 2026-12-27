@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from 'convex/react'
+import { Button as OneButton, Input } from 'one/ui'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@disposabl/kit/client/ui'
 import { cn } from '@disposabl/kit/client/ui/utils'
@@ -56,9 +57,8 @@ function LiveShareBody({ app }: { app: AppItem }) {
           {VIS.map(([val, lbl, desc, toast]) => {
             const on = vis === val
             return (
-              <button
+              <OneButton
                 key={val}
-                type="button"
                 role="radio"
                 aria-checked={on}
                 disabled={isBusy('vis')}
@@ -82,7 +82,7 @@ function LiveShareBody({ app }: { app: AppItem }) {
                   )
                 }}
                 className={cn(
-                  'flex min-h-[52px] w-full cursor-pointer items-center gap-3 border-0 border-b border-border px-2 py-3 text-left hover:bg-accent disabled:opacity-50',
+                  'flex min-h-[52px] w-full cursor-pointer items-center gap-3 border-0 border-b border-border px-2 py-3 text-left hover:bg-accent disabled:opacity-50 data-[disabled]:opacity-50',
                   on ? 'bg-muted' : 'bg-transparent',
                 )}
               >
@@ -91,7 +91,7 @@ function LiveShareBody({ app }: { app: AppItem }) {
                   <span className="text-sm font-medium text-foreground">{lbl}</span>
                   <span className="text-xs text-muted-foreground">{desc}</span>
                 </div>
-              </button>
+              </OneButton>
             )
           })}
         </div>
@@ -132,13 +132,13 @@ function LiveShareBody({ app }: { app: AppItem }) {
           className="flex flex-col gap-2"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <input
+            <Input
               type="email"
               required
               aria-label="Email address"
               placeholder="name@example.com"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onValueChange={setEmail}
               disabled={isBusy('inv')}
               className="min-h-11 min-w-0 flex-[1_1_200px] rounded-lg border border-input bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none disabled:opacity-50"
             />

@@ -1,5 +1,6 @@
 import { One, platform } from 'one'
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Button as OneButton } from 'one/ui'
+import { useMemo, useRef, useState } from 'react'
 import { Badge, Button } from '@disposabl/kit/client/ui'
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { resolveBinaryArtifactUrl, resolveStoreUrl } from '../../lib/appDistribution'
@@ -51,7 +52,7 @@ function MobileInstallModal(p: InstallProps) {
   const [choice, setChoice] = useState<ChoiceId>(() =>
     IS_MAC && p.onOpenNearby ? 'mac' : 'direct',
   )
-  const refs = useRef<Partial<Record<ChoiceId, HTMLButtonElement | null>>>({})
+  const refs = useRef<Partial<Record<ChoiceId, { focus?: () => void } | null>>>({})
   const canStore = !p.previewMode && Boolean(storeUrl)
   const ids: readonly ChoiceId[] = canStore ? ['direct', 'mac', 'store'] : ['direct', 'mac']
   const active: ChoiceId = !canStore && choice === 'store' ? 'direct' : choice
@@ -120,7 +121,7 @@ function MobileInstallModal(p: InstallProps) {
         ] as const)
       : []),
   ]
-  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+  const onKey = (e: { key: string; preventDefault: () => void }) => {
     const i = ids.indexOf(active)
     const n = ids.length
     const next = {
@@ -135,7 +136,7 @@ function MobileInstallModal(p: InstallProps) {
     e.preventDefault()
     hapticSelection()
     setChoice(ids[next]!)
-    refs.current[ids[next]!]?.focus()
+    refs.current[ids[next]!]?.focus?.()
   }
   const cta =
     active === 'direct'
@@ -172,11 +173,10 @@ function MobileInstallModal(p: InstallProps) {
                   : 'border-border bg-muted',
               )}
             >
-              <button
+              <OneButton
                 ref={(el) => {
-                  refs.current[id] = el
+                  refs.current[id] = el as { focus?: () => void } | null
                 }}
-                type="button"
                 role="radio"
                 aria-checked={sel}
                 tabIndex={sel ? 0 : -1}
@@ -197,7 +197,7 @@ function MobileInstallModal(p: InstallProps) {
                   </div>
                   <span className="text-xs leading-snug text-muted-foreground">{sub}</span>
                 </div>
-              </button>
+              </OneButton>
             </div>
           )
         })}

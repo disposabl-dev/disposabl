@@ -1,3 +1,4 @@
+import { Button, Input } from 'one/ui'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablLoader } from '../design/Brand'
@@ -261,15 +262,14 @@ export function LivePreview(p: LivePreviewProps) {
               {preset !== 'desktop' ? <span>{preset === 'mobile' ? '390px' : '768px'}</span> : null}
               {appearance !== 'system' ? <span>{appearance}</span> : null}
               {annotate ? (
-                <button
-                  type="button"
+                <Button
                   aria-label="Exit annotate mode"
                   onClick={() => p.onExitAnnotate?.()}
                   className={EXIT_PILL}
                 >
                   <span>Annotate</span>
                   <Glyph name="close" size={10} />
-                </button>
+                </Button>
               ) : null}
             </div>
           ) : null}
@@ -374,13 +374,13 @@ export function LivePreview(p: LivePreviewProps) {
                     />
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <input
+                    <Input
                       type="text"
                       value={note}
                       autoFocus
                       aria-label="Design fix note"
                       placeholder="Describe the design fix for the agent..."
-                      onChange={(e) => setNote(e.target.value)}
+                      onValueChange={setNote}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && note.trim()) {
                           e.preventDefault()

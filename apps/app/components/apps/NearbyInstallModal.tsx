@@ -1,4 +1,5 @@
 import { platform as currentPlatform } from 'one'
+import { Button } from 'one/ui'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Badge, Input } from '@disposabl/kit/client/ui'
 import { cn } from '@disposabl/kit/client/ui/utils'
@@ -37,8 +38,7 @@ const PickRow = (p: {
   onClick: () => void
   children: ReactNode
 }) => (
-  <button
-    type="button"
+  <Button
     onClick={p.onClick}
     className={cn(
       PICK_BASE,
@@ -47,7 +47,7 @@ const PickRow = (p: {
     )}
   >
     {p.children}
-  </button>
+  </Button>
 )
 
 type Props = AppModalProps & {

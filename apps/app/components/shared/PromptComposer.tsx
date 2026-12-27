@@ -1,5 +1,5 @@
 import { platform } from 'one'
-import { TextArea } from 'one/ui'
+import { Button, TextArea } from 'one/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cn } from '@disposabl/kit/client/ui/utils'
 import type { PendingAttachment } from '../../lib/attachments'
@@ -23,7 +23,7 @@ const CHIP_S =
 const RM =
   'inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-black/72 p-0 text-white active:opacity-80'
 const SEND =
-  'inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 transition-colors active:opacity-80 disabled:cursor-default disabled:opacity-40 sm:h-[38px] sm:w-[38px]'
+  'inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 transition-colors active:opacity-80 disabled:cursor-default disabled:opacity-40 data-[disabled]:opacity-40 sm:h-[38px] sm:w-[38px]'
 const SEND_OFF = 'bg-[light-dark(rgba(16,26,50,0.07),rgba(248,245,239,0.1))] text-ds-ink-muted'
 const INPUT =
   'box-border w-full resize-none border-0 bg-transparent p-0 font-sans leading-normal text-ds-ink caret-ds-ink placeholder:text-ds-ink-muted focus:outline-none'
@@ -144,8 +144,7 @@ export function PromptComposer(p: Props) {
                     <span className="max-w-[120px] min-w-0 truncate text-xs">{a.filename}</span>
                   </>
                 )}
-                <button
-                  type="button"
+                <Button
                   aria-label={`Remove ${a.filename}`}
                   className={cn(RM, a.kind === 'image' && 'absolute -top-[5px] -end-[5px]')}
                   onClick={() => {
@@ -154,7 +153,7 @@ export function PromptComposer(p: Props) {
                   }}
                 >
                   <Glyph name="close" size={12} />
-                </button>
+                </Button>
               </div>
             ))}
           </div>
@@ -192,15 +191,14 @@ export function PromptComposer(p: Props) {
               size={38}
               onPress={() => void voice.toggle()}
             />
-            <button
-              type="button"
+            <Button
               aria-label={p.sendLabel}
               disabled={!landing && !canSubmit}
               onClick={() => void submit()}
               className={cn(SEND, canSubmit ? 'bg-ds-accent text-ds-accent-ink' : SEND_OFF)}
             >
               {p.sending ? <DisposablInlineLoader /> : <Glyph name="send" size={15.5} />}
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -215,9 +213,8 @@ export function PromptComposer(p: Props) {
         aria-label={landing ? 'Starter prompts' : undefined}
       >
         {STARTER_IDEAS.map((idea) => (
-          <button
+          <Button
             key={idea.id}
-            type="button"
             className={landing ? CHIP_L : CHIP_S}
             onClick={() => {
               if (!landing) hapticSelection()
@@ -226,7 +223,7 @@ export function PromptComposer(p: Props) {
           >
             {!landing ? <Glyph name={idea.icon} size={14} /> : null}
             {idea.label}
-          </button>
+          </Button>
         ))}
       </div>
     </>

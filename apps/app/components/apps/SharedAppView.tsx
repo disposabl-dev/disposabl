@@ -1,5 +1,6 @@
 import { useQuery } from 'convex/react'
 import { Link } from 'one'
+import { Button } from 'one/ui'
 import { useMemo } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { AppItem, PlatformKey } from '../../lib/types'
@@ -69,13 +70,12 @@ function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedde
         <p className={STATE_SUB_CLASS}>This app is private or the link is no longer available.</p>
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           {embedded ? (
-            <button
-              type="button"
+            <Button
               className="inline-flex min-h-11 sm:min-h-9 cursor-pointer items-center justify-center rounded-lg border-0 bg-ds-inverse px-4 text-[13px] font-medium text-ds-inverse-ink hover:opacity-90 active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
               onClick={() => selectApp(null, true)}
             >
               Back to Apps
-            </button>
+            </Button>
           ) : (
             <>
               <a
