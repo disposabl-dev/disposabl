@@ -1,9 +1,55 @@
 import type { Id } from "../_generated/dataModel";
-import { HttpError, sealSecret, unsealSecret } from "./core";
+import { credentials, HttpError, keyBytes, sealSecret, unsealSecret, type Provider } from "./core";
 
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 export type OAuthTokensUpdate = { accessToken: string; refreshToken?: string; expiresAt?: number };
 export type OAuthTokenResponse = OAuthTokensUpdate & { scopes: string[] };
+
+export function oauthFlowUrl(
+  provider: Provider,
+  authUrl: string,
+  state: string,
+  extra?: Record<string, string>,
+) {
+  keyBytes();
+  const { client_id, redirect_uri } = credentials(provider);
+  return {
+    url: `${authUrl}?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", ...extra, state })}`,
+  };
+}
+
+export const timedFetch = (url: string, init: RequestInit = {}, timeoutMs = 30_000) =>
+  fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) }).catch(
+    () => null,
+  );
+
+export const bearerHeaders = (token: string, json = false): Record<string, string> => ({
+  Authorization: `Bearer ${token}`,
+  Accept: "application/json",
+  ...(json && { "Content-Type": "application/json" }),
+});
+
+export async function fetchJson<T>(
+  url: string,
+  opts: { token: string; method?: string; body?: unknown; timeoutMs?: number },
+): Promise<{ ok: boolean; status: number; data: T | null } | null> {
+  const hasBody = opts.body !== undefined;
+  const res = await timedFetch(
+    url,
+    {
+      method: opts.method ?? (hasBody ? "POST" : "GET"),
+      headers: bearerHeaders(opts.token, hasBody),
+      ...(hasBody && { body: JSON.stringify(opts.body) }),
+    },
+    opts.timeoutMs,
+  );
+  if (!res) return null;
+  return {
+    ok: res.ok,
+    status: res.status,
+    data: (await res.json().catch(() => null)) as T | null,
+  };
+}
 
 export async function postOAuthToken(opts: {
   url: string;
@@ -12,17 +58,19 @@ export async function postOAuthToken(opts: {
   headers?: Record<string, string>;
   timeoutMs?: number;
 }): Promise<OAuthTokenResponse | null> {
-  const res = await fetch(opts.url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-      ...opts.headers,
+  const res = await timedFetch(
+    opts.url,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+        ...opts.headers,
+      },
+      body: opts.body,
     },
-    body: opts.body,
-    redirect: "error",
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
-  }).catch(() => null);
+    opts.timeoutMs ?? 15_000,
+  );
   if (!res || (!res.ok && ![400, 401, 403].includes(res.status)))
     throw new HttpError(`${opts.providerLabel} OAuth unavailable. Retry later.`, 502);
   if (!res.ok) return null;

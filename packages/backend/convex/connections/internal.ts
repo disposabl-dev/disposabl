@@ -322,25 +322,29 @@ export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accou
     appleAuth: appleAuth ? { teamId: appleAuth.teamId, keyId: appleAuth.keyId } : null,
     googleAuth: googleAuth ? { clientId: googleAuth.clientId } : null,
     apple: apple
-      ? (defined({
+      ? {
           issuerId: apple.issuerId,
           keyId: apple.keyId,
-          iosCert: apple.iosCert && {
-            sha1: apple.iosCert.sha1,
-            expiresAt: apple.iosCert.expiresAt,
-          },
-          macosCert: apple.macosCert && {
-            identity: apple.macosCert.identity,
-            expiresAt: apple.macosCert.expiresAt,
-          },
-        }) as NonNullable<Infer<typeof accountView>["apple"]>)
+          ...defined({
+            iosCert: apple.iosCert && {
+              sha1: apple.iosCert.sha1,
+              expiresAt: apple.iosCert.expiresAt,
+            },
+            macosCert: apple.macosCert && {
+              identity: apple.macosCert.identity,
+              expiresAt: apple.macosCert.expiresAt,
+            },
+          }),
+        }
       : null,
     apns: apns
-      ? (defined({
+      ? {
           teamId: apns.teamId,
-          production: apns.production && { keyId: apns.production.keyId },
-          sandbox: apns.sandbox && { keyId: apns.sandbox.keyId },
-        }) as NonNullable<Infer<typeof accountView>["apns"]>)
+          ...defined({
+            production: apns.production && { keyId: apns.production.keyId },
+            sandbox: apns.sandbox && { keyId: apns.sandbox.keyId },
+          }),
+        }
       : null,
     play: play ? { clientEmail: play.clientEmail } : null,
   };
@@ -397,8 +401,7 @@ async function patchOAuthTokens(
     [field]: {
       ...curr,
       accessToken: args.accessToken,
-      ...(args.refreshToken !== undefined && { refreshToken: args.refreshToken }),
-      ...(args.expiresAt !== undefined && { expiresAt: args.expiresAt }),
+      ...defined({ refreshToken: args.refreshToken, expiresAt: args.expiresAt }),
     },
   });
   return true;
@@ -625,7 +628,7 @@ export const updateGithubTokens = internalMutation({
     const saved = await readAccount(ctx, userId);
     if (saved?.github?.installationId === installationId)
       await ctx.db.patch("connections", saved._id, {
-        github: { ...saved.github, userToken, ...(refreshToken !== undefined && { refreshToken }) },
+        github: { ...saved.github, userToken, ...defined({ refreshToken }) },
       });
     return null;
   },
@@ -904,23 +907,23 @@ export const disconnect = platform.internalMutation({
     if (!saved) return null;
     const certKey =
       slot === "appleIosCert" ? "iosCert" : slot === "appleMacosCert" ? "macosCert" : null;
-    let clearedApns = false;
     if (certKey) {
       if (saved.apple?.[certKey])
         await ctx.db.patch("connections", saved._id, {
           apple: { ...saved.apple, [certKey]: undefined },
         });
-    } else if (slot === "apnsProduction" || slot === "apnsSandbox") {
-      if (saved.apns) {
-        const next = {
-          ...saved.apns,
-          [slot === "apnsProduction" ? "production" : "sandbox"]: undefined,
-        };
-        clearedApns = !next.production && !next.sandbox;
-        await ctx.db.patch("connections", saved._id, { apns: clearedApns ? undefined : next });
-      }
+      return null;
+    }
+    let clearedApns = slot === "apns";
+    if (slot === "apnsProduction" || slot === "apnsSandbox") {
+      if (!saved.apns) return null;
+      const next = {
+        ...saved.apns,
+        [slot === "apnsProduction" ? "production" : "sandbox"]: undefined,
+      };
+      clearedApns = !next.production && !next.sandbox;
+      await ctx.db.patch("connections", saved._id, { apns: clearedApns ? undefined : next });
     } else {
-      clearedApns = slot === "apns";
       await ctx.db.patch("connections", saved._id, { [slot]: undefined });
     }
     if (slot === "googleCloud" || clearedApns)
@@ -931,6 +934,9 @@ export const disconnect = platform.internalMutation({
     return null;
   },
 });
+
+const resolveDisabledFlag = (disabled: boolean | undefined, clearWhenUnset: boolean) =>
+  disabled !== undefined ? disabled || null : clearWhenUnset ? null : undefined;
 
 export const setApp = platform.internalAction({
   platforms: true,
@@ -971,23 +977,9 @@ export const setApp = platform.internalAction({
       appId,
       ...defined({
         appleAuth: aAuth,
-        appleAuthDisabled:
-          appleAuthDisabled !== undefined
-            ? appleAuthDisabled
-              ? true
-              : null
-            : aAuth !== undefined
-              ? null
-              : undefined,
+        appleAuthDisabled: resolveDisabledFlag(appleAuthDisabled, aAuth !== undefined),
         googleAuth: gAuth,
-        googleAuthDisabled:
-          googleAuthDisabled !== undefined
-            ? googleAuthDisabled
-              ? true
-              : null
-            : gAuth
-              ? null
-              : undefined,
+        googleAuthDisabled: resolveDisabledFlag(googleAuthDisabled, Boolean(gAuth)),
         androidKeystore: ks,
       }),
     });

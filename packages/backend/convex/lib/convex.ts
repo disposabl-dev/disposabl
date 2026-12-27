@@ -1,17 +1,10 @@
 import { ConvexError } from "convex/values";
 import { z } from "zod/mini";
 import type { Doc, Id } from "../_generated/dataModel";
-import {
-  credentials,
-  ensure,
-  HttpError,
-  keyBytes,
-  positiveId,
-  sealSecret,
-  unsealSecret,
-} from "./core";
+import { credentials, ensure, HttpError, positiveId, sealSecret, unsealSecret } from "./core";
 import { SCOPES } from "./crypto";
 import type { SecretChange } from "./github";
+import { bearerHeaders, oauthFlowUrl, postOAuthToken, timedFetch } from "./oauth";
 
 const API = "https://api.convex.dev",
   TEAM = z.object({ type: z.literal("teamToken"), teamId: positiveId });
@@ -51,12 +44,8 @@ export const CONVEX_FREE_PROJECT_LIMIT = 40;
 export const convexConnectionKey = (conn: Doc<"connections">["convex"]) => conn?.accessToken;
 export const appConvex = (app: Doc<"apps">) =>
   "convex" in app.state ? app.state.convex : undefined;
-export const convexConnectionUrl = (state: string) => {
-  keyBytes();
-  const { client_id, redirect_uri } = credentials("convex");
-  return `https://dashboard.convex.dev/oauth/authorize/team?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", state })}`;
-};
-export const convexFlowUrl = (state: string) => ({ url: convexConnectionUrl(state) });
+export const convexFlowUrl = (state: string) =>
+  oauthFlowUrl("convex", "https://dashboard.convex.dev/oauth/authorize/team", state);
 
 function parseConvexError(raw: string, status: number): { code?: string; message: string } {
   if (!raw.trim()) return { message: `HTTP ${status}` };
@@ -77,91 +66,95 @@ const readTaggedError = async (res: Response) => {
   const { code, message } = parseConvexError(await res.text().catch(() => ""), res.status);
   return { message, tagged: code ? `${code}: ${message}` : message };
 };
-const timedFetch = (url: string, init: RequestInit, timeoutMs = 30_000) =>
-  fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) }).catch(
-    () => null,
-  );
-const bearer = (token: string, json = false) => ({
-  Authorization: `Bearer ${token}`,
-  ...(json ? { "Content-Type": "application/json" } : { Accept: "application/json" }),
-});
+const convexAuthExpiredMsg = (tagged: string) =>
+  `Convex authorization expired (${tagged}). Reconnect Convex via connections/startFlow.`;
 
-async function convexOAuthJson(path: string, init: RequestInit) {
-  const res = await timedFetch(API + path, init, 15_000);
-  if ((path === "/oauth/token" ? [400, 401, 403] : [401, 403]).includes(res?.status ?? 0))
-    return null;
-  if (!res?.ok) {
-    const msg = res ? (await readTaggedError(res)).message : "Convex unavailable. Retry later.";
-    if (res && res.status >= 400 && res.status < 500) throw new ConvexError(msg);
-    throw new HttpError(msg, 502);
+async function checkConvexFailure(
+  res: Response | null,
+  apiLabel: string,
+  onAmbiguous?: () => Promise<void>,
+): Promise<{ status: number; message: string; tagged: string } | null> {
+  if (!res) {
+    await onAmbiguous?.();
+    throw new HttpError(`${apiLabel} unavailable.`, 502);
   }
-  const data = await res.json().catch(() => null);
-  ensure(data, "Convex unavailable. Retry later.", 502);
-  return data;
+  if (res.ok) return null;
+  const { message, tagged } = await readTaggedError(res);
+  if (res.status === 429 || res.status >= 500) {
+    await onAmbiguous?.();
+    throw new HttpError(`${apiLabel} failed (HTTP ${res.status}): ${message}`, 502);
+  }
+  return { status: res.status, message, tagged };
 }
 
 export async function verifyTeam(code: string, userId: Id<"users">) {
-  const token = (
-    await convexOAuthJson("/oauth/token", {
-      method: "POST",
-      body: new URLSearchParams({
-        ...credentials("convex"),
-        grant_type: "authorization_code",
-        code,
-      }),
-      headers: { Accept: "application/json" },
-    })
-  )?.access_token;
-  ensure(typeof token === "string", "Convex authorization failed.");
+  const tokens = await postOAuthToken({
+    url: `${API}/oauth/token`,
+    body: new URLSearchParams({
+      ...credentials("convex"),
+      grant_type: "authorization_code",
+      code,
+    }),
+    providerLabel: "Convex",
+  });
+  ensure(tokens, "Convex authorization failed.");
+  const token = tokens.accessToken;
   const teamSlug = /^team:([a-zA-Z0-9_-]+)\|[^|\s]+$/.exec(token)?.[1];
-  const teamId = teamSlug
-    ? TEAM.safeParse(
-        await convexOAuthJson("/v1/token_details", {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-      ).data?.teamId
-    : undefined;
   ensure(teamSlug, "Convex did not return a valid team token.");
+  const details = await convexApi<unknown>("/v1/token_details", token, undefined, 15_000);
+  if (!details.ok && details.status !== 401 && details.status !== 403)
+    throw new ConvexError(details.message);
+  const teamId = details.ok ? TEAM.safeParse(details.data).data?.teamId : undefined;
   ensure(teamId, "Authorize access to a Convex team.");
   return { teamId, teamSlug, accessToken: await sealSecret(userId, `convex:${teamId}`, token) };
 }
 
-async function convexApi<T>(path: string, init: RequestInit): Promise<ConvexResult<T>> {
-  const res = await timedFetch(API + path, init);
-  if (!res) throw new HttpError("Convex Management API unavailable.", 502);
-  if (!res.ok) {
-    const { message, tagged } = await readTaggedError(res);
-    if (res.status === 429 || res.status >= 500)
-      throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${message}`, 502);
-    if (res.status === 401)
+async function convexApi<T>(
+  path: string,
+  token: string,
+  body?: unknown,
+  timeoutMs?: number,
+): Promise<ConvexResult<T>> {
+  const hasBody = body !== undefined;
+  const res = await timedFetch(
+    API + path,
+    {
+      headers: bearerHeaders(token, hasBody),
+      ...(hasBody && { method: "POST", body: JSON.stringify(body) }),
+    },
+    timeoutMs,
+  );
+  const err = await checkConvexFailure(res, "Convex Management API");
+  if (err) {
+    if (err.status === 401)
       return {
         ok: false,
         errorCode: "convex_auth_revoked",
-        status: res.status,
-        message: `Convex authorization expired (${tagged}). Reconnect Convex via connections/startFlow.`,
+        status: err.status,
+        message: convexAuthExpiredMsg(err.tagged),
       };
-    if (res.status === 402 || PROJECT_LIMIT_RE.test(tagged))
+    if (err.status === 402 || PROJECT_LIMIT_RE.test(err.tagged))
       return {
         ok: false,
         errorCode: "convex_project_limit",
-        status: res.status,
-        message: `Convex project limit reached (${tagged}). Delete an unused Convex project or upgrade your Convex plan, then call retryCreate to resume.`,
+        status: err.status,
+        message: `Convex project limit reached (${err.tagged}). Delete an unused Convex project or upgrade your Convex plan, then call retryCreate to resume.`,
       };
-    if (res.status === 403)
+    if (err.status === 403)
       return {
         ok: false,
         errorCode: "convex_permission_denied",
-        status: res.status,
-        message: `Convex denied the request (${tagged}). Verify your Convex team access or reconnect via connections/startFlow.`,
+        status: err.status,
+        message: `Convex denied the request (${err.tagged}). Verify your Convex team access or reconnect via connections/startFlow.`,
       };
     return {
       ok: false,
       errorCode: "convex_error",
-      status: res.status,
-      message: `Convex rejected the request (HTTP ${res.status}): ${tagged}`,
+      status: err.status,
+      message: `Convex rejected the request (HTTP ${err.status}): ${err.tagged}`,
     };
   }
-  const data = (await res.json().catch(() => null)) as T | null;
+  const data = (await res!.json().catch(() => null)) as T | null;
   if (data === null) throw new HttpError("Convex returned an invalid JSON response.", 502);
   return { ok: true, data };
 }
@@ -178,9 +171,7 @@ export async function verifyConvexToken(
       message:
         "Saved Convex credentials could not be read. Reconnect Convex via connections/startFlow.",
     };
-  const details = await convexApi<unknown>("/v1/token_details", {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const details = await convexApi<unknown>("/v1/token_details", token);
   if (!details.ok)
     return details.errorCode === "convex_permission_denied"
       ? { ok: false, errorCode: "convex_auth_revoked", message: details.message }
@@ -203,7 +194,7 @@ async function resolveDeploymentName(
   if (typeof initial === "string" && DEPLOY_RE.test(initial)) return { ok: true, data: initial };
   const dep = await convexApi<{ name?: unknown }>(
     `/v1/projects/${projectId}/deployment?defaultProd=true`,
-    { headers: { Authorization: `Bearer ${token}` } },
+    token,
   );
   if (!dep.ok) return dep;
   if (typeof dep.data.name !== "string" || !DEPLOY_RE.test(dep.data.name))
@@ -228,9 +219,7 @@ export async function countConvexTeamProjects(
   teamId: number,
 ): Promise<{ count: number; hasMore: boolean } | null> {
   try {
-    const listed = await convexApi<unknown>(`/v1/teams/${teamId}/projects?limit=100`, {
-      headers: bearer(token),
-    });
+    const listed = await convexApi<unknown>(`/v1/teams/${teamId}/projects?limit=100`, token);
     if (!listed.ok) return null;
     const { rows, hasMore } = extractProjectRows(listed.data);
     return { count: rows.length, hasMore };
@@ -246,9 +235,7 @@ export async function findExistingConvexProject(
   createdAfterMs: number,
   excludeProjectIds: ReadonlySet<number>,
 ): Promise<ConvexProjectInfo | null> {
-  const listed = await convexApi<unknown>(`/v1/teams/${teamId}/projects`, {
-    headers: bearer(token),
-  });
+  const listed = await convexApi<unknown>(`/v1/teams/${teamId}/projects`, token);
   if (!listed.ok) return null;
   const target = slug.toLowerCase();
   const match = extractProjectRows(listed.data).rows.find((item) => {
@@ -308,11 +295,8 @@ export async function createConvexProject(
 ): Promise<ConvexResult<{ projectId: number; deploymentName?: string }>> {
   const created = await convexApi<{ id?: unknown; projectId?: unknown; deploymentName?: unknown }>(
     `/v1/teams/${teamId}/create_project`,
-    {
-      method: "POST",
-      headers: bearer(token, true),
-      body: JSON.stringify({ projectName: slug, deploymentType: "prod" }),
-    },
+    token,
+    { projectName: slug, deploymentType: "prod" },
   );
   if (!created.ok) return created;
   const projectId = positiveId.safeParse(created.data.id ?? created.data.projectId).data;
@@ -329,18 +313,19 @@ export async function mintConvexDeployKeys(
   convex: ConvexProjectInfo,
   opts: { prod: boolean; preview: boolean },
 ): Promise<ConvexResult<{ deployKey?: string; previewDeployKey?: string }>> {
-  const headers = bearer(token, true);
   const [prod, preview] = await Promise.all([
     opts.prod
       ? convexApi<{ deployKey?: unknown }>(
           `/v1/deployments/${convex.deploymentName}/create_deploy_key`,
-          { method: "POST", headers, body: JSON.stringify({ name: "github-actions-production" }) },
+          token,
+          { name: "github-actions-production" },
         )
       : null,
     opts.preview
       ? convexApi<{ previewDeployKey?: unknown }>(
           `/v1/projects/${convex.projectId}/create_preview_deploy_key`,
-          { method: "POST", headers, body: JSON.stringify({ name: "github-actions-preview" }) },
+          token,
+          { name: "github-actions-preview" },
         )
       : null,
   ]);
@@ -383,7 +368,7 @@ async function setConvexPreviewDeploymentPaused(
   if (!tokenRes.ok) throw new ConvexError(`[${tokenRes.errorCode}] ${tokenRes.message}`);
   const listed = await convexApi<unknown>(
     `/v1/projects/${projectId}/list_deployments?deploymentType=preview`,
-    { headers: bearer(tokenRes.data) },
+    tokenRes.data,
   );
   if (!listed.ok) {
     if (paused && listed.status === 404) return;
@@ -422,25 +407,18 @@ async function setConvexPreviewDeploymentPaused(
     `${targetOrigin}/api/v1/${paused ? "pause_deployment" : "unpause_deployment"}`,
     { method: "POST", headers: { Authorization: `Convex ${tokenRes.data}` } },
   );
-  if (!res) throw new HttpError("Convex deployment API unavailable.", 502);
-  if (!res.ok) {
-    const { message, tagged } = await readTaggedError(res);
-    if (res.status === 429 || res.status >= 500)
-      throw new HttpError(`Convex deployment API failed (HTTP ${res.status}): ${message}`, 502);
-    if (res.status === 401)
-      throw new ConvexError(
-        `Convex authorization expired (${tagged}). Reconnect Convex via connections/startFlow.`,
-      );
-    if (res.status === 404) {
-      if (paused) return;
-      throw new ConvexError(
-        "Convex preview deployment no longer exists. Push a commit or re-run the preview workflow to recreate it.",
-      );
-    }
+  const err = await checkConvexFailure(res, "Convex deployment API");
+  if (!err) return;
+  if (err.status === 401) throw new ConvexError(convexAuthExpiredMsg(err.tagged));
+  if (err.status === 404) {
+    if (paused) return;
     throw new ConvexError(
-      `Convex rejected ${paused ? "pausing" : "resuming"} the preview deployment (HTTP ${res.status}): ${tagged}`,
+      "Convex preview deployment no longer exists. Push a commit or re-run the preview workflow to recreate it.",
     );
   }
+  throw new ConvexError(
+    `Convex rejected ${paused ? "pausing" : "resuming"} the preview deployment (HTTP ${err.status}): ${err.tagged}`,
+  );
 }
 
 export const pauseConvexDeployment = (
@@ -467,29 +445,19 @@ export async function deleteConvexProject(
   await hooks?.beforeDelete?.();
   const res = await timedFetch(`${API}/v1/projects/${projectId}/delete`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${tokenRes.data}` },
+    headers: bearerHeaders(tokenRes.data),
   });
-  if (!res) {
-    await hooks?.onAmbiguous?.();
-    throw new HttpError("Convex Management API unavailable.", 502);
-  }
-  if (res.status === 404) return false;
-  if (!res.ok) {
-    const { message, tagged } = await readTaggedError(res);
-    if (res.status === 429 || res.status >= 500) {
-      await hooks?.onAmbiguous?.();
-      throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${message}`, 502);
-    }
-    if (res.status === 400 && /not\s*found|already\s+deleted/i.test(tagged)) return false;
-    if (res.status === 401)
-      throw new ConvexError(
-        `Convex authorization expired (${tagged}). Reconnect Convex via connections/startFlow.`,
-      );
-    throw new ConvexError(
-      `Convex rejected deleting project ${projectId} (HTTP ${res.status}): ${tagged}`,
-    );
-  }
-  return true;
+  const err = await checkConvexFailure(res, "Convex Management API", hooks?.onAmbiguous);
+  if (!err) return true;
+  if (
+    err.status === 404 ||
+    (err.status === 400 && /not\s*found|already\s+deleted/i.test(err.tagged))
+  )
+    return false;
+  if (err.status === 401) throw new ConvexError(convexAuthExpiredMsg(err.tagged));
+  throw new ConvexError(
+    `Convex rejected deleting project ${projectId} (HTTP ${err.status}): ${err.tagged}`,
+  );
 }
 
 export async function updateConvexDeploymentEnvVars(
@@ -507,14 +475,11 @@ export async function updateConvexDeploymentEnvVars(
       body: JSON.stringify({ changes }),
     },
   );
-  if (!res) throw new HttpError("Convex deployment unavailable. Retry later.", 502);
-  if (res.status === 401 || res.status === 403)
+  const err = await checkConvexFailure(res, "Convex deployment");
+  if (!err) return;
+  if (err.status === 401 || err.status === 403)
     throw new ConvexError("Convex rejected the production deploy key.");
-  if (!res.ok) {
-    const msg = (await readTaggedError(res)).message;
-    if (res.status >= 400 && res.status < 500) throw new ConvexError(msg);
-    throw new HttpError(msg, 502);
-  }
+  throw new ConvexError(err.message);
 }
 
 export async function resolveDeployKey(
@@ -599,7 +564,7 @@ export const listConvexCustomDomains = (
 ): Promise<ConvexDomainOpResult<ConvexCustomDomain[]>> =>
   convexDomainFetch(
     deploymentPath(deploymentName, "custom_domains"),
-    { method: "GET", headers: bearer(token) },
+    { method: "GET", headers: bearerHeaders(token) },
     {
       errorFallback: (s) => `Convex returned HTTP ${s}.`,
       onOk: async (res) => {
@@ -627,7 +592,7 @@ export const createConvexCustomDomain = (
     deploymentPath(deploymentName, "create_custom_domain"),
     {
       method: "POST",
-      headers: bearer(token, true),
+      headers: bearerHeaders(token, true),
       body: JSON.stringify({ domain, requestDestination }),
     },
     {
@@ -646,7 +611,7 @@ export const validateConvexCustomDomains = (
 ): Promise<ConvexDomainOpResult<true>> =>
   convexDomainFetch(
     deploymentPath(deploymentName, "validate_custom_domains"),
-    { method: "POST", headers: { Authorization: `Bearer ${token}` } },
+    { method: "POST", headers: bearerHeaders(token) },
     { errorFallback: (s) => `Convex domain validation failed (HTTP ${s}).` },
   );
 
@@ -660,7 +625,7 @@ export const deleteConvexCustomDomain = (
     deploymentPath(deploymentName, "delete_custom_domain"),
     {
       method: "POST",
-      headers: bearer(token, true),
+      headers: bearerHeaders(token, true),
       body: JSON.stringify({ domain, requestDestination }),
     },
     {

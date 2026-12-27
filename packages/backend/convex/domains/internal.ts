@@ -224,7 +224,7 @@ const readAppHostDomain = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">, hostnam
 async function requireConvexToken(
   userId: Id<"users">,
   account: Doc<"connections"> | null,
-  missingMsg: string,
+  missingMsg = 'Convex is not connected. Call connections/startFlow with provider="convex" first.',
 ) {
   ensure(account?.convex, missingMsg, 400);
   const res = await verifyConvexToken(userId, account.convex);
@@ -240,6 +240,14 @@ async function listConvexSiteDomainOrThrow(
   const res = await listConvexCustomDomains(token, deploymentName);
   if (!res.ok) throw formatConvexDomainError(res);
   return findConvexSiteDomain(res.data, hostname);
+}
+
+async function ensureConvexSiteDomain(token: string, deploymentName: string, hostname: string) {
+  const existing = await listConvexSiteDomainOrThrow(token, deploymentName, hostname);
+  if (existing) return { existing, created: false };
+  const created = await createConvexCustomDomain(token, deploymentName, hostname, "convexSite");
+  if (!created.ok) throw formatConvexDomainError(created);
+  return { existing: undefined, created: !created.data.alreadyExists };
 }
 
 async function findOtherPrimaryVerified(
@@ -619,31 +627,20 @@ export async function searchDomainsImpl(
   const results = await Promise.all(
     candidates.map(async ({ domain, tld }) => {
       const fb = DEFAULT_TLD_PRICES_CENTS[tld] ?? null,
-        entry = cfMap?.get(domain.toLowerCase());
-      if (entry?.supported) {
-        usedCloudflare = true;
-        return {
-          domain,
-          tld,
-          available: entry.available,
-          priceCents: entry.priceCents ?? fb?.regCents ?? null,
-          renewalPriceCents: entry.renewalPriceCents ?? fb?.renewCents ?? null,
-          currency: "USD" as const,
-          premium: entry.premium,
-          purchasable: entry.available === "available",
-          buyUrl: CLOUDFLARE_REGISTER_URL,
-        };
-      }
-      const available: DomainAvailability = (await checkAvailabilityViaDnsThenRdap(domain, tld))
-        .available;
+        entry = cfMap?.get(domain.toLowerCase()),
+        cfHit = entry?.supported ? entry : null;
+      if (cfHit) usedCloudflare = true;
+      const available: DomainAvailability = cfHit
+        ? cfHit.available
+        : (await checkAvailabilityViaDnsThenRdap(domain, tld)).available;
       return {
         domain,
         tld,
         available,
-        priceCents: fb?.regCents ?? null,
-        renewalPriceCents: fb?.renewCents ?? null,
+        priceCents: cfHit?.priceCents ?? fb?.regCents ?? null,
+        renewalPriceCents: cfHit?.renewalPriceCents ?? fb?.renewCents ?? null,
         currency: "USD" as const,
-        premium: false,
+        premium: cfHit?.premium ?? false,
         purchasable: available === "available",
         buyUrl: CLOUDFLARE_REGISTER_URL,
       };
@@ -658,12 +655,12 @@ export async function searchDomainsImpl(
   };
 }
 
-export async function linkDomainImpl(
+async function loadLinkContext(
   ctx: ActionCtx,
   userId: Id<"users">,
   appId: Id<"apps">,
   rawDomain: string,
-): Promise<PresentedDomain> {
+) {
   const hostname = normalizeDomain(rawDomain),
     parts = parseDomainParts(hostname);
   const linkCtx = await ctx.runQuery(internal.domains.internal.getLinkContext, {
@@ -674,20 +671,22 @@ export async function linkDomainImpl(
   ensure(linkCtx, "App not found.", 404);
   if (linkCtx.conflictOtherApp)
     throw new ConvexError(`"${hostname}" is already linked to another app.`);
+  return { hostname, parts, linkCtx };
+}
+
+export async function linkDomainImpl(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  appId: Id<"apps">,
+  rawDomain: string,
+): Promise<PresentedDomain> {
+  const { hostname, parts, linkCtx } = await loadLinkContext(ctx, userId, appId, rawDomain);
   if (linkCtx.existing?.state.kind === "verified") return presentDomain(linkCtx.existing);
-  const token = await requireConvexToken(
-    userId,
-    linkCtx.account,
-    'Convex is not connected. Call connections/startFlow with provider="convex" first.',
-  );
+  const token = await requireConvexToken(userId, linkCtx.account);
   const deploymentName = requireAppDeploymentName(linkCtx.app);
-  const preMatch = await listConvexSiteDomainOrThrow(token, deploymentName, hostname),
+  const { existing: preMatch } = await ensureConvexSiteDomain(token, deploymentName, hostname),
     alreadyOnConvex = Boolean(preMatch),
     alreadyVerified = preMatch?.verificationTime != null;
-  if (!alreadyOnConvex) {
-    const created = await createConvexCustomDomain(token, deploymentName, hostname, "convexSite");
-    if (!created.ok) throw formatConvexDomainError(created);
-  }
 
   let dnsAutoConfigured: boolean | undefined,
     dnsChanged = false;
@@ -763,22 +762,13 @@ export async function buyDomainImpl(
   rawDomain: string,
   opts?: { maxPriceCents?: number; autoRenew?: boolean },
 ): Promise<BuyDomainResult> {
-  const hostname = normalizeDomain(rawDomain),
-    parts = parseDomainParts(hostname),
-    maxPriceCents = opts?.maxPriceCents ?? DEFAULT_MAX_BUY_PRICE_CENTS;
+  const maxPriceCents = opts?.maxPriceCents ?? DEFAULT_MAX_BUY_PRICE_CENTS;
   ensure(
     Number.isFinite(maxPriceCents) && maxPriceCents > 0,
     "maxPriceCents must be a positive number.",
     400,
   );
-  const linkCtx = await ctx.runQuery(internal.domains.internal.getLinkContext, {
-    userId,
-    appId,
-    hostname,
-  });
-  ensure(linkCtx, "App not found.", 404);
-  if (linkCtx.conflictOtherApp)
-    throw new ConvexError(`"${hostname}" is already linked to another app.`);
+  const { hostname, parts, linkCtx } = await loadLinkContext(ctx, userId, appId, rawDomain);
   if (linkCtx.existing?.state.kind === "verified")
     throw new ConvexError(`"${hostname}" is already verified on this app.`);
   ensure(
@@ -792,11 +782,7 @@ export async function buyDomainImpl(
     'Cloudflare authorization expired. Reconnect Cloudflare via connections/startFlow with provider="cloudflare".',
     400,
   );
-  const convexToken = await requireConvexToken(
-    userId,
-    linkCtx.account,
-    'Convex is not connected. Call connections/startFlow with provider="convex" first.',
-  );
+  const convexToken = await requireConvexToken(userId, linkCtx.account);
   const deploymentName = requireAppDeploymentName(linkCtx.app);
 
   const { priceCents, accessToken: freshCfToken } = await checkCloudflareBuyEligibility(
@@ -806,17 +792,11 @@ export async function buyDomainImpl(
     maxPriceCents,
     cf.refresh,
   );
-  let createdOnConvex = false;
-  if (!(await listConvexSiteDomainOrThrow(convexToken, deploymentName, hostname))) {
-    const created = await createConvexCustomDomain(
-      convexToken,
-      deploymentName,
-      hostname,
-      "convexSite",
-    );
-    if (!created.ok) throw formatConvexDomainError(created);
-    createdOnConvex = !created.data.alreadyExists;
-  }
+  const { created: createdOnConvex } = await ensureConvexSiteDomain(
+    convexToken,
+    deploymentName,
+    hostname,
+  );
 
   const reg = await registerCloudflareDomain(
     cf.accountId,

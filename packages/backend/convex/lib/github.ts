@@ -6,7 +6,16 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env, type ActionCtx } from "../_generated/server";
 import { GITHUB_APP_NAME } from "../constants";
-import { credentials, ensure, HttpError, positiveId, sealSecret, unsealSecret } from "./core";
+import {
+  base64ToBytes,
+  credentials,
+  ensure,
+  HttpError,
+  positiveId,
+  sealSecret,
+  unsealSecret,
+} from "./core";
+import { postOAuthToken } from "./oauth";
 
 export type SecretChange = { name: string; value: string | null };
 export type GithubErrorCode = "github_auth_revoked" | "github_permission_denied" | "github_error";
@@ -285,36 +294,25 @@ async function resolvePersonalToken(
   const refresh = conn.refreshToken ? await unsealSecret(userId, scope, conn.refreshToken) : null;
   if (!refresh) return null;
   const { client_id, client_secret } = credentials("github");
-  const res = await fetch("https://github.com/login/oauth/access_token", {
-    method: "POST",
-    headers: { Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+  const tokens = await postOAuthToken({
+    url: "https://github.com/login/oauth/access_token",
     body: new URLSearchParams({
       client_id,
       client_secret,
       grant_type: "refresh_token",
       refresh_token: refresh,
     }),
-  }).catch(() => null);
-  if (!res) throw new HttpError("GitHub token refresh unavailable.", 502);
-  if (res.status >= 500 || res.status === 429)
-    throw new HttpError(`GitHub token refresh failed (HTTP ${res.status}).`, 502);
-  const data = res.ok
-    ? ((await res.json().catch(() => null)) as {
-        access_token?: string;
-        refresh_token?: string;
-      } | null)
-    : null;
-  if (!data?.access_token || !(await valid(data.access_token))) return null;
+    providerLabel: "GitHub",
+  });
+  if (!tokens || !(await valid(tokens.accessToken))) return null;
   if (saveTokens)
     await saveTokens({
-      userToken: await sealSecret(userId, scope, data.access_token),
-      ...(data.refresh_token && {
-        refreshToken: await sealSecret(userId, scope, data.refresh_token),
+      userToken: await sealSecret(userId, scope, tokens.accessToken),
+      ...(tokens.refreshToken && {
+        refreshToken: await sealSecret(userId, scope, tokens.refreshToken),
       }),
     });
-  return data.access_token;
+  return tokens.accessToken;
 }
 
 async function createGithubAppAppsClient() {
@@ -789,9 +787,7 @@ export async function readGithubDisposablManifest(
     });
     return !Array.isArray(data) && data.type === "file" && typeof data.content === "string"
       ? {
-          raw: new TextDecoder().decode(
-            Uint8Array.from(atob(data.content.replace(/\s+/g, "")), (c) => c.charCodeAt(0)),
-          ),
+          raw: new TextDecoder().decode(base64ToBytes(data.content.replace(/\s+/g, ""))),
         }
       : null;
   } catch {
