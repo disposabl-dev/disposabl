@@ -8,6 +8,7 @@ import { defineSchema, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { api, internal } from "../convex/_generated/api";
 import { budget } from "../convex/billing";
+import { runBudgetedAiTool } from "../convex/lib/aiTool";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
@@ -167,5 +168,83 @@ describe("billing and provisioning gates", () => {
     await expect(authed.mutation(api.apps.index.startCreate, { name: "Orbit App" })).rejects.toThrow(/connections\/startFlow.*github/i);
     await t.run((ctx) => ctx.db.insert("connections", { userId, github: { owner: "acme", installationId: "101", member: { id: 7, login: "alice" } } }));
     await expect(authed.mutation(api.apps.index.startCreate, { name: "Orbit App" })).rejects.toThrow(/connections\/startFlow.*convex/i);
+  });
+
+  test("runBudgetedAiTool settles once, redacts secrets, handles abort/timeout, and does not double-settle", async () => {
+    const base = {
+      ctx: {} as never,
+      userId: "u1",
+      threadId: "t1",
+      runId: "r1",
+      apiKey: "sk-live-secret-999",
+      isHalted: async () => false,
+      model: "test-model",
+      action: "test_tool",
+      provider: "test",
+      purpose: "test",
+      keyPrefix: "tool",
+      executionId: "ex1",
+      prompt: "hello",
+      estimatedCostNanos: 1_000,
+      timeoutMs: 1_000,
+      timeoutLabel: "Tool",
+    };
+
+    const settled: Array<Record<string, unknown>> = [];
+    const makeReserve = (failSettle = false) =>
+      (async () => async (usage: Record<string, unknown>) => {
+        settled.push(usage);
+        if (failSettle) throw new Error("settle failed");
+      }) as never;
+
+    const ok = await runBudgetedAiTool(
+      { ...base, signal: new AbortController().signal, reserveImpl: makeReserve() },
+      async () => ({ value: "done", settle: { costNanos: 42 } }),
+    );
+    expect(ok).toBe("done");
+    expect(settled).toEqual([{ costNanos: 42 }]);
+
+    settled.length = 0;
+    await expect(
+      runBudgetedAiTool(
+        { ...base, signal: new AbortController().signal, reserveImpl: makeReserve() },
+        async () => {
+          throw new Error("boom with sk-live-secret-999");
+        },
+      ),
+    ).rejects.toThrow(/\[REDACTED\]/);
+    expect(settled).toHaveLength(1);
+    expect(String(settled[0]?.error)).not.toContain("sk-live-secret-999");
+
+    settled.length = 0;
+    const ac = new AbortController();
+    ac.abort();
+    await expect(
+      runBudgetedAiTool({ ...base, signal: ac.signal, reserveImpl: makeReserve() }, async () => {
+        throw new Error("aborted");
+      }),
+    ).rejects.toThrow(/stopped/i);
+    expect(settled).toHaveLength(1);
+
+    settled.length = 0;
+    await expect(
+      runBudgetedAiTool(
+        { ...base, timeoutMs: 15, signal: new AbortController().signal, reserveImpl: makeReserve() },
+        async ({ requestSignal }) =>
+          await new Promise((_, reject) => {
+            requestSignal.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      ),
+    ).rejects.toThrow(/timed out/i);
+    expect(settled).toHaveLength(1);
+
+    settled.length = 0;
+    await expect(
+      runBudgetedAiTool(
+        { ...base, signal: new AbortController().signal, reserveImpl: makeReserve(true) },
+        async () => ({ value: "ok", settle: { costNanos: 10 } }),
+      ),
+    ).rejects.toThrow("settle failed");
+    expect(settled).toEqual([{ costNanos: 10 }]);
   });
 });

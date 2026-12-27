@@ -350,10 +350,7 @@ function mergeToolSteps(persisted: ChatToolStep[], streamed: ChatToolStep[]): Ch
 
 const MAX_ACTIVE_STREAM_CURSORS = 16
 
-function buildStreamMessages(
-  threadId: string,
-  streams: Iterable<StreamAccum>,
-): ChatMessageItem[] {
+function buildStreamMessages(threadId: string, streams: Iterable<StreamAccum>): ChatMessageItem[] {
   const byOrder = new Map<number, ChatMessageItem>()
   for (const acc of [...streams].sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder)) {
     const prev = byOrder.get(acc.order)
