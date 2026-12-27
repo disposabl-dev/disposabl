@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Credit breakdown for AI inference and cloud sandboxes
+Platforms: Web, iOS, Android, Mac
+
+See how recent credits are split between AI inference and cloud sandbox compute right inside your billing panel, along with an expandable activity list showing individual calls, token counts, and sandbox charges.
+
+- Added a recent usage split bar and summary comparing AI inference credits against cloud sandbox compute credits in Plans and Account billing.
+- Added an expandable activity list showing recent AI turns, web searches, image generations, and cloud sandbox billing slots with exact credit amounts and timestamps.
+
 ### Live credit updates, whole-number balances, and continuous build progress
 Platforms: Web, iOS, Android, Mac
 

@@ -14,6 +14,8 @@ import { createStore } from '../../generated/store'
 import { useRefreshOnSpend } from '../../lib/workspaceData'
 import { DisposablMark } from '../design/Brand'
 import { Badge, Button, RollingNumber } from '@disposabl/kit/client/ui'
+import { CreditBreakdown } from './CreditBreakdown'
+
 export { usePaymentsSession, usePaymentStatus }
 
 export const disposablStore = createStore(catalog)
@@ -148,6 +150,8 @@ function PaymentsPanelContent({
           </div>
         )}
       </div>
+
+      <CreditBreakdown />
 
       {notice && (
         <p

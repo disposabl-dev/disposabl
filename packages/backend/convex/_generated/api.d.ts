@@ -75,6 +75,7 @@ import type * as previews_index from "../previews/index.js";
 import type * as previews_internal from "../previews/internal.js";
 import type * as previews_machine from "../previews/machine.js";
 import type * as states from "../states.js";
+import type * as usage from "../usage.js";
 import type * as users from "../users.js";
 import type * as viewer from "../viewer.js";
 
@@ -152,6 +153,7 @@ declare const fullApi: ApiFromModules<{
   "previews/internal": typeof previews_internal;
   "previews/machine": typeof previews_machine;
   states: typeof states;
+  usage: typeof usage;
   users: typeof users;
   viewer: typeof viewer;
 }>;
