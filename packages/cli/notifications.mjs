@@ -1,33 +1,42 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 
-function parseFlags(tokens, allowed) {
+export function parseFlags(tokens, allowed) {
+  const specs = Array.isArray(allowed) ? Object.fromEntries(allowed.map((k) => [k, "string"])) : allowed;
   const out = {};
   for (let i = 0; i < tokens.length; i++) {
-    const eq = tokens[i].indexOf("="), name = eq > 0 ? tokens[i].slice(0, eq) : tokens[i];
-    if (!allowed.includes(name)) throw new Error(`Unknown option "${name}".`);
-    const val = eq > 0 ? tokens[i].slice(eq + 1) : tokens[++i];
-    if (val === undefined) throw new Error(`Option ${name} requires a value.`);
-    out[name] = val;
+    const tok = tokens[i], eq = tok.indexOf("="), name = eq > 0 ? tok.slice(0, eq) : tok, spec = specs[name];
+    if (!spec) throw new Error(`Unknown option "${name}".`);
+    if (spec === "boolean") out[name] = eq > 0 ? tok.slice(eq + 1) !== "false" : true;
+    else {
+      const val = eq > 0 ? tok.slice(eq + 1) : tokens[++i];
+      if (val === undefined) throw new Error(`Option ${name} requires a value.`);
+      out[name] = val;
+    }
   }
   return out;
 }
 
-export function buildApnsSavePayload(tokens) {
-  const o = parseFlags(tokens, ["--key", "--team", "--team-id", "--key-id", "--env", "--environment"]);
-  const env = (o["--env"] || o["--environment"])?.trim().toLowerCase();
-  if (env && !["both", "production", "sandbox"].includes(env)) throw new Error(`Invalid APNs environment "${env}". Choose both, production, or sandbox.`);
-  const kp = o["--key"] ? resolve(o["--key"]) : null, teamId = o["--team"] || o["--team-id"];
-  return { ...(teamId ? { teamId } : {}), ...(o["--key-id"] ? { keyId: o["--key-id"] } : {}), ...(kp ? { privateKey: readFileSync(kp, "utf8"), fileName: basename(kp) } : {}), ...(env ? { environment: env } : {}) };
-}
+export const readLocalFile = (filePath) => {
+  const full = resolve(filePath);
+  return { fileName: basename(full), content: readFileSync(full, "utf8") };
+};
 
-async function resolveApp(appRef, callApi) {
+export async function resolveApp(appRef, callApi) {
   const clean = appRef?.trim();
   if (!clean) throw new Error("Missing required option --app <slug|id>.");
   const apps = await callApi("apps/list", "GET", {});
   const hit = (Array.isArray(apps) ? apps : []).find((e) => e?.app && (e.app.appId === clean || e.app.slug?.toLowerCase() === clean.toLowerCase()));
   if (!hit?.app?.appId) throw new Error(`Could not find app "${clean}". Run \`disposabl apps list\` to view your apps.`);
   return hit.app;
+}
+
+export function buildApnsSavePayload(tokens) {
+  const o = parseFlags(tokens, ["--key", "--team", "--team-id", "--key-id", "--env", "--environment"]);
+  const env = (o["--env"] || o["--environment"])?.trim().toLowerCase();
+  if (env && !["both", "production", "sandbox"].includes(env)) throw new Error(`Invalid APNs environment "${env}". Choose both, production, or sandbox.`);
+  const file = o["--key"] ? readLocalFile(o["--key"]) : null, teamId = o["--team"] || o["--team-id"];
+  return { ...(teamId ? { teamId } : {}), ...(o["--key-id"] ? { keyId: o["--key-id"] } : {}), ...(file ? { privateKey: file.content, fileName: file.fileName } : {}), ...(env ? { environment: env } : {}) };
 }
 
 function readLocalManifest(manifestPath, app, cwd) {
@@ -48,9 +57,7 @@ function readLocalManifest(manifestPath, app, cwd) {
 export async function runNotificationsCommand({ bin, tail, showHelp, callApi, output, logError = (m) => console.error(m), cwd = process.cwd() }) {
   if (showHelp || !tail.length) {
     return console.log([
-      `Usage: ${bin} notifications <subcommand> [options]`,
-      "",
-      "Subcommands:",
+      `Usage: ${bin} notifications <subcommand> [options]`, "", "Subcommands:",
       "  status          --app <slug|id>                      Show notifications status and provider state",
       "  enable          --app <slug|id> [--manifest <path>]  Check disposabl.json, verify credentials, and provision push",
       "  disable         --app <slug|id>                      Disable notifications for an app",
