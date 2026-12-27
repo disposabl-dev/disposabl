@@ -11,9 +11,11 @@ import { useState, type ReactNode } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { catalog, isSubscription, plans, topups, type Product } from '../../../../payments'
 import { createStore } from '../../generated/store'
+import { useRefreshOnSpend } from '../../lib/workspaceData'
 import { DisposablMark } from '../design/Brand'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { RollingNumber } from '../ui/rolling-number'
 
 export { usePaymentsSession, usePaymentStatus }
 
@@ -24,6 +26,12 @@ export const disposablPaymentsApi: PaymentsApi = {
   open: api.payments.open,
   prepare: api.payments.prepare,
   sync: api.payments.sync,
+}
+
+function SyncPaymentsOnSpend({ enabled }: { enabled: boolean }) {
+  const session = usePaymentsSession()
+  useRefreshOnSpend(() => session?.refresh(), enabled && Boolean(session))
+  return null
 }
 
 export function DisposablPaymentsProvider({
@@ -40,6 +48,7 @@ export function DisposablPaymentsProvider({
       store={disposablStore}
       enabled={enabled}
     >
+      <SyncPaymentsOnSpend enabled={enabled} />
       {children}
     </PaymentsProvider>
   )
@@ -103,7 +112,16 @@ function PaymentsPanelContent({
           <div className="flex flex-col gap-0.5">
             <span className="text-xs font-medium text-muted-foreground">Credits</span>
             <span className="text-2xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
-              {status ? Math.floor(status.credits).toLocaleString() : failed ? '—' : '…'}
+              {status ? (
+                <RollingNumber
+                  value={Math.round(Math.max(0, status.credits))}
+                  format={(v) => v.toLocaleString()}
+                />
+              ) : failed ? (
+                '—'
+              ) : (
+                '…'
+              )}
             </span>
           </div>
           {activePlan ? (
@@ -327,6 +345,7 @@ function StandalonePaymentsPanel({
     catalog,
     store: disposablStore,
   })
+  useRefreshOnSpend(session.refresh, true)
   return <PaymentsPanelContent session={session} defaultExpanded={defaultExpanded} site={site} />
 }
 

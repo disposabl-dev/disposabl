@@ -1,3 +1,4 @@
+import { register as registerAiBudget } from "@convex-dev/ai-budget/test";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { autumnPlanId, billing } from "@disposabl/kit/server/payments/autumn";
 import { storeReady } from "@disposabl/kit/server/payments/config";
@@ -19,6 +20,7 @@ import { defineSchema, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { afterEach, describe, expect, it } from "vitest";
 import { api, internal } from "../convex/_generated/api";
+import { budget } from "../convex/billing";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
@@ -239,6 +241,7 @@ function mockAutumn(state: {
 
 function setupConvexPaymentsTest() {
   const t = convexTest(schema, modules);
+  registerAiBudget(t, "aiBudget");
   registerStateMachines(t);
   t.registerComponent("auth", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
@@ -262,6 +265,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     GOOGLE_PLAY_SERVICE_ACCOUNT: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT,
     DISPOSABL_SITE_URL: process.env.DISPOSABL_SITE_URL,
     CONVEX_SITE_URL: process.env.CONVEX_SITE_URL,
+    DISPOSABL_SANDBOX_PROVIDER: process.env.DISPOSABL_SANDBOX_PROVIDER,
   };
 
   afterEach(() => {
@@ -651,6 +655,88 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
 
       const afterTopup = await authed.action(api.payments.current, {});
       expect(afterTopup.credits).toBe(10_500);
+    } finally {
+      restoreAutumn();
+    }
+  });
+
+  it("advances reactive usageVersion on settled usage and gates Canvas heartbeat on zero credits", async () => {
+    process.env.AUTUMN_SECRET_KEY = "am_sk_test_disposabl_realtime";
+    process.env.DISPOSABL_SITE_URL = "https://www.disposabl.dev";
+    process.env.DISPOSABL_SANDBOX_PROVIDER = "cubicle";
+
+    const state = {
+      subscriptions: [
+        { id: "web_sub_1", plan_id: "disposabl_monthly", status: "active", past_due: false, expires_at: null },
+      ],
+      credits: 488.997241,
+    };
+    const restoreAutumn = mockAutumn(state);
+    try {
+      const t = setupConvexPaymentsTest();
+      const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+      const authed = t.withIdentity({ subject: userId });
+
+      // Unauthenticated callers and fresh users start with null usageVersion
+      expect(await t.query(api.billing.usageVersion, {})).toBeNull();
+      expect(await authed.query(api.billing.usageVersion, {})).toBeNull();
+
+      // Pending (unsettled) requests do not advance usageVersion; out-of-order settlement still advances it
+      const older = await t.run((ctx) =>
+        budget.begin(ctx, {
+          userId,
+          model: "subquadratic/subq-savant-1.5",
+          action: "agent.v2.agent",
+          estimatedCostNanos: 5_000_000,
+          idempotencyKey: "usage-version-test-older",
+        }),
+      );
+      const newer = await t.run((ctx) =>
+        budget.begin(ctx, {
+          userId,
+          model: "cubicle/sandbox-compute",
+          action: "agent.v2.sandbox",
+          estimatedCostNanos: 10_000_000,
+          idempotencyKey: "usage-version-test-newer",
+        }),
+      );
+      expect(older.allowed && newer.allowed).toBe(true);
+      expect(await authed.query(api.billing.usageVersion, {})).toBeNull();
+
+      if (older.allowed && newer.allowed) {
+        await t.run((ctx) =>
+          budget.settle(ctx, { requestId: newer.requestId, costNanos: 10_000_000 }),
+        );
+        const v1 = await authed.query(api.billing.usageVersion, {});
+        expect(v1).toBe(`${newer.requestId}:10000000`);
+
+        // Older request settles after newer one -> usageVersion still changes
+        await t.run((ctx) =>
+          budget.settle(ctx, { requestId: older.requestId, costNanos: 5_000_000 }),
+        );
+        const v2 = await authed.query(api.billing.usageVersion, {});
+        expect(v2).toBe(`${newer.requestId}:10000000,${older.requestId}:5000000`);
+        expect(v2).not.toBe(v1);
+      }
+
+      // Canvas heartbeat rejects fail-closed when credits reach 0
+      state.credits = 0;
+      await expect(
+        t.action(internal.agent.sandbox.canvasHeartbeat, { userId, ttlSeconds: 600 }),
+      ).rejects.toThrow("Out of credits. Add credits to continue.");
+
+      // Stale out_of_credits stop retry is discarded once user tops up and restores compute tick
+      state.credits = 500;
+      await expect(
+        t.action(internal.agent.sandbox.stop, {
+          userId,
+          provider: "cubicle",
+          sessionId: "sess-topup-1",
+          reason: "out_of_credits",
+        }),
+      ).resolves.toBeNull();
+      const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+      expect(scheduled.some((job) => job.name === "agent/sandbox.js:tick" || job.name.endsWith(":tick"))).toBe(true);
     } finally {
       restoreAutumn();
     }

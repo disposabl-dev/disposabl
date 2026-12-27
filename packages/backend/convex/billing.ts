@@ -1,19 +1,34 @@
 import { AIBudget } from "@convex-dev/ai-budget";
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, type ActionCtx } from "./_generated/server";
+import { internalAction, internalMutation, query, type ActionCtx } from "./_generated/server";
 
 export const CREDIT = 10_000_000; // $0.01 in nanodollars
+export const OUT_OF_CREDITS_MESSAGE = "Out of credits. Add credits to continue.";
 export const budget = new AIBudget(components.aiBudget);
 
 export const toCredits = (nanos: number) =>
   nanos > 0 ? Math.max(1e-6, Math.round((nanos / CREDIT) * 1e6) / 1e6) : 0;
 
+// Reactive marker that advances whenever an AI or sandbox debit settles, so clients refresh their displayed Autumn balance.
+export const usageVersion = query({
+  args: {},
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return null;
+    const recent = await budget.requests.list(ctx, { userId, limit: 5 });
+    const billed = recent.filter((r) => r.finishedAt !== undefined && (r.costNanos ?? 0) > 0);
+    return billed.length ? billed.map((r) => `${r._id}:${r.costNanos}`).join(",") : null;
+  },
+});
+
 export async function checkCredits(ctx: ActionCtx, userId: Id<"users">) {
   const balance = await ctx.runAction(internal.payments.checkCredits, { userId, required: 1e-6 });
   if (balance.enabled && !balance.allowed && balance.balance <= 0)
-    throw new ConvexError("Out of credits. Add credits to continue.");
+    throw new ConvexError(OUT_OF_CREDITS_MESSAGE);
   return balance;
 }
 

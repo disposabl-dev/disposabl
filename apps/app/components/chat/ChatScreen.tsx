@@ -16,6 +16,7 @@ import {
   revokePreviewUri,
 } from '../../lib/native'
 import {
+  computeElapsedSeconds,
   formatDuration,
   type AppItem,
   type ChatMessageItem,
@@ -65,19 +66,21 @@ function matchBuildResultApp(msg: ChatMessageItem, apps: AppItem[]): AppItem | n
   )
 }
 
-function ActiveBuildDivider() {
-  const [tickSec, setTickSec] = useState(1)
+function ActiveBuildDivider({ startedAt }: { startedAt?: number }) {
+  const [fallbackStart] = useState(() => Date.now())
+  const anchor = startedAt && startedAt > 0 ? startedAt : fallbackStart
+  const [tickSec, setTickSec] = useState(() => computeElapsedSeconds(anchor))
   useEffect(() => {
-    setTickSec(1)
-    const timer = setInterval(() => setTickSec((s) => s + 1), 1000)
+    setTickSec(computeElapsedSeconds(anchor))
+    const timer = setInterval(() => setTickSec(computeElapsedSeconds(anchor)), 1000)
     return () => clearInterval(timer)
-  }, [])
+  }, [anchor])
   return (
     <div role="status" className="ds-chat-working">
       <span className="ds-chat-working-line" aria-hidden="true" />
       <span className="ds-chat-working-pill">
         <DisposablInlineLoader />
-        <span>Working for {formatDuration(tickSec)}</span>
+        <span className="ds-tabular">Working for {formatDuration(tickSec)}</span>
       </span>
       <span className="ds-chat-working-line" aria-hidden="true" />
     </div>
@@ -566,21 +569,31 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
     [messages],
   )
 
-  // Compute elapsed work duration ONLY when an accurate completion timestamp exists.
-  const workedSecondsById = useMemo(() => {
-    const map = new Map<string, number>()
+  // Anchor active and completed elapsed durations to the triggering turn start timestamp
+  // so multi-step action handoffs, tab switches, and reloads never reset the timer.
+  const { startedAtById, workedSecondsById } = useMemo(() => {
+    const started = new Map<string, number>()
+    const worked = new Map<string, number>()
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]!
-      if (msg.role === 'assistant' && !msg.working && msg.toolSteps.length > 0 && msg.completedAt) {
-        const prev = i > 0 ? messages[i - 1] : null
-        const start = prev && prev.role === 'user' ? prev.createdAt : msg.createdAt
-        if (msg.completedAt > start) {
-          const sec = Math.round((msg.completedAt - start) / 1000)
-          if (sec >= 2 && sec <= 3600) map.set(msg.id, sec)
-        }
+      if (msg.role !== 'assistant') continue
+      const prev = i > 0 ? messages[i - 1] : null
+      const start = prev && prev.role === 'user' ? prev.createdAt : msg.createdAt
+      started.set(msg.id, start)
+      if (!msg.working && msg.toolSteps.length > 0 && msg.completedAt && msg.completedAt > start) {
+        const sec = Math.round((msg.completedAt - start) / 1000)
+        if (sec >= 2 && sec <= 3600) worked.set(msg.id, sec)
       }
     }
-    return map
+    return { startedAtById: started, workedSecondsById: worked }
+  }, [messages])
+
+  const lastUserMessageStartedAt = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]
+      if (m?.role === 'user') return m.createdAt
+    }
+    return undefined
   }, [messages])
 
   const lastMessageId = messages[messages.length - 1]?.id ?? null
@@ -690,7 +703,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
       const articleNode = (
         <article className="ds-chat-assistant">
           {msg.working ? (
-            <ActiveBuildDivider />
+            <ActiveBuildDivider startedAt={startedAtById.get(msg.id) ?? msg.createdAt} />
           ) : workedSec ? (
             <WorkedDivider seconds={workedSec} />
           ) : null}
@@ -805,6 +818,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
       lastMessageId,
       reportedId,
       selectApp,
+      startedAtById,
       workedSecondsById,
     ],
   )
@@ -835,7 +849,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
   const footerNode =
     chatActive && !hasWorkingAssistant ? (
       <div className={`ds-chat-msg-wrap${compact ? ' is-compact' : ''}`}>
-        <ActiveBuildDivider />
+        <ActiveBuildDivider startedAt={lastUserMessageStartedAt} />
       </div>
     ) : null
 

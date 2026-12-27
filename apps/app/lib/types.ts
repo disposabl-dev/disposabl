@@ -116,6 +116,7 @@ export type ChatAttachmentItem = {
 }
 
 export type ChatToolStep = {
+  id?: string
   name: string
   command: string
   state: string
@@ -169,6 +170,11 @@ export function formatDuration(seconds: number): string {
   const h = Math.floor(m / 60)
   const remM = m % 60
   return `${h}h${remM < 10 ? '0' : ''}${remM}m`
+}
+
+export function computeElapsedSeconds(startedAt: number, now = Date.now()): number {
+  if (!Number.isFinite(startedAt) || startedAt <= 0) return 1
+  return Math.max(1, Math.floor((now - startedAt) / 1000))
 }
 
 export function appHealth(deployments: AppDeployment[]): 'live' | 'building' | 'error' | 'pending' {

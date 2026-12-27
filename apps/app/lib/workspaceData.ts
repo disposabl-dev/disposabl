@@ -3,14 +3,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
 import { isEmbeddedFrame } from './urlSync'
-import type {
-  AppAccessLevel,
-  AppItem,
-  AppPreviewItem,
-  AppVisibility,
-  ChatMessageItem,
-  ConnectionsState,
-  PlatformKey,
+import {
+  type AppAccessLevel,
+  type AppItem,
+  type AppPreviewItem,
+  type AppVisibility,
+  type ChatMessageItem,
+  type ChatToolStep,
+  type ConnectionsState,
+  type PlatformKey,
 } from './types'
 
 const NOW = 1_765_800_000_000
@@ -251,10 +252,29 @@ type StreamAccum = {
   cursor: number
   createdAt: number
   text: string
-  tools: Map<string, { name: string; command: string; state: string; exitCode?: number }>
+  tools: Map<string, ChatToolStep>
 }
 
-function applyStreamParts(acc: StreamAccum, parts: unknown[]) {
+function extractToolExitCode(out: unknown): number | undefined {
+  if (
+    out &&
+    typeof out === 'object' &&
+    typeof (out as { exitCode?: unknown }).exitCode === 'number'
+  ) {
+    return (out as { exitCode: number }).exitCode
+  }
+  if (typeof out === 'string' && out.startsWith('{') && out.includes('"exitCode"')) {
+    try {
+      const parsed = JSON.parse(out) as { exitCode?: unknown }
+      if (typeof parsed.exitCode === 'number') return parsed.exitCode
+    } catch {
+      // Ignore non-JSON tool output.
+    }
+  }
+  return undefined
+}
+
+export function applyStreamParts(acc: StreamAccum, parts: unknown[]) {
   for (const raw of parts) {
     if (!raw || typeof raw !== 'object') continue
     const p = raw as Record<string, unknown>
@@ -262,32 +282,161 @@ function applyStreamParts(acc: StreamAccum, parts: unknown[]) {
       acc.text += p.delta
     } else if (p.type === 'tool-input-available' && typeof p.toolCallId === 'string') {
       acc.tools.set(p.toolCallId, {
+        id: p.toolCallId,
         name: typeof p.toolName === 'string' ? p.toolName : 'tool',
         command: summarizeToolInput(p.input),
         state: 'input-available',
       })
     } else if (p.type === 'tool-output-available' && typeof p.toolCallId === 'string') {
       const existing = acc.tools.get(p.toolCallId)
-      const out = p.output
-      const exitCode =
-        out &&
-        typeof out === 'object' &&
-        typeof (out as { exitCode?: unknown }).exitCode === 'number'
-          ? (out as { exitCode: number }).exitCode
-          : undefined
+      const exitCode = extractToolExitCode(p.output)
       if (existing) {
         existing.state = 'output-available'
         if (exitCode !== undefined) existing.exitCode = exitCode
       } else {
         acc.tools.set(p.toolCallId, {
+          id: p.toolCallId,
           name: 'tool',
           command: '',
           state: 'output-available',
           ...(exitCode !== undefined && { exitCode }),
         })
       }
+    } else if (p.type === 'tool-output-error' && typeof p.toolCallId === 'string') {
+      const existing = acc.tools.get(p.toolCallId)
+      if (existing) {
+        existing.state = 'output-error'
+        existing.exitCode = existing.exitCode ?? 1
+      } else {
+        acc.tools.set(p.toolCallId, {
+          id: p.toolCallId,
+          name: 'tool',
+          command: '',
+          state: 'output-error',
+          exitCode: 1,
+        })
+      }
     }
   }
+}
+
+function mergeToolSteps(persisted: ChatToolStep[], streamed: ChatToolStep[]): ChatToolStep[] {
+  if (!persisted.length) return streamed
+  if (!streamed.length) return persisted
+  const result = [...persisted]
+  const indexById = new Map<string, number>()
+  for (let i = 0; i < result.length; i++) {
+    const id = result[i]?.id
+    if (id) indexById.set(id, i)
+  }
+  for (const step of streamed) {
+    if (step.id && indexById.has(step.id)) {
+      const idx = indexById.get(step.id)!
+      const prev = result[idx]!
+      result[idx] = {
+        ...prev,
+        ...step,
+        name: step.name && step.name !== 'tool' ? step.name : prev.name,
+        command: step.command || prev.command,
+        exitCode: step.exitCode ?? prev.exitCode,
+      }
+    } else {
+      if (step.id) indexById.set(step.id, result.length)
+      result.push(step)
+    }
+  }
+  return result
+}
+
+export function mergeLiveChatMessages(
+  base: ChatMessageItem[],
+  streamMessages: ChatMessageItem[],
+): ChatMessageItem[] {
+  if (!streamMessages.length) return base
+  const merged = [...base]
+  for (const sm of streamMessages) {
+    let idx = merged.findIndex((m) => m.key === sm.key)
+    if (idx < 0) {
+      for (let i = merged.length - 1; i >= 0; i--) {
+        if (merged[i]!.order === sm.order && merged[i]!.role === sm.role) {
+          idx = i
+          break
+        }
+      }
+    }
+    if (idx >= 0) {
+      const prev = merged[idx]!
+      const prevText = prev.text.trim()
+      const streamText = sm.text.trim()
+      const combinedText =
+        prevText && streamText
+          ? prevText.endsWith(streamText)
+            ? prev.text
+            : `${prev.text}\n\n${sm.text}`
+          : sm.text || prev.text
+      merged[idx] = {
+        ...prev,
+        status: sm.status,
+        working: true,
+        text: combinedText,
+        toolSteps: mergeToolSteps(prev.toolSteps, sm.toolSteps),
+      }
+    } else {
+      merged.push(sm)
+    }
+  }
+  merged.sort((a, b) => a.order - b.order)
+  return merged
+}
+
+export function useRefreshOnSpend(refresh: () => unknown, enabled = true) {
+  const version = useQuery(api.billing.usageVersion, enabled ? {} : 'skip')
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
+  const seenRef = useRef<string | null | undefined>(undefined)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingRef = useRef(false)
+
+  useEffect(() => {
+    if (!enabled) {
+      seenRef.current = undefined
+      pendingRef.current = false
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      return
+    }
+    if (version === undefined) return
+    if (seenRef.current === undefined) {
+      seenRef.current = version
+      return
+    }
+    if (seenRef.current === version) return
+    seenRef.current = version
+    if (timerRef.current) {
+      pendingRef.current = true
+      return
+    }
+    const schedule = () => {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null
+        void refreshRef.current()
+        if (pendingRef.current) {
+          pendingRef.current = false
+          schedule()
+        }
+      }, 1500)
+    }
+    schedule()
+  }, [enabled, version])
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    },
+    [],
+  )
 }
 
 export function canUseLiveConvex(): boolean {
@@ -413,9 +562,7 @@ export function useLiveWorkspaceData(
 
   const liveApps = useQuery(api.apps.index.list, {})
   const liveAccount = useQuery(api.auth.account, {})
-  const [liveBalance, setLiveBalance] = useState<{ credits: number; plan: string | null } | null>(
-    null,
-  )
+  const [balance, setBalance] = useState<{ credits: number; plan: string | null } | null>(null)
   const createAction = useAction(api.apps.index.create)
   const updateAction = useAction(api.apps.index.update)
   const deleteAction = useAction(api.apps.index.delete)
@@ -459,14 +606,10 @@ export function useLiveWorkspaceData(
             ...(mediaType ? { mediaType } : {}),
           })
         } else if (typeof p.type === 'string' && p.type.startsWith('tool-')) {
-          const out = p.output
-          const exitCode =
-            out &&
-            typeof out === 'object' &&
-            typeof (out as { exitCode?: unknown }).exitCode === 'number'
-              ? (out as { exitCode: number }).exitCode
-              : undefined
+          const exitCode = extractToolExitCode(p.output)
+          const toolCallId = typeof p.toolCallId === 'string' ? p.toolCallId : undefined
           toolSteps.push({
+            ...(toolCallId ? { id: toolCallId } : {}),
             name: p.type.slice(5),
             command: summarizeToolInput(p.input),
             state: typeof p.state === 'string' ? p.state : 'done',
@@ -690,20 +833,10 @@ export function useLiveWorkspaceData(
       : 'skip',
   )
 
-  const liveMessages = useMemo(() => {
-    const base = effectiveHistory?.messages ?? []
-    if (!streamMessages.length) return base
-    const merged = [...base]
-    for (const sm of streamMessages) {
-      const idx = merged.findIndex(
-        (m) => m.key === sm.key || (m.order === sm.order && m.role === sm.role),
-      )
-      if (idx >= 0) merged[idx] = sm
-      else merged.push(sm)
-    }
-    merged.sort((a, b) => a.order - b.order)
-    return merged
-  }, [effectiveHistory?.messages, streamMessages])
+  const liveMessages = useMemo(
+    () => mergeLiveChatMessages(effectiveHistory?.messages ?? [], streamMessages),
+    [effectiveHistory?.messages, streamMessages],
+  )
 
   const activeAppPreviews = useMemo<AppPreviewItem[]>(() => {
     if (!livePreviews) return []
@@ -790,12 +923,17 @@ export function useLiveWorkspaceData(
     [openPaymentCheckout],
   )
 
+  const lastBalanceRefreshRef = useRef(0)
   const refreshBalance = useCallback(async () => {
     if (!authReady) return
+    lastBalanceRefreshRef.current = Date.now()
     try {
       const next = await fetchPaymentStatus({})
       if (next) {
-        setLiveBalance({ credits: next.credits, plan: next.plan })
+        setBalance({
+          credits: Number.isFinite(next.credits) && next.credits > 0 ? Math.round(next.credits) : 0,
+          plan: next.plan,
+        })
       }
     } catch {
       // Keep last known balance on transient network error.
@@ -804,8 +942,32 @@ export function useLiveWorkspaceData(
 
   const prevChatActiveRef = useRef(false)
   useEffect(() => {
+    if (!authReady) {
+      setBalance(null)
+      return
+    }
     void refreshBalance()
-  }, [refreshBalance])
+  }, [authReady, liveAccount?.label, refreshBalance])
+  useRefreshOnSpend(refreshBalance, authReady)
+  useEffect(() => {
+    if (!authReady || typeof window === 'undefined' || typeof document === 'undefined') {
+      return undefined
+    }
+    const maybeRefresh = () => {
+      if (Date.now() - lastBalanceRefreshRef.current >= 10_000) {
+        void refreshBalance()
+      }
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') maybeRefresh()
+    }
+    window.addEventListener('focus', maybeRefresh)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('focus', maybeRefresh)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [authReady, refreshBalance])
   useEffect(() => {
     const isActive = Boolean(effectiveHistory?.isActive)
     if (prevChatActiveRef.current && !isActive) {
@@ -895,8 +1057,8 @@ export function useLiveWorkspaceData(
       openCheckout,
       refreshBalance,
       chatActive,
-      credits: liveBalance?.credits ?? null,
-      activePlan: liveBalance?.plan ?? null,
+      credits: balance?.credits ?? null,
+      activePlan: balance?.plan ?? null,
       sendChatMessage,
       stopChatMessage,
       reportContent,
@@ -918,8 +1080,7 @@ export function useLiveWorkspaceData(
       resumePreview,
       generateUploadUrl,
       liveAccount?.label,
-      liveBalance?.credits,
-      liveBalance?.plan,
+      balance,
       openCheckout,
       refreshBalance,
       reportContent,

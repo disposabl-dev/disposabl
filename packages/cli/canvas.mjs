@@ -263,13 +263,19 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     const sandboxPort = localPort >= 3000 && localPort <= 9999 && localPort !== 7670 && localPort !== 7668 ? localPort : 3100;
     const tunnel = await connectReverseTunnel(session, localPort, sandboxPort);
     const hb = setInterval(() => { callCanvasApi("canvas/heartbeat", ttlSeconds ? { ttlSeconds } : {}, 30_000).catch(() => {}); }, 5 * 60_000);
-    let cleaned = false;
-    const cleanup = async () => {
-      if (cleaned) return;
-      cleaned = true;
-      clearInterval(hb);
-      if (!tunnel.wasStoppedRemotely()) await canvasFetch(session, "/api/tunnel/stop", { port: sandboxPort, tunnelId: tunnel.tunnelId, clearSlots: true }, 10_000).catch(() => {});
-      tunnel.close();
+    let cleanupPromise = null;
+    const cleanup = () => {
+      if (cleanupPromise) return cleanupPromise;
+      cleanupPromise = (async () => {
+        clearInterval(hb);
+        const wasStoppedRemotely = tunnel.wasStoppedRemotely();
+        tunnel.close();
+        if (!wasStoppedRemotely) {
+          await canvasFetch(session, "/api/tunnel/stop", { port: sandboxPort, tunnelId: tunnel.tunnelId, clearSlots: true }, 10_000).catch(() => {});
+          await callCanvasApi("canvas/stop", {}, 15_000).catch(() => {});
+        }
+      })();
+      return cleanupPromise;
     };
     process.on("SIGINT", () => { cleanup().finally(() => process.exit(0)); });
     process.on("SIGTERM", () => { cleanup().finally(() => process.exit(0)); });
