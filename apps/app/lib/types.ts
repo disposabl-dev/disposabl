@@ -177,15 +177,6 @@ export function computeElapsedSeconds(startedAt: number, now = Date.now()): numb
   return Math.max(1, Math.floor((now - startedAt) / 1000))
 }
 
-export function roundCredits(credits: number): number {
-  if (!Number.isFinite(credits) || credits <= 0) return 0
-  return Math.round(credits)
-}
-
-export function formatCredits(credits: number): string {
-  return roundCredits(credits).toLocaleString()
-}
-
 export function appHealth(deployments: AppDeployment[]): 'live' | 'building' | 'error' | 'pending' {
   if (deployments.some((d) => d.status === 'error' || d.status === 'failed')) return 'error'
   if (deployments.some((d) => d.status === 'building' || d.status === 'pending')) return 'building'

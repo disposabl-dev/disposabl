@@ -4,7 +4,6 @@ import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
 import { isEmbeddedFrame } from './urlSync'
 import {
-  roundCredits,
   type AppAccessLevel,
   type AppItem,
   type AppPreviewItem,
@@ -390,6 +389,56 @@ export function mergeLiveChatMessages(
   return merged
 }
 
+export function useRefreshOnSpend(refresh: () => unknown, enabled = true) {
+  const version = useQuery(api.billing.usageVersion, enabled ? {} : 'skip')
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
+  const seenRef = useRef<string | null | undefined>(undefined)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingRef = useRef(false)
+
+  useEffect(() => {
+    if (!enabled) {
+      seenRef.current = undefined
+      pendingRef.current = false
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      return
+    }
+    if (version === undefined) return
+    if (seenRef.current === undefined) {
+      seenRef.current = version
+      return
+    }
+    if (seenRef.current === version) return
+    seenRef.current = version
+    if (timerRef.current) {
+      pendingRef.current = true
+      return
+    }
+    const schedule = () => {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null
+        void refreshRef.current()
+        if (pendingRef.current) {
+          pendingRef.current = false
+          schedule()
+        }
+      }, 1500)
+    }
+    schedule()
+  }, [enabled, version])
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    },
+    [],
+  )
+}
+
 export function canUseLiveConvex(): boolean {
   if (!process.env.VITE_CONVEX_URL) return false
   if (isEmbeddedFrame()) return false
@@ -513,11 +562,7 @@ export function useLiveWorkspaceData(
 
   const liveApps = useQuery(api.apps.index.list, {})
   const liveAccount = useQuery(api.auth.account, {})
-  const reactiveBalance = useQuery(api.billing.liveBalance, authReady ? {} : 'skip')
-  const [fallbackBalance, setFallbackBalance] = useState<{
-    credits: number
-    plan: string | null
-  } | null>(null)
+  const [balance, setBalance] = useState<{ credits: number; plan: string | null } | null>(null)
   const createAction = useAction(api.apps.index.create)
   const updateAction = useAction(api.apps.index.update)
   const deleteAction = useAction(api.apps.index.delete)
@@ -525,7 +570,7 @@ export function useLiveWorkspaceData(
   const liveConnections = useQuery(api.connections.index.get, {})
   const startFlow = useAction(api.connections.index.startFlow)
   const openPaymentCheckout = useAction(api.payments.open)
-  const fetchPaymentStatus = useAction(api.billing.current)
+  const fetchPaymentStatus = useAction(api.payments.current)
   const submitFeedback = useMutation(api.feedback.submit)
   const liveStatus = useQuery(api.agent.index.getStatus, chatVisible ? {} : 'skip')
   const {
@@ -885,7 +930,10 @@ export function useLiveWorkspaceData(
     try {
       const next = await fetchPaymentStatus({})
       if (next) {
-        setFallbackBalance({ credits: roundCredits(next.credits), plan: next.plan })
+        setBalance({
+          credits: Number.isFinite(next.credits) && next.credits > 0 ? Math.round(next.credits) : 0,
+          plan: next.plan,
+        })
       }
     } catch {
       // Keep last known balance on transient network error.
@@ -895,11 +943,12 @@ export function useLiveWorkspaceData(
   const prevChatActiveRef = useRef(false)
   useEffect(() => {
     if (!authReady) {
-      setFallbackBalance(null)
+      setBalance(null)
       return
     }
     void refreshBalance()
   }, [authReady, liveAccount?.label, refreshBalance])
+  useRefreshOnSpend(refreshBalance, authReady)
   useEffect(() => {
     if (!authReady || typeof window === 'undefined' || typeof document === 'undefined') {
       return undefined
@@ -990,19 +1039,6 @@ export function useLiveWorkspaceData(
   const appsLoading = liveApps === undefined
   const connectionsLoaded = liveConnections !== undefined
 
-  const resolvedCredits =
-    reactiveBalance !== undefined && reactiveBalance !== null
-      ? roundCredits(reactiveBalance.credits)
-      : fallbackBalance !== null
-        ? roundCredits(fallbackBalance.credits)
-        : null
-  const resolvedPlan =
-    reactiveBalance !== undefined && reactiveBalance !== null
-      ? reactiveBalance.plan !== undefined
-        ? reactiveBalance.plan
-        : (fallbackBalance?.plan ?? null)
-      : (fallbackBalance?.plan ?? null)
-
   return useMemo(
     () => ({
       isAuthenticated: true,
@@ -1021,8 +1057,8 @@ export function useLiveWorkspaceData(
       openCheckout,
       refreshBalance,
       chatActive,
-      credits: resolvedCredits,
-      activePlan: resolvedPlan,
+      credits: balance?.credits ?? null,
+      activePlan: balance?.plan ?? null,
       sendChatMessage,
       stopChatMessage,
       reportContent,
@@ -1044,8 +1080,7 @@ export function useLiveWorkspaceData(
       resumePreview,
       generateUploadUrl,
       liveAccount?.label,
-      resolvedCredits,
-      resolvedPlan,
+      balance,
       openCheckout,
       refreshBalance,
       reportContent,

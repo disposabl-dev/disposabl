@@ -1,3 +1,4 @@
+import { register as registerAiBudget } from "@convex-dev/ai-budget/test";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { autumnPlanId, billing } from "@disposabl/kit/server/payments/autumn";
 import { storeReady } from "@disposabl/kit/server/payments/config";
@@ -19,6 +20,7 @@ import { defineSchema, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { afterEach, describe, expect, it } from "vitest";
 import { api, internal } from "../convex/_generated/api";
+import { budget } from "../convex/billing";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
@@ -239,6 +241,7 @@ function mockAutumn(state: {
 
 function setupConvexPaymentsTest() {
   const t = convexTest(schema, modules);
+  registerAiBudget(t, "aiBudget");
   registerStateMachines(t);
   t.registerComponent("auth", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
@@ -657,7 +660,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     }
   });
 
-  it("syncs realtime liveBalance on current, debits, monotonic updates, and gates Canvas heartbeat on zero credits", async () => {
+  it("advances reactive usageVersion on settled usage and gates Canvas heartbeat on zero credits", async () => {
     process.env.AUTUMN_SECRET_KEY = "am_sk_test_disposabl_realtime";
     process.env.DISPOSABL_SITE_URL = "https://www.disposabl.dev";
     process.env.DISPOSABL_SANDBOX_PROVIDER = "cubicle";
@@ -674,107 +677,41 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
       const userId = await t.run((ctx) => ctx.db.insert("users", {}));
       const authed = t.withIdentity({ subject: userId });
 
-      // Initially no cached snapshot exists
-      expect(await authed.query(api.billing.liveBalance, {})).toBeNull();
+      // Unauthenticated callers and fresh users start with null usageVersion
+      expect(await t.query(api.billing.usageVersion, {})).toBeNull();
+      expect(await authed.query(api.billing.usageVersion, {})).toBeNull();
 
-      // billing.current hydrates liveBalances and returns rounded integer credits
-      const current = await authed.action(api.billing.current, {});
-      expect(current.credits).toBe(489);
-      expect(current.plan).toBe("credits_500_monthly");
+      // Pending (unsettled) request does not advance usageVersion
+      const admission = await t.run((ctx) =>
+        budget.begin(ctx, {
+          userId,
+          model: "cubicle/sandbox-compute",
+          action: "agent.v2.sandbox",
+          estimatedCostNanos: 10_000_000,
+          idempotencyKey: "usage-version-test-1",
+        }),
+      );
+      expect(admission.allowed).toBe(true);
+      expect(await authed.query(api.billing.usageVersion, {})).toBeNull();
 
-      const live1 = await authed.query(api.billing.liveBalance, {});
-      expect(live1).toMatchObject({
-        credits: 489,
-        plan: "credits_500_monthly",
-        source: "web",
-      });
+      // Settling usage advances usageVersion immediately
+      if (admission.allowed) {
+        await t.run((ctx) =>
+          budget.settle(ctx, {
+            requestId: admission.requestId,
+            costNanos: 10_000_000,
+          }),
+        );
+        expect(await authed.query(api.billing.usageVersion, {})).toBe(
+          `${admission.requestId}:10000000`,
+        );
+      }
 
-      // Debit via retryDeduct immediately pushes the rounded post-debit balance to liveBalance
-      await t.action(internal.billing.retryDeduct, {
-        userId,
-        credits: 2.476172,
-        key: "req-live-1",
-        kind: "ai",
-      });
-      const live2 = await authed.query(api.billing.liveBalance, {});
-      expect(live2?.credits).toBe(487); // Math.round(486.521069) = 487
-      expect(live2?.plan).toBe("credits_500_monthly");
-
-      // Canvas heartbeat rejects fail-closed when credits reach 0 and updates liveBalance
+      // Canvas heartbeat rejects fail-closed when credits reach 0
       state.credits = 0;
       await expect(
         t.action(internal.agent.sandbox.canvasHeartbeat, { userId, ttlSeconds: 600 }),
       ).rejects.toThrow("Out of credits. Add credits to continue.");
-      const liveZero = await authed.query(api.billing.liveBalance, {});
-      expect(liveZero?.credits).toBe(0);
-
-      // Synthetic timeline verifying overlapping reads & debits ordering
-      const t0 = (liveZero?.updatedAt ?? Date.now()) + 10_000;
-      await t.mutation(internal.billing.recordBalance, {
-        userId,
-        credits: 500,
-        kind: "read",
-        startedAt: t0 + 10,
-        completedAt: t0 + 20,
-      });
-      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(500);
-
-      // Overlapping debit started BEFORE the refresh above, but completed AFTER it with 490:
-      // the debit MUST win instead of being rejected by start-time ordering.
-      await t.mutation(internal.billing.recordBalance, {
-        userId,
-        credits: 490,
-        kind: "debit",
-        startedAt: t0,
-        completedAt: t0 + 30,
-      });
-      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(490);
-
-      // Reverse overlap: a slow refresh that started during the debit and finished after it
-      // must NOT overwrite the post-debit balance with stale 500 credits.
-      await t.mutation(internal.billing.recordBalance, {
-        userId,
-        credits: 500,
-        kind: "read",
-        startedAt: t0 + 15,
-        completedAt: t0 + 40,
-      });
-      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(490);
-
-      // Two overlapping debits arriving out of order converge to the lower balance.
-      await t.mutation(internal.billing.recordBalance, {
-        userId,
-        credits: 485,
-        kind: "debit",
-        startedAt: t0 + 20,
-        completedAt: t0 + 35,
-      });
-      await t.mutation(internal.billing.recordBalance, {
-        userId,
-        credits: 492,
-        kind: "debit",
-        startedAt: t0 + 18,
-        completedAt: t0 + 45,
-      });
-      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(485);
-
-      // A refresh that starts AFTER the debit completes picks up external top-ups, and an even
-      // older delayed debit that finished before that refresh started cannot clobber it.
-      await t.mutation(internal.billing.recordBalance, {
-        userId,
-        credits: 985,
-        kind: "read",
-        startedAt: t0 + 50,
-        completedAt: t0 + 60,
-      });
-      await t.mutation(internal.billing.recordBalance, {
-        userId,
-        credits: 480,
-        kind: "debit",
-        startedAt: t0 + 10,
-        completedAt: t0 + 45,
-      });
-      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(985);
     } finally {
       restoreAutumn();
     }

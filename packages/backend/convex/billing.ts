@@ -1,11 +1,9 @@
 import { AIBudget } from "@convex-dev/ai-budget";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
-import { status as paymentStatus, type Status as PaymentStatus } from "@disposabl/kit/server/payments/config";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { action, internalAction, internalMutation, query, type ActionCtx } from "./_generated/server";
+import { internalAction, internalMutation, query, type ActionCtx } from "./_generated/server";
 
 export const CREDIT = 10_000_000; // $0.01 in nanodollars
 export const OUT_OF_CREDITS_MESSAGE = "Out of credits. Add credits to continue.";
@@ -14,166 +12,21 @@ export const budget = new AIBudget(components.aiBudget);
 export const toCredits = (nanos: number) =>
   nanos > 0 ? Math.max(1e-6, Math.round((nanos / CREDIT) * 1e6) / 1e6) : 0;
 
-export const roundCredits = (credits: number) =>
-  Number.isFinite(credits) && credits > 0 ? Math.round(credits) : 0;
-
-const balanceSource = v.union(v.literal("apple"), v.literal("google"), v.literal("web"), v.null());
-const balanceKind = v.union(v.literal("read"), v.literal("debit"));
-type BalanceKind = "read" | "debit";
-
-function shouldAcceptBalance(
-  existing: { credits: number; kind: BalanceKind; startedAt: number; updatedAt: number },
-  incoming: { credits: number; kind: BalanceKind; startedAt: number; completedAt: number },
-): boolean {
-  // 1. Incoming started after existing finished -> strictly newer.
-  if (incoming.startedAt >= existing.updatedAt) return true;
-  // 2. Incoming finished before existing started -> strictly older.
-  if (incoming.completedAt < existing.startedAt) return false;
-  // 3. Intervals overlap:
-  //    - Debits take precedence over overlapping reads so a slow debit is never dropped by a
-  //      refresh that observed the pre-debit balance, and a slow read cannot clobber a debit.
-  if (incoming.kind !== existing.kind) return incoming.kind === "debit";
-  //    - Between two overlapping debits, the lower balance reflects both debits.
-  if (incoming.kind === "debit") return incoming.credits <= existing.credits;
-  //    - Between two overlapping reads, prefer the one that started (or finished) later.
-  return (
-    incoming.startedAt > existing.startedAt ||
-    (incoming.startedAt === existing.startedAt && incoming.completedAt >= existing.updatedAt)
-  );
-}
-
-export const recordBalance = internalMutation({
-  args: {
-    userId: v.id("users"),
-    credits: v.number(),
-    plan: v.optional(v.union(v.string(), v.null())),
-    source: v.optional(balanceSource),
-    kind: balanceKind,
-    startedAt: v.number(),
-    completedAt: v.optional(v.number()),
-  },
-  returns: v.null(),
-  handler: async (ctx, { userId, credits, plan, source, kind, startedAt, completedAt }) => {
-    if (!Number.isFinite(credits)) return null;
-    if (!(await ctx.db.get("users", userId))) return null;
-    const clamped = Math.max(0, credits);
-    const finishedAt = Math.max(startedAt, completedAt ?? Date.now());
-    const existing = await ctx.db
-      .query("liveBalances")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .unique();
-    if (!existing) {
-      await ctx.db.insert("liveBalances", {
-        userId,
-        credits: clamped,
-        ...(plan !== undefined ? { plan } : {}),
-        ...(source !== undefined ? { source } : {}),
-        kind,
-        startedAt,
-        updatedAt: finishedAt,
-      });
-      return null;
-    }
-    const patch: {
-      credits?: number;
-      plan?: string | null;
-      source?: "apple" | "google" | "web" | null;
-      kind?: BalanceKind;
-      startedAt?: number;
-      updatedAt?: number;
-    } = {};
-    if (shouldAcceptBalance(existing, { credits: clamped, kind, startedAt, completedAt: finishedAt })) {
-      patch.credits = clamped;
-      patch.kind = kind;
-      patch.startedAt = Math.max(existing.startedAt, startedAt);
-      patch.updatedAt = Math.max(existing.updatedAt, finishedAt);
-      if (plan !== undefined) patch.plan = plan;
-      if (source !== undefined) patch.source = source;
-    } else {
-      if (existing.plan === undefined && plan !== undefined) patch.plan = plan;
-      if (existing.source === undefined && source !== undefined) patch.source = source;
-    }
-    if (Object.keys(patch).length > 0) {
-      await ctx.db.patch("liveBalances", existing._id, patch);
-    }
-    return null;
-  },
-});
-
-export const liveBalance = query({
+// Reactive marker that advances whenever an AI or sandbox debit settles, so clients refresh their displayed Autumn balance.
+export const usageVersion = query({
   args: {},
-  returns: v.union(
-    v.null(),
-    v.object({
-      credits: v.number(),
-      plan: v.optional(v.union(v.string(), v.null())),
-      source: v.optional(balanceSource),
-      updatedAt: v.number(),
-    }),
-  ),
+  returns: v.union(v.string(), v.null()),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
-    const row = await ctx.db
-      .query("liveBalances")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .unique();
-    if (!row) return null;
-    return {
-      credits: roundCredits(row.credits),
-      ...(row.plan !== undefined ? { plan: row.plan } : {}),
-      ...(row.source !== undefined ? { source: row.source } : {}),
-      updatedAt: row.updatedAt,
-    };
-  },
-});
-
-export const current = action({
-  args: {},
-  returns: paymentStatus,
-  handler: async (ctx): Promise<PaymentStatus> => {
-    const userId = await requireUserId(ctx);
-    const startedAt = Date.now();
-    const res = await ctx.runAction(internal.payments.balance, { userId });
-    const completedAt = Date.now();
-    await ctx
-      .runMutation(internal.billing.recordBalance, {
-        userId,
-        credits: res.credits,
-        plan: res.plan,
-        source: res.source,
-        kind: "read",
-        startedAt,
-        completedAt,
-      })
-      .catch(() => {});
-    return {
-      credits: roundCredits(res.credits),
-      plan: res.plan,
-      source: res.source,
-      sandbox: res.sandbox,
-      apple: res.apple,
-      google: res.google,
-    };
+    const recent = await budget.requests.list(ctx, { userId, limit: 5 });
+    const billed = recent.find((r) => r.finishedAt !== undefined && (r.costNanos ?? 0) > 0);
+    return billed ? `${billed._id}:${billed.costNanos}` : null;
   },
 });
 
 export async function checkCredits(ctx: ActionCtx, userId: Id<"users">) {
-  const startedAt = Date.now();
   const balance = await ctx.runAction(internal.payments.checkCredits, { userId, required: 1e-6 });
-  const completedAt = Date.now();
-  if (balance.enabled) {
-    await ctx
-      .runMutation(internal.billing.recordBalance, {
-        userId,
-        credits: balance.balance,
-        ...(!balance.allowed ? { plan: balance.plan } : {}),
-        kind: "read",
-        startedAt,
-        completedAt,
-      })
-      .catch(() => {});
-  }
   if (balance.enabled && !balance.allowed && balance.balance <= 0)
     throw new ConvexError(OUT_OF_CREDITS_MESSAGE);
   return balance;
@@ -189,25 +42,12 @@ export const retryDeduct = internalAction({
   },
   handler: async (ctx, { userId, credits, key, kind, attempt = 0 }): Promise<void> => {
     try {
-      const startedAt = Date.now();
-      const deducted = await ctx.runAction(internal.payments.deductCredits, {
+      await ctx.runAction(internal.payments.deductCredits, {
         userId,
         credits,
         idempotencyKey: `v2:${userId}:${key}`,
         properties: { kind },
       });
-      const completedAt = Date.now();
-      if (deducted.enabled && deducted.balance !== null) {
-        await ctx
-          .runMutation(internal.billing.recordBalance, {
-            userId,
-            credits: deducted.balance,
-            kind: "debit",
-            startedAt,
-            completedAt,
-          })
-          .catch(() => {});
-      }
     } catch {
       await ctx.scheduler.runAfter(Math.min(3_600_000, 2_000 * 2 ** attempt), internal.billing.retryDeduct, {
         userId,
@@ -299,25 +139,12 @@ export async function reserve(
       const credits = toCredits(costNanos);
       if (!credits) return;
       try {
-        const startedAt = Date.now();
-        const deducted = await ctx.runAction(internal.payments.deductCredits, {
+        await ctx.runAction(internal.payments.deductCredits, {
           userId,
           credits,
           idempotencyKey: `v2:${userId}:${admission.requestId}`,
           properties: { kind: "ai" },
         });
-        const completedAt = Date.now();
-        if (deducted.enabled && deducted.balance !== null) {
-          await ctx
-            .runMutation(internal.billing.recordBalance, {
-              userId,
-              credits: deducted.balance,
-              kind: "debit",
-              startedAt,
-              completedAt,
-            })
-            .catch(() => {});
-        }
       } catch {
         // Usage is already durably settled and retryDeduct is scheduled; callers that still need to
         // deliver an already-paid artifact (e.g. saving a generated image) can opt into deferred debit.

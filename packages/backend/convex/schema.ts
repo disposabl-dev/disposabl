@@ -201,15 +201,4 @@ export default defineSchema({
     .index("by_user_and_state", ["userId", "state.kind"])
     .index("by_state_deadlineAt", ["state.kind", "state.deadlineAt"])
     .index("by_state_nextRetryAt", ["state.kind", "state.nextRetryAt"]),
-
-  // Reactive read cache of each user's Autumn balance so clients see live credit debits without refreshing.
-  liveBalances: defineTable({
-    userId: v.id("users"),
-    credits: v.number(),
-    plan: v.optional(v.union(v.string(), v.null())),
-    source: v.optional(v.union(v.literal("apple"), v.literal("google"), v.literal("web"), v.null())),
-    kind: v.union(v.literal("read"), v.literal("debit")),
-    startedAt: v.number(),
-    updatedAt: v.number(),
-  }).index("by_userId", ["userId"]),
 });

@@ -7,12 +7,11 @@ import {
   type PaymentsApi,
   type PaymentsSession,
 } from '@disposabl/kit/client/payments'
-import { useQuery } from 'convex/react'
 import { useState, type ReactNode } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { catalog, isSubscription, plans, topups, type Product } from '../../../../payments'
 import { createStore } from '../../generated/store'
-import { roundCredits } from '../../lib/types'
+import { useRefreshOnSpend } from '../../lib/workspaceData'
 import { DisposablMark } from '../design/Brand'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -23,10 +22,16 @@ export { usePaymentsSession, usePaymentStatus }
 export const disposablStore = createStore(catalog)
 
 export const disposablPaymentsApi: PaymentsApi = {
-  current: api.billing.current,
+  current: api.payments.current,
   open: api.payments.open,
   prepare: api.payments.prepare,
   sync: api.payments.sync,
+}
+
+function SyncPaymentsOnSpend({ enabled }: { enabled: boolean }) {
+  const session = usePaymentsSession()
+  useRefreshOnSpend(() => session?.refresh(), enabled && Boolean(session))
+  return null
 }
 
 export function DisposablPaymentsProvider({
@@ -43,6 +48,7 @@ export function DisposablPaymentsProvider({
       store={disposablStore}
       enabled={enabled}
     >
+      <SyncPaymentsOnSpend enabled={enabled} />
       {children}
     </PaymentsProvider>
   )
@@ -74,27 +80,9 @@ function PaymentsPanelContent({
     restore,
   } = session
   const [expanded, setExpanded] = useState(defaultExpanded)
-  const reactiveBalance = useQuery(api.billing.liveBalance, {})
   const store = disposablStore
 
-  const displayCredits =
-    reactiveBalance !== undefined && reactiveBalance !== null
-      ? roundCredits(reactiveBalance.credits)
-      : status
-        ? roundCredits(status.credits)
-        : null
-  const effectivePlanId =
-    reactiveBalance !== undefined && reactiveBalance !== null && reactiveBalance.plan !== undefined
-      ? reactiveBalance.plan
-      : (status?.plan ?? null)
-  const effectiveSource =
-    reactiveBalance !== undefined &&
-    reactiveBalance !== null &&
-    reactiveBalance.source !== undefined
-      ? reactiveBalance.source
-      : (status?.source ?? null)
-
-  const activePlan = plans.find((p) => p.id === effectivePlanId) ?? null
+  const activePlan = plans.find((p) => p.id === status?.plan) ?? null
   const storeUnavailable = !!store && !!status && !storeEnabled
   const pricesLoading =
     !!store &&
@@ -124,8 +112,11 @@ function PaymentsPanelContent({
           <div className="flex flex-col gap-0.5">
             <span className="text-xs font-medium text-muted-foreground">Credits</span>
             <span className="text-2xl leading-tight font-semibold tracking-tight text-foreground tabular-nums">
-              {displayCredits !== null ? (
-                <RollingNumber value={displayCredits} format={(v) => v.toLocaleString()} />
+              {status ? (
+                <RollingNumber
+                  value={Math.round(Math.max(0, status.credits))}
+                  format={(v) => v.toLocaleString()}
+                />
               ) : failed ? (
                 '—'
               ) : (
@@ -148,12 +139,7 @@ function PaymentsPanelContent({
               </Button>
             )}
             {activePlan && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy || !status?.plan}
-                onClick={() => void manage()}
-              >
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => void manage()}>
                 Manage plan
               </Button>
             )}
@@ -193,14 +179,14 @@ function PaymentsPanelContent({
         <div className="flex flex-col gap-3">
           <div className="divide-y divide-border overflow-hidden rounded-xl bg-muted/40">
             {plans.map((plan) => {
-              const isCurrent = effectivePlanId === plan.id
+              const isCurrent = status?.plan === plan.id
               const isPending = pendingProductId === plan.id
               const isFeatured =
                 plans.length > 1 && plan.dollars === Math.max(...plans.map((p) => p.dollars))
               const otherStoreActive =
                 !!activePlan &&
-                !!effectiveSource &&
-                (store ? effectiveSource !== store.id : effectiveSource !== 'web')
+                !!status?.source &&
+                (store ? status.source !== store.id : status.source !== 'web')
               const disabled =
                 busy ||
                 !status ||
@@ -359,6 +345,7 @@ function StandalonePaymentsPanel({
     catalog,
     store: disposablStore,
   })
+  useRefreshOnSpend(session.refresh, true)
   return <PaymentsPanelContent session={session} defaultExpanded={defaultExpanded} site={site} />
 }
 

@@ -1,49 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import {
-  computeElapsedSeconds,
-  formatCredits,
-  roundCredits,
-  type ChatMessageItem,
-} from '../apps/app/lib/types'
+import { computeElapsedSeconds, type ChatMessageItem } from '../apps/app/lib/types'
 import { applyStreamParts, mergeLiveChatMessages } from '../apps/app/lib/workspaceData'
-
-describe('integer credit formatting', () => {
-  test('rounds fractional Autumn balances to the nearest non-negative integer', () => {
-    expect(roundCredits(488.997241)).toBe(489)
-    expect(roundCredits(499.069513)).toBe(499)
-    expect(roundCredits(486.521069)).toBe(487)
-    expect(roundCredits(500)).toBe(500)
-    expect(roundCredits(0.49)).toBe(0)
-    expect(roundCredits(0.5)).toBe(1)
-    expect(roundCredits(0)).toBe(0)
-    expect(roundCredits(-12.34)).toBe(0)
-    expect(roundCredits(Number.NaN)).toBe(0)
-    expect(roundCredits(Number.POSITIVE_INFINITY)).toBe(0)
-  })
-
-  test('formats rounded integer credits with locale separators and zero decimals', () => {
-    expect(formatCredits(9999.789123)).toBe('10,000')
-    expect(formatCredits(488.997241)).toBe('489')
-    expect(formatCredits(488.997241)).not.toContain('.')
-  })
-
-  test('UI credit surfaces never render raw unrounded decimals', () => {
-    const files = [
-      '../apps/app/components/shell/NavChrome.tsx',
-      '../apps/app/components/payments/PaymentsPanel.tsx',
-      '../apps/app/components/settings/MobileSettingsSheet.tsx',
-      '../apps/app/components/settings/SettingsView.tsx',
-      '../apps/app/components/chat/ChatOnboardingCards.tsx',
-    ]
-    for (const rel of files) {
-      const src = readFileSync(resolve(import.meta.dir, rel), 'utf8')
-      expect(src).not.toMatch(/\$\{credits\.toLocaleString\(\)\}/)
-      expect(src).not.toMatch(/status\.credits\.toLocaleString\(\)/)
-    }
-  })
-})
 
 describe('chat multi-step handoff continuity', () => {
   test('preserves persisted steps, text, identity, and start timestamp across step handoffs', () => {

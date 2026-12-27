@@ -322,29 +322,9 @@ describe("users & agent GDPR erasure", () => {
     expect(await t.query(agentApi.testStorage.hasBlob, { storageId: cpStorageId })).toBe(true);
     expect(await t.query(agentApi.testStorage.hasBlob, { storageId: journalStorageId })).toBe(true);
 
-    // Seed a cached live balance row for victim to verify GDPR cleanup.
-    await t.mutation(internal.billing.recordBalance, {
-      userId,
-      credits: 420,
-      plan: "credits_500_monthly",
-      source: "web",
-      kind: "read",
-      startedAt: Date.now(),
-    });
-
     // Delete victim account
     await authed.mutation(api.users.deleteAccount, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-
-    // An in-flight recordBalance completing after purgeAccount must NOT recreate liveBalances data.
-    await t.mutation(internal.billing.recordBalance, {
-      userId,
-      credits: 420,
-      plan: "credits_500_monthly",
-      source: "web",
-      kind: "read",
-      startedAt: Date.now(),
-    });
 
     // Verify victim records are completely gone
     expect(await t.query(components.auth.public.listSessions, { userId })).toEqual([]);
@@ -357,11 +337,6 @@ describe("users & agent GDPR erasure", () => {
       ),
     ).toEqual([]);
     expect(await t.query(internal.payments.owner, { token: "tok-1" })).toBeNull();
-    expect(
-      await t.run((ctx) =>
-        ctx.db.query("liveBalances").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
-      ),
-    ).toEqual([]);
     expect(
       await t.run((ctx) =>
         ctx.db
