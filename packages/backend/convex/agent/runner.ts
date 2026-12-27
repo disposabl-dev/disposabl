@@ -12,68 +12,53 @@ import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter"
 import { createSandboxRuntime, prepareTurn } from "./sandbox";
 import { createParallelWebSearchTool, getParallelApiKey, shouldUseDirectParallelSearch } from "./webSearch";
 
-const INLINE_MAX = 32 * 1024, YIELD_BUDGET_MS = 270_000, HALT_POLL_MS = 1_500, MAX_OUTPUT_CONTINUATIONS = 16;
-const REFUSED_TEXT = "Request was refused by the model.";
+const INLINE_MAX = 32 * 1024, YIELD_BUDGET_MS = 270_000, HALT_POLL_MS = 1_500, MAX_OUTPUT_CONTINUATIONS = 16, REFUSED_TEXT = "Request was refused by the model.";
 const toBuf = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 
 async function buildPromptBlocks(ctx: ActionCtx, userId: string, content: unknown): Promise<FxPromptBlock[]> {
   if (typeof content === "string") return content.trim() ? [{ type: "text", text: content.trim() }] : [];
   if (!Array.isArray(content)) return [];
-  const blocks = await Promise.all(
-    content.map(async (part): Promise<FxPromptBlock | null> => {
-      if (!part || typeof part !== "object") return null;
-      const rec = part as Record<string, unknown>;
-      if (rec.type === "text" && typeof rec.text === "string") return rec.text.trim() ? { type: "text", text: rec.text } : null;
-      if (rec.type !== "file") return null;
-      const fileId = (rec.data as { reference?: { disposabl?: string } } | undefined)?.reference?.disposabl;
-      if (!fileId) return null;
-      const info = await ctx.runQuery(components.files.lib.fileInfo, { userId, fileId });
-      const mediaType = (typeof rec.mediaType === "string" ? rec.mediaType : info.contentType) || "application/octet-stream";
-      if (/^image\/(png|jpeg|webp|gif)$/i.test(mediaType)) {
-        const res = await fetch(info.url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
-        if (res.ok) {
-          const bytes = new Uint8Array(await res.arrayBuffer()), mimeType = detectImageMime(bytes);
-          if (mimeType) return { type: "image", data: bytes, mimeType };
-        }
-      }
-      return { type: "text", text: `[Attached file (${mediaType}): ${typeof rec.filename === "string" ? rec.filename : fileId} (fileId: ${fileId}) — ${info.url}]` };
-    }),
-  );
+  const blocks = await Promise.all(content.map(async (part): Promise<FxPromptBlock | null> => {
+    if (!part || typeof part !== "object") return null;
+    const rec = part as Record<string, unknown>;
+    if (rec.type === "text" && typeof rec.text === "string") return rec.text.trim() ? { type: "text", text: rec.text } : null;
+    if (rec.type !== "file") return null;
+    const fileId = (rec.data as { reference?: { disposabl?: string } } | undefined)?.reference?.disposabl;
+    if (!fileId) return null;
+    const info = await ctx.runQuery(components.files.lib.fileInfo, { userId, fileId });
+    const mediaType = (typeof rec.mediaType === "string" ? rec.mediaType : info.contentType) || "application/octet-stream";
+    if (/^image\/(png|jpeg|webp|gif)$/i.test(mediaType)) {
+      const res = await fetch(info.url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
+      if (res.ok) { const bytes = new Uint8Array(await res.arrayBuffer()), mimeType = detectImageMime(bytes); if (mimeType) return { type: "image", data: bytes, mimeType }; }
+    }
+    return { type: "text", text: `[Attached file (${mediaType}): ${typeof rec.filename === "string" ? rec.filename : fileId} (fileId: ${fileId}) — ${info.url}]` };
+  }));
   return blocks.filter((b): b is FxPromptBlock => b !== null);
 }
 
 const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => {
-  const fetchBytes = async (url: string) => {
-    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`Blob download failed (${res.status})`);
-    return new Uint8Array(await res.arrayBuffer());
-  };
+  const fetchBytes = async (url: string) => { const r = await fetch(url, { signal: AbortSignal.timeout(30_000) }); if (!r.ok) throw new Error(`Blob download failed (${r.status})`); return new Uint8Array(await r.arrayBuffer()); };
   const uploadBlob = async (buf: ArrayBuffer) => {
     const url = await ctx.runMutation(components.agent.persistence.generateUploadUrl, {});
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf, signal: AbortSignal.timeout(60_000) });
-    if (!res.ok) throw new Error(`Blob upload failed (${res.status})`);
-    const { storageId } = (await res.json()) as { storageId?: string };
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf, signal: AbortSignal.timeout(60_000) });
+    if (!r.ok) throw new Error(`Blob upload failed (${r.status})`);
+    const { storageId } = (await r.json()) as { storageId?: string };
     if (!storageId) throw new Error("Blob upload response missing storageId");
     return storageId;
   };
   const deleteBlob = (storageId: string) => ctx.runMutation(components.agent.persistence.deleteUpload, { storageId }).catch(() => {});
-
   return {
     async load() {
       const state = await ctx.runQuery(components.agent.persistence.load, { threadId });
       const [cpData, journal] = await Promise.all([
         state.checkpointUrl && state.checkpointThrough ? fetchBytes(state.checkpointUrl) : Promise.resolve(undefined),
-        Promise.all(state.records.map(async (r) => {
-          const bytes = r.data ? new Uint8Array(r.data) : r.url ? await fetchBytes(r.url) : undefined;
-          return bytes ? { cursor: r.cursor, data: bytes } : null;
-        })),
+        Promise.all(state.records.map(async (r) => { const bytes = r.data ? new Uint8Array(r.data) : r.url ? await fetchBytes(r.url) : undefined; return bytes ? { cursor: r.cursor, data: bytes } : null; })),
       ]);
       const valid = journal.filter((x): x is { cursor: string; data: Uint8Array<ArrayBuffer> } => x !== null);
       return { ...(cpData && state.checkpointThrough && { checkpoint: { through: state.checkpointThrough, data: cpData } }), ...(valid.length && { journal: valid }) };
     },
     async append({ expected, idempotencyKey, data }) {
-      const buf = toBuf(data), big = buf.byteLength > INLINE_MAX;
-      const storageId = big ? await uploadBlob(buf) : undefined;
+      const buf = toBuf(data), big = buf.byteLength > INLINE_MAX, storageId = big ? await uploadBlob(buf) : undefined;
       let res;
       try { res = await ctx.runMutation(components.agent.persistence.append, { threadId, expected, idempotencyKey, ...(big ? { storageId } : { data: buf }) }); }
       catch (err) { if (storageId) await deleteBlob(storageId); throw err; }
@@ -92,9 +77,7 @@ type AssistantPart = { type: "reasoning"; text: string } | { type: "text"; text:
 type ToolResultRecord = { toolCallId: string; toolName: string; output: unknown; isError: boolean };
 type TurnEvent = FxEngineTurn extends AsyncIterable<infer T> ? T : never;
 type FinishReason = "stop" | "length" | "content-filter" | "tool-calls" | "error" | "other" | "interrupted";
-
-const mapFinishReason = (r: FxStopReason): FinishReason =>
-  r === "end_turn" ? "stop" : r === "max_output_tokens" ? "length" : r === "refused" ? "content-filter" : r === "cancelled" ? "interrupted" : "other";
+const mapFinishReason = (r: FxStopReason): FinishReason => r === "end_turn" ? "stop" : r === "max_output_tokens" ? "length" : r === "refused" ? "content-filter" : r === "cancelled" ? "interrupted" : "other";
 
 function collectOutput(streamer: DeltaStreamer<UIMessageChunk>, stepIndex: number) {
   const parts: AssistantPart[] = [], toolResults: ToolResultRecord[] = [];
@@ -112,8 +95,7 @@ function collectOutput(streamer: DeltaStreamer<UIMessageChunk>, stepIndex: numbe
     await streamer.addParts([kind === "text" ? { type: "text-delta", id: s.id, delta } : { type: "reasoning-delta", id: s.id, delta }]);
   };
   return {
-    parts, toolResults,
-    flush: async () => { await flushKind("reasoning"); await flushKind("text"); },
+    parts, toolResults, flush: async () => { await flushKind("reasoning"); await flushKind("text"); },
     async push(ev: TurnEvent) {
       if (ev.type === "reasoning_delta") return pushDelta("reasoning", ev.delta);
       if (ev.type === "text_delta") return pushDelta("text", ev.delta);
@@ -124,52 +106,36 @@ function collectOutput(streamer: DeltaStreamer<UIMessageChunk>, stepIndex: numbe
         await streamer.addParts([{ type: "tool-input-available", toolCallId: ev.id, toolName: ev.name, input }]);
       } else if (ev.type === "tool_end") {
         let output: unknown = ev.content ?? "";
-        if (typeof ev.content === "string") { try { output = JSON.parse(ev.content); } catch { /* keep string */ } }
+        if (typeof ev.content === "string") try { output = JSON.parse(ev.content); } catch { /* keep string */ }
         toolResults.push({ toolCallId: ev.id, toolName: ev.name, output, isError: ev.isError });
-        await streamer.addParts([ev.isError
-          ? { type: "tool-output-error", toolCallId: ev.id, errorText: typeof output === "string" ? output : JSON.stringify(output) }
-          : { type: "tool-output-available", toolCallId: ev.id, output }]);
+        await streamer.addParts([ev.isError ? { type: "tool-output-error", toolCallId: ev.id, errorText: typeof output === "string" ? output : JSON.stringify(output) } : { type: "tool-output-available", toolCallId: ev.id, output }]);
       }
     },
   };
 }
 
 export const runStep = internalAction({
-  args: {
-    userId: v.id("users"), threadId: v.string(), userMessageId: v.string(), assistantMessageId: v.string(),
-    order: v.number(), stepIndex: v.number(), resume: v.boolean(), outputContinuations: v.number(),
-  },
+  args: { userId: v.id("users"), threadId: v.string(), userMessageId: v.string(), assistantMessageId: v.string(), order: v.number(), stepIndex: v.number(), resume: v.boolean(), outputContinuations: v.number() },
   returns: v.union(
     v.object({ kind: v.literal("done") }),
     v.object({ kind: v.literal("continue"), userMessageId: v.string(), assistantMessageId: v.string(), order: v.number(), nextStepIndex: v.number(), resume: v.boolean(), outputContinuations: v.number() }),
   ),
   handler: async (ctx, { userId, threadId, userMessageId, assistantMessageId, order, stepIndex, resume, outputContinuations }) => {
     const done = { kind: "done" as const };
-    const nextStep = (next: { assistantMessageId: string; order: number; resume: boolean }) => ({
-      kind: "continue" as const, userMessageId, ...next, nextStepIndex: stepIndex + 1, outputContinuations: outputContinuations + (next.resume ? 0 : 1),
-    });
-    const initialCtx = await ctx.runQuery(components.agent.workflow.getTurnContext, {
-      threadId, assistantMessageId, includeStreams: true, ...(!resume && outputContinuations === 0 && { userMessageId }),
-    });
+    const nextStep = (next: { assistantMessageId: string; order: number; resume: boolean }) => ({ kind: "continue" as const, userMessageId, ...next, nextStepIndex: stepIndex + 1, outputContinuations: outputContinuations + (next.resume ? 0 : 1) });
+    const initialCtx = await ctx.runQuery(components.agent.workflow.getTurnContext, { threadId, assistantMessageId, includeStreams: true, ...(!resume && outputContinuations === 0 && { userMessageId }) });
     if (initialCtx.replay) return nextStep(initialCtx.replay);
     if (initialCtx.stopped || !initialCtx.streams) return done;
 
-    const commit = (args: {
-      status: "success" | "failed"; content: string | AssistantPart[]; finishReason: FinishReason; error?: string;
-      usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedInputTokens?: number; reasoningTokens?: number };
-      toolResults?: ToolResultRecord[]; continuation?: { resume: boolean }; activeOrder?: number;
-    }) => ctx.runMutation(components.agent.workflow.commitStep, { userId, threadId, assistantMessageId, order, model: MODEL_ID, provider: "openrouter", ...args });
+    const commit = (args: { status: "success" | "failed"; content: string | AssistantPart[]; finishReason: FinishReason; error?: string; usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedInputTokens?: number; reasoningTokens?: number }; toolResults?: ToolResultRecord[]; continuation?: { resume: boolean }; activeOrder?: number }) =>
+      ctx.runMutation(components.agent.workflow.commitStep, { userId, threadId, assistantMessageId, order, model: MODEL_ID, provider: "openrouter", ...args });
     const fail = async (error: string) => { await commit({ status: "failed", content: error, error, finishReason: "error" }); return done; };
 
     let login: Awaited<ReturnType<typeof prepareTurn>>;
-    try { login = await prepareTurn(ctx, userId); }
-    catch (err) { return fail(err instanceof ConvexError && typeof err.data === "string" ? err.data : "Could not verify your account. Please retry."); }
+    try { login = await prepareTurn(ctx, userId); } catch (err) { return fail(err instanceof ConvexError && typeof err.data === "string" ? err.data : "Could not verify your account. Please retry."); }
 
     let promptBlocks: FxPromptBlock[] = outputContinuations > 0 ? [{ type: "text", text: "Continue." }] : [];
-    if (!resume && outputContinuations === 0) {
-      promptBlocks = await buildPromptBlocks(ctx, userId, initialCtx.promptContent);
-      if (promptBlocks.length === 0) return fail("No prompt text to answer");
-    }
+    if (!resume && outputContinuations === 0) { promptBlocks = await buildPromptBlocks(ctx, userId, initialCtx.promptContent); if (promptBlocks.length === 0) return fail("No prompt text to answer"); }
 
     const appId = typeof initialCtx.metadata?.appId === "string" && initialCtx.metadata.appId.trim() ? initialCtx.metadata.appId.trim() : undefined;
     const stepUsage: StepUsage = { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, reasoningTokens: 0, hasAny: false };
@@ -177,18 +143,14 @@ export const runStep = internalAction({
     const stopped = async () => ctrl.signal.aborted || (await ctx.runQuery(components.agent.workflow.getTurnContext, { threadId, assistantMessageId })).stopped;
     const openRouter = createOpenRouterRuntime({ ctx, userId, threadId, runId, order, stepIndex, appId, usage: stepUsage, checkStopped: async () => { if (await stopped()) throw new ConvexError(STOPPED_TEXT); } });
     const isHalted = async () => { await openRouter.drain(); return stopped(); };
-    const sandbox = createSandboxRuntime({ ctx, userId, login, isHalted });
-    const parallelApiKey = getParallelApiKey();
+    const sandbox = createSandboxRuntime({ ctx, userId, login, isHalted }), parallelApiKey = getParallelApiKey();
     const tools = [
       ...sandbox.tools,
       createImageGenerationTool({ ctx, userId, threadId, runId, appId, apiKey: openRouter.apiKey, isHalted, files: sandbox.files }),
       ...(shouldUseDirectParallelSearch(MODEL_ID, parallelApiKey) ? [createParallelWebSearchTool({ ctx, userId, threadId, runId, appId, apiKey: parallelApiKey, isHalted })] : []),
     ];
     const yieldAt = Date.now() + YIELD_BUDGET_MS;
-    const engine = await createFxEngine({
-      provider: openRouter.definition, model: { id: MODEL_ID, effort: "max" }, sessionId: threadId, instructions: BASE_INSTRUCTIONS,
-      tools, credentials: async () => ({ apiKey: openRouter.apiKey }), fetch: openRouter.fetch, observe: openRouter.observe, persistence: createPersistence(ctx, threadId),
-    });
+    const engine = await createFxEngine({ provider: openRouter.definition, model: { id: MODEL_ID, effort: "max" }, sessionId: threadId, instructions: BASE_INSTRUCTIONS, tools, credentials: async () => ({ apiKey: openRouter.apiKey }), fetch: openRouter.fetch, observe: openRouter.observe, persistence: createPersistence(ctx, threadId) });
 
     let fxTurn: FxEngineTurn | null = null;
     const streamer = new DeltaStreamer(
@@ -196,16 +158,12 @@ export const runStep = internalAction({
       { throttleMs: 150, compress: compressUIMessageChunks, abortSignal: ctrl.signal, onAsyncAbort: async (reason) => { fxTurn?.cancel(); ctrl.abort(reason); } },
       { threadId, userId, order, stepOrder: stepIndex + 1, agentName: "Disposabl", model: MODEL_ID, provider: "openrouter", format: "UIMessageChunk" },
     );
-    const failStream = async (reason: string) => { await streamer.fail(reason).catch(() => {}); return done; };
-    const output = collectOutput(streamer, stepIndex);
+    const failStream = async (reason: string) => { await streamer.fail(reason).catch(() => {}); return done; }, output = collectOutput(streamer, stepIndex);
     let activeOrder = order, yieldRequested = false, continuing = false, lastPoll = Date.now();
     const pollControl = async () => {
       const state = await ctx.runQuery(components.agent.workflow.getTurnContext, { threadId, assistantMessageId, afterOrder: activeOrder });
       if (state.stopped) return true;
-      for (const q of state.queuedUserMessages) {
-        if (!fxTurn || !q.content.trim()) break;
-        try { await fxTurn.steer(q.content, q.id); activeOrder = q.order; } catch { break; }
-      }
+      for (const q of state.queuedUserMessages) { if (!fxTurn || !q.content.trim()) break; try { await fxTurn.steer(q.content, q.id); activeOrder = q.order; } catch { break; } }
       return false;
     };
 
@@ -226,26 +184,17 @@ export const runStep = internalAction({
         }
         if (ctrl.signal.aborted || (Date.now() - lastPoll >= HALT_POLL_MS && ((lastPoll = Date.now()), await pollControl()))) { fxTurn.cancel(); ctrl.abort(STOPPED_TEXT); break; }
       }
-
-      await openRouter.drain();
-      await output.flush();
+      await openRouter.drain(); await output.flush();
       if (ctrl.signal.aborted || (await pollControl())) { await fxTurn.result.catch(() => null); return failStream(STOPPED_TEXT); }
       const res = await fxTurn.result;
       if (res.stopReason === "cancelled") return failStream(STOPPED_TEXT);
 
       await streamer.finish().catch(() => {});
-      const { parts, toolResults } = output;
-      const content = parts.length === 0 ? "" : parts.length === 1 && parts[0].type === "text" ? parts[0].text : parts;
-      const usage = stepUsage.hasAny
-        ? { promptTokens: stepUsage.promptTokens, completionTokens: stepUsage.completionTokens, totalTokens: stepUsage.promptTokens + stepUsage.completionTokens, ...(stepUsage.cachedInputTokens > 0 && { cachedInputTokens: stepUsage.cachedInputTokens }), ...(stepUsage.reasoningTokens > 0 && { reasoningTokens: stepUsage.reasoningTokens }) }
-        : undefined;
-      if (res.stopReason === "refused") {
-        await commit({ status: "failed", content: content || REFUSED_TEXT, error: REFUSED_TEXT, finishReason: "content-filter", usage, toolResults, activeOrder });
-        return done;
-      }
+      const { parts, toolResults } = output, content = parts.length === 0 ? "" : parts.length === 1 && parts[0].type === "text" ? parts[0].text : parts;
+      const usage = stepUsage.hasAny ? { promptTokens: stepUsage.promptTokens, completionTokens: stepUsage.completionTokens, totalTokens: stepUsage.promptTokens + stepUsage.completionTokens, ...(stepUsage.cachedInputTokens > 0 && { cachedInputTokens: stepUsage.cachedInputTokens }), ...(stepUsage.reasoningTokens > 0 && { reasoningTokens: stepUsage.reasoningTokens }) } : undefined;
+      if (res.stopReason === "refused") { await commit({ status: "failed", content: content || REFUSED_TEXT, error: REFUSED_TEXT, finishReason: "content-filter", usage, toolResults, activeOrder }); return done; }
 
-      const shouldYield = res.stopReason === "yielded";
-      const shouldContinueOutput = res.stopReason === "max_output_tokens" && outputContinuations < MAX_OUTPUT_CONTINUATIONS;
+      const shouldYield = res.stopReason === "yielded", shouldContinueOutput = res.stopReason === "max_output_tokens" && outputContinuations < MAX_OUTPUT_CONTINUATIONS;
       if (shouldYield || shouldContinueOutput) {
         const committed = await commit({ status: "success", content, finishReason: shouldYield ? "tool-calls" : "length", usage, toolResults, activeOrder, continuation: { resume: shouldYield } });
         if (!committed.committed || !committed.nextAssistantMessageId) return done;
@@ -255,8 +204,7 @@ export const runStep = internalAction({
       await commit({ status: "success", content, finishReason: mapFinishReason(res.stopReason), usage, toolResults, activeOrder });
       return done;
     } catch (err) {
-      fxTurn?.cancel();
-      await fxTurn?.result.catch(() => null);
+      fxTurn?.cancel(); await fxTurn?.result.catch(() => null);
       if (err instanceof FxFencedError || (err instanceof Error && err.cause instanceof FxFencedError)) return failStream("Session handed off");
       if (ctrl.signal.aborted || (await pollControl().catch(() => false))) return failStream(STOPPED_TEXT);
       const cause = await openRouter.drain().then(() => err, (failure: unknown) => failure);
@@ -264,8 +212,7 @@ export const runStep = internalAction({
       await streamer.fail(FAIL_TEXT).catch(() => {});
       throw cause;
     } finally {
-      await openRouter.drain().catch(() => {});
-      await engine.close().catch(() => {});
+      await openRouter.drain().catch(() => {}); await engine.close().catch(() => {});
       if (!continuing) await ctx.scheduler.runAfter(5_000, internal.agent.sandbox.stopIfIdle, { userId }).catch(() => {});
     }
   },

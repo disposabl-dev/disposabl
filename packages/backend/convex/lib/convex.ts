@@ -5,8 +5,7 @@ import { credentials, ensure, HttpError, keyBytes, positiveId, sealSecret, unsea
 import { SCOPES } from "./crypto";
 import type { SecretChange } from "./github";
 
-const API = "https://api.convex.dev";
-const TEAM = z.object({ type: z.literal("teamToken"), teamId: positiveId });
+const API = "https://api.convex.dev", TEAM = z.object({ type: z.literal("teamToken"), teamId: positiveId });
 const DEPLOY_RE = /^[a-z0-9-]+$/, PROD_KEY_RE = /^prod:([a-z0-9-]+)\|[^|\s]+$/;
 const SITE_ORIGIN_RE = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)?)\.convex\.site\/?$/i;
 const CLOUD_ORIGIN_RE = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud\/?$/i;
@@ -23,33 +22,25 @@ export type ConvexDomainOpResult<T = true> = { ok: true; data: T } | { ok: false
 export const CONVEX_FREE_PROJECT_LIMIT = 40;
 export const convexConnectionKey = (conn: Doc<"connections">["convex"]) => conn?.accessToken;
 export const appConvex = (app: Doc<"apps">) => ("convex" in app.state ? app.state.convex : undefined);
-export const convexConnectionUrl = (state: string) => {
-  keyBytes();
-  const { client_id, redirect_uri } = credentials("convex");
-  return `https://dashboard.convex.dev/oauth/authorize/team?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", state })}`;
-};
+export const convexConnectionUrl = (state: string) => { keyBytes(); const { client_id, redirect_uri } = credentials("convex"); return `https://dashboard.convex.dev/oauth/authorize/team?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", state })}`; };
 export const convexFlowUrl = (state: string) => ({ url: convexConnectionUrl(state) });
 
 function parseConvexError(raw: string, status: number): { code?: string; message: string } {
   if (!raw.trim()) return { message: `HTTP ${status}` };
   try {
     const p = JSON.parse(raw) as { code?: unknown; message?: unknown; error?: unknown };
-    return {
-      code: typeof p.code === "string" && p.code.trim() ? p.code.trim() : undefined,
-      message: (typeof p.message === "string" && p.message.trim()) || (typeof p.error === "string" && p.error.trim()) || raw.slice(0, 300),
-    };
+    return { code: typeof p.code === "string" && p.code.trim() ? p.code.trim() : undefined, message: (typeof p.message === "string" && p.message.trim()) || (typeof p.error === "string" && p.error.trim()) || raw.slice(0, 300) };
   } catch { return { message: raw.slice(0, 300) }; }
 }
-
-const timedFetch = (url: string, init: RequestInit, timeoutMs = 30_000) =>
-  fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) }).catch(() => null);
+const readTaggedError = async (res: Response) => { const { code, message } = parseConvexError(await res.text().catch(() => ""), res.status); return { message, tagged: code ? `${code}: ${message}` : message }; };
+const timedFetch = (url: string, init: RequestInit, timeoutMs = 30_000) => fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeoutMs) }).catch(() => null);
 const bearer = (token: string, json = false) => ({ Authorization: `Bearer ${token}`, ...(json ? { "Content-Type": "application/json" } : { Accept: "application/json" }) });
 
 async function convexOAuthJson(path: string, init: RequestInit) {
   const res = await timedFetch(API + path, init, 15_000);
   if ((path === "/oauth/token" ? [400, 401, 403] : [401, 403]).includes(res?.status ?? 0)) return null;
   if (!res?.ok) {
-    const msg = res ? parseConvexError(await res.text().catch(() => ""), res.status).message : "Convex unavailable. Retry later.";
+    const msg = res ? (await readTaggedError(res)).message : "Convex unavailable. Retry later.";
     if (res && res.status >= 400 && res.status < 500) throw new ConvexError(msg);
     throw new HttpError(msg, 502);
   }
@@ -71,9 +62,9 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
 async function convexApi<T>(path: string, init: RequestInit): Promise<ConvexResult<T>> {
   const res = await timedFetch(API + path, init);
   if (!res) throw new HttpError("Convex Management API unavailable.", 502);
-  if (res.status === 429 || res.status >= 500) throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${parseConvexError(await res.text().catch(() => ""), res.status).message}`, 502);
   if (!res.ok) {
-    const { code, message } = parseConvexError(await res.text().catch(() => ""), res.status), tagged = code ? `${code}: ${message}` : message;
+    const { message, tagged } = await readTaggedError(res);
+    if (res.status === 429 || res.status >= 500) throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${message}`, 502);
     if (res.status === 401) return { ok: false, errorCode: "convex_auth_revoked", status: res.status, message: `Convex authorization expired (${tagged}). Reconnect Convex via connections/startFlow.` };
     if (res.status === 402 || PROJECT_LIMIT_RE.test(tagged)) return { ok: false, errorCode: "convex_project_limit", status: res.status, message: `Convex project limit reached (${tagged}). Delete an unused Convex project or upgrade your Convex plan, then call retryCreate to resume.` };
     if (res.status === 403) return { ok: false, errorCode: "convex_permission_denied", status: res.status, message: `Convex denied the request (${tagged}). Verify your Convex team access or reconnect via connections/startFlow.` };
@@ -126,14 +117,12 @@ export async function findExistingConvexProject(token: string, teamId: number, s
   const match = extractProjectRows(listed.data).rows.find((item) => {
     if (!item || typeof item !== "object") return false;
     const r = item as { id?: unknown; name?: unknown; slug?: unknown; createTime?: unknown }, id = positiveId.safeParse(r.id).data;
-    if (!id || excludeProjectIds.has(id)) return false;
-    if ((typeof r.name !== "string" || r.name.toLowerCase() !== target) && (typeof r.slug !== "string" || r.slug.toLowerCase() !== target)) return false;
+    if (!id || excludeProjectIds.has(id) || ((typeof r.name !== "string" || r.name.toLowerCase() !== target) && (typeof r.slug !== "string" || r.slug.toLowerCase() !== target))) return false;
     const ms = typeof r.createTime === "number" ? (r.createTime < 1e12 ? r.createTime * 1000 : r.createTime) : undefined;
     return ms === undefined || ms >= createdAfterMs - 5_000;
   }) as { id: number } | undefined;
-  if (!match) return null;
-  const dep = await resolveDeploymentName(token, match.id);
-  return dep.ok ? { teamId, projectId: match.id, deploymentName: dep.data, siteUrl: `https://${dep.data}.convex.site` } : null;
+  const dep = match ? await resolveDeploymentName(token, match.id) : null;
+  return dep?.ok && match ? { teamId, projectId: match.id, deploymentName: dep.data, siteUrl: `https://${dep.data}.convex.site` } : null;
 }
 
 export async function resolveConvexProject(token: string, teamId: number, projectId: number, initialDeployment?: unknown): Promise<ConvexResult<ConvexProjectInfo>> {
@@ -142,9 +131,7 @@ export async function resolveConvexProject(token: string, teamId: number, projec
 }
 
 export async function createConvexProject(token: string, teamId: number, slug: string): Promise<ConvexResult<{ projectId: number; deploymentName?: string }>> {
-  const created = await convexApi<{ id?: unknown; projectId?: unknown; deploymentName?: unknown }>(`/v1/teams/${teamId}/create_project`, {
-    method: "POST", headers: bearer(token, true), body: JSON.stringify({ projectName: slug, deploymentType: "prod" }),
-  });
+  const created = await convexApi<{ id?: unknown; projectId?: unknown; deploymentName?: unknown }>(`/v1/teams/${teamId}/create_project`, { method: "POST", headers: bearer(token, true), body: JSON.stringify({ projectName: slug, deploymentType: "prod" }) });
   if (!created.ok) return created;
   const projectId = positiveId.safeParse(created.data.id ?? created.data.projectId).data;
   if (!projectId) throw new HttpError("Convex did not return a valid project ID.", 502);
@@ -160,9 +147,8 @@ export async function mintConvexDeployKeys(token: string, convex: ConvexProjectI
   ]);
   if (prod && !prod.ok) return prod;
   if (preview && !preview.ok) return preview;
-  const deployKey = prod?.ok ? prod.data.deployKey : undefined;
+  const deployKey = prod?.ok ? prod.data.deployKey : undefined, previewDeployKey = preview?.ok ? preview.data.previewDeployKey : undefined;
   if (prod?.ok && (typeof deployKey !== "string" || !deployKey.startsWith(`prod:${convex.deploymentName}|`))) throw new HttpError("Convex did not issue a valid production deploy key.", 502);
-  const previewDeployKey = preview?.ok ? preview.data.previewDeployKey : undefined;
   if (preview?.ok && (typeof previewDeployKey !== "string" || !/^preview:[^:\s]+:[^|\s]+\|[^|\s]+$/.test(previewDeployKey))) throw new HttpError("Convex did not issue a valid preview deploy key.", 502);
   return { ok: true, data: { deployKey: deployKey as string | undefined, previewDeployKey: previewDeployKey as string | undefined } };
 }
@@ -185,9 +171,9 @@ async function setConvexPreviewDeploymentPaused(userId: Id<"users">, conn: NonNu
   const targetOrigin = typeof matched.deploymentUrl === "string" && CLOUD_ORIGIN_RE.test(matched.deploymentUrl.trim()) ? matched.deploymentUrl.trim().replace(/\/+$/, "") : expectedCloudUrl;
   const res = await timedFetch(`${targetOrigin}/api/v1/${paused ? "pause_deployment" : "unpause_deployment"}`, { method: "POST", headers: { Authorization: `Convex ${tokenRes.data}` } });
   if (!res) throw new HttpError("Convex deployment API unavailable.", 502);
-  if (res.status === 429 || res.status >= 500) throw new HttpError(`Convex deployment API failed (HTTP ${res.status}): ${parseConvexError(await res.text().catch(() => ""), res.status).message}`, 502);
   if (!res.ok) {
-    const { code, message } = parseConvexError(await res.text().catch(() => ""), res.status), tagged = code ? `${code}: ${message}` : message;
+    const { message, tagged } = await readTaggedError(res);
+    if (res.status === 429 || res.status >= 500) throw new HttpError(`Convex deployment API failed (HTTP ${res.status}): ${message}`, 502);
     if (res.status === 401) throw new ConvexError(`Convex authorization expired (${tagged}). Reconnect Convex via connections/startFlow.`);
     if (res.status === 404) { if (paused) return; throw new ConvexError("Convex preview deployment no longer exists. Push a commit or re-run the preview workflow to recreate it."); }
     throw new ConvexError(`Convex rejected ${paused ? "pausing" : "resuming"} the preview deployment (HTTP ${res.status}): ${tagged}`);
@@ -207,9 +193,9 @@ export async function deleteConvexProject(
   const res = await timedFetch(`${API}/v1/projects/${projectId}/delete`, { method: "POST", headers: { Authorization: `Bearer ${tokenRes.data}` } });
   if (!res) { await hooks?.onAmbiguous?.(); throw new HttpError("Convex Management API unavailable.", 502); }
   if (res.status === 404) return false;
-  if (res.status === 429 || res.status >= 500) { await hooks?.onAmbiguous?.(); throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${parseConvexError(await res.text().catch(() => ""), res.status).message}`, 502); }
   if (!res.ok) {
-    const { code, message } = parseConvexError(await res.text().catch(() => ""), res.status), tagged = code ? `${code}: ${message}` : message;
+    const { message, tagged } = await readTaggedError(res);
+    if (res.status === 429 || res.status >= 500) { await hooks?.onAmbiguous?.(); throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${message}`, 502); }
     if (res.status === 400 && /not\s*found|already\s+deleted/i.test(tagged)) return false;
     if (res.status === 401) throw new ConvexError(`Convex authorization expired (${tagged}). Reconnect Convex via connections/startFlow.`);
     throw new ConvexError(`Convex rejected deleting project ${projectId} (HTTP ${res.status}): ${tagged}`);
@@ -221,16 +207,10 @@ export async function updateConvexDeploymentEnvVars(deployKey: string, changes: 
   if (!changes.length) return;
   const match = PROD_KEY_RE.exec(deployKey.trim());
   ensure(match?.[1], "Expected a Convex production deploy key (prod:<deployment>|<token>).", 400);
-  const res = await timedFetch(`https://${match[1]}.convex.cloud/api/v1/update_environment_variables`, {
-    method: "POST", headers: { Authorization: `Convex ${deployKey.trim()}`, "Content-Type": "application/json" }, body: JSON.stringify({ changes }),
-  });
+  const res = await timedFetch(`https://${match[1]}.convex.cloud/api/v1/update_environment_variables`, { method: "POST", headers: { Authorization: `Convex ${deployKey.trim()}`, "Content-Type": "application/json" }, body: JSON.stringify({ changes }) });
   if (!res) throw new HttpError("Convex deployment unavailable. Retry later.", 502);
   if (res.status === 401 || res.status === 403) throw new ConvexError("Convex rejected the production deploy key.");
-  if (!res.ok) {
-    const msg = parseConvexError(await res.text().catch(() => ""), res.status).message;
-    if (res.status >= 400 && res.status < 500) throw new ConvexError(msg);
-    throw new HttpError(msg, 502);
-  }
+  if (!res.ok) { const msg = (await readTaggedError(res)).message; if (res.status >= 400 && res.status < 500) throw new ConvexError(msg); throw new HttpError(msg, 502); }
 }
 
 export async function resolveDeployKey(userId: Id<"users">, app: Doc<"apps">, account: Doc<"connections"> | null, secrets: Doc<"appSecrets">[]): Promise<string> {

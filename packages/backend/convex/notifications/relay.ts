@@ -36,8 +36,7 @@ export const reserve = internalMutation({
       if (last.attempt >= attempt || (!last.result && remaining > 0)) return { result: { status: "retry" as const, code: "in_flight", retryAfterMs: Math.max(5_000, remaining) } };
     }
     const limit = await limits.limit(ctx, "pushes", { key: appId });
-    if (!limit.ok) return { result: { status: "retry" as const, code: "rate_limited", retryAfterMs: limit.retryAfter } };
-    return { receipt: await ctx.db.insert("pushReceipts", { appId, deliveryId, attempt, digest }) };
+    return limit.ok ? { receipt: await ctx.db.insert("pushReceipts", { appId, deliveryId, attempt, digest }) } : { result: { status: "retry" as const, code: "rate_limited", retryAfterMs: limit.retryAfter } };
   },
 });
 

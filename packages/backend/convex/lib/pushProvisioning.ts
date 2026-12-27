@@ -32,8 +32,7 @@ export function normalizePlatforms(raw: unknown): AppPlatform[] | undefined {
 export function parseDisposablManifest(rawJson: string): { platforms?: AppPlatform[]; bundleId?: string; packageName?: string } | null {
   try {
     const p = JSON.parse(rawJson) as { platforms?: unknown; id?: unknown; androidId?: unknown };
-    const bundleId = typeof p?.id === "string" && p.id.trim() ? p.id.trim() : undefined;
-    const androidId = typeof p?.androidId === "string" && p.androidId.trim() ? p.androidId.trim() : undefined;
+    const bundleId = typeof p?.id === "string" && p.id.trim() ? p.id.trim() : undefined, androidId = typeof p?.androidId === "string" && p.androidId.trim() ? p.androidId.trim() : undefined;
     return { platforms: normalizePlatforms(p?.platforms), bundleId, packageName: androidId ?? bundleId };
   } catch { return null; }
 }
@@ -62,16 +61,10 @@ export async function provisionAndroidPush(input: {
 
   const call = async <T>(url: string, init?: { method?: "GET" | "POST"; body?: unknown }): Promise<GoogleApiResponse<T>> => {
     const first = await googleApiRequest<T>(url, token!, init);
-    if (!first.ok && first.status === 401) {
-      const next = await resolveGoogleCloudAccessToken(input.userId, input.googleCloud, input.onRefreshTokens, { forceRefresh: true });
-      if (next) { token = next; return googleApiRequest<T>(url, token, init); }
-    }
+    if (!first.ok && first.status === 401) { const next = await resolveGoogleCloudAccessToken(input.userId, input.googleCloud, input.onRefreshTokens, { forceRefresh: true }); if (next) { token = next; return googleApiRequest<T>(url, token, init); } }
     return first;
   };
-  const runLro = async <T>(origin: string, url: string, body: unknown): Promise<GoogleApiResponse<T>> => {
-    const started = await call<GoogleOperation<T>>(url, { method: "POST", body });
-    return started.ok ? pollGoogleOperation<T>(origin, started.data, token!) : started;
-  };
+  const runLro = async <T>(origin: string, url: string, body: unknown): Promise<GoogleApiResponse<T>> => { const s = await call<GoogleOperation<T>>(url, { method: "POST", body }); return s.ok ? pollGoogleOperation<T>(origin, s.data, token!) : s; };
   const reuse = input.existing?.packageName === packageName ? input.existing : undefined;
   const validCp = input.checkpoint && (!input.checkpoint.accountKey || input.checkpoint.accountKey === input.googleCloud.subject) ? input.checkpoint : undefined;
   const cp: PushCheckpoint = { accountKey: input.googleCloud.subject, projectId: validCp?.projectId ?? reuse?.projectId, projectNumber: validCp?.projectNumber ?? reuse?.projectNumber, androidAppId: validCp?.androidAppId ?? reuse?.androidAppId };
@@ -85,16 +78,12 @@ export async function provisionAndroidPush(input: {
     }
     if (!cp.projectId || !cp.projectNumber) {
       for (let attempt = 0; attempt < 2; attempt++) {
-        cp.projectId = cp.projectId ?? gcpProjectId(input.slug);
+        cp.projectId ??= gcpProjectId(input.slug);
         await input.onCheckpoint(cp);
         const created = await runLro<{ name?: string }>(CRM, `${CRM}/projects`, { projectId: cp.projectId, displayName: gcpDisplay(input.appName) });
         if (!created.ok) { if (created.status === 409 && attempt === 0) { cp.projectId = undefined; continue; } return mapGoogleError(created, "gcp"); }
         cp.projectNumber = projectNumber(created.data.name);
-        if (!cp.projectNumber) {
-          const fetched = await call<{ name?: string }>(`${CRM}/projects/${encodeURIComponent(cp.projectId)}`);
-          if (!fetched.ok) return mapGoogleError(fetched, "gcp");
-          cp.projectNumber = projectNumber(fetched.data.name);
-        }
+        if (!cp.projectNumber) { const fetched = await call<{ name?: string }>(`${CRM}/projects/${encodeURIComponent(cp.projectId)}`); if (!fetched.ok) return mapGoogleError(fetched, "gcp"); cp.projectNumber = projectNumber(fetched.data.name); }
         break;
       }
       if (!cp.projectId || !cp.projectNumber) return fail("android_push_error", "Google Cloud did not return a numeric project number.");
@@ -112,9 +101,8 @@ export async function provisionAndroidPush(input: {
   if (!su.ok && reusedProject && (su.status === 404 || su.status === 403)) {
     const check = await call<{ state?: string }>(`${CRM}/projects/${encodeURIComponent(proj.projectId)}`);
     if ((!check.ok && (check.status === 404 || check.status === 403)) || (check.ok && check.data.state === "DELETE_REQUESTED")) {
-      cp.projectId = undefined; cp.projectNumber = undefined; cp.androidAppId = undefined;
-      proj = await ensureProject();
-      if (!proj.ok) return proj;
+      cp.projectId = cp.projectNumber = cp.androidAppId = undefined;
+      proj = await ensureProject(); if (!proj.ok) return proj;
       su = await enableApis(proj.projectNumber);
     }
   }

@@ -14,12 +14,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const APPLE_ID_RE = /^[A-Z0-9]{10}$/, ASC_KEY_RE = /^[A-Z0-9]{6,20}$/i, SERVICES_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9.-]{2,149}$/, KEY_FILE_RE = /^AuthKey_([A-Z0-9]{10})\.p8$/i;
 const APPLE_AUTH_VARS = ["AUTH_APPLE_CLIENT_ID", "AUTH_APPLE_TEAM_ID", "AUTH_APPLE_KEY_ID", "AUTH_APPLE_PRIVATE_KEY"] as const;
 const extractKeyId = (file?: string) => KEY_FILE_RE.exec(file?.trim().split(/[/\\]/).pop() ?? "")?.[1]?.toUpperCase();
-
-function parseServicesId(raw: string) {
-  const val = raw.trim();
-  ensure(SERVICES_ID_RE.test(val) && val.includes("."), "Apple Services ID must be a reverse-domain ID like dev.myapp.auth.", 400);
-  return val;
-}
+const parseServicesId = (raw: string) => { const val = raw.trim(); ensure(SERVICES_ID_RE.test(val) && val.includes("."), "Apple Services ID must be a reverse-domain ID like dev.myapp.auth.", 400); return val; };
 
 async function sealCert(ctx: ActionCtx, userId: Id<"users">, input: { p12: string; password: string }, label: string, scope: string) {
   const { p12, password } = p12Input(input.p12, input.password, label);
@@ -37,22 +32,13 @@ async function sealAppleAuthBase(userId: Id<"users">, scope: string, input: { te
   });
 }
 
-export const sealAccountAppleAuth = (userId: Id<"users">, input: { teamId?: string; keyId?: string; privateKey?: string; fileName?: string }) =>
-  sealAppleAuthBase(userId, SCOPES.appleAuth, input);
+export const sealAccountAppleAuth = (userId: Id<"users">, input: { teamId?: string; keyId?: string; privateKey?: string; fileName?: string }) => sealAppleAuthBase(userId, SCOPES.appleAuth, input);
+export const sealAppAppleAuth = async (userId: Id<"users">, appId: Id<"apps">, input: { servicesId?: string; teamId?: string; keyId?: string; privateKey?: string; fileName?: string }) =>
+  defined({ servicesId: input.servicesId !== undefined ? parseServicesId(input.servicesId) : undefined, ...(await sealAppleAuthBase(userId, SCOPES.appAppleAuth(appId), input)) });
 
-export async function sealAppAppleAuth(userId: Id<"users">, appId: Id<"apps">, input: { servicesId?: string; teamId?: string; keyId?: string; privateKey?: string; fileName?: string }) {
-  return defined({ servicesId: input.servicesId !== undefined ? parseServicesId(input.servicesId) : undefined, ...(await sealAppleAuthBase(userId, SCOPES.appAppleAuth(appId), input)) });
-}
-
-export async function sealAppleStore(
-  ctx: ActionCtx, userId: Id<"users">,
-  input: { issuerId?: string; keyId?: string; apiKey?: string; fileName?: string; iosCert?: { p12: string; password: string }; macosCert?: { p12: string; password: string } },
-) {
+export async function sealAppleStore(ctx: ActionCtx, userId: Id<"users">, input: { issuerId?: string; keyId?: string; apiKey?: string; fileName?: string; iosCert?: { p12: string; password: string }; macosCert?: { p12: string; password: string } }) {
   const keyId = input.keyId ?? extractKeyId(input.fileName);
-  const [ios, mac] = await Promise.all([
-    input.iosCert ? sealCert(ctx, userId, input.iosCert, "iOS Distribution", SCOPES.appleIosCert) : null,
-    input.macosCert ? sealCert(ctx, userId, input.macosCert, "macOS Developer ID", SCOPES.appleMacosCert) : null,
-  ]);
+  const [ios, mac] = await Promise.all([input.iosCert ? sealCert(ctx, userId, input.iosCert, "iOS Distribution", SCOPES.appleIosCert) : null, input.macosCert ? sealCert(ctx, userId, input.macosCert, "macOS Developer ID", SCOPES.appleMacosCert) : null]);
   return defined({
     issuerId: input.issuerId !== undefined ? matchId(input.issuerId, UUID_RE, "App Store Connect Issuer ID must be a valid UUID.") : undefined,
     keyId: keyId !== undefined ? matchId(keyId, ASC_KEY_RE, "App Store Connect Key ID is invalid.", true) : undefined,
@@ -69,19 +55,14 @@ export function mergeAccountAppleAuth(prev: Doc<"connections">["appleAuth"], nex
 }
 
 export function mergeAppAppleAuth(prev: Doc<"appConnections">["appleAuth"], next: { servicesId?: string; teamId?: string; keyId?: string; privateKey?: string }) {
-  const servicesId = next.servicesId ?? prev?.servicesId;
+  const servicesId = next.servicesId ?? prev?.servicesId, teamId = next.teamId ?? prev?.teamId, keyId = next.keyId ?? prev?.keyId, privateKey = next.privateKey ?? (prev?.keyId === keyId ? prev?.privateKey : undefined);
   ensure(servicesId, "Apple Services ID is required.", 400);
-  const teamId = next.teamId ?? prev?.teamId, keyId = next.keyId ?? prev?.keyId, privateKey = next.privateKey ?? (prev?.keyId === keyId ? prev?.privateKey : undefined);
   if (teamId || keyId || privateKey) ensure(teamId && keyId && privateKey, "Provide Apple Team ID, Key ID, and .p8 private key together, or omit all three to inherit your account default.", 400);
   return defined({ servicesId, teamId, keyId, privateKey }) as NonNullable<Doc<"appConnections">["appleAuth"]>;
 }
 
-export function mergeAppleStore(
-  prev: Doc<"connections">["apple"],
-  next: { issuerId?: string; keyId?: string; apiKey?: string; iosCert?: { sha1: string; expiresAt: number; p12: string }; macosCert?: { identity: string; expiresAt: number; p12: string } },
-) {
-  const issuerId = next.issuerId ?? prev?.issuerId, keyId = next.keyId ?? prev?.keyId, sameIssuer = prev?.issuerId === issuerId;
-  const apiKey = next.apiKey ?? (sameIssuer && prev?.keyId === keyId ? prev?.apiKey : undefined);
+export function mergeAppleStore(prev: Doc<"connections">["apple"], next: { issuerId?: string; keyId?: string; apiKey?: string; iosCert?: { sha1: string; expiresAt: number; p12: string }; macosCert?: { identity: string; expiresAt: number; p12: string } }) {
+  const issuerId = next.issuerId ?? prev?.issuerId, keyId = next.keyId ?? prev?.keyId, sameIssuer = prev?.issuerId === issuerId, apiKey = next.apiKey ?? (sameIssuer && prev?.keyId === keyId ? prev?.apiKey : undefined);
   ensure(issuerId && keyId && apiKey, "Provide App Store Connect Issuer ID, Key ID, and .p8 API key.", 400);
   return defined({ issuerId, keyId, apiKey, iosCert: next.iosCert ?? (sameIssuer ? prev?.iosCert : undefined), macosCert: next.macosCert ?? (sameIssuer ? prev?.macosCert : undefined) }) as NonNullable<Doc<"connections">["apple"]>;
 }
@@ -103,13 +84,10 @@ async function sealApnsKey(userId: Id<"users">, scope: string, input: ApnsKeyInp
 }
 
 export async function sealApns(userId: Id<"users">, input: ApnsInput) {
-  const hasShort = Boolean(input.keyId?.trim() || input.privateKey?.trim() || input.fileName?.trim());
-  const short: ApnsKeyInput = { keyId: input.keyId, privateKey: input.privateKey, fileName: input.fileName }, target = input.environment ?? "both";
-  const prodIn = input.production ?? (hasShort && target !== "sandbox" ? short : undefined);
-  const sandIn = input.sandbox ?? (hasShort && target !== "production" ? short : undefined);
+  const hasShort = Boolean(input.keyId?.trim() || input.privateKey?.trim() || input.fileName?.trim()), short: ApnsKeyInput = { keyId: input.keyId, privateKey: input.privateKey, fileName: input.fileName }, target = input.environment ?? "both";
   const [production, sandbox] = await Promise.all([
-    prodIn ? sealApnsKey(userId, SCOPES.apnsProduction, prodIn) : undefined,
-    sandIn ? sealApnsKey(userId, SCOPES.apnsSandbox, sandIn) : undefined,
+    input.production || (hasShort && target !== "sandbox") ? sealApnsKey(userId, SCOPES.apnsProduction, input.production ?? short) : undefined,
+    input.sandbox || (hasShort && target !== "production") ? sealApnsKey(userId, SCOPES.apnsSandbox, input.sandbox ?? short) : undefined,
   ]);
   return defined({
     teamId: input.teamId !== undefined ? matchId(input.teamId, APPLE_ID_RE, "Apple Team ID must be 10 alphanumeric characters.", true) : undefined,
@@ -127,16 +105,14 @@ function mergeApnsKey(prev: { keyId: string; privateKey: string } | undefined, n
 }
 
 export function mergeApns(prev: Doc<"connections">["apns"], next: { teamId?: string; production?: SealedApnsKey; sandbox?: SealedApnsKey }): NonNullable<Doc<"connections">["apns"]> {
-  const teamId = next.teamId ?? prev?.teamId;
-  ensure(teamId, "Provide Apple Team ID and at least one APNs key.", 400);
-  const sameTeam = prev?.teamId === teamId, production = mergeApnsKey(prev?.production, next.production, sameTeam, "production"), sandbox = mergeApnsKey(prev?.sandbox, next.sandbox, sameTeam, "sandbox");
-  ensure(production || sandbox, "Provide Apple Team ID and at least one APNs key.", 400);
+  const teamId = next.teamId ?? prev?.teamId, sameTeam = prev?.teamId === teamId;
+  const production = mergeApnsKey(prev?.production, next.production, sameTeam, "production"), sandbox = mergeApnsKey(prev?.sandbox, next.sandbox, sameTeam, "sandbox");
+  ensure(teamId && (production || sandbox), "Provide Apple Team ID and at least one APNs key.", 400);
   return defined({ teamId, production, sandbox }) as NonNullable<Doc<"connections">["apns"]>;
 }
 
 async function signEs256Jwt(pem: string, kid: string, iss: string, aud?: string) {
-  const key = await importPKCS8(pem, "ES256").catch(() => { throw new HttpError("Apple .p8 private key must be a valid ES256 PKCS#8 key.", 400); });
-  const now = Math.floor(Date.now() / 1000);
+  const key = await importPKCS8(pem, "ES256").catch(() => { throw new HttpError("Apple .p8 private key must be a valid ES256 PKCS#8 key.", 400); }), now = Math.floor(Date.now() / 1000);
   const jwt = new SignJWT({}).setProtectedHeader({ alg: "ES256", kid, ...(aud && { typ: "JWT" }) }).setIssuer(iss).setIssuedAt(now);
   return (aud ? jwt.setAudience(aud).setExpirationTime(now + 600) : jwt).sign(key);
 }
@@ -146,7 +122,6 @@ export async function signApnsJwt(userId: Id<"users">, apns: NonNullable<Doc<"co
   ensure(key, `APNs ${env} key is not configured.`, 400);
   return signEs256Jwt(await unsealOrThrow(userId, env === "production" ? SCOPES.apnsProduction : SCOPES.apnsSandbox, key.privateKey, `APNs ${env} key`), key.keyId, apns.teamId);
 }
-
 export const signAscJwt = async (userId: Id<"users">, apple: NonNullable<Doc<"connections">["apple"]>) =>
   signEs256Jwt(await unsealOrThrow(userId, SCOPES.appleApiKey, apple.apiKey, "Apple App Store Connect API key"), apple.keyId, apple.issuerId, "appstoreconnect-v1");
 
@@ -163,22 +138,15 @@ export async function ascRequest<T>(token: string, path: string, body?: unknown)
 }
 
 export function resolveAppleAuth(app: AppleTargetApp, account: Doc<"connections"> | null, appConn: Doc<"appConnections"> | null) {
-  const servicesId = appConn?.appleAuth?.servicesId;
-  const hasAppKey = Boolean(appConn?.appleAuth?.teamId && appConn.appleAuth.keyId && appConn.appleAuth.privateKey);
+  const servicesId = appConn?.appleAuth?.servicesId, hasAppKey = Boolean(appConn?.appleAuth?.teamId && appConn.appleAuth.keyId && appConn.appleAuth.privateKey);
   const source = hasAppKey ? ("app" as const) : account?.appleAuth ? ("account" as const) : null;
-  const creds = hasAppKey
-    ? { teamId: appConn!.appleAuth!.teamId!, keyId: appConn!.appleAuth!.keyId!, privateKey: appConn!.appleAuth!.privateKey!, scope: SCOPES.appAppleAuth(app._id) }
-    : account?.appleAuth ? { ...account.appleAuth, scope: SCOPES.appleAuth } : null;
+  const creds = hasAppKey ? { teamId: appConn!.appleAuth!.teamId!, keyId: appConn!.appleAuth!.keyId!, privateKey: appConn!.appleAuth!.privateKey!, scope: SCOPES.appAppleAuth(app._id) } : account?.appleAuth ? { ...account.appleAuth, scope: SCOPES.appleAuth } : null;
   const ready = Boolean(servicesId && creds) && !appConn?.appleAuthDisabled;
   return { ready, source, servicesId, creds: ready ? creds : null };
 }
 
-export async function collectAppleSecrets(
-  userId: Id<"users">, app: AppleTargetApp, account: Doc<"connections"> | null, appConn: Doc<"appConnections"> | null,
-  opts: { iap: boolean; clearUnconfiguredAuth: boolean },
-) {
-  const gh: Array<[string, string | null]> = [], cx: Array<[string, string | null]> = [];
-  const hasIos = app.platforms.includes("ios"), hasMacos = app.platforms.includes("macos");
+export async function collectAppleSecrets(userId: Id<"users">, app: AppleTargetApp, account: Doc<"connections"> | null, appConn: Doc<"appConnections"> | null, opts: { iap: boolean; clearUnconfiguredAuth: boolean }) {
+  const gh: Array<[string, string | null]> = [], cx: Array<[string, string | null]> = [], hasIos = app.platforms.includes("ios"), hasMacos = app.platforms.includes("macos");
   if (account?.apple && (hasIos || hasMacos || opts.iap)) {
     const a = account.apple, apiKey = await unsealOrThrow(userId, SCOPES.appleApiKey, a.apiKey, "Apple App Store Connect API key");
     if (hasIos || hasMacos) gh.push(["APP_STORE_CONNECT_ISSUER_ID", a.issuerId], ["APP_STORE_CONNECT_KEY_ID", a.keyId], ["APP_STORE_CONNECT_PRIVATE_KEY", apiKey]);
@@ -188,9 +156,8 @@ export async function collectAppleSecrets(
   }
   if (app.features.includes("authentication") || appConn?.appleAuth || appConn?.appleAuthDisabled || opts.clearUnconfiguredAuth) {
     const auth = resolveAppleAuth(app, account, appConn);
-    if (auth.ready && auth.servicesId && auth.creds) {
-      cx.push(["AUTH_APPLE_CLIENT_ID", auth.servicesId], ["AUTH_APPLE_TEAM_ID", auth.creds.teamId], ["AUTH_APPLE_KEY_ID", auth.creds.keyId], ["AUTH_APPLE_PRIVATE_KEY", await unsealOrThrow(userId, auth.creds.scope, auth.creds.privateKey, "Sign in with Apple key")]);
-    } else if (opts.clearUnconfiguredAuth || appConn?.appleAuthDisabled) for (const name of APPLE_AUTH_VARS) cx.push([name, null]);
+    if (auth.ready && auth.servicesId && auth.creds) cx.push(["AUTH_APPLE_CLIENT_ID", auth.servicesId], ["AUTH_APPLE_TEAM_ID", auth.creds.teamId], ["AUTH_APPLE_KEY_ID", auth.creds.keyId], ["AUTH_APPLE_PRIVATE_KEY", await unsealOrThrow(userId, auth.creds.scope, auth.creds.privateKey, "Sign in with Apple key")]);
+    else if (opts.clearUnconfiguredAuth || appConn?.appleAuthDisabled) for (const name of APPLE_AUTH_VARS) cx.push([name, null]);
   }
   return { gh, cx };
 }
