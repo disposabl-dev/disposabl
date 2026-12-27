@@ -35,14 +35,12 @@ jobs:
       native_required: ${{ steps.plan.outputs.native_required }}
       native_fallback: ${{ steps.plan.outputs.native_fallback }}
       ota_platforms: ${{ steps.plan.outputs.ota_platforms }}
-      ota_post_native: ${{ steps.plan.outputs.ota_post_native }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: '0'
-      - &fetch-native-baselines
-        name: Fetch per-platform native baseline refs
+      - name: Fetch per-platform native baseline refs
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -59,8 +57,7 @@ jobs:
           key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile --ignore-scripts
-      - &resolve-target
-        name: Resolve deployment target and platforms
+      - name: Resolve deployment target and platforms
         id: resolve
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         shell: bash
@@ -108,8 +105,7 @@ jobs:
               console.log("public_key=" + raw.toString("base64"));
             ' >> "$GITHUB_OUTPUT"
           fi
-      - &plan-release
-        name: Plan surface-aware OTA and native delivery
+      - name: Plan surface-aware OTA and native delivery
         id: plan
         if: steps.resolve.outputs.has_prod == 'true' && steps.resolve.outputs.native != '[]'
         env:
@@ -135,12 +131,11 @@ jobs:
       tests_passed: ${{ steps.checks.outputs.tests_passed }}
       needs_fallback: ${{ steps.gate.outputs.needs_fallback }}
       required_routes: ${{ steps.gate.outputs.required_routes }}
-      ota_failed: ${{ steps.ota_publish.outputs.failed }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
+          fetch-depth: 1
       - name: Fetch PR base ref for diff, changelog, and proof contract
         id: pr_base
         if: github.event_name == 'pull_request'
@@ -162,7 +157,6 @@ jobs:
               fetch --no-tags --depth=1 origin "${BASE_REF_NAME}:refs/remotes/origin/${BASE_REF_NAME}"
           fi
           echo "base_sha=$(git rev-parse "refs/remotes/origin/${BASE_REF_NAME}")" >> "$GITHUB_OUTPUT"
-      - *fetch-native-baselines
       - uses: oven-sh/setup-bun@v2.2.0
       - *cache-bun
       - &resolve-one-version
@@ -192,12 +186,6 @@ jobs:
           key: turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-
-      - name: Cache One OTA runtime support
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-        uses: actions/cache@v5
-        with:
-          path: ~/.one/native
-          key: one-ota-${{ runner.os }}-${{ steps.one-version.outputs.version }}-v1
       - &install-one
         name: Ensure One CLI
         shell: bash
@@ -208,8 +196,6 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/one" version
       - run: bun install --frozen-lockfile --ignore-scripts
-      - *resolve-target
-      - *plan-release
       - name: Generate platform contract once
         run: bun run --cwd packages/backend generate:platforms
 
@@ -387,74 +373,6 @@ jobs:
           SITE_URL: ${{ steps.run_web.outputs.preview_url || steps.run_web.outputs.site_url }}
         run: echo "[Open deployed site]($SITE_URL)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Sign and publish mobile updates to Convex (OTA)
-        id: ota_publish
-        if: >-
-          steps.run_web.outputs.deployed == 'true' &&
-          steps.resolve.outputs.public_key != '' &&
-          steps.plan.outputs.ota_platforms != '' &&
-          steps.plan.outputs.ota_post_native == ''
-        shell: bash
-        env:
-          OTA_PLATFORMS: ${{ steps.plan.outputs.ota_platforms }}
-          OTA_RUNTIME: ${{ steps.resolve.outputs.runtime }}
-          OTA_CONVEX_URL: ${{ steps.resolve.outputs.convex_url }}
-          CONVEX_SITE_URL: ${{ steps.resolve.outputs.site_url }}
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          ONE_UPDATES_PUBLIC_KEY: ${{ steps.resolve.outputs.public_key }}
-          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
-        run: |
-          set -euo pipefail
-          ota_key=""
-          cleanup() {
-            if [[ -n "$ota_key" ]]; then rm -f "$ota_key"; fi
-          }
-          trap cleanup EXIT
-
-          if [[ -z "$OTA_SIGNING_KEY_PEM" || -z "$OTA_RUNTIME" ]]; then
-            echo "failed=true" >> "$GITHUB_OUTPUT"
-            echo "::error::Missing OTA signing key or runtime version; triggering native fallback if configured."
-            exit 1
-          fi
-
-          ota_key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
-          chmod 600 "$ota_key"
-          printf '%s' "$OTA_SIGNING_KEY_PEM" > "$ota_key"
-          unset OTA_SIGNING_KEY_PEM
-
-          rm -rf "$RUNNER_TEMP/ota"
-          mkdir -p "$RUNNER_TEMP/ota"
-          echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
-
-          for platform in $OTA_PLATFORMS; do
-            echo "::group::Sign mobile OTA (${platform})"
-            if ! (
-              cd apps/app
-              env -u CONVEX_DEPLOY_KEY \
-                VITE_CONVEX_URL="$OTA_CONVEX_URL" \
-                CONVEX_SITE_URL="$CONVEX_SITE_URL" \
-                ONE_UPDATES_PUBLIC_KEY="$ONE_UPDATES_PUBLIC_KEY" \
-                one updates publish --target "$platform" --out "$RUNNER_TEMP/ota/$platform/$OTA_RUNTIME" \
-                  --signing-key "$ota_key" --metadata "gitCommit=$GITHUB_SHA"
-            ); then
-              echo "::endgroup::"
-              echo "failed=true" >> "$GITHUB_OUTPUT"
-              echo "::error::Mobile OTA signing failed for ${platform}; triggering native fallback if configured."
-              exit 1
-            fi
-            echo "::endgroup::"
-          done
-
-          cd packages/backend
-          if ! ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"; then
-            echo "::warning::publish-ota failed on attempt 1; retrying once after 5s..."
-            sleep 5
-            if ! ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"; then
-              echo "failed=true" >> "$GITHUB_OUTPUT"
-              exit 1
-            fi
-          fi
-
       - name: Verify Layer-1 proof manifest & Proof Contract (fast gate)
         id: gate
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
@@ -570,16 +488,16 @@ jobs:
           fi
           bun "${args[@]}"
 
-  # Standalone post-native OTA job: skipped on normal main pushes because OTA runs inside `web`.
+  # Standalone mobile OTA job so deployment webhooks track `ota (<platforms>)` independently from `web`.
   ota:
-    name: ${{ needs.plan.outputs.ota_post_native != '' && format('ota ({0})', needs.plan.outputs.ota_post_native) || 'ota' }}
-    needs: [plan, web, native]
+    name: ${{ needs.plan.outputs.ota_platforms != '' && format('ota ({0})', needs.plan.outputs.ota_platforms) || 'ota' }}
+    needs: [plan, web]
     if: >-
       !cancelled() &&
+      needs.web.result == 'success' &&
       needs.web.outputs.deployed == 'true' &&
       needs.plan.outputs.public_key != '' &&
-      needs.plan.outputs.ota_post_native != '' &&
-      (needs.native.result == 'success' || needs.native.result == 'skipped')
+      needs.plan.outputs.ota_platforms != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -601,7 +519,7 @@ jobs:
       - name: Sign mobile updates
         working-directory: apps/app
         env:
-          PLATFORMS: ${{ needs.plan.outputs.ota_post_native }}
+          PLATFORMS: ${{ needs.plan.outputs.ota_platforms }}
           RUNTIME: ${{ needs.plan.outputs.runtime }}
           VITE_CONVEX_URL: ${{ needs.plan.outputs.convex_url }}
           CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
@@ -615,6 +533,10 @@ jobs:
             if [[ -n "$key" ]]; then rm -f "$key"; fi
           }
           trap cleanup EXIT
+          if [[ -z "$OTA_SIGNING_KEY_PEM" || -z "$RUNTIME" ]]; then
+            echo "::error::Missing OTA signing key or runtime version"
+            exit 1
+          fi
           key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
           chmod 600 "$key"
           printf '%s' "$OTA_SIGNING_KEY_PEM" > "$key"
@@ -947,8 +869,9 @@ jobs:
     needs: [plan, web, ota]
     if: >-
       !cancelled() &&
+      needs.web.result == 'success' &&
       needs.web.outputs.deployed == 'true' &&
-      (needs.web.outputs.ota_failed == 'true' || needs.ota.result == 'failure') &&
+      needs.ota.result == 'failure' &&
       needs.plan.outputs.native_fallback != '' &&
       needs.plan.outputs.native_fallback != '[]'
     permissions:
