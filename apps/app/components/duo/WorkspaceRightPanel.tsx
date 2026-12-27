@@ -1,16 +1,97 @@
 import { platform, useSafeAreaInsets } from 'one'
-import { Menu, Scroll } from 'one/ui'
+import { Menu as M, Scroll } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
+import { cn } from '../../lib/utils'
 import { AppDetailView } from '../apps/AppDetailView'
 import { LivePreview } from '../apps/LivePreview'
-import { SharedAppView } from '../apps/SharedAppView'
 import type { PreviewAppearance, PreviewViewportPreset } from '../apps/previewAnnotation'
+import { SharedAppView } from '../apps/SharedAppView'
 import { AppGlyphTile } from '../design/Brand'
-import { Glyph } from '../design/Icons'
+import { Glyph, type GlyphName } from '../design/Icons'
+import { MENU_CLS } from '../design/PlatformSelector'
 import { AppSettingsWorkspace } from '../settings/AppSettingsModal'
 import { AppSectionBar } from '../shell/NavChrome'
 import { useWorkspace } from '../shell/WorkspaceContext'
+import { Button } from '../ui/button'
+
+const BTN =
+  'inline-flex cursor-pointer items-center justify-center border-0 select-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none'
+const S = {
+  icon: `${BTN} h-9 w-9 min-h-9 min-w-9 shrink-0 rounded-lg bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:opacity-80`,
+  switcher: `${BTN} min-h-9 min-w-0 shrink gap-2 rounded-lg bg-transparent px-2 text-[13.5px] font-semibold text-foreground hover:bg-accent active:opacity-80`,
+  reset: `${BTN} min-h-8 max-w-[148px] shrink gap-1.5 rounded-lg bg-secondary px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground active:opacity-80`,
+  vp: `${BTN} h-8 w-[34px] shrink-0 rounded-[7px]`,
+  hdr: 'box-border flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-background pb-1.5 ps-3.5',
+  pane: 'flex min-h-0 min-w-0 flex-1 flex-col bg-background',
+}
+const SCROLL_STYLE = { flex: 1, minHeight: 0 } as const
+const VIEWPORTS = [
+  ['desktop', 'Desktop preview', 'laptop'],
+  ['mobile', 'Phone preview', 'phone'],
+] as const
+const APPEARANCES = [
+  ['system', 'System'],
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+] as const
+
+const IconBtn = (p: { label: string; icon: GlyphName; onClick: () => void }) => (
+  <button type="button" className={S.icon} aria-label={p.label} onClick={p.onClick}>
+    <Glyph name={p.icon} size={15} />
+  </button>
+)
+const radios = (items: ReadonlyArray<readonly [string, string]>, close: boolean) =>
+  items.map(([id, label]) => (
+    <M.RadioItem key={id} value={id} closeOnClick={close} className={MENU_CLS.item}>
+      <span className="flex-1">{label}</span>
+      <M.RadioItemIndicator>
+        <Glyph name="check" size={13} />
+      </M.RadioItemIndicator>
+    </M.RadioItem>
+  ))
+const checkItem = (
+  label: string,
+  icon: GlyphName,
+  name: 'scope' | 'iphone',
+  checked: boolean,
+  onChange: (c: boolean) => void,
+) => (
+  <M.CheckboxItem
+    className={MENU_CLS.item}
+    checked={checked}
+    closeOnClick
+    onCheckedChange={(c) => {
+      hapticSelection()
+      onChange(c)
+    }}
+  >
+    <M.ItemIcon ios={{ name }}>
+      <Glyph name={icon} size={14} />
+    </M.ItemIcon>
+    <span className="flex-1">{label}</span>
+    <M.CheckboxItemIndicator>
+      <Glyph name="check" size={13} color="var(--brand)" />
+    </M.CheckboxItemIndicator>
+  </M.CheckboxItem>
+)
+
+type Ui = {
+  vp: PreviewViewportPreset
+  theme: PreviewAppearance
+  annotate: boolean
+  canvas: boolean
+  reload: number
+  preview: { url: string; label: string | null } | null
+}
+const INIT: Ui = {
+  vp: 'desktop',
+  theme: 'system',
+  annotate: false,
+  canvas: false,
+  reload: 0,
+  preview: null,
+}
 
 export function WorkspaceRightPanel({
   onClose,
@@ -21,518 +102,257 @@ export function WorkspaceRightPanel({
   compact?: boolean
   safeTop?: boolean
 }) {
-  const {
-    apps,
-    appsLoading,
-    activeApp,
-    selectedAppSlug,
-    selectApp,
-    appSection,
-    openAppSection,
-    isDemo,
-    chatActive,
-    startNewApp,
-    launchPromptInChat,
-    showToast,
-  } = useWorkspace()
+  const ws = useWorkspace()
   const insets =
     typeof useSafeAreaInsets === 'function'
       ? useSafeAreaInsets()
       : { top: 0, right: 0, bottom: 0, left: 0 }
-  // Respect iPhone Duo right-edge vertical status bar, camera cutout, and floating tab rail.
-  const isDuoNative = platform === 'ios' && insets.right >= 12
-  const trailingInset = isDuoNative ? Math.max(66, insets.right + 52) : Math.max(12, insets.right)
+  const duo = platform === 'ios' && insets.right >= 12
+  const hdrStyle = {
+    paddingTop: Math.max(6, safeTop ? insets.top : insets.top > 0 && duo ? 8 : 6),
+    paddingRight: duo ? Math.max(66, insets.right + 52) : Math.max(12, insets.right),
+  }
+  const scrollPad = duo
+    ? { paddingRight: Math.max(54, insets.right + 44), boxSizing: 'border-box' as const }
+    : undefined
 
-  const [viewportPreset, setViewportPreset] = useState<PreviewViewportPreset>('desktop')
-  const [appearance, setAppearance] = useState<PreviewAppearance>('system')
-  const [annotateMode, setAnnotateMode] = useState(false)
-  const [canvasMode, setCanvasMode] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
-  const [selectedPreview, setSelectedPreview] = useState<{
-    url: string
-    label: string | null
-  } | null>(null)
-
-  useEffect(() => {
-    setSelectedPreview(null)
-    setAnnotateMode(false)
-  }, [activeApp?.slug])
+  const [ui, setUi] = useState<Ui>(INIT)
+  const patch = (p: Partial<Ui>) => setUi((s) => ({ ...s, ...p }))
+  const reload = () => setUi((s) => ({ ...s, reload: s.reload + 1 }))
 
   useEffect(() => {
-    if (!chatActive && canvasMode) setCanvasMode(false)
-  }, [chatActive, canvasMode])
+    setUi((s) => ({ ...s, preview: null, annotate: false }))
+  }, [ws.activeApp?.slug])
+  useEffect(() => {
+    if (!ws.chatActive && ui.canvas) setUi((s) => ({ ...s, canvas: false }))
+  }, [ws.chatActive, ui.canvas])
 
-  const viewingSharedAppId =
-    !isDemo &&
-    !appsLoading &&
-    selectedAppSlug &&
-    !apps.some(
-      (a) => a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
-    )
-      ? selectedAppSlug
+  const slug = ws.selectedAppSlug
+  const sharedId =
+    !ws.isDemo &&
+    !ws.appsLoading &&
+    slug &&
+    !ws.apps.some((a) => a._id === slug || a.slug.toLowerCase() === slug.toLowerCase())
+      ? slug
       : null
+  const closeBtn = onClose ? (
+    <IconBtn label="Close split view" icon="close" onClick={onClose} />
+  ) : null
 
-  if (viewingSharedAppId) {
+  if (sharedId) {
     return (
-      <section
-        aria-label="Shared app"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          minWidth: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          backgroundColor: 'var(--ds-bg)',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            minHeight: 48,
-            paddingTop: safeTop
-              ? Math.max(6, insets.top)
-              : Math.max(6, insets.top > 0 && isDuoNative ? 8 : 6),
-            paddingBottom: 6,
-            paddingLeft: 14,
-            paddingRight: trailingInset,
-            borderBottom: '1px solid var(--ds-border)',
-            backgroundColor: 'var(--ds-bg)',
-          }}
-        >
-          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ds-ink)' }}>
-            Shared app
-          </span>
-          {onClose ? (
-            <button
-              type="button"
-              className="ds-btn ds-ghost-icon"
-              aria-label="Close split view"
-              onClick={onClose}
-              style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
-            >
-              <Glyph name="close" size={15} />
-            </button>
-          ) : null}
+      <section aria-label="Shared app" className={S.pane}>
+        <div className={S.hdr} style={hdrStyle}>
+          <span className="text-[13.5px] font-semibold text-foreground">Shared app</span>
+          {closeBtn}
         </div>
-        <Scroll
-          style={{ flex: 1, minHeight: 0 }}
-          contentStyle={{
-            paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
-            boxSizing: 'border-box',
-          }}
-        >
-          <SharedAppView appId={viewingSharedAppId} embedded />
+        <Scroll style={SCROLL_STYLE} contentStyle={scrollPad}>
+          <SharedAppView appId={sharedId} embedded />
         </Scroll>
       </section>
     )
   }
-
-  if (!activeApp) {
+  if (!ws.activeApp) {
     return (
-      <div
-        style={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 32,
-          gap: 14,
-          backgroundColor: 'var(--ds-canvas)',
-        }}
-      >
-        <Glyph name="apps" size={24} color="var(--ds-ink-muted)" />
-        <button type="button" className="ds-btn ds-primary-pill" onClick={startNewApp}>
+      <div className="flex flex-1 flex-col items-center justify-center gap-3.5 bg-muted p-8">
+        <Glyph name="apps" size={24} color="var(--muted-foreground)" />
+        <Button size="sm" className="min-h-11 px-4 text-[13px] sm:min-h-9" onClick={ws.startNewApp}>
           <Glyph name="plus" size={14} />
           <span>New app</span>
-        </button>
+        </Button>
       </div>
     )
   }
 
-  const webDep = activeApp.deployments.find((d) => d.platform === 'web')
-  const stageUrl = selectedPreview?.url ?? webDep?.url
-  const stageLabel = selectedPreview?.label ?? null
+  const app = ws.activeApp
+  const webDep = app.deployments.find((d) => d.platform === 'web')
+  const stageUrl = ui.preview?.url ?? webDep?.url
   const isWeb = platform === 'web'
-  const isDesktop = platform === 'web' || platform === 'macos'
+  const isDesktop = isWeb || platform === 'macos'
+  const sendNote = (autoSend: boolean, msg: string, tone: 'success' | 'neutral') => (p: string) => {
+    ws.launchPromptInChat(p, { autoSend })
+    ws.showToast(msg, tone)
+  }
+  const optCls = cn(
+    S.icon,
+    (ui.annotate || ui.canvas) && 'bg-brand/12 text-brand hover:bg-brand/15 hover:text-brand',
+  )
+  const appOpts = ws.apps.map((a) => [a._id, a.name] as const)
+  const lp = {
+    app,
+    url: stageUrl,
+    building: webDep?.status === 'building' || webDep?.status === 'pending',
+    viewportPreset: ui.vp,
+    appearance: ui.theme,
+    annotateMode: ui.annotate,
+    canvasMode: ui.canvas,
+    chatActive: ws.chatActive,
+    reloadKey: ui.reload,
+    isDemo: ws.isDemo,
+    compact,
+    flush: true,
+    onSendAnnotation: sendNote(true, 'Sent design annotation to Chat', 'success'),
+    onDraftAnnotation: sendNote(false, 'Added annotation to Chat draft', 'neutral'),
+    onExitAnnotate: () => patch({ annotate: false }),
+    onReload: reload,
+    onExitCanvas: () => patch({ canvas: false }),
+  }
 
   return (
-    <section
-      aria-label={`${activeApp.name} live preview and releases`}
-      style={{
-        flex: 1,
-        minHeight: 0,
-        minWidth: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: 'var(--ds-bg)',
-      }}
-    >
-      {/* Calm 48px Preview Toolbar: <= 5 clear controls (Switcher · Viewport · Reload · Open · Close) */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          minHeight: 48,
-          paddingTop: safeTop
-            ? Math.max(6, insets.top)
-            : Math.max(6, insets.top > 0 && isDuoNative ? 8 : 6),
-          paddingBottom: 6,
-          paddingLeft: 14,
-          paddingRight: trailingInset,
-          borderBottom: '1px solid var(--ds-border)',
-          backgroundColor: 'var(--ds-bg)',
-          flexShrink: 0,
-          boxSizing: 'border-box',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <Menu.Root>
-            <Menu.Trigger
-              className="ds-btn"
-              aria-label="Switch inspected app"
-              style={{
-                minHeight: 36,
-                padding: '0 8px',
-                borderRadius: 8,
-                color: 'var(--ds-ink)',
-                fontSize: 13.5,
-                fontWeight: 600,
-                gap: 8,
-                minWidth: 0,
-              }}
-            >
-              <AppGlyphTile
-                name={activeApp.name}
-                slug={activeApp.slug}
-                iconUrl={activeApp.iconUrl}
-                size={20}
-              />
-              <span
-                style={{
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {activeApp.name}
-              </span>
-              <Glyph name="chevron-down" size={12} color="var(--ds-ink-muted)" />
-            </Menu.Trigger>
-            <Menu.Popup sideOffset={6} align="start" className="ds-menu-popup">
-              <Menu.RadioGroup
-                value={activeApp._id}
-                onValueChange={(appId) => {
+    <section aria-label={`${app.name} live preview and releases`} className={S.pane}>
+      <div className={S.hdr} style={hdrStyle}>
+        <div className="flex min-w-0 items-center gap-2">
+          <M.Root>
+            <M.Trigger aria-label="Switch inspected app" className={S.switcher}>
+              <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={20} />
+              <span className="truncate">{app.name}</span>
+              <Glyph name="chevron-down" size={12} color="var(--muted-foreground)" />
+            </M.Trigger>
+            <M.Popup sideOffset={6} align="start" className={MENU_CLS.popup}>
+              <M.RadioGroup
+                value={app._id}
+                onValueChange={(id) => {
                   hapticSelection()
-                  selectApp(appId, false)
+                  ws.selectApp(id, false)
                 }}
               >
-                {apps.map((app) => (
-                  <Menu.RadioItem
-                    key={app._id}
-                    value={app._id}
-                    closeOnClick
-                    className="ds-menu-item"
-                  >
-                    <span style={{ flex: 1 }}>{app.name}</span>
-                    <Menu.RadioItemIndicator>
-                      <Glyph name="check" size={13} color="var(--ds-ink)" />
-                    </Menu.RadioItemIndicator>
-                  </Menu.RadioItem>
-                ))}
-              </Menu.RadioGroup>
-            </Menu.Popup>
-          </Menu.Root>
-
-          {stageLabel ? (
+                {radios(appOpts, true)}
+              </M.RadioGroup>
+            </M.Popup>
+          </M.Root>
+          {ui.preview?.label ? (
             <button
               type="button"
-              className="ds-btn"
               aria-label="Reset preview to Production"
-              onClick={() => setSelectedPreview(null)}
-              style={{
-                minHeight: 32,
-                padding: '0 9px',
-                borderRadius: 8,
-                backgroundColor: 'var(--ds-surface-2)',
-                color: 'var(--ds-ink-secondary)',
-                fontSize: 12,
-                fontWeight: 500,
-                gap: 5,
-                maxWidth: 148,
-              }}
+              onClick={() => patch({ preview: null })}
+              className={S.reset}
             >
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {stageLabel}
-              </span>
+              <span className="truncate">{ui.preview.label}</span>
               <Glyph name="close" size={10} />
             </button>
           ) : null}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          {isDesktop && !canvasMode ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {isDesktop && !ui.canvas ? (
             <div
               role="group"
               aria-label="Preview size"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 2,
-                padding: 3,
-                borderRadius: 10,
-                backgroundColor: 'var(--ds-surface-2)',
-                marginRight: 2,
-              }}
+              className="me-0.5 inline-flex items-center gap-0.5 rounded-[10px] bg-secondary p-[3px]"
             >
-              {(
-                [
-                  { id: 'desktop', label: 'Desktop preview', icon: 'laptop' as const },
-                  { id: 'mobile', label: 'Phone preview', icon: 'phone' as const },
-                ] as const
-              ).map((opt) => {
-                const active = viewportPreset === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className="ds-btn"
-                    aria-label={opt.label}
-                    aria-pressed={active}
-                    onClick={() => {
-                      hapticSelection()
-                      setViewportPreset(opt.id)
-                    }}
-                    style={{
-                      width: 34,
-                      height: 32,
-                      borderRadius: 7,
-                      backgroundColor: active ? 'var(--ds-surface)' : 'transparent',
-                      color: active ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
-                      boxShadow: active ? 'var(--ds-shadow-sm)' : 'none',
-                    }}
-                  >
-                    <Glyph name={opt.icon} size={14} />
-                  </button>
-                )
-              })}
+              {VIEWPORTS.map(([id, label, icon]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={ui.vp === id}
+                  onClick={() => {
+                    hapticSelection()
+                    patch({ vp: id })
+                  }}
+                  className={cn(
+                    S.vp,
+                    ui.vp === id
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'bg-transparent text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Glyph name={icon} size={14} />
+                </button>
+              ))}
             </div>
           ) : null}
-
-          <button
-            type="button"
-            className="ds-btn ds-ghost-icon"
-            aria-label="Reload preview"
+          <IconBtn
+            label="Reload preview"
+            icon="refresh"
             onClick={() => {
               hapticSelection()
-              setReloadKey((k) => k + 1)
+              reload()
             }}
-            style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
-          >
-            <Glyph name="refresh" size={15} />
-          </button>
-
+          />
           {isDesktop ? (
-            <Menu.Root>
-              <Menu.Trigger
-                className="ds-btn ds-ghost-icon"
-                aria-label="Preview options"
-                style={{
-                  width: 36,
-                  height: 36,
-                  minWidth: 36,
-                  minHeight: 36,
-                  color: annotateMode || canvasMode ? 'var(--ds-coral)' : undefined,
-                  backgroundColor: annotateMode || canvasMode ? 'var(--ds-coral-soft)' : undefined,
-                }}
-              >
+            <M.Root>
+              <M.Trigger aria-label="Preview options" className={optCls}>
                 <Glyph name="more" size={15} />
-              </Menu.Trigger>
-              <Menu.Popup align="end" sideOffset={6} className="ds-menu-popup">
-                {isWeb && !canvasMode ? (
-                  <Menu.CheckboxItem
-                    className="ds-menu-item"
-                    checked={annotateMode}
-                    closeOnClick
-                    onCheckedChange={(checked) => {
-                      hapticSelection()
-                      setAnnotateMode(checked)
-                    }}
-                  >
-                    <Menu.ItemIcon ios={{ name: 'scope' }}>
-                      <Glyph name="crosshair" size={14} />
-                    </Menu.ItemIcon>
-                    <span style={{ flex: 1 }}>Annotate preview</span>
-                    <Menu.CheckboxItemIndicator>
-                      <Glyph name="check" size={13} color="var(--ds-coral)" />
-                    </Menu.CheckboxItemIndicator>
-                  </Menu.CheckboxItem>
-                ) : null}
-                {isWeb && chatActive ? (
-                  <Menu.CheckboxItem
-                    className="ds-menu-item"
-                    checked={canvasMode}
-                    closeOnClick
-                    onCheckedChange={(checked) => {
-                      hapticSelection()
-                      if (checked) setAnnotateMode(false)
-                      setCanvasMode(checked)
-                    }}
-                  >
-                    <Menu.ItemIcon ios={{ name: 'iphone' }}>
-                      <Glyph name="phone" size={14} />
-                    </Menu.ItemIcon>
-                    <span style={{ flex: 1 }}>Show live devices</span>
-                    <Menu.CheckboxItemIndicator>
-                      <Glyph name="check" size={13} color="var(--ds-coral)" />
-                    </Menu.CheckboxItemIndicator>
-                  </Menu.CheckboxItem>
-                ) : null}
-                {!canvasMode ? (
+              </M.Trigger>
+              <M.Popup align="end" sideOffset={6} className={MENU_CLS.popup}>
+                {isWeb && !ui.canvas
+                  ? checkItem('Annotate preview', 'crosshair', 'scope', ui.annotate, (annotate) =>
+                      patch({ annotate }),
+                    )
+                  : null}
+                {isWeb && ws.chatActive
+                  ? checkItem('Show live devices', 'phone', 'iphone', ui.canvas, (canvas) =>
+                      patch({ canvas, ...(canvas ? { annotate: false } : null) }),
+                    )
+                  : null}
+                {!ui.canvas ? (
                   <>
-                    {isWeb ? <Menu.Separator className="ds-menu-sep" /> : null}
-                    <Menu.Group>
-                      <Menu.GroupLabel className="ds-menu-group-label">Appearance</Menu.GroupLabel>
-                      <Menu.RadioGroup
-                        value={appearance}
-                        onValueChange={(next) => {
+                    {isWeb ? <M.Separator className={MENU_CLS.sep} /> : null}
+                    <M.Group>
+                      <M.GroupLabel className={MENU_CLS.label}>Appearance</M.GroupLabel>
+                      <M.RadioGroup
+                        value={ui.theme}
+                        onValueChange={(n) => {
                           hapticSelection()
-                          setAppearance(next as PreviewAppearance)
+                          patch({ theme: n as PreviewAppearance })
                         }}
                       >
-                        {(
-                          [
-                            { id: 'system', label: 'System' },
-                            { id: 'light', label: 'Light' },
-                            { id: 'dark', label: 'Dark' },
-                          ] as const
-                        ).map((opt) => (
-                          <Menu.RadioItem
-                            key={opt.id}
-                            value={opt.id}
-                            closeOnClick={false}
-                            className="ds-menu-item"
-                          >
-                            <span style={{ flex: 1 }}>{opt.label}</span>
-                            <Menu.RadioItemIndicator>
-                              <Glyph name="check" size={13} color="var(--ds-ink)" />
-                            </Menu.RadioItemIndicator>
-                          </Menu.RadioItem>
-                        ))}
-                      </Menu.RadioGroup>
-                    </Menu.Group>
+                        {radios(APPEARANCES, false)}
+                      </M.RadioGroup>
+                    </M.Group>
                   </>
                 ) : null}
                 {stageUrl ? (
                   <>
-                    <Menu.Separator
-                      style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
-                    />
-                    <Menu.Item
-                      className="ds-menu-item"
+                    <M.Separator className={MENU_CLS.sep} />
+                    <M.Item
+                      className={MENU_CLS.item}
                       onClick={() => void openExternalUrl(stageUrl)}
                     >
-                      <Menu.ItemIcon ios={{ name: 'arrow.up.right.square' }}>
+                      <M.ItemIcon ios={{ name: 'arrow.up.right.square' }}>
                         <Glyph name="external" size={14} />
-                      </Menu.ItemIcon>
+                      </M.ItemIcon>
                       <span>Open live site</span>
-                    </Menu.Item>
+                    </M.Item>
                   </>
                 ) : null}
-              </Menu.Popup>
-            </Menu.Root>
+              </M.Popup>
+            </M.Root>
           ) : stageUrl ? (
-            <button
-              type="button"
-              className="ds-btn ds-ghost-icon"
-              aria-label={`Open ${activeApp.name} live site`}
+            <IconBtn
+              label={`Open ${app.name} live site`}
+              icon="external"
               onClick={() => void openExternalUrl(stageUrl)}
-              style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
-            >
-              <Glyph name="external" size={15} />
-            </button>
+            />
           ) : null}
-
-          {onClose ? (
-            <button
-              type="button"
-              className="ds-btn ds-ghost-icon"
-              aria-label="Close split view"
-              onClick={onClose}
-              style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
-            >
-              <Glyph name="close" size={15} />
-            </button>
-          ) : null}
+          {closeBtn}
         </div>
       </div>
 
-      {/* Clean Details · Secrets section bar inside right pane */}
       <AppSectionBar
-        app={activeApp}
-        value={appSection}
-        onChange={(next) => openAppSection(activeApp, next)}
+        app={app}
+        value={ws.appSection}
+        onChange={(next) => ws.openAppSection(app, next)}
       />
 
-      {appSection === 'settings' && (activeApp.access ?? 'owner') === 'owner' ? (
-        <Scroll
-          style={{ flex: 1, minHeight: 0 }}
-          contentStyle={{
-            paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
-            boxSizing: 'border-box',
-          }}
-        >
-          <AppSettingsWorkspace app={activeApp} hideHeader />
-        </Scroll>
-      ) : (
-        /* Live Web Preview Stage + Unified Releases & Previews List */
-        <Scroll
-          style={{ flex: 1, minHeight: 0 }}
-          contentStyle={{
-            paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
-            boxSizing: 'border-box',
-          }}
-        >
-          <LivePreview
-            app={activeApp}
-            url={stageUrl}
-            building={webDep?.status === 'building' || webDep?.status === 'pending'}
-            viewportPreset={viewportPreset}
-            appearance={appearance}
-            annotateMode={annotateMode}
-            onSendAnnotation={(prompt) => {
-              launchPromptInChat(prompt, { autoSend: true })
-              showToast('Sent design annotation to Chat', 'success')
-            }}
-            onDraftAnnotation={(prompt) => {
-              launchPromptInChat(prompt, { autoSend: false })
-              showToast('Added annotation to Chat draft', 'neutral')
-            }}
-            onExitAnnotate={() => setAnnotateMode(false)}
-            canvasMode={canvasMode}
-            chatActive={chatActive}
-            reloadKey={reloadKey}
-            onReload={() => setReloadKey((k) => k + 1)}
-            onExitCanvas={() => setCanvasMode(false)}
-            isDemo={isDemo}
-            compact={compact}
-            flush
-          />
-          <AppDetailView
-            app={activeApp}
-            embeddedInSplit
-            selectedPreviewUrl={stageUrl ?? null}
-            onSelectPreviewUrl={(url, label) =>
-              setSelectedPreview(url ? { url, label: label ?? null } : null)
-            }
-          />
-        </Scroll>
-      )}
+      <Scroll key={ws.appSection} style={SCROLL_STYLE} contentStyle={scrollPad}>
+        {ws.appSection === 'settings' && (app.access ?? 'owner') === 'owner' ? (
+          <AppSettingsWorkspace app={app} hideHeader />
+        ) : (
+          <>
+            <LivePreview {...lp} />
+            <AppDetailView
+              app={app}
+              embeddedInSplit
+              selectedPreviewUrl={stageUrl ?? null}
+              onSelectPreviewUrl={(u, l) =>
+                patch({ preview: u ? { url: u, label: l ?? null } : null })
+              }
+            />
+          </>
+        )}
+      </Scroll>
     </section>
   )
 }

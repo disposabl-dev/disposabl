@@ -1,17 +1,13 @@
 import type { ReactNode } from 'react'
 
-export function ScrollEdgeFade({
-  children,
-  style,
-}: {
+type Props = {
   children: ReactNode
   top?: number
   bottom?: number
   style?: { flex?: number; minHeight?: number; width?: string | number }
-}) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, ...style }}>
-      {children}
-    </div>
-  )
 }
+export const ScrollEdgeFade = ({ children, style }: Props) => (
+  <div className="flex min-h-0 flex-col" style={style}>
+    {children}
+  </div>
+)

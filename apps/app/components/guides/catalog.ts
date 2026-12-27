@@ -2,7 +2,6 @@ import type { AppItem, ConnectionsState } from '../../lib/types'
 import type { GlyphName } from '../design/Icons'
 
 export type GuideArtKind = 'build' | 'split' | 'voice' | 'code' | 'stores' | 'credits'
-
 export type GuideSlide = {
   id: string
   category: string
@@ -11,7 +10,6 @@ export type GuideSlide = {
   art: GuideArtKind
   tryPrompt?: string
 }
-
 export type GuideStory = {
   id: string
   title: string
@@ -22,144 +20,65 @@ export type GuideStory = {
   isCompleted: (apps: AppItem[], connections: ConnectionsState) => boolean
 }
 
-export const GUIDE_STORIES: readonly GuideStory[] = [
-  {
-    id: 'first-app',
-    title: 'First App',
-    summary: 'Turn one plain sentence into live web and native apps.',
-    icon: 'apps',
-    art: 'build',
-    isCompleted: (apps) => apps.length > 0,
-    slides: [
-      {
-        id: 'first-app-1',
-        category: 'Start building',
-        headline: 'Describe it once',
-        caption: 'Ask for a planner, tracker, or game in plain English — no setup required.',
-        art: 'build',
-      },
-      {
-        id: 'first-app-2',
-        category: 'Share anywhere',
-        headline: 'One link, every screen',
-        caption: 'Open on the web right away, or install natively on iPhone, Android, and Mac.',
-        art: 'build',
-        tryPrompt:
-          'Build a calm weekly dinner planner with a shared grocery checklist, cooking timers, and pure black dark mode',
-      },
-    ],
-  },
-  {
-    id: 'duo',
-    title: 'Side-by-Side',
-    summary: 'Chat on the left while your live app updates on the right.',
-    icon: 'split',
-    art: 'split',
-    isCompleted: () => false,
-    slides: [
-      {
-        id: 'duo-1',
-        category: 'Split workspace',
-        headline: 'Chat left, preview right',
-        caption: 'Open Split preview on desktop or unfold a dual-screen phone to steer live.',
-        art: 'split',
-      },
-      {
-        id: 'duo-2',
-        category: 'Visual feedback',
-        headline: 'Circle what to change',
-        caption: 'Use Annotate in the preview menu to highlight any spot and send a quick note.',
-        art: 'split',
-      },
-    ],
-  },
-  {
-    id: 'voice',
-    title: 'Voice Build',
-    summary: 'Speak your next feature hands-free from any device.',
-    icon: 'mic',
-    art: 'voice',
-    isCompleted: () => false,
-    slides: [
-      {
-        id: 'voice-1',
-        category: 'Dictation',
-        headline: 'Speak your next idea',
-        caption: 'Use the microphone in Chat to dictate tweaks hands-free from any device.',
-        art: 'voice',
-        tryPrompt:
-          'Build a daily habit tracker with gentle streak rings, quick check-ins, and calm haptics',
-      },
-    ],
-  },
-  {
-    id: 'connect',
-    title: 'Own Your Code',
-    summary: 'Every commit, branch, and deployment stays in your account.',
-    icon: 'github',
-    art: 'code',
-    isCompleted: (_apps, connections) => Boolean(connections.github && connections.convex),
-    slides: [
-      {
-        id: 'connect-1',
-        category: 'Full ownership',
-        headline: 'Every line in your repo',
-        caption: 'Your source code, branches, and history live directly in your GitHub account.',
-        art: 'code',
-      },
-      {
-        id: 'connect-2',
-        category: 'Cloud ready',
-        headline: 'Realtime data & sign-in',
-        caption: 'Sync, file storage, and instant previews are wired up automatically.',
-        art: 'code',
-      },
-    ],
-  },
-  {
-    id: 'stores',
-    title: 'App Stores',
-    summary: 'Ship signed releases to TestFlight, App Store, and Google Play.',
-    icon: 'shield',
-    art: 'stores',
-    isCompleted: (apps) =>
-      apps.some((a) =>
-        a.deployments.some(
-          (d) => (d.platform === 'ios' || d.platform === 'android') && d.status === 'success',
-        ),
+const CHECKS: Record<string, GuideStory['isCompleted']> = {
+  'first-app': (a) => a.length > 0,
+  connect: (_a, c) => Boolean(c.github && c.convex),
+  stores: (a) =>
+    a.some((x) =>
+      x.deployments.some(
+        (d) => (d.platform === 'ios' || d.platform === 'android') && d.status === 'success',
       ),
-    slides: [
-      {
-        id: 'stores-1',
-        category: 'Native releases',
-        headline: 'TestFlight & Google Play',
-        caption: 'Connect your developer accounts once for signed builds and fast updates.',
-        art: 'stores',
-      },
-      {
-        id: 'stores-2',
-        category: 'Fast updates',
-        headline: 'Refresh apps in seconds',
-        caption: 'Push UI improvements straight to installed builds without waiting on a rebuild.',
-        art: 'stores',
-      },
-    ],
-  },
-  {
-    id: 'credits',
-    title: 'Simple Credits',
-    summary: '$5 Lite or $49 Factory, plus $5 top-ups whenever you need more.',
-    icon: 'credit',
-    art: 'credits',
-    isCompleted: () => false,
-    slides: [
-      {
-        id: 'credits-1',
-        category: 'Transparent pricing',
-        headline: '$5 Lite · $49 Factory',
-        caption: '750 or 10,000 monthly credits, plus $5 packs for 500 extra credits anytime.',
-        art: 'credits',
-      },
-    ],
-  },
-]
+    ),
+}
+const NEVER: GuideStory['isCompleted'] = () => false
+
+const RAW = `
+first-app|First App|Turn one plain sentence into live web and native apps.|apps|build
+Start building|Describe it once|Ask for a planner, tracker, or game in plain English — no setup required.
+Share anywhere|One link, every screen|Open on the web right away, or install natively on iPhone, Android, and Mac.|Build a calm weekly dinner planner with a shared grocery checklist, cooking timers, and pure black dark mode
+
+duo|Side-by-Side|Chat on the left while your live app updates on the right.|split|split
+Split workspace|Chat left, preview right|Open Split preview on desktop or unfold a dual-screen phone to steer live.
+Visual feedback|Circle what to change|Use Annotate in the preview menu to highlight any spot and send a quick note.
+
+voice|Voice Build|Speak your next feature hands-free from any device.|mic|voice
+Dictation|Speak your next idea|Use the microphone in Chat to dictate tweaks hands-free from any device.|Build a daily habit tracker with gentle streak rings, quick check-ins, and calm haptics
+
+connect|Own Your Code|Every commit, branch, and deployment stays in your account.|github|code
+Full ownership|Every line in your repo|Your source code, branches, and history live directly in your GitHub account.
+Cloud ready|Realtime data & sign-in|Sync, file storage, and instant previews are wired up automatically.
+
+stores|App Stores|Ship signed releases to TestFlight, App Store, and Google Play.|shield|stores
+Native releases|TestFlight & Google Play|Connect your developer accounts once for signed builds and fast updates.
+Fast updates|Refresh apps in seconds|Push UI improvements straight to installed builds without waiting on a rebuild.
+
+credits|Simple Credits|$5 Lite or $49 Factory, plus $5 top-ups whenever you need more.|credit|credits
+Transparent pricing|$5 Lite · $49 Factory|750 or 10,000 monthly credits, plus $5 packs for 500 extra credits anytime.
+`
+
+export const GUIDE_STORIES: readonly GuideStory[] = RAW.trim()
+  .split('\n\n')
+  .map((block) => {
+    const [head = '', ...lines] = block.split('\n')
+    const [id = '', title = '', summary = '', icon, art] = head.split('|')
+    const a = art as GuideArtKind
+    return {
+      id,
+      title,
+      summary,
+      icon: icon as GlyphName,
+      art: a,
+      isCompleted: CHECKS[id] ?? NEVER,
+      slides: lines.map((line, i) => {
+        const [category = '', headline = '', caption = '', tryPrompt] = line.split('|')
+        return {
+          id: `${id}-${i + 1}`,
+          category,
+          headline,
+          caption,
+          art: a,
+          ...(tryPrompt ? { tryPrompt } : null),
+        }
+      }),
+    }
+  })

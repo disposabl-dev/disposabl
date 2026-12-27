@@ -1,37 +1,28 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
-export function useStoryKeyboard({
-  active,
-  onPrev,
-  onNext,
-  onTogglePause,
-  onClose,
-}: {
-  active: boolean
-  onPrev: () => void
-  onNext: () => void
-  onTogglePause: () => void
-  onClose: () => void
-}) {
+export type StoryKeyAction = 'prev' | 'next' | 'pause' | 'close'
+
+const MAP: Record<string, StoryKeyAction> = {
+  ArrowRight: 'next',
+  ArrowLeft: 'prev',
+  ' ': 'pause',
+  Spacebar: 'pause',
+  Escape: 'close',
+}
+
+export function useStoryKeyboard(active: boolean, onAction: (a: StoryKeyAction) => void) {
+  const ref = useRef(onAction)
+  ref.current = onAction
   useEffect(() => {
     if (!active || typeof document === 'undefined') return
-    const onKeyDown = (event: Event) => {
-      const key = (event as KeyboardEvent).key
-      if (key === 'ArrowRight') {
-        event.preventDefault()
-        onNext()
-      } else if (key === 'ArrowLeft') {
-        event.preventDefault()
-        onPrev()
-      } else if (key === ' ' || key === 'Spacebar') {
-        event.preventDefault()
-        onTogglePause()
-      } else if (key === 'Escape') {
-        event.preventDefault()
-        onClose()
+    const onKey = (e: Event) => {
+      const a = MAP[(e as KeyboardEvent).key]
+      if (a) {
+        e.preventDefault()
+        ref.current(a)
       }
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [active, onClose, onNext, onPrev, onTogglePause])
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [active])
 }

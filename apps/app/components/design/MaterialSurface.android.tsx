@@ -1,66 +1,41 @@
 import { useSystemScheme } from 'one'
 import { Android } from 'one/android'
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useAppScheme } from '../../lib/useScheme'
+import type { HostProps } from '../../lib/utils'
 
-function readDynamicColor(read: () => string | undefined): string | undefined {
+const FALLBACK = {
+  light: { low: '#f2f0eb', container: '#efedf1', high: '#e7e4ec' },
+  dark: { low: '#141518', container: '#1c1d21', high: '#25262b' },
+} as const
+type Level = 'low' | 'container' | 'high'
+type Props = {
+  children: ReactNode
+  className?: string
+  style?: HostProps<'div'>['style']
+  level?: Level
+}
+
+const readBg = (level: Level) => {
   try {
-    return read()
+    const d = Android.Color.dynamic
+    return level === 'high'
+      ? d.surfaceContainerHigh
+      : level === 'low'
+        ? d.surfaceContainerLow
+        : d.surfaceContainer
   } catch {
     return undefined
   }
 }
 
-/**
- * Pure Material 3 Expressive tonal surface for Android (ZERO Liquid Glass, ZERO drop shadows).
- * Uses live wallpaper-derived `Android.Color.dynamic.*` when app polarity matches OS polarity,
- * and safely falls back to verified scheme-matched M3 tonal tokens on in-app overrides or
- * Android hosts without a native `materialColor` adapter.
- */
-export function MaterialSurface({
-  children,
-  className,
-  style,
-  level = 'container',
-}: {
-  children: ReactNode
-  className?: string
-  style?: ComponentProps<'div'>['style']
-  level?: 'low' | 'container' | 'high'
-}) {
+export function MaterialSurface({ children, className, style, level = 'container' }: Props) {
   const { value: scheme } = useAppScheme()
-  const systemScheme = useSystemScheme()
-  const matchesSystem = scheme === systemScheme
-  const fallback =
-    level === 'high'
-      ? scheme === 'dark'
-        ? '#25262b'
-        : '#e7e4ec'
-      : level === 'low'
-        ? scheme === 'dark'
-          ? '#141518'
-          : '#f2f0eb'
-        : scheme === 'dark'
-          ? '#1c1d21'
-          : '#efedf1'
-  const dynamicBg = matchesSystem
-    ? readDynamicColor(() =>
-        level === 'high'
-          ? Android.Color.dynamic.surfaceContainerHigh
-          : level === 'low'
-            ? Android.Color.dynamic.surfaceContainerLow
-            : Android.Color.dynamic.surfaceContainer,
-      )
-    : undefined
-
+  const bg = scheme === useSystemScheme() ? readBg(level) : undefined
   return (
     <div
       className={className}
-      style={{
-        backgroundColor: dynamicBg ?? fallback,
-        boxShadow: 'none',
-        ...style,
-      }}
+      style={{ backgroundColor: bg ?? FALLBACK[scheme][level], boxShadow: 'none', ...style }}
     >
       {children}
     </div>

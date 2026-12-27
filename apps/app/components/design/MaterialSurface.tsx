@@ -1,31 +1,20 @@
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { cn, type HostProps } from '../../lib/utils'
 
-export function MaterialSurface({
-  children,
-  className,
-  style,
-  level = 'container',
-}: {
+const LEVEL = {
+  low: 'bg-secondary',
+  container: 'bg-[light-dark(#efedf1,#1c1d21)]',
+  high: 'bg-[light-dark(#e7e4ec,#25262b)]',
+} as const
+type Props = {
   children: ReactNode
   className?: string
-  style?: ComponentProps<'div'>['style']
-  level?: 'low' | 'container' | 'high'
-}) {
-  return (
-    <div
-      className={className}
-      style={{
-        backgroundColor:
-          level === 'high'
-            ? 'var(--ds-surface-m3-high)'
-            : level === 'low'
-              ? 'var(--ds-surface-2)'
-              : 'var(--ds-surface-m3)',
-        boxShadow: 'none',
-        ...style,
-      }}
-    >
-      {children}
-    </div>
-  )
+  style?: HostProps<'div'>['style']
+  level?: keyof typeof LEVEL
 }
+
+export const MaterialSurface = ({ children, className, style, level = 'container' }: Props) => (
+  <div className={cn(LEVEL[level], 'shadow-none', className)} style={style}>
+    {children}
+  </div>
+)
