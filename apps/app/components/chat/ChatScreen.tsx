@@ -52,7 +52,7 @@ const BTN_BASE =
   'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none active:opacity-80 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 const SEND_BTN_BASE = cn(
   BTN_BASE,
-  'h-[38px] w-[38px] min-h-[38px] min-w-[38px] rounded-full border-0 p-0',
+  'h-11 w-11 min-h-11 min-w-11 sm:h-[38px] sm:w-[38px] sm:min-h-[38px] sm:min-w-[38px] rounded-full border-0 p-0',
 )
 const MINI_BTN_CLASS = cn(
   BTN_BASE,

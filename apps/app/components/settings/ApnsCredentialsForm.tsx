@@ -142,7 +142,13 @@ export function ApnsCredentialsForm({
         : []
 
   return (
-    <div className={compact ? 'ds-col' : 'ds-settings-editor'} style={{ gap: 10 }}>
+    <div
+      className={
+        compact
+          ? 'flex flex-col gap-2.5'
+          : 'flex flex-col gap-2.5 border-t border-ds-border bg-ds-surface-2 px-3.5 pt-3 pb-3.5'
+      }
+    >
       <Segmented
         aria-label="APNs environment"
         value={env}
@@ -154,8 +160,8 @@ export function ApnsCredentialsForm({
           clearDraft()
         }}
       />
-      <div className="ds-settings-grid-2">
-        <label className="ds-settings-field">
+      <div className="flex flex-row flex-wrap gap-2.5">
+        <label className="flex min-w-0 flex-[1_1_160px] flex-col gap-1.5 text-xs font-medium text-ds-ink-secondary">
           <span>Apple Team ID</span>
           <Input
             className="font-mono"
@@ -167,7 +173,7 @@ export function ApnsCredentialsForm({
             }}
           />
         </label>
-        <label className="ds-settings-field">
+        <label className="flex min-w-0 flex-[1_1_160px] flex-col gap-1.5 text-xs font-medium text-ds-ink-secondary">
           <span>APNs Key ID</span>
           <Input
             className="font-mono"
@@ -177,16 +183,16 @@ export function ApnsCredentialsForm({
           />
         </label>
       </div>
-      <div className="ds-settings-field">
-        <div className="ds-row-between">
+      <div className="flex flex-col gap-1.5 text-xs font-medium text-ds-ink-secondary">
+        <div className="flex items-center justify-between gap-2.5">
           <span>.p8 Private key (encrypted at rest)</span>
           {platform === 'web' ? (
-            <label className="ds-settings-file-btn">
+            <label className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border border-ds-border-strong bg-ds-surface px-2 py-[3px] text-[11.5px] font-medium text-ds-ink hover:bg-ds-hover">
               <span>{fileName || 'Upload .p8'}</span>
               <input
                 type="file"
                 accept=".p8,.pem,.txt"
-                style={{ display: 'none' }}
+                className="hidden"
                 onChange={(e) => void onFile(e)}
               />
             </label>
@@ -200,12 +206,12 @@ export function ApnsCredentialsForm({
         />
       </div>
       {error ? (
-        <span role="alert" className="ds-settings-error">
+        <span role="alert" className="text-[12.5px] leading-[1.4] text-ds-error">
           {error}
         </span>
       ) : null}
-      <div className="ds-row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {removes.map(([slot, label]) => (
             <Button
               key={slot}

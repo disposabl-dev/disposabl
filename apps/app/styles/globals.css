@@ -312,6 +312,19 @@ html.t_dark,
     font-family: var(--font-sans);
     font-weight: 400;
   }
+
+  :focus-visible:not(input):not(textarea) {
+    outline: 2px solid var(--ds-focus);
+    outline-offset: 2px;
+  }
+
+  input:focus,
+  textarea:focus {
+    outline: none;
+    box-shadow: none;
+    caret-color: var(--ds-ink);
+    accent-color: var(--ds-ink);
+  }
 }
 
 /* Keep closed popovers hidden even when styled with Tailwind layout utilities (flex/grid/block). */
@@ -510,15 +523,6 @@ html.t_dark,
   50% {
     opacity: 1;
     transform: scale(1.04);
-  }
-}
-
-@keyframes ds-story-progress {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
   }
 }
 

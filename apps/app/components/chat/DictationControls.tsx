@@ -24,7 +24,8 @@ export function DictationButton({
       type="button"
       className={cn(
         'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 select-none transition-colors duration-[140ms] ease-ds active:opacity-80 disabled:cursor-default disabled:opacity-40 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus',
-        size === 38 && 'h-[38px] w-[38px]',
+        size === 38 &&
+          'h-11 w-11 min-h-11 min-w-11 sm:h-[38px] sm:w-[38px] sm:min-h-[38px] sm:min-w-[38px]',
         active
           ? quietActive
             ? 'bg-ds-surface-2 text-ds-ink'
