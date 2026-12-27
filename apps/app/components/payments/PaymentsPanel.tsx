@@ -148,7 +148,12 @@ function PaymentsPanelContent({
               </Button>
             )}
             {activePlan && (
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => void manage()}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || !status?.plan}
+                onClick={() => void manage()}
+              >
                 Manage plan
               </Button>
             )}

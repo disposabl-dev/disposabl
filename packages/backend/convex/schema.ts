@@ -208,6 +208,8 @@ export default defineSchema({
     credits: v.number(),
     plan: v.optional(v.union(v.string(), v.null())),
     source: v.optional(v.union(v.literal("apple"), v.literal("google"), v.literal("web"), v.null())),
+    kind: v.union(v.literal("read"), v.literal("debit")),
+    startedAt: v.number(),
     updatedAt: v.number(),
   }).index("by_userId", ["userId"]),
 });

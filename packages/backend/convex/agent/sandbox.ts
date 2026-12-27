@@ -638,19 +638,22 @@ export const tick = internalAction({
           outOfCredits = true;
         } else {
           await budget.settle(ctx, { requestId: admission.requestId, costNanos });
-          const observedAt = Date.now();
+          const startedAt = Date.now();
           const deducted = await ctx.runAction(internal.payments.deductCredits, {
             userId,
             credits: toCredits(costNanos),
             idempotencyKey: `v2:${userId}:${key}`,
             properties: { kind: "compute" },
           });
+          const completedAt = Date.now();
           if (deducted.enabled && deducted.balance !== null) {
             await ctx
               .runMutation(internal.billing.recordBalance, {
                 userId,
                 credits: deducted.balance,
-                observedAt,
+                kind: "debit",
+                startedAt,
+                completedAt,
               })
               .catch(() => {});
             checkedBalance = true;
@@ -665,15 +668,18 @@ export const tick = internalAction({
       }
 
       if (!outOfCredits && !checkedBalance) {
-        const observedAt = Date.now();
+        const startedAt = Date.now();
         const balance = await ctx.runAction(internal.payments.checkCredits, { userId, required: 1e-6 });
+        const completedAt = Date.now();
         if (balance.enabled) {
           await ctx
             .runMutation(internal.billing.recordBalance, {
               userId,
               credits: balance.balance,
               ...(!balance.allowed ? { plan: balance.plan } : {}),
-              observedAt,
+              kind: "read",
+              startedAt,
+              completedAt,
             })
             .catch(() => {});
         }

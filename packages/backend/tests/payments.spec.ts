@@ -700,20 +700,81 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
       expect(live2?.credits).toBe(487); // Math.round(486.521069) = 487
       expect(live2?.plan).toBe("credits_500_monthly");
 
-      // Monotonic guard: an older observedAt never overwrites a newer debit
-      await t.mutation(internal.billing.recordBalance, {
-        userId,
-        credits: 500,
-        observedAt: (live2?.updatedAt ?? Date.now()) - 10_000,
-      });
-      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(487);
-
-      // Canvas heartbeat rejects fail-closed when credits reach 0
+      // Canvas heartbeat rejects fail-closed when credits reach 0 and updates liveBalance
       state.credits = 0;
       await expect(
         t.action(internal.agent.sandbox.canvasHeartbeat, { userId, ttlSeconds: 600 }),
       ).rejects.toThrow("Out of credits. Add credits to continue.");
-      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(0);
+      const liveZero = await authed.query(api.billing.liveBalance, {});
+      expect(liveZero?.credits).toBe(0);
+
+      // Synthetic timeline verifying overlapping reads & debits ordering
+      const t0 = (liveZero?.updatedAt ?? Date.now()) + 10_000;
+      await t.mutation(internal.billing.recordBalance, {
+        userId,
+        credits: 500,
+        kind: "read",
+        startedAt: t0 + 10,
+        completedAt: t0 + 20,
+      });
+      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(500);
+
+      // Overlapping debit started BEFORE the refresh above, but completed AFTER it with 490:
+      // the debit MUST win instead of being rejected by start-time ordering.
+      await t.mutation(internal.billing.recordBalance, {
+        userId,
+        credits: 490,
+        kind: "debit",
+        startedAt: t0,
+        completedAt: t0 + 30,
+      });
+      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(490);
+
+      // Reverse overlap: a slow refresh that started during the debit and finished after it
+      // must NOT overwrite the post-debit balance with stale 500 credits.
+      await t.mutation(internal.billing.recordBalance, {
+        userId,
+        credits: 500,
+        kind: "read",
+        startedAt: t0 + 15,
+        completedAt: t0 + 40,
+      });
+      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(490);
+
+      // Two overlapping debits arriving out of order converge to the lower balance.
+      await t.mutation(internal.billing.recordBalance, {
+        userId,
+        credits: 485,
+        kind: "debit",
+        startedAt: t0 + 20,
+        completedAt: t0 + 35,
+      });
+      await t.mutation(internal.billing.recordBalance, {
+        userId,
+        credits: 492,
+        kind: "debit",
+        startedAt: t0 + 18,
+        completedAt: t0 + 45,
+      });
+      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(485);
+
+      // A refresh that starts AFTER the debit completes picks up external top-ups, and an even
+      // older delayed debit that finished before that refresh started cannot clobber it.
+      await t.mutation(internal.billing.recordBalance, {
+        userId,
+        credits: 985,
+        kind: "read",
+        startedAt: t0 + 50,
+        completedAt: t0 + 60,
+      });
+      await t.mutation(internal.billing.recordBalance, {
+        userId,
+        credits: 480,
+        kind: "debit",
+        startedAt: t0 + 10,
+        completedAt: t0 + 45,
+      });
+      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(985);
     } finally {
       restoreAutumn();
     }

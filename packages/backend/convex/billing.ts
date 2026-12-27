@@ -18,6 +18,29 @@ export const roundCredits = (credits: number) =>
   Number.isFinite(credits) && credits > 0 ? Math.round(credits) : 0;
 
 const balanceSource = v.union(v.literal("apple"), v.literal("google"), v.literal("web"), v.null());
+const balanceKind = v.union(v.literal("read"), v.literal("debit"));
+type BalanceKind = "read" | "debit";
+
+function shouldAcceptBalance(
+  existing: { credits: number; kind: BalanceKind; startedAt: number; updatedAt: number },
+  incoming: { credits: number; kind: BalanceKind; startedAt: number; completedAt: number },
+): boolean {
+  // 1. Incoming started after existing finished -> strictly newer.
+  if (incoming.startedAt >= existing.updatedAt) return true;
+  // 2. Incoming finished before existing started -> strictly older.
+  if (incoming.completedAt < existing.startedAt) return false;
+  // 3. Intervals overlap:
+  //    - Debits take precedence over overlapping reads so a slow debit is never dropped by a
+  //      refresh that observed the pre-debit balance, and a slow read cannot clobber a debit.
+  if (incoming.kind !== existing.kind) return incoming.kind === "debit";
+  //    - Between two overlapping debits, the lower balance reflects both debits.
+  if (incoming.kind === "debit") return incoming.credits <= existing.credits;
+  //    - Between two overlapping reads, prefer the one that started (or finished) later.
+  return (
+    incoming.startedAt > existing.startedAt ||
+    (incoming.startedAt === existing.startedAt && incoming.completedAt >= existing.updatedAt)
+  );
+}
 
 export const recordBalance = internalMutation({
   args: {
@@ -25,12 +48,16 @@ export const recordBalance = internalMutation({
     credits: v.number(),
     plan: v.optional(v.union(v.string(), v.null())),
     source: v.optional(balanceSource),
-    observedAt: v.number(),
+    kind: balanceKind,
+    startedAt: v.number(),
+    completedAt: v.optional(v.number()),
   },
   returns: v.null(),
-  handler: async (ctx, { userId, credits, plan, source, observedAt }) => {
+  handler: async (ctx, { userId, credits, plan, source, kind, startedAt, completedAt }) => {
     if (!Number.isFinite(credits)) return null;
+    if (!(await ctx.db.get("users", userId))) return null;
     const clamped = Math.max(0, credits);
+    const finishedAt = Math.max(startedAt, completedAt ?? Date.now());
     const existing = await ctx.db
       .query("liveBalances")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
@@ -41,7 +68,9 @@ export const recordBalance = internalMutation({
         credits: clamped,
         ...(plan !== undefined ? { plan } : {}),
         ...(source !== undefined ? { source } : {}),
-        updatedAt: observedAt,
+        kind,
+        startedAt,
+        updatedAt: finishedAt,
       });
       return null;
     }
@@ -49,11 +78,15 @@ export const recordBalance = internalMutation({
       credits?: number;
       plan?: string | null;
       source?: "apple" | "google" | "web" | null;
+      kind?: BalanceKind;
+      startedAt?: number;
       updatedAt?: number;
     } = {};
-    if (observedAt >= existing.updatedAt) {
+    if (shouldAcceptBalance(existing, { credits: clamped, kind, startedAt, completedAt: finishedAt })) {
       patch.credits = clamped;
-      patch.updatedAt = observedAt;
+      patch.kind = kind;
+      patch.startedAt = Math.max(existing.startedAt, startedAt);
+      patch.updatedAt = Math.max(existing.updatedAt, finishedAt);
       if (plan !== undefined) patch.plan = plan;
       if (source !== undefined) patch.source = source;
     } else {
@@ -100,15 +133,18 @@ export const current = action({
   returns: paymentStatus,
   handler: async (ctx): Promise<PaymentStatus> => {
     const userId = await requireUserId(ctx);
-    const observedAt = Date.now();
+    const startedAt = Date.now();
     const res = await ctx.runAction(internal.payments.balance, { userId });
+    const completedAt = Date.now();
     await ctx
       .runMutation(internal.billing.recordBalance, {
         userId,
         credits: res.credits,
         plan: res.plan,
         source: res.source,
-        observedAt,
+        kind: "read",
+        startedAt,
+        completedAt,
       })
       .catch(() => {});
     return {
@@ -123,15 +159,18 @@ export const current = action({
 });
 
 export async function checkCredits(ctx: ActionCtx, userId: Id<"users">) {
-  const observedAt = Date.now();
+  const startedAt = Date.now();
   const balance = await ctx.runAction(internal.payments.checkCredits, { userId, required: 1e-6 });
+  const completedAt = Date.now();
   if (balance.enabled) {
     await ctx
       .runMutation(internal.billing.recordBalance, {
         userId,
         credits: balance.balance,
         ...(!balance.allowed ? { plan: balance.plan } : {}),
-        observedAt,
+        kind: "read",
+        startedAt,
+        completedAt,
       })
       .catch(() => {});
   }
@@ -150,19 +189,22 @@ export const retryDeduct = internalAction({
   },
   handler: async (ctx, { userId, credits, key, kind, attempt = 0 }): Promise<void> => {
     try {
-      const observedAt = Date.now();
+      const startedAt = Date.now();
       const deducted = await ctx.runAction(internal.payments.deductCredits, {
         userId,
         credits,
         idempotencyKey: `v2:${userId}:${key}`,
         properties: { kind },
       });
+      const completedAt = Date.now();
       if (deducted.enabled && deducted.balance !== null) {
         await ctx
           .runMutation(internal.billing.recordBalance, {
             userId,
             credits: deducted.balance,
-            observedAt,
+            kind: "debit",
+            startedAt,
+            completedAt,
           })
           .catch(() => {});
       }
@@ -257,19 +299,22 @@ export async function reserve(
       const credits = toCredits(costNanos);
       if (!credits) return;
       try {
-        const observedAt = Date.now();
+        const startedAt = Date.now();
         const deducted = await ctx.runAction(internal.payments.deductCredits, {
           userId,
           credits,
           idempotencyKey: `v2:${userId}:${admission.requestId}`,
           properties: { kind: "ai" },
         });
+        const completedAt = Date.now();
         if (deducted.enabled && deducted.balance !== null) {
           await ctx
             .runMutation(internal.billing.recordBalance, {
               userId,
               credits: deducted.balance,
-              observedAt,
+              kind: "debit",
+              startedAt,
+              completedAt,
             })
             .catch(() => {});
         }

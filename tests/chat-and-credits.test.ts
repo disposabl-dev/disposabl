@@ -153,6 +153,133 @@ describe('chat multi-step handoff continuity', () => {
     expect(merged[0]!.text).toBe('Checked files.')
   })
 
+  test('preserves persisted tool name and command when resumed stream only emits tool_end', () => {
+    const persisted: ChatMessageItem[] = [
+      {
+        id: 'assistant-1',
+        key: 'thread-1-1',
+        order: 1,
+        role: 'assistant',
+        status: 'pending',
+        text: '',
+        createdAt: 1000,
+        working: true,
+        attachments: [],
+        toolSteps: [
+          {
+            id: 'call_resumed',
+            name: 'bash',
+            command: 'bun run check',
+            state: 'input-available',
+          },
+        ],
+      },
+    ]
+
+    const resumedOutputOnly: ChatMessageItem[] = [
+      {
+        id: 'stream-2',
+        key: 'thread-1-2',
+        order: 1,
+        role: 'assistant',
+        status: 'streaming',
+        text: '',
+        createdAt: 2000,
+        working: true,
+        attachments: [],
+        toolSteps: [
+          {
+            id: 'call_resumed',
+            name: 'tool',
+            command: '',
+            state: 'output-error',
+            exitCode: 1,
+          },
+        ],
+      },
+    ]
+
+    const merged = mergeLiveChatMessages(persisted, resumedOutputOnly)
+    expect(merged[0]!.toolSteps).toEqual([
+      {
+        id: 'call_resumed',
+        name: 'bash',
+        command: 'bun run check',
+        state: 'output-error',
+        exitCode: 1,
+      },
+    ])
+  })
+
+  test('matches exact key before falling back to the last same-order assistant row', () => {
+    const persisted: ChatMessageItem[] = [
+      {
+        id: 'assistant-failed',
+        key: 'thread-1-1',
+        order: 1,
+        role: 'assistant',
+        status: 'failed',
+        text: 'First attempt failed.',
+        createdAt: 1000,
+        working: false,
+        attachments: [],
+        toolSteps: [],
+      },
+      {
+        id: 'assistant-retry',
+        key: 'thread-1-2',
+        order: 1,
+        role: 'assistant',
+        status: 'pending',
+        text: 'Retrying.',
+        createdAt: 2000,
+        working: true,
+        attachments: [],
+        toolSteps: [{ id: 'call_1', name: 'bash', command: 'ls', state: 'output-available', exitCode: 0 }],
+      },
+    ]
+
+    const exactKeyStream: ChatMessageItem[] = [
+      {
+        id: 'stream-exact',
+        key: 'thread-1-2',
+        order: 1,
+        role: 'assistant',
+        status: 'streaming',
+        text: 'Still retrying.',
+        createdAt: 2500,
+        working: true,
+        attachments: [],
+        toolSteps: [],
+      },
+    ]
+    const mergedExact = mergeLiveChatMessages(persisted, exactKeyStream)
+    expect(mergedExact[0]!.text).toBe('First attempt failed.')
+    expect(mergedExact[0]!.working).toBe(false)
+    expect(mergedExact[1]!.text).toBe('Retrying.\n\nStill retrying.')
+    expect(mergedExact[1]!.working).toBe(true)
+
+    const nextStepStream: ChatMessageItem[] = [
+      {
+        id: 'stream-next',
+        key: 'thread-1-3',
+        order: 1,
+        role: 'assistant',
+        status: 'streaming',
+        text: 'Continuing step 3.',
+        createdAt: 3000,
+        working: true,
+        attachments: [],
+        toolSteps: [{ id: 'call_2', name: 'bash', command: 'bun test', state: 'input-available' }],
+      },
+    ]
+    const mergedFallback = mergeLiveChatMessages(persisted, nextStepStream)
+    expect(mergedFallback[0]!.text).toBe('First attempt failed.')
+    expect(mergedFallback[0]!.toolSteps).toEqual([])
+    expect(mergedFallback[1]!.text).toBe('Retrying.\n\nContinuing step 3.')
+    expect(mergedFallback[1]!.toolSteps.map((s) => s.id)).toEqual(['call_1', 'call_2'])
+  })
+
   test('applyStreamParts tracks toolCallId and settles tool-output-error steps', () => {
     const acc = {
       streamId: 's1',

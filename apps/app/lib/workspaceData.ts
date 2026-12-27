@@ -332,7 +332,15 @@ function mergeToolSteps(persisted: ChatToolStep[], streamed: ChatToolStep[]): Ch
   }
   for (const step of streamed) {
     if (step.id && indexById.has(step.id)) {
-      result[indexById.get(step.id)!] = step
+      const idx = indexById.get(step.id)!
+      const prev = result[idx]!
+      result[idx] = {
+        ...prev,
+        ...step,
+        name: step.name && step.name !== 'tool' ? step.name : prev.name,
+        command: step.command || prev.command,
+        exitCode: step.exitCode ?? prev.exitCode,
+      }
     } else {
       if (step.id) indexById.set(step.id, result.length)
       result.push(step)
@@ -348,9 +356,15 @@ export function mergeLiveChatMessages(
   if (!streamMessages.length) return base
   const merged = [...base]
   for (const sm of streamMessages) {
-    const idx = merged.findIndex(
-      (m) => m.key === sm.key || (m.order === sm.order && m.role === sm.role),
-    )
+    let idx = merged.findIndex((m) => m.key === sm.key)
+    if (idx < 0) {
+      for (let i = merged.length - 1; i >= 0; i--) {
+        if (merged[i]!.order === sm.order && merged[i]!.role === sm.role) {
+          idx = i
+          break
+        }
+      }
+    }
     if (idx >= 0) {
       const prev = merged[idx]!
       const prevText = prev.text.trim()

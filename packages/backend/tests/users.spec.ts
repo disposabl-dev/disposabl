@@ -328,12 +328,23 @@ describe("users & agent GDPR erasure", () => {
       credits: 420,
       plan: "credits_500_monthly",
       source: "web",
-      observedAt: Date.now(),
+      kind: "read",
+      startedAt: Date.now(),
     });
 
     // Delete victim account
     await authed.mutation(api.users.deleteAccount, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    // An in-flight recordBalance completing after purgeAccount must NOT recreate liveBalances data.
+    await t.mutation(internal.billing.recordBalance, {
+      userId,
+      credits: 420,
+      plan: "credits_500_monthly",
+      source: "web",
+      kind: "read",
+      startedAt: Date.now(),
+    });
 
     // Verify victim records are completely gone
     expect(await t.query(components.auth.public.listSessions, { userId })).toEqual([]);
