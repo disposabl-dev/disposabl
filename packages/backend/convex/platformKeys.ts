@@ -1,4 +1,7 @@
-import { createPlatforms, DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS } from "@disposabl/kit/server/lib/platforms.js";
+import {
+  createPlatforms,
+  DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS,
+} from "@disposabl/kit/server/lib/platforms.js";
 import { v } from "convex/values";
 import project from "../../../disposabl.json";
 import modules from "../platforms.generated";
@@ -16,7 +19,8 @@ const platforms = createPlatforms(components.mcp, modules, {
 });
 
 export const { registerRoutes } = platforms;
-export const { createApiKey, listConnections, revokeConnection, getAuthRequest, authorize } = platforms.api;
+export const { createApiKey, listConnections, revokeConnection, getAuthRequest, authorize } =
+  platforms.api;
 export const { createApiKeyForUser } = platforms.internalApi;
 
 const SANDBOX_KEY = "Disposabl sandbox (managed)";

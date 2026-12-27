@@ -6,35 +6,80 @@ import { env, type ActionCtx } from "../_generated/server";
 import { checkCredits, OUT_OF_CREDITS_MESSAGE } from "../billing";
 import { encodeUtf8Base64 } from "../lib/core";
 import {
-  CUBICLE_DEFAULT_API_URL, CubicleClient, cubicleBoxName, cubicleBoxRef, cubicleError, cubicleTemplateBoxName,
-  isIncompatibleMemoryError, type CubicleBaseImage, type CubicleBox, type CubicleBoxSize, type CubicleBoxState,
+  CUBICLE_DEFAULT_API_URL,
+  CubicleClient,
+  cubicleBoxName,
+  cubicleBoxRef,
+  cubicleError,
+  cubicleTemplateBoxName,
+  isIncompatibleMemoryError,
+  type CubicleBaseImage,
+  type CubicleBox,
+  type CubicleBoxSize,
+  type CubicleBoxState,
 } from "./cubicleClient";
 import {
-  BROKEN_SANDBOX_STATES, formatProviderLabel, getActiveSnapshot, getSandboxProvider,
-  PAUSED_SANDBOX_STATES, READY_SANDBOX_STATES, SANDBOX_SNAPSHOT, sandboxRefFor, type SandboxProvider,
+  BROKEN_SANDBOX_STATES,
+  formatProviderLabel,
+  getActiveSnapshot,
+  getSandboxProvider,
+  PAUSED_SANDBOX_STATES,
+  READY_SANDBOX_STATES,
+  SANDBOX_SNAPSHOT,
+  sandboxRefFor,
+  type SandboxProvider,
 } from "./sandboxProvider";
 import { buildBackgroundToolchainSyncCommand } from "./toolchainSync";
 
-export const SLOT_MINUTES = 10, SLOT_MS = SLOT_MINUTES * 60_000, SANDBOX_IDLE_SECONDS = 600;
-export const BOAT_OPTS = { type: "default", noEnv: true, ttlSeconds: SANDBOX_IDLE_SECONDS } as const;
-export const READY_STATES = READY_SANDBOX_STATES, BROKEN_STATES = BROKEN_SANDBOX_STATES;
+export const SLOT_MINUTES = 10,
+  SLOT_MS = SLOT_MINUTES * 60_000,
+  SANDBOX_IDLE_SECONDS = 600;
+export const BOAT_OPTS = {
+  type: "default",
+  noEnv: true,
+  ttlSeconds: SANDBOX_IDLE_SECONDS,
+} as const;
+export const READY_STATES = READY_SANDBOX_STATES,
+  BROKEN_STATES = BROKEN_SANDBOX_STATES;
 export const CUBICLE_RUNNING = new Set<CubicleBoxState>(["running"]);
 const CUBICLE_PAUSED_OR_RUNNING = new Set<CubicleBoxState>(["paused", "running"]);
 export const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
 const CANVAS_PREVIEW_CACHE_FILE = "/dev/shm/.disposabl-canvas-preview.json";
-export const SANDBOX_SETUP_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
-export const DISPOSABL_CANVAS_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/disposabl-canvas.ts";
+export const SANDBOX_SETUP_URL =
+  "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
+export const DISPOSABL_CANVAS_URL =
+  "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/disposabl-canvas.ts";
 const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const TEMPLATE_CLEANUP_LABELS: Record<string, null> = { role: null, template: null, snapshot: null, one_version: null, peach_cli: null, peach_runtime: null, sync_version: null, setup_sha: null };
+const TEMPLATE_CLEANUP_LABELS: Record<string, null> = {
+  role: null,
+  template: null,
+  snapshot: null,
+  one_version: null,
+  peach_cli: null,
+  peach_runtime: null,
+  sync_version: null,
+  setup_sha: null,
+};
 
 export const boat = new Boat(components.boat);
 const lastWarmSyncAt = new Map<string, number>();
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const quote = (val: string) => `'${val.replace(/'/g, "'\\''")}'`;
-export const isBoatMissing = (err: unknown) => { const b = boatError(err); return b !== null && ((b.status === 404 && (b.code === "not_found" || b.code === "sandbox_not_found")) || b.status === 410); };
+export const isBoatMissing = (err: unknown) => {
+  const b = boatError(err);
+  return (
+    b !== null &&
+    ((b.status === 404 && (b.code === "not_found" || b.code === "sandbox_not_found")) ||
+      b.status === 410)
+  );
+};
 
 export type SandboxAdapter = {
-  exec: (command: string, timeoutSeconds: number, signal?: AbortSignal) => Promise<{ exitCode: number; timedOut: boolean; stdout: string; stderr: string }>;
+  exec: (
+    command: string,
+    timeoutSeconds: number,
+    signal?: AbortSignal,
+  ) => Promise<{ exitCode: number; timedOut: boolean; stdout: string; stderr: string }>;
   mkdir: (dir: string, signal?: AbortSignal) => Promise<void>;
   updateTtl: (ttlSeconds: number) => Promise<void>;
 };
@@ -69,19 +114,40 @@ export async function resolveBoatCreateSnapshot(
   return SANDBOX_SNAPSHOT;
 }
 
-export function createSandboxAdapter(ctx: ActionCtx, ref: SandboxRef, box: CubicleBox | null): SandboxAdapter {
+export function createSandboxAdapter(
+  ctx: ActionCtx,
+  ref: SandboxRef,
+  box: CubicleBox | null,
+): SandboxAdapter {
   const exec: SandboxAdapter["exec"] = async (command, timeoutSeconds, signal) => {
-    if (box) return getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", command], timeoutSeconds, ...(signal && { signal }) });
+    if (box)
+      return getCubicleClient().execCommand(box.id, {
+        argv: ["bash", "-lc", command],
+        timeoutSeconds,
+        ...(signal && { signal }),
+      });
     const r = await boat.exec(ctx, { ...ref, command, timeoutSeconds });
-    return { exitCode: r.exitCode ?? (r.timedOut ? 124 : 1), timedOut: r.timedOut, stdout: r.stdout, stderr: r.stderr };
+    return {
+      exitCode: r.exitCode ?? (r.timedOut ? 124 : 1),
+      timedOut: r.timedOut,
+      stdout: r.stdout,
+      stderr: r.stderr,
+    };
   };
   return {
     exec,
     mkdir: async (dir, signal) => {
       const r = box
-        ? await getCubicleClient().execCommand(box.id, { argv: ["mkdir", "-p", "--", dir], timeoutSeconds: 15, ...(signal && { signal }) })
+        ? await getCubicleClient().execCommand(box.id, {
+            argv: ["mkdir", "-p", "--", dir],
+            timeoutSeconds: 15,
+            ...(signal && { signal }),
+          })
         : await exec(`mkdir -p -- ${quote(dir)}`, 15);
-      if (r.exitCode !== 0) throw new Error(`Failed creating directory ${dir}: ${(r.stderr || r.stdout).trim() || `exit ${r.exitCode}`}`);
+      if (r.exitCode !== 0)
+        throw new Error(
+          `Failed creating directory ${dir}: ${(r.stderr || r.stdout).trim() || `exit ${r.exitCode}`}`,
+        );
     },
     updateTtl: async (ttlSeconds) => {
       if (box) await getCubicleClient().updateBox(box.id, { pauseOnIdleSeconds: ttlSeconds });
@@ -90,44 +156,79 @@ export function createSandboxAdapter(ctx: ActionCtx, ref: SandboxRef, box: Cubic
   };
 }
 
-export function scheduleNextTick(ctx: ActionCtx, userId: Id<"users">, provider: SandboxProvider, slot: number, opts?: { sinceMs?: number; sessionId?: string }) {
-  return ctx.scheduler.runAfter(Math.max(60_000, slot * SLOT_MS - Date.now()), internal.agent.sandbox.tick, { userId, provider, slot, ...(opts?.sessionId ? { sinceMs: opts.sinceMs, sessionId: opts.sessionId } : {}) });
+export function scheduleNextTick(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  provider: SandboxProvider,
+  slot: number,
+  opts?: { sinceMs?: number; sessionId?: string },
+) {
+  return ctx.scheduler.runAfter(
+    Math.max(60_000, slot * SLOT_MS - Date.now()),
+    internal.agent.sandbox.tick,
+    {
+      userId,
+      provider,
+      slot,
+      ...(opts?.sessionId ? { sinceMs: opts.sinceMs, sessionId: opts.sessionId } : {}),
+    },
+  );
 }
 
 export function createTickStarter(ctx: ActionCtx, userId: Id<"users">, provider: SandboxProvider) {
-  let started = false, tickScheduled = false;
+  let started = false,
+    tickScheduled = false;
   const onStarting = async (sessionId?: string, opts?: { warm?: boolean }) => {
     if (!opts?.warm) started = true;
     if (tickScheduled) return;
     tickScheduled = true;
     const now = Date.now();
-    await scheduleNextTick(ctx, userId, provider, Math.floor(now / SLOT_MS) + 1, { sinceMs: now, sessionId });
+    await scheduleNextTick(ctx, userId, provider, Math.floor(now / SLOT_MS) + 1, {
+      sinceMs: now,
+      sessionId,
+    });
   };
   return { onStarting, hasStarted: () => started };
 }
 
 export function getCubicleClient() {
   const apiKey = env.CUBICLE_API_KEY?.trim() ?? "";
-  if (!apiKey) throw new ConvexError("CUBICLE_API_KEY is required when DISPOSABL_SANDBOX_PROVIDER=cubicle.");
-  return new CubicleClient({ apiKey, apiUrl: env.CUBICLE_API_URL?.trim() || CUBICLE_DEFAULT_API_URL, org: env.CUBICLE_ORG?.trim() || undefined });
+  if (!apiKey)
+    throw new ConvexError("CUBICLE_API_KEY is required when DISPOSABL_SANDBOX_PROVIDER=cubicle.");
+  return new CubicleClient({
+    apiKey,
+    apiUrl: env.CUBICLE_API_URL?.trim() || CUBICLE_DEFAULT_API_URL,
+    org: env.CUBICLE_ORG?.trim() || undefined,
+  });
 }
 
 export function getCubicleConfig(): { size: CubicleBoxSize; baseImage: CubicleBaseImage } {
   const size = (env.CUBICLE_SANDBOX_SIZE?.trim().toLowerCase() || "default") as CubicleBoxSize;
-  if (!["small", "default", "large", "xlarge"].includes(size)) throw new ConvexError(`Invalid CUBICLE_SANDBOX_SIZE "${size}".`);
-  const baseImage = (env.CUBICLE_BASE_IMAGE?.trim().toLowerCase() || "ubuntu-ci") as CubicleBaseImage;
-  if (!["debian-desktop", "debian-cloud", "omarchy-desktop", "ubuntu-ci"].includes(baseImage)) throw new ConvexError(`Invalid CUBICLE_BASE_IMAGE "${baseImage}".`);
+  if (!["small", "default", "large", "xlarge"].includes(size))
+    throw new ConvexError(`Invalid CUBICLE_SANDBOX_SIZE "${size}".`);
+  const baseImage = (env.CUBICLE_BASE_IMAGE?.trim().toLowerCase() ||
+    "ubuntu-ci") as CubicleBaseImage;
+  if (!["debian-desktop", "debian-cloud", "omarchy-desktop", "ubuntu-ci"].includes(baseImage))
+    throw new ConvexError(`Invalid CUBICLE_BASE_IMAGE "${baseImage}".`);
   return { size, baseImage };
 }
 
 export async function getCubicle(ref: SandboxRef) {
-  const box = await getCubicleClient().getBox(cubicleBoxRef(cubicleBoxName(ref.ownerId, ref.key), env.CUBICLE_ORG));
+  const box = await getCubicleClient().getBox(
+    cubicleBoxRef(cubicleBoxName(ref.ownerId, ref.key), env.CUBICLE_ORG),
+  );
   if (box && box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
   return box;
 }
 
-export async function startCubicleSafe(client: CubicleClient, boxId: string, onColdStart?: () => void) {
-  try { return await client.startBox(boxId, { wait: true }); } catch (err) {
+export async function startCubicleSafe(
+  client: CubicleClient,
+  boxId: string,
+  onColdStart?: () => void,
+) {
+  try {
+    return await client.startBox(boxId, { wait: true });
+  } catch (err) {
     if (!isIncompatibleMemoryError(err)) throw err;
     onColdStart?.();
     await client.pauseBox(boxId, { includeMemory: false, wait: true }).catch(() => {});
@@ -136,18 +237,39 @@ export async function startCubicleSafe(client: CubicleClient, boxId: string, onC
 }
 
 async function resolveProviderState(ctx: ActionCtx, ref: SandboxRef, provider: SandboxProvider) {
-  if (provider === "cubicle") { const box = await getCubicle(ref); return { box, state: box?.state ?? null, sandboxId: box?.id ?? null }; }
+  if (provider === "cubicle") {
+    const box = await getCubicle(ref);
+    return { box, state: box?.state ?? null, sandboxId: box?.id ?? null };
+  }
   const row = await ctx.runQuery(components.boat.sandboxes.get, ref);
-  return { box: null as CubicleBox | null, state: row?.sandboxId ? row.state : null, sandboxId: row?.sandboxId ?? null };
+  return {
+    box: null as CubicleBox | null,
+    state: row?.sandboxId ? row.state : null,
+    sandboxId: row?.sandboxId ?? null,
+  };
 }
 
-const boatPeachBootstrap = (keyB64?: string) => keyB64 ? [`if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi`] : [];
+const boatPeachBootstrap = (keyB64?: string) =>
+  keyB64
+    ? [
+        `if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi`,
+      ]
+    : [];
 
-export async function ensureBoat(ctx: ActionCtx, ref: SandboxRef, halted: () => Promise<boolean>, onStarting: (sessionId?: string, opts?: { warm?: boolean }) => Promise<void>) {
-  let row = await ctx.runQuery(components.boat.sandboxes.get, ref), kind: "warm" | "create" | "recreate" | "resume" = "warm";
+export async function ensureBoat(
+  ctx: ActionCtx,
+  ref: SandboxRef,
+  halted: () => Promise<boolean>,
+  onStarting: (sessionId?: string, opts?: { warm?: boolean }) => Promise<void>,
+) {
+  let row = await ctx.runQuery(components.boat.sandboxes.get, ref),
+    kind: "warm" | "create" | "recreate" | "resume" = "warm";
   const boot = async (k: "create" | "recreate" | "resume") => {
     await onStarting();
-    if (k === "recreate") await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
+    if (k === "recreate")
+      await boat.destroy(ctx, ref).catch((e) => {
+        if (!isBoatMissing(e)) throw e;
+      });
     kind = k;
     if (k === "resume") return boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } });
     const from = await resolveBoatCreateSnapshot(ctx);
@@ -156,151 +278,369 @@ export async function ensureBoat(ctx: ActionCtx, ref: SandboxRef, halted: () => 
     } catch (err) {
       if (from !== SANDBOX_SNAPSHOT && isBoatSnapshotMissing(err)) {
         // Clear the unlinked `creating` record so the fallback create gets a fresh Idempotency-Key.
-        await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
-        return await boat.create(ctx, { ...ref, options: { ...BOAT_OPTS, from: SANDBOX_SNAPSHOT } });
+        await boat.destroy(ctx, ref).catch((e) => {
+          if (!isBoatMissing(e)) throw e;
+        });
+        return await boat.create(ctx, {
+          ...ref,
+          options: { ...BOAT_OPTS, from: SANDBOX_SNAPSHOT },
+        });
       }
       throw err;
     }
   };
   if (!row?.sandboxId) row = await boot("create");
-  else if (READY_STATES.has(row.state)) { try { row = await boat.refresh(ctx, ref); } catch (e) { if (!isBoatMissing(e)) throw e; row = await boot("recreate"); } }
+  else if (READY_STATES.has(row.state)) {
+    try {
+      row = await boat.refresh(ctx, ref);
+    } catch (e) {
+      if (!isBoatMissing(e)) throw e;
+      row = await boot("recreate");
+    }
+  }
   if (BROKEN_STATES.has(row.state)) row = await boot("recreate");
 
-  for (let delay = 250, deadline = Date.now() + 180_000; !READY_STATES.has(row.state); ) {
+  for (let delay = 250, deadline = Date.now() + 180_000; !READY_STATES.has(row.state);) {
     if (await halted()) return { ready: false as const };
-    if (BROKEN_STATES.has(row.state)) throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
+    if (BROKEN_STATES.has(row.state))
+      throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
     if (Date.now() > deadline) throw new Error("Timed out waiting for Boat");
-    if (row.state === "archived") { try { row = await boot("resume"); } catch (e) { if (!isBoatMissing(e)) throw e; row = await boot("recreate"); } }
-    else { await sleep(delay); delay = Math.min(2_000, delay * 2); row = (await ctx.runQuery(components.boat.sandboxes.get, ref))!; }
+    if (row.state === "archived") {
+      try {
+        row = await boot("resume");
+      } catch (e) {
+        if (!isBoatMissing(e)) throw e;
+        row = await boot("recreate");
+      }
+    } else {
+      await sleep(delay);
+      delay = Math.min(2_000, delay * 2);
+      row = (await ctx.runQuery(components.boat.sandboxes.get, ref))!;
+    }
   }
   if (kind === "warm") await onStarting(undefined, { warm: true });
 
-  const peachKey = env.PEACH_API_KEY?.trim(), keyB64 = peachKey ? encodeUtf8Base64(peachKey) : undefined, now = Date.now();
+  const peachKey = env.PEACH_API_KEY?.trim(),
+    keyB64 = peachKey ? encodeUtf8Base64(peachKey) : undefined,
+    now = Date.now();
   let peachReady: Promise<void> | undefined;
   if (kind !== "warm") {
     lastWarmSyncAt.set(ref.key, now);
-    peachReady = boat.exec(ctx, { ...ref, command: [...boatPeachBootstrap(keyB64), buildBackgroundToolchainSyncCommand(keyB64)].join("\n"), timeoutSeconds: 25 }).then(() => undefined, () => undefined);
+    peachReady = boat
+      .exec(ctx, {
+        ...ref,
+        command: [...boatPeachBootstrap(keyB64), buildBackgroundToolchainSyncCommand(keyB64)].join(
+          "\n",
+        ),
+        timeoutSeconds: 25,
+      })
+      .then(
+        () => undefined,
+        () => undefined,
+      );
   } else if (now - (lastWarmSyncAt.get(ref.key) ?? 0) >= WARM_SYNC_INTERVAL_MS) {
     lastWarmSyncAt.set(ref.key, now);
-    peachReady = boat.exec(ctx, { ...ref, command: buildBackgroundToolchainSyncCommand(keyB64), timeoutSeconds: 10 }).then(() => undefined, () => undefined);
+    peachReady = boat
+      .exec(ctx, {
+        ...ref,
+        command: buildBackgroundToolchainSyncCommand(keyB64),
+        timeoutSeconds: 10,
+      })
+      .then(
+        () => undefined,
+        () => undefined,
+      );
   }
   return { ready: true as const, peachReady };
 }
 
 async function createCubicle(ref: SandboxRef, sessionId: string): Promise<CubicleBox> {
-  const client = getCubicleClient(), params = { name: cubicleBoxName(ref.ownerId, ref.key), pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS, wait: true };
-  const labels = { app: "disposabl", owner: ref.ownerId, session: sessionId }, template = cubicleBoxRef(cubicleTemplateBoxName(getActiveSnapshot()), env.CUBICLE_ORG);
+  const client = getCubicleClient(),
+    params = {
+      name: cubicleBoxName(ref.ownerId, ref.key),
+      pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS,
+      wait: true,
+    };
+  const labels = { app: "disposabl", owner: ref.ownerId, session: sessionId },
+    template = cubicleBoxRef(cubicleTemplateBoxName(getActiveSnapshot()), env.CUBICLE_ORG);
   for (let attempt = 0, includeMemory = true; ; attempt++) {
-    try { return await client.forkBox(template, { ...params, labels: { ...TEMPLATE_CLEANUP_LABELS, ...labels }, includeMemory }); } catch (error) {
+    try {
+      return await client.forkBox(template, {
+        ...params,
+        labels: { ...TEMPLATE_CLEANUP_LABELS, ...labels },
+        includeMemory,
+      });
+    } catch (error) {
       const c = cubicleError(error);
-      if (c?.reason === "name_taken") { const existing = await getCubicle(ref); if (existing) return existing; }
-      if (includeMemory && isIncompatibleMemoryError(error)) { includeMemory = false; continue; }
-      if (c?.reason === "box_busy" && attempt < 2) { await sleep(1500); continue; }
-      if (!(c !== null && (c.status === 404 || c.status === 503 || (c.status === 409 && c.reason === "box_busy") || (c.status === 403 && c.code === "plan_required")))) throw error;
+      if (c?.reason === "name_taken") {
+        const existing = await getCubicle(ref);
+        if (existing) return existing;
+      }
+      if (includeMemory && isIncompatibleMemoryError(error)) {
+        includeMemory = false;
+        continue;
+      }
+      if (c?.reason === "box_busy" && attempt < 2) {
+        await sleep(1500);
+        continue;
+      }
+      if (!(
+        c !== null &&
+        (c.status === 404 ||
+          c.status === 503 ||
+          (c.status === 409 && c.reason === "box_busy") ||
+          (c.status === 403 && c.code === "plan_required"))
+      ))
+        throw error;
       break;
     }
   }
   const box = await client.createBox({ ...params, labels, ...getCubicleConfig() });
   try {
-    const cmd = ["set -euo pipefail", `TMP_SETUP="$(mktemp /tmp/setup-disposabl.XXXXXX)"`, `trap 'rm -f "$TMP_SETUP"' EXIT`, `curl -fsSL --retry 2 --connect-timeout 15 '${SANDBOX_SETUP_URL}' -o "$TMP_SETUP"`, `chmod 0755 "$TMP_SETUP"`, `sudo env SANDBOX_USER=cubicle DISPOSABL_CANVAS_URL='${DISPOSABL_CANVAS_URL}' bash "$TMP_SETUP"`].join("\n");
-    const res = await client.execCommand(box.id, { argv: ["bash", "-lc", cmd], timeoutSeconds: 480 });
-    if (res.exitCode !== 0 || res.timedOut) throw new Error(`Cubicle bootstrap failed (exit=${res.exitCode}): ${(res.stderr || res.stdout).slice(-600)}`);
-  } catch (err) { await client.deleteBox(box.id).catch(() => {}); throw err; }
+    const cmd = [
+      "set -euo pipefail",
+      `TMP_SETUP="$(mktemp /tmp/setup-disposabl.XXXXXX)"`,
+      `trap 'rm -f "$TMP_SETUP"' EXIT`,
+      `curl -fsSL --retry 2 --connect-timeout 15 '${SANDBOX_SETUP_URL}' -o "$TMP_SETUP"`,
+      `chmod 0755 "$TMP_SETUP"`,
+      `sudo env SANDBOX_USER=cubicle DISPOSABL_CANVAS_URL='${DISPOSABL_CANVAS_URL}' bash "$TMP_SETUP"`,
+    ].join("\n");
+    const res = await client.execCommand(box.id, {
+      argv: ["bash", "-lc", cmd],
+      timeoutSeconds: 480,
+    });
+    if (res.exitCode !== 0 || res.timedOut)
+      throw new Error(
+        `Cubicle bootstrap failed (exit=${res.exitCode}): ${(res.stderr || res.stdout).slice(-600)}`,
+      );
+  } catch (err) {
+    await client.deleteBox(box.id).catch(() => {});
+    throw err;
+  }
   return box;
 }
 
-export async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>, onStarting: (sessionId: string) => Promise<void>) {
-  const client = getCubicleClient(), existing = await getCubicle(ref), sid = crypto.randomUUID();
+export async function ensureCubicle(
+  ref: SandboxRef,
+  halted: () => Promise<boolean>,
+  onStarting: (sessionId: string) => Promise<void>,
+) {
+  const client = getCubicleClient(),
+    existing = await getCubicle(ref),
+    sid = crypto.randomUUID();
   if (!existing || existing.state !== "running" || !existing.labels.session) await onStarting(sid);
   let box = existing ?? (await createCubicle(ref, sid));
   if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
-  if (box.state === "pausing") box = (await client.waitForBoxState(box.id, CUBICLE_PAUSED_OR_RUNNING, { halted })) ?? box;
+  if (box.state === "pausing")
+    box = (await client.waitForBoxState(box.id, CUBICLE_PAUSED_OR_RUNNING, { halted })) ?? box;
   if (box.state === "paused") box = await startCubicleSafe(client, box.id);
-  if (box.state !== "running") { const ready = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { halted }); if (!ready || ready.state !== "running") throw new ConvexError("Cubicle could not start."); box = ready; }
+  if (box.state !== "running") {
+    const ready = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { halted });
+    if (!ready || ready.state !== "running") throw new ConvexError("Cubicle could not start.");
+    box = ready;
+  }
   const needsSession = existing?.state !== "running" || !box.labels.session;
-  const needsIdleCap = existing?.state !== "running" && (box.pauseOnIdleSeconds === null || box.pauseOnIdleSeconds > SANDBOX_IDLE_SECONDS);
-  if (needsSession || needsIdleCap) box = await client.updateBox(box.id, { ...(needsSession && { labels: { session: sid } }), ...(needsIdleCap && { pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS }) });
+  const needsIdleCap =
+    existing?.state !== "running" &&
+    (box.pauseOnIdleSeconds === null || box.pauseOnIdleSeconds > SANDBOX_IDLE_SECONDS);
+  if (needsSession || needsIdleCap)
+    box = await client.updateBox(box.id, {
+      ...(needsSession && { labels: { session: sid } }),
+      ...(needsIdleCap && { pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS }),
+    });
   if (existing?.state !== "running") {
     const key = env.PEACH_API_KEY?.trim() || "";
     if (key) await client.writeFile(box.id, CUBICLE_PEACH_KEY_FILE, key, "utf8");
     const cmds = [
-      ...(key ? [`trap 'rm -f ${CUBICLE_PEACH_KEY_FILE}' EXIT`, `chmod 0600 ${CUBICLE_PEACH_KEY_FILE}`, `if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < ${CUBICLE_PEACH_KEY_FILE}; fi`] : []),
-      buildBackgroundToolchainSyncCommand(undefined, key ? { keySourceFile: CUBICLE_PEACH_KEY_FILE } : undefined),
+      ...(key
+        ? [
+            `trap 'rm -f ${CUBICLE_PEACH_KEY_FILE}' EXIT`,
+            `chmod 0600 ${CUBICLE_PEACH_KEY_FILE}`,
+            `if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < ${CUBICLE_PEACH_KEY_FILE}; fi`,
+          ]
+        : []),
+      buildBackgroundToolchainSyncCommand(
+        undefined,
+        key ? { keySourceFile: CUBICLE_PEACH_KEY_FILE } : undefined,
+      ),
     ];
-    await client.execCommand(box.id, { argv: ["bash", "-lc", cmds.join("\n")], timeoutSeconds: 25 });
+    await client.execCommand(box.id, {
+      argv: ["bash", "-lc", cmds.join("\n")],
+      timeoutSeconds: 25,
+    });
   }
   return box;
 }
 
-export async function stopProvider(ctx: ActionCtx, ref: SandboxRef, provider: SandboxProvider, existing?: CubicleBox | null, expectedSessionId?: string): Promise<boolean> {
+export async function stopProvider(
+  ctx: ActionCtx,
+  ref: SandboxRef,
+  provider: SandboxProvider,
+  existing?: CubicleBox | null,
+  expectedSessionId?: string,
+): Promise<boolean> {
   if (provider === "cubicle") {
     const box = expectedSessionId ? await getCubicle(ref) : (existing ?? (await getCubicle(ref)));
     if (!box || (expectedSessionId && box.labels.session !== expectedSessionId)) return false;
-    if (box.state !== "paused") await getCubicleClient().pauseBox(box.id, { includeMemory: true, wait: true });
+    if (box.state !== "paused")
+      await getCubicleClient().pauseBox(box.id, { includeMemory: true, wait: true });
     return true;
   }
-  await boat.stop(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
+  await boat.stop(ctx, ref).catch((e) => {
+    if (!isBoatMissing(e)) throw e;
+  });
   return true;
 }
 
-type CachedCanvasPreview = { port: number; url: string; browserUrl: string; token: string; expiresAt?: string };
-type CanvasHealthSlot = { id: string; name: string; platform: string; status: string; appLabel: string | null; posture: string | null };
-type CanvasHealthProbe = { ready: boolean; clients: number; tunnels: number[]; slots: CanvasHealthSlot[]; verifiedIdle: boolean };
-const clampCanvasTtl = (rawTtl?: number) => Math.max(300, Math.min(7200, Math.floor(rawTtl ?? SANDBOX_IDLE_SECONDS)));
+type CachedCanvasPreview = {
+  port: number;
+  url: string;
+  browserUrl: string;
+  token: string;
+  expiresAt?: string;
+};
+type CanvasHealthSlot = {
+  id: string;
+  name: string;
+  platform: string;
+  status: string;
+  appLabel: string | null;
+  posture: string | null;
+};
+type CanvasHealthProbe = {
+  ready: boolean;
+  clients: number;
+  tunnels: number[];
+  slots: CanvasHealthSlot[];
+  verifiedIdle: boolean;
+};
+const clampCanvasTtl = (rawTtl?: number) =>
+  Math.max(300, Math.min(7200, Math.floor(rawTtl ?? SANDBOX_IDLE_SECONDS)));
 
 async function getOrCreateCubicleCanvasPreview(client: CubicleClient, boxId: string) {
   try {
-    const [raw, active] = await Promise.all([client.readFile(boxId, CANVAS_PREVIEW_CACHE_FILE, "utf8").catch(() => null), client.listPreviews(boxId).catch(() => [])]);
+    const [raw, active] = await Promise.all([
+      client.readFile(boxId, CANVAS_PREVIEW_CACHE_FILE, "utf8").catch(() => null),
+      client.listPreviews(boxId).catch(() => []),
+    ]);
     if (raw) {
       const c = JSON.parse(raw) as Partial<CachedCanvasPreview>;
-      if (c.port === 7670 && c.url && c.browserUrl && c.token && (!c.expiresAt || Date.parse(c.expiresAt) > Date.now() + 60_000) && active.some((p) => p.port === 7670 && p.url === c.url)) {
+      if (
+        c.port === 7670 &&
+        c.url &&
+        c.browserUrl &&
+        c.token &&
+        (!c.expiresAt || Date.parse(c.expiresAt) > Date.now() + 60_000) &&
+        active.some((p) => p.port === 7670 && p.url === c.url)
+      ) {
         return { url: c.url, browserUrl: c.browserUrl, token: c.token };
       }
     }
-  } catch { /* recreate */ }
+  } catch {
+    /* recreate */
+  }
   const created = await client.createPreview(boxId, { port: 7670 });
-  const payload: CachedCanvasPreview = { port: 7670, url: created.url, browserUrl: created.browserUrl, token: created.token, ...(created.expiresAt && { expiresAt: created.expiresAt }) };
-  await client.writeFile(boxId, CANVAS_PREVIEW_CACHE_FILE, JSON.stringify(payload), "utf8").catch(() => {});
+  const payload: CachedCanvasPreview = {
+    port: 7670,
+    url: created.url,
+    browserUrl: created.browserUrl,
+    token: created.token,
+    ...(created.expiresAt && { expiresAt: created.expiresAt }),
+  };
+  await client
+    .writeFile(boxId, CANVAS_PREVIEW_CACHE_FILE, JSON.stringify(payload), "utf8")
+    .catch(() => {});
   return { url: created.url, browserUrl: created.browserUrl, token: created.token };
 }
 
 async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthProbe> {
-  const empty = (verifiedIdle = false): CanvasHealthProbe => ({ ready: false, clients: 0, tunnels: [], slots: [], verifiedIdle });
-  const probe = await adapter.exec("out=$(curl -sS --max-time 3 http://127.0.0.1:7670/health 2>/dev/null); rc=$?; if [ $rc -eq 0 ]; then printf '%s' \"$out\"; elif [ $rc -eq 7 ]; then printf '__NOT_RUNNING__'; else exit $rc; fi", 10).catch(() => null);
+  const empty = (verifiedIdle = false): CanvasHealthProbe => ({
+    ready: false,
+    clients: 0,
+    tunnels: [],
+    slots: [],
+    verifiedIdle,
+  });
+  const probe = await adapter
+    .exec(
+      "out=$(curl -sS --max-time 3 http://127.0.0.1:7670/health 2>/dev/null); rc=$?; if [ $rc -eq 0 ]; then printf '%s' \"$out\"; elif [ $rc -eq 7 ]; then printf '__NOT_RUNNING__'; else exit $rc; fi",
+      10,
+    )
+    .catch(() => null);
   if (!probe || probe.exitCode !== 0) return empty();
   const body = probe.stdout.trim();
   if (body === "__NOT_RUNNING__") return empty(true);
   if (!body) return empty();
   try {
-    const p = JSON.parse(body) as { ok?: unknown; clients?: unknown; tunnels?: unknown; items?: unknown };
-    const validClients = typeof p.clients === "number" && Number.isFinite(p.clients) && p.clients >= 0, clients = validClients ? Math.floor(p.clients as number) : 0;
-    const rawTunnels = Array.isArray(p.tunnels) ? p.tunnels : null, tunnels = rawTunnels ? rawTunnels.filter((n): n is number => typeof n === "number" && Number.isInteger(n)) : [];
+    const p = JSON.parse(body) as {
+      ok?: unknown;
+      clients?: unknown;
+      tunnels?: unknown;
+      items?: unknown;
+    };
+    const validClients =
+        typeof p.clients === "number" && Number.isFinite(p.clients) && p.clients >= 0,
+      clients = validClients ? Math.floor(p.clients as number) : 0;
+    const rawTunnels = Array.isArray(p.tunnels) ? p.tunnels : null,
+      tunnels = rawTunnels
+        ? rawTunnels.filter((n): n is number => typeof n === "number" && Number.isInteger(n))
+        : [];
     const str = (v: unknown, fb = "") => (typeof v === "string" ? v : fb);
     const slots: CanvasHealthSlot[] = Array.isArray(p.items)
-      ? p.items.filter((i): i is Record<string, unknown> => Boolean(i && typeof i === "object")).map((i) => ({ id: str(i.id), name: str(i.name), platform: str(i.platform), status: str(i.status, "idle"), appLabel: typeof i.appLabel === "string" ? i.appLabel : null, posture: typeof i.posture === "string" ? i.posture : null })).filter((s) => Boolean(s.id))
+      ? p.items
+          .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === "object"))
+          .map((i) => ({
+            id: str(i.id),
+            name: str(i.name),
+            platform: str(i.platform),
+            status: str(i.status, "idle"),
+            appLabel: typeof i.appLabel === "string" ? i.appLabel : null,
+            posture: typeof i.posture === "string" ? i.posture : null,
+          }))
+          .filter((s) => Boolean(s.id))
       : [];
-    return { ready: p.ok === true, clients, tunnels, slots, verifiedIdle: p.ok === true && validClients && rawTunnels !== null && clients === 0 && tunnels.length === 0 };
-  } catch { return empty(); }
+    return {
+      ready: p.ok === true,
+      clients,
+      tunnels,
+      slots,
+      verifiedIdle:
+        p.ok === true &&
+        validClients &&
+        rawTunnels !== null &&
+        clients === 0 &&
+        tunnels.length === 0,
+    };
+  } catch {
+    return empty();
+  }
 }
 
 export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, rawTtl?: number) {
   const ttlSeconds = clampCanvasTtl(rawTtl);
   await checkCredits(ctx, userId);
-  const provider = getSandboxProvider(), providerLabel = formatProviderLabel(provider), ref = sandboxRefFor(userId);
+  const provider = getSandboxProvider(),
+    providerLabel = formatProviderLabel(provider),
+    ref = sandboxRefFor(userId);
   const tickStarter = createTickStarter(ctx, userId, provider);
   let box: CubicleBox | null = null;
   try {
     let sandboxId: string;
-    if (provider === "cubicle") { box = await ensureCubicle(ref, async () => false, tickStarter.onStarting); sandboxId = box.id; }
-    else {
+    if (provider === "cubicle") {
+      box = await ensureCubicle(ref, async () => false, tickStarter.onStarting);
+      sandboxId = box.id;
+    } else {
       const b = await ensureBoat(ctx, ref, async () => false, tickStarter.onStarting);
-      if (!b.ready) throw new ConvexError(`Failed to start ${providerLabel} sandbox for Disposabl Canvas.`);
+      if (!b.ready)
+        throw new ConvexError(`Failed to start ${providerLabel} sandbox for Disposabl Canvas.`);
       await b.peachReady;
       const row = await ctx.runQuery(components.boat.sandboxes.get, ref);
       if (!row?.sandboxId) throw new ConvexError(`${providerLabel} sandbox is missing after boot.`);
       sandboxId = row.sandboxId;
     }
-    const adapter = createSandboxAdapter(ctx, ref, box), peachKey = env.PEACH_API_KEY?.trim(), client = box ? getCubicleClient() : null;
+    const adapter = createSandboxAdapter(ctx, ref, box),
+      peachKey = env.PEACH_API_KEY?.trim(),
+      client = box ? getCubicleClient() : null;
     let bootstrapLine = `  sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true;`;
     if (peachKey) {
       if (box && client) {
@@ -316,15 +656,39 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
       `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true`,
       `    for _ in $(seq 1 40); do is_ready && break; sleep 0.5; done; fi; fi; is_ready`,
     ].join("\n");
-    if ((await adapter.exec(checkCmd, 45)).exitCode !== 0) throw new ConvexError(`Disposabl Canvas (:7670) did not become ready inside the ${providerLabel} sandbox.`);
+    if ((await adapter.exec(checkCmd, 45)).exitCode !== 0)
+      throw new ConvexError(
+        `Disposabl Canvas (:7670) did not become ready inside the ${providerLabel} sandbox.`,
+      );
     if (box && client) {
       await adapter.updateTtl(ttlSeconds);
       const preview = await getOrCreateCubicleCanvasPreview(client, box.id);
-      return { canvasUrl: preview.url, browserUrl: preview.browserUrl, previewToken: preview.token, authMode: "cubicle_token" as const, provider: "cubicle" as const, sandboxId, snapshot: getActiveSnapshot(), ttlSeconds };
+      return {
+        canvasUrl: preview.url,
+        browserUrl: preview.browserUrl,
+        previewToken: preview.token,
+        authMode: "cubicle_token" as const,
+        provider: "cubicle" as const,
+        sandboxId,
+        snapshot: getActiveSnapshot(),
+        ttlSeconds,
+      };
     }
     await adapter.updateTtl(ttlSeconds).catch(() => {});
-    const hosted = await boat.host(ctx, { ...ref, port: 7670, public: false, title: "Disposabl Canvas" });
-    return { canvasUrl: hosted.url, authMode: "boat_cookie" as const, provider: "boat" as const, sandboxId, snapshot: getActiveSnapshot(), ttlSeconds };
+    const hosted = await boat.host(ctx, {
+      ...ref,
+      port: 7670,
+      public: false,
+      title: "Disposabl Canvas",
+    });
+    return {
+      canvasUrl: hosted.url,
+      authMode: "boat_cookie" as const,
+      provider: "boat" as const,
+      sandboxId,
+      snapshot: getActiveSnapshot(),
+      ttlSeconds,
+    };
   } catch (err) {
     if (tickStarter.hasStarted()) await stopProvider(ctx, ref, provider, box).catch(() => {});
     throw err;
@@ -332,76 +696,209 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
 }
 
 export async function statusCanvasSandbox(ctx: ActionCtx, userId: Id<"users">) {
-  const provider = getSandboxProvider(), ref = sandboxRefFor(userId);
+  const provider = getSandboxProvider(),
+    ref = sandboxRefFor(userId);
   const [activeAgent, { box, state, sandboxId }] = await Promise.all([
     ctx.runQuery(components.agent.messages.getStatus, { userId }).then((s) => Boolean(s.isActive)),
     resolveProviderState(ctx, ref, provider),
   ]);
-  const base = { state: state ?? "stopped", provider, ...(sandboxId && { sandboxId }), activeAgent };
-  if (!state || !READY_STATES.has(state)) return { running: false, canvasReady: false, ...base, tunnels: [] as number[], slots: [] as CanvasHealthSlot[] };
+  const base = {
+    state: state ?? "stopped",
+    provider,
+    ...(sandboxId && { sandboxId }),
+    activeAgent,
+  };
+  if (!state || !READY_STATES.has(state))
+    return {
+      running: false,
+      canvasReady: false,
+      ...base,
+      tunnels: [] as number[],
+      slots: [] as CanvasHealthSlot[],
+    };
   const health = await probeCanvasHealth(createSandboxAdapter(ctx, ref, box));
-  return { running: true, canvasReady: health.ready, ...base, tunnels: health.tunnels, slots: health.slots };
+  return {
+    running: true,
+    canvasReady: health.ready,
+    ...base,
+    tunnels: health.tunnels,
+    slots: health.slots,
+  };
 }
 
 export async function heartbeatCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, rawTtl?: number) {
-  const ttlSeconds = clampCanvasTtl(rawTtl), provider = getSandboxProvider(), ref = sandboxRefFor(userId);
-  try { await checkCredits(ctx, userId); } catch (err) {
+  const ttlSeconds = clampCanvasTtl(rawTtl),
+    provider = getSandboxProvider(),
+    ref = sandboxRefFor(userId);
+  try {
+    await checkCredits(ctx, userId);
+  } catch (err) {
     if (err instanceof ConvexError && err.data === OUT_OF_CREDITS_MESSAGE) {
       const box = provider === "cubicle" ? await getCubicle(ref).catch(() => null) : null;
-      await ctx.scheduler.runAfter(0, internal.agent.sandbox.stop, { userId, provider, ...(box?.labels.session && { sessionId: box.labels.session }), reason: "out_of_credits" }).catch(() => {});
+      await ctx.scheduler
+        .runAfter(0, internal.agent.sandbox.stop, {
+          userId,
+          provider,
+          ...(box?.labels.session && { sessionId: box.labels.session }),
+          reason: "out_of_credits",
+        })
+        .catch(() => {});
     }
     throw err;
   }
   const { box, state, sandboxId } = await resolveProviderState(ctx, ref, provider);
-  if (provider === "cubicle" ? !box || state !== "running" : !sandboxId) return { ok: false, ttlSeconds };
+  if (provider === "cubicle" ? !box || state !== "running" : !sandboxId)
+    return { ok: false, ttlSeconds };
   await createSandboxAdapter(ctx, ref, box).updateTtl(ttlSeconds);
   return { ok: true, ttlSeconds };
 }
 
-export async function stopCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, opts?: { force?: boolean; port?: number; keepSlots?: boolean; auto?: boolean }) {
-  const { force, port, keepSlots, auto } = opts ?? {}, provider = getSandboxProvider(), providerLabel = formatProviderLabel(provider), ref = sandboxRefFor(userId);
+export async function stopCanvasSandbox(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  opts?: { force?: boolean; port?: number; keepSlots?: boolean; auto?: boolean },
+) {
+  const { force, port, keepSlots, auto } = opts ?? {},
+    provider = getSandboxProvider(),
+    providerLabel = formatProviderLabel(provider),
+    ref = sandboxRefFor(userId);
   const { box, state } = await resolveProviderState(ctx, ref, provider);
-  if (!state || PAUSED_SANDBOX_STATES.has(state)) return { ok: true, stopped: false, reason: "already_stopped" };
+  if (!state || PAUSED_SANDBOX_STATES.has(state))
+    return { ok: true, stopped: false, reason: "already_stopped" };
   const adapter = createSandboxAdapter(ctx, ref, box);
 
   if (port !== undefined) {
-    if (!Number.isInteger(port) || port < 3000 || port > 9999) throw new ConvexError(`Invalid tunnel port ${port} (expected 3000-9999).`);
-    if (!READY_STATES.has(state)) return { ok: true, stopped: false, disconnected: false, port, clearedSlots: [] as string[], reason: "not_running" };
-    const res = await adapter.exec(`curl -sf --max-time 15 -X POST http://127.0.0.1:7670/api/tunnel/stop -H 'Content-Type: application/json' -d ${quote(JSON.stringify({ port, clearSlots: !keepSlots }))}`, 20).catch(() => null);
-    if (!res || res.exitCode !== 0 || !res.stdout.trim()) return { ok: false, stopped: false, disconnected: false, port, clearedSlots: [] as string[], reason: "Failed to disconnect tunnel on running Canvas." };
+    if (!Number.isInteger(port) || port < 3000 || port > 9999)
+      throw new ConvexError(`Invalid tunnel port ${port} (expected 3000-9999).`);
+    if (!READY_STATES.has(state))
+      return {
+        ok: true,
+        stopped: false,
+        disconnected: false,
+        port,
+        clearedSlots: [] as string[],
+        reason: "not_running",
+      };
+    const res = await adapter
+      .exec(
+        `curl -sf --max-time 15 -X POST http://127.0.0.1:7670/api/tunnel/stop -H 'Content-Type: application/json' -d ${quote(JSON.stringify({ port, clearSlots: !keepSlots }))}`,
+        20,
+      )
+      .catch(() => null);
+    if (!res || res.exitCode !== 0 || !res.stdout.trim())
+      return {
+        ok: false,
+        stopped: false,
+        disconnected: false,
+        port,
+        clearedSlots: [] as string[],
+        reason: "Failed to disconnect tunnel on running Canvas.",
+      };
     try {
-      const parsed = JSON.parse(res.stdout) as { ok?: boolean; disconnected?: boolean; clearedSlots?: unknown };
-      return { ok: parsed.ok !== false, stopped: false, disconnected: Boolean(parsed.disconnected), port, clearedSlots: Array.isArray(parsed.clearedSlots) ? parsed.clearedSlots.filter((s): s is string => typeof s === "string") : [] };
-    } catch { return { ok: false, stopped: false, disconnected: false, port, clearedSlots: [] as string[], reason: "Invalid Canvas response while disconnecting tunnel." }; }
+      const parsed = JSON.parse(res.stdout) as {
+        ok?: boolean;
+        disconnected?: boolean;
+        clearedSlots?: unknown;
+      };
+      return {
+        ok: parsed.ok !== false,
+        stopped: false,
+        disconnected: Boolean(parsed.disconnected),
+        port,
+        clearedSlots: Array.isArray(parsed.clearedSlots)
+          ? parsed.clearedSlots.filter((s): s is string => typeof s === "string")
+          : [],
+      };
+    } catch {
+      return {
+        ok: false,
+        stopped: false,
+        disconnected: false,
+        port,
+        clearedSlots: [] as string[],
+        reason: "Invalid Canvas response while disconnecting tunnel.",
+      };
+    }
   }
 
-  const isAgentActive = () => ctx.runQuery(components.agent.messages.getStatus, { userId }).then((s) => Boolean(s.isActive));
+  const isAgentActive = () =>
+    ctx.runQuery(components.agent.messages.getStatus, { userId }).then((s) => Boolean(s.isActive));
   const agentBusyReason = `Refusing to stop shared ${providerLabel} sandbox: a Disposabl cloud agent run is currently using it. Pass \`--force\` to stop it anyway.`;
   if (!force) {
-    if (!READY_STATES.has(state)) return { ok: false, stopped: false, reason: `Refusing to stop ${providerLabel} sandbox while it is ${state}. Pass \`--force\` to stop it anyway.` };
-    if (await isAgentActive()) return { ok: false, stopped: false, reason: agentBusyReason, activeTunnels: [], activeAgent: true };
+    if (!READY_STATES.has(state))
+      return {
+        ok: false,
+        stopped: false,
+        reason: `Refusing to stop ${providerLabel} sandbox while it is ${state}. Pass \`--force\` to stop it anyway.`,
+      };
+    if (await isAgentActive())
+      return {
+        ok: false,
+        stopped: false,
+        reason: agentBusyReason,
+        activeTunnels: [],
+        activeAgent: true,
+      };
     const health = await probeCanvasHealth(adapter);
-    if (auto && !health.verifiedIdle) return { ok: false, stopped: false, reason: `Skipping automatic stop of shared ${providerLabel} sandbox: could not confirm Canvas is idle.`, activeTunnels: health.tunnels, activeAgent: false };
-    const activeTunnels = health.tunnels, activeAgent = await isAgentActive();
+    if (auto && !health.verifiedIdle)
+      return {
+        ok: false,
+        stopped: false,
+        reason: `Skipping automatic stop of shared ${providerLabel} sandbox: could not confirm Canvas is idle.`,
+        activeTunnels: health.tunnels,
+        activeAgent: false,
+      };
+    const activeTunnels = health.tunnels,
+      activeAgent = await isAgentActive();
     if (activeTunnels.length > 0 || activeAgent) {
-      const tunnelSummary = activeTunnels.length === 1 ? `active tunnel on port ${activeTunnels[0]}` : activeTunnels.length > 1 ? `active tunnels on ports ${activeTunnels.join(", ")}` : "";
-      const reason = tunnelSummary && activeAgent
-        ? `Refusing to stop shared ${providerLabel} sandbox: ${tunnelSummary} and a Disposabl cloud agent run are still active. Disconnect one app with \`disposabl canvas stop --port <port>\` or pass \`--force\` to stop it anyway.`
-        : tunnelSummary
-          ? `Refusing to stop shared ${providerLabel} sandbox: ${tunnelSummary} ${activeTunnels.length === 1 ? "is" : "are"} still connected. Disconnect one app with \`disposabl canvas stop --port ${activeTunnels.length === 1 ? activeTunnels[0] : "<port>"}\` or pass \`--force\` to stop the sandbox for all apps.`
-          : agentBusyReason;
+      const tunnelSummary =
+        activeTunnels.length === 1
+          ? `active tunnel on port ${activeTunnels[0]}`
+          : activeTunnels.length > 1
+            ? `active tunnels on ports ${activeTunnels.join(", ")}`
+            : "";
+      const reason =
+        tunnelSummary && activeAgent
+          ? `Refusing to stop shared ${providerLabel} sandbox: ${tunnelSummary} and a Disposabl cloud agent run are still active. Disconnect one app with \`disposabl canvas stop --port <port>\` or pass \`--force\` to stop it anyway.`
+          : tunnelSummary
+            ? `Refusing to stop shared ${providerLabel} sandbox: ${tunnelSummary} ${activeTunnels.length === 1 ? "is" : "are"} still connected. Disconnect one app with \`disposabl canvas stop --port ${activeTunnels.length === 1 ? activeTunnels[0] : "<port>"}\` or pass \`--force\` to stop the sandbox for all apps.`
+            : agentBusyReason;
       return { ok: false, stopped: false, reason, activeTunnels, activeAgent };
     }
   }
 
   const expectedSessionId = !force && box?.labels.session ? box.labels.session : undefined;
-  if (!(await stopProvider(ctx, ref, provider, expectedSessionId ? undefined : box, expectedSessionId))) {
-    return { ok: false, stopped: false, reason: `Refusing to stop shared ${providerLabel} sandbox: session changed while stopping.`, activeTunnels: [], activeAgent: true };
+  if (
+    !(await stopProvider(
+      ctx,
+      ref,
+      provider,
+      expectedSessionId ? undefined : box,
+      expectedSessionId,
+    ))
+  ) {
+    return {
+      ok: false,
+      stopped: false,
+      reason: `Refusing to stop shared ${providerLabel} sandbox: session changed while stopping.`,
+      activeTunnels: [],
+      activeAgent: true,
+    };
   }
   if (!force && (await isAgentActive().catch(() => false))) {
-    if (provider === "cubicle" && box) await getCubicleClient().startBox(box.id, { wait: true }).catch(() => {});
-    else if (provider === "boat") await boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } }).catch(() => {});
-    return { ok: false, stopped: false, reason: `Aborted stopping shared ${providerLabel} sandbox because a follow-up agent run started.`, activeTunnels: [], activeAgent: true };
+    if (provider === "cubicle" && box)
+      await getCubicleClient()
+        .startBox(box.id, { wait: true })
+        .catch(() => {});
+    else if (provider === "boat")
+      await boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } }).catch(() => {});
+    return {
+      ok: false,
+      stopped: false,
+      reason: `Aborted stopping shared ${providerLabel} sandbox because a follow-up agent run started.`,
+      activeTunnels: [],
+      activeAgent: true,
+    };
   }
   await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId }).catch(() => {});
   return { ok: true, stopped: true };

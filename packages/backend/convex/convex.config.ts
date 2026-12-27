@@ -24,21 +24,39 @@ import agent from "./components/agent/convex.config.js";
 const opt = v.optional(v.string());
 const app = defineApp({
   env: {
-    ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv,
+    ...fileEnv,
+    ...authEnv,
+    ...feedbackEnv,
+    ...paymentEnv,
     OPENROUTER_API_KEY: v.string(),
     PARALLEL_API_KEY: opt,
     // Legacy Boat component requires a string env var until Boat is fully removed.
-    BOAT_API_KEY: v.string(), BOAT_WEBHOOK_SECRET: opt,
+    BOAT_API_KEY: v.string(),
+    BOAT_WEBHOOK_SECRET: opt,
     // Provider switch: "boat" (legacy default) | "cubicle"
     DISPOSABL_SANDBOX_PROVIDER: opt,
     DISPOSABL_SANDBOX_SNAPSHOT: opt,
-    CUBICLE_API_KEY: opt, CUBICLE_API_URL: opt, CUBICLE_ORG: opt,
-    CUBICLE_SNAPSHOT_ID: opt, CUBICLE_SANDBOX_SIZE: opt, CUBICLE_BASE_IMAGE: opt,
+    CUBICLE_API_KEY: opt,
+    CUBICLE_API_URL: opt,
+    CUBICLE_ORG: opt,
+    CUBICLE_SNAPSHOT_ID: opt,
+    CUBICLE_SANDBOX_SIZE: opt,
+    CUBICLE_BASE_IMAGE: opt,
     CUBICLE_SSH_PRIVATE_KEY: opt,
-    GITHUB_CLIENT_ID: opt, GITHUB_CLIENT_SECRET: opt, GITHUB_APP_PRIVATE_KEY: opt, GITHUB_WEBHOOK_SECRET: opt,
-    CONVEX_OAUTH_CLIENT_ID: opt, CONVEX_OAUTH_CLIENT_SECRET: opt, CONNECTIONS_ENCRYPTION_KEY: opt, PEACH_API_KEY: opt,
-    CLOUDFLARE_OAUTH_CLIENT_ID: opt, CLOUDFLARE_OAUTH_CLIENT_SECRET: opt, CLOUDFLARE_API_TOKEN: opt, CLOUDFLARE_ACCOUNT_ID: opt,
-    GOOGLE_CLOUD_OAUTH_CLIENT_ID: opt, GOOGLE_CLOUD_OAUTH_CLIENT_SECRET: opt,
+    GITHUB_CLIENT_ID: opt,
+    GITHUB_CLIENT_SECRET: opt,
+    GITHUB_APP_PRIVATE_KEY: opt,
+    GITHUB_WEBHOOK_SECRET: opt,
+    CONVEX_OAUTH_CLIENT_ID: opt,
+    CONVEX_OAUTH_CLIENT_SECRET: opt,
+    CONNECTIONS_ENCRYPTION_KEY: opt,
+    PEACH_API_KEY: opt,
+    CLOUDFLARE_OAUTH_CLIENT_ID: opt,
+    CLOUDFLARE_OAUTH_CLIENT_SECRET: opt,
+    CLOUDFLARE_API_TOKEN: opt,
+    CLOUDFLARE_ACCOUNT_ID: opt,
+    GOOGLE_CLOUD_OAUTH_CLIENT_ID: opt,
+    GOOGLE_CLOUD_OAUTH_CLIENT_SECRET: opt,
   },
 });
 installAuth(app, { auth, password, email, resend, username, google, apple });
@@ -55,6 +73,10 @@ app.use(workpool, { name: "appProvisioning" });
 app.use(staticHosting);
 app.use(staticHosting, { name: "macosHosting", httpPrefix: "/updates/macos/" });
 app.use(staticHosting, { name: "otaHosting", httpPrefix: "/ota/" });
-app.use(files, { env: Object.fromEntries((Object.keys(fileEnv) as (keyof typeof fileEnv)[]).map((k) => [k, app.env[k]])) });
+app.use(files, {
+  env: Object.fromEntries(
+    (Object.keys(fileEnv) as (keyof typeof fileEnv)[]).map((k) => [k, app.env[k]]),
+  ),
+});
 
 export default app;

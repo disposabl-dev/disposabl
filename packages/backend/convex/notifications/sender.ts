@@ -13,28 +13,76 @@ export const send = internalAction({
   returns: result,
   handler: async (ctx, { userId, appId, issuer, message }): Promise<Result> => {
     const data = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
-    const unavailable: Result = { status: "failed", code: "provider_disabled" }, expectedSite = siteUrlFromCloudIssuer(issuer);
-    if (!expectedSite || data?.app.state.kind !== "ready" || data.app.state.convex.siteUrl !== expectedSite) return unavailable;
-    const provider = data.rows.find((r) => r.provider === (message.endpoint.platform === "ios" ? "applePush" : "androidPush"));
-    if (provider?.state.kind !== "ready") return provider && ["retry_wait", "provisioning"].includes(provider.state.kind) ? { status: "retry", code: "provider_pending" } : unavailable;
+    const unavailable: Result = { status: "failed", code: "provider_disabled" },
+      expectedSite = siteUrlFromCloudIssuer(issuer);
+    if (
+      !expectedSite ||
+      data?.app.state.kind !== "ready" ||
+      data.app.state.convex.siteUrl !== expectedSite
+    )
+      return unavailable;
+    const provider = data.rows.find(
+      (r) => r.provider === (message.endpoint.platform === "ios" ? "applePush" : "androidPush"),
+    );
+    if (provider?.state.kind !== "ready")
+      return provider && ["retry_wait", "provisioning"].includes(provider.state.kind)
+        ? { status: "retry", code: "provider_pending" }
+        : unavailable;
     if (message.endpoint.platform === "ios") {
-      const apple = data.appConn?.applePush, apns = data.account?.apns, env = message.endpoint.environment;
-      if (!apple || apple.bundleId !== provider.state.targetId || !apns || apple.teamId !== apns.teamId || !apns[env]) return { status: "failed", code: `check_apns_${env}` };
-      return sendNative(message, { platform: "ios", bundleId: apple.bundleId, jwt: await signApnsJwt(userId, apns, env) });
+      const apple = data.appConn?.applePush,
+        apns = data.account?.apns,
+        env = message.endpoint.environment;
+      if (
+        !apple ||
+        apple.bundleId !== provider.state.targetId ||
+        !apns ||
+        apple.teamId !== apns.teamId ||
+        !apns[env]
+      )
+        return { status: "failed", code: `check_apns_${env}` };
+      return sendNative(message, {
+        platform: "ios",
+        bundleId: apple.bundleId,
+        jwt: await signApnsJwt(userId, apns, env),
+      });
     }
     const android = data.appConn?.androidPush;
     let account = data.account?.googleCloud;
-    if (!android || android.packageName !== provider.state.targetId || !account || message.endpoint.platform !== "android") return unavailable;
+    if (
+      !android ||
+      android.packageName !== provider.state.targetId ||
+      !account ||
+      message.endpoint.platform !== "android"
+    )
+      return unavailable;
     const deadline = Date.now() + 35_000;
     for (const forceRefresh of [false, true]) {
       if (Date.now() >= deadline) return { status: "retry", code: "provider_timeout" };
       const cur = account;
-      const accessToken = await resolveGoogleCloudAccessToken(userId, cur, async (update) => {
-        if (await ctx.runMutation(internal.connections.internal.updateGoogleCloudTokens, { userId, subject: cur.subject, expectedAccessToken: cur.accessToken, ...update })) account = { ...cur, ...update };
-      }, { forceRefresh });
+      const accessToken = await resolveGoogleCloudAccessToken(
+        userId,
+        cur,
+        async (update) => {
+          if (
+            await ctx.runMutation(internal.connections.internal.updateGoogleCloudTokens, {
+              userId,
+              subject: cur.subject,
+              expectedAccessToken: cur.accessToken,
+              ...update,
+            })
+          )
+            account = { ...cur, ...update };
+        },
+        { forceRefresh },
+      );
       if (!accessToken) break;
       if (Date.now() >= deadline) return { status: "retry", code: "provider_timeout" };
-      const sent = await sendNative(message, { platform: "android", projectId: android.projectId, packageName: android.packageName, accessToken });
+      const sent = await sendNative(message, {
+        platform: "android",
+        projectId: android.projectId,
+        packageName: android.packageName,
+        accessToken,
+      });
       if (sent.code !== "UNAUTHENTICATED") return sent;
     }
     return { status: "failed", code: "reconnect_google_cloud" };

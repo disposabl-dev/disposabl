@@ -31,8 +31,12 @@ export const getFile = action({
       appId,
       userId,
     });
-    if (resolved?.kind === "auth_required") throw new ConvexError("Sign in to download this build.");
+    if (resolved?.kind === "auth_required")
+      throw new ConvexError("Sign in to download this build.");
     if (resolved?.kind !== "ok") throw new ConvexError("Build unavailable.");
-    return await ctx.runQuery(components.files.lib.getFileUrl, { fileId, userId: resolved.ownerId });
+    return await ctx.runQuery(components.files.lib.getFileUrl, {
+      fileId,
+      userId: resolved.ownerId,
+    });
   },
 });

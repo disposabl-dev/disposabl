@@ -38,7 +38,9 @@ function setupConvexTest() {
   registerAiBudget(t, "aiBudget");
   registerStateMachines(t);
   workpoolTest.register(t, "appProvisioning");
-  t.registerComponent("staticHosting", defineSchema({}), { "./_generated/api.js": async () => ({}) });
+  t.registerComponent("staticHosting", defineSchema({}), {
+    "./_generated/api.js": async () => ({}),
+  });
   t.registerComponent("auth", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
     "./public.ts": async () => ({
@@ -65,7 +67,9 @@ function setupFullPurgeTest() {
   registerAiBudget(t, "aiBudget");
   registerStateMachines(t);
   workpoolTest.register(t, "appProvisioning");
-  t.registerComponent("staticHosting", defineSchema({}), { "./_generated/api.js": async () => ({}) });
+  t.registerComponent("staticHosting", defineSchema({}), {
+    "./_generated/api.js": async () => ({}),
+  });
   t.registerComponent("files", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
     "./lib.ts": async () => ({
@@ -154,22 +158,37 @@ describe("usage breakdown helpers", () => {
   });
 
   test("formatUsageLabel produces concise user-friendly labels", () => {
-    expect(formatUsageLabel({ model: "cubicle/sandbox-compute", tags: [{ dimension: "kind", value: "compute" }] })).toBe(
-      "Cloud sandbox",
-    );
-    expect(formatUsageLabel({ model: "subquadratic/subq-savant-1.5", tags: [{ dimension: "purpose", value: "agent" }] })).toBe(
-      "Agent turn",
-    );
-    expect(formatUsageLabel({ model: "parallel/search", tags: [{ dimension: "purpose", value: "web_search" }] })).toBe(
-      "Web search",
-    );
     expect(
-      formatUsageLabel({ model: "google/gemini-nano-banana-3", tags: [{ dimension: "purpose", value: "generate_image" }] }),
+      formatUsageLabel({
+        model: "cubicle/sandbox-compute",
+        tags: [{ dimension: "kind", value: "compute" }],
+      }),
+    ).toBe("Cloud sandbox");
+    expect(
+      formatUsageLabel({
+        model: "subquadratic/subq-savant-1.5",
+        tags: [{ dimension: "purpose", value: "agent" }],
+      }),
+    ).toBe("Agent turn");
+    expect(
+      formatUsageLabel({
+        model: "parallel/search",
+        tags: [{ dimension: "purpose", value: "web_search" }],
+      }),
+    ).toBe("Web search");
+    expect(
+      formatUsageLabel({
+        model: "google/gemini-nano-banana-3",
+        tags: [{ dimension: "purpose", value: "generate_image" }],
+      }),
     ).toBe("Image generation");
     expect(formatUsageLabel({ model: "openai/gpt-5", tags: [] })).toBe("gpt-5");
-    expect(formatUsageLabel({ model: "subquadratic/subq-savant-1.5", tags: [{ dimension: "purpose", value: "code_review" }] })).toBe(
-      "Code review",
-    );
+    expect(
+      formatUsageLabel({
+        model: "subquadratic/subq-savant-1.5",
+        tags: [{ dimension: "purpose", value: "code_review" }],
+      }),
+    ).toBe("Code review");
   });
 
   test("formatRelativeTime returns Just now for 0-59s and never renders 0m ago", () => {
@@ -546,7 +565,9 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
     );
     expect(liveOnly.allowed).toBe(true);
     if (liveOnly.allowed) {
-      await t.run((ctx) => budget.settle(ctx, { requestId: liveOnly.requestId, costNanos: 5_000_000 }));
+      await t.run((ctx) =>
+        budget.settle(ctx, { requestId: liveOnly.requestId, costNanos: 5_000_000 }),
+      );
     }
 
     // Breakdown must deduplicate aiAdmission (present in both usageEvents and aiBudget),

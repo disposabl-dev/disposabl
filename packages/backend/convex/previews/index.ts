@@ -27,5 +27,8 @@ export const resume = action({
   args: { previewId: v.id("previews") },
   returns: previewEntry,
   handler: async (ctx, { previewId }): Promise<PreviewEntry> =>
-    ctx.runAction(internal.previews.internal.resume, { userId: await requireUserId(ctx), previewId }),
+    ctx.runAction(internal.previews.internal.resume, {
+      userId: await requireUserId(ctx),
+      previewId,
+    }),
 });

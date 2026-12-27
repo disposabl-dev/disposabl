@@ -49,12 +49,18 @@ function setupTest() {
   rateLimiterTest.register(t);
   registerStateMachines(t);
   workpoolTest.register(t, "appProvisioning");
-  t.registerComponent("staticHosting", defineSchema({}), { "./_generated/api.js": async () => ({}) });
+  t.registerComponent("staticHosting", defineSchema({}), {
+    "./_generated/api.js": async () => ({}),
+  });
   t.registerComponent("files", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
     "./lib.ts": async () => ({
       generateUploadUrl: mutationGeneric({
-        args: { userId: v.string(), contentType: v.optional(v.string()), disposition: v.optional(v.string()) },
+        args: {
+          userId: v.string(),
+          contentType: v.optional(v.string()),
+          disposition: v.optional(v.string()),
+        },
         handler: async (_ctx, { contentType }) => {
           const fileId = `file_ios_${nextUploadSeq++}`;
           return {
@@ -89,7 +95,12 @@ function setupTest() {
   return { t, deletedBatches };
 }
 
-function seedReadyApp(t: ReturnType<typeof setupTest>["t"], userId: Id<"users">, slug: string, repoId: number) {
+function seedReadyApp(
+  t: ReturnType<typeof setupTest>["t"],
+  userId: Id<"users">,
+  slug: string,
+  repoId: number,
+) {
   return t.run((ctx) =>
     ctx.db.insert("apps", {
       userId,
@@ -145,7 +156,9 @@ describe("B2 native build artifact retention", () => {
   test("retains latest 5 downloadable native builds per target, prunes older artifacts automatically on JOB_SUCCEEDED, and invalidates resolveDownloadOwner", async () => {
     vi.useFakeTimers();
     const { t, deletedBatches } = setupTest();
-    const ownerId = await t.run((ctx) => ctx.db.insert("users", { provider: "google", verifiedEmail: "owner@example.com" }));
+    const ownerId = await t.run((ctx) =>
+      ctx.db.insert("users", { provider: "google", verifiedEmail: "owner@example.com" }),
+    );
     const appId = await seedReadyApp(t, ownerId, "orbit", 9001);
 
     // Seed 7 existing successful downloadable iOS native builds (runId 101..107),
@@ -263,7 +276,11 @@ describe("B2 native build artifact retention", () => {
         slug: "feat-prev",
         branch: "feat/prev",
         hostname: "feat-prev--orbit.disposabl.xyz",
-        state: { kind: "archived", siteUrl: "https://prev-orbit.convex.site", archivedAt: Date.now() },
+        state: {
+          kind: "archived",
+          siteUrl: "https://prev-orbit.convex.site",
+          archivedAt: Date.now(),
+        },
       });
       for (let runId = 201; runId <= 206; runId++) {
         previewIosIds[runId] = await ctx.db.insert("deployments", {
@@ -340,7 +357,12 @@ describe("B2 native build artifact retention", () => {
       ctx.db
         .query("deployments")
         .withIndex("by_commit", (q) =>
-          q.eq("appId", appId).eq("previewId", undefined).eq("commitSha", "sha-108").eq("platform", "ios").eq("type", "native"),
+          q
+            .eq("appId", appId)
+            .eq("previewId", undefined)
+            .eq("commitSha", "sha-108")
+            .eq("platform", "ios")
+            .eq("type", "native"),
         )
         .unique(),
     );
@@ -395,11 +417,17 @@ describe("B2 native build artifact retention", () => {
         ctx.db.get("deployments", erroredId),
       ]),
     );
-    expect(urlOnly?.state.kind === "success" && urlOnly.state.url).toBe("https://testflight.apple.com/join/abc");
-    expect(android?.state.kind === "success" && android.state.artifacts?.[0]?.fileId).toBe("file_android_50");
+    expect(urlOnly?.state.kind === "success" && urlOnly.state.url).toBe(
+      "https://testflight.apple.com/join/abc",
+    );
+    expect(android?.state.kind === "success" && android.state.artifacts?.[0]?.fileId).toBe(
+      "file_android_50",
+    );
     expect(web?.state.kind === "success" && web.state.artifacts?.[0]?.fileId).toBe("file_web_51");
     expect(ota?.state.kind === "success" && ota.state.artifacts?.[0]?.fileId).toBe("file_ota_52");
-    expect(building?.state.kind === "building" && building.state.artifacts?.[0]?.fileId).toBe("file_building_53");
+    expect(building?.state.kind === "building" && building.state.artifacts?.[0]?.fileId).toBe(
+      "file_building_53",
+    );
     expect(errored?.state.kind).toBe("error");
 
     // Re-running pruneForTarget is idempotent and schedules no additional deletes.
@@ -424,9 +452,9 @@ describe("B2 native build artifact retention", () => {
       expect(prunedPreviewRow.state.artifacts).toBeUndefined();
     }
     const keptPreviewRow = await t.run((ctx) => ctx.db.get("deployments", previewIosIds[202]));
-    expect(keptPreviewRow?.state.kind === "success" && keptPreviewRow.state.artifacts?.[0]?.fileId).toBe(
-      "file_prev_ios_202",
-    );
+    expect(
+      keptPreviewRow?.state.kind === "success" && keptPreviewRow.state.artifacts?.[0]?.fileId,
+    ).toBe("file_prev_ios_202");
     expect(
       await t.query(internal.deployments.internal.resolveDownloadOwner, {
         fileId: "file_prev_ios_201",
@@ -469,7 +497,9 @@ describe("sandbox template isolation across deployments", () => {
 
     expect(deploymentSlugFromCloudUrl(prodUrl)).toBe(PROD_CONVEX_DEPLOYMENT);
     expect(deploymentSlugFromCloudUrl(previewUrl)).toBe("happy-otter-42");
-    expect(deploymentSlugFromCloudUrl("https://happy-otter-42.eu-west-1.convex.cloud/")).toBe("happy-otter-42");
+    expect(deploymentSlugFromCloudUrl("https://happy-otter-42.eu-west-1.convex.cloud/")).toBe(
+      "happy-otter-42",
+    );
     expect(deploymentSlugFromCloudUrl("http://127.0.0.1:3210")).toBeNull();
     expect(deploymentSlugFromCloudUrl(undefined)).toBeNull();
 
@@ -543,7 +573,8 @@ describe("sandbox template isolation across deployments", () => {
 
   test("resolveBoatCreateSnapshot falls back to read-only SANDBOX_SNAPSHOT on fresh previews and uses isolated snapshot when ready", async () => {
     const dummyCtx = {} as never;
-    const boatErr = (status: number, code: string) => new ConvexError({ boat: true, status, code, message: code });
+    const boatErr = (status: number, code: string) =>
+      new ConvexError({ boat: true, status, code, message: code });
 
     // Production returns SANDBOX_SNAPSHOT directly without querying getSnapshot.
     const prodSpy = vi.fn();
@@ -599,7 +630,8 @@ describe("sandbox template isolation across deployments", () => {
 
   test("ensureBoat boots fresh PR preview from read-only SANDBOX_SNAPSHOT fallback, clears creating record on race, and prefers isolated snapshot when ready", async () => {
     process.env.CONVEX_CLOUD_URL = "https://happy-otter-42.convex.cloud";
-    const boatErr = (status: number, code: string) => new ConvexError({ boat: true, status, code, message: code });
+    const boatErr = (status: number, code: string) =>
+      new ConvexError({ boat: true, status, code, message: code });
 
     const runEnsureBoat = async (mode: "missing" | "ready" | "race_deleted_before_create") => {
       const events: string[] = [];
@@ -609,7 +641,9 @@ describe("sandbox template isolation across deployments", () => {
       const fakeCtx = {
         runQuery: async () => null,
         runAction: async (fnRef: unknown, args: Record<string, unknown>) => {
-          const name = String((fnRef as { [key: symbol]: unknown })?.[Symbol.for("functionName")] ?? "");
+          const name = String(
+            (fnRef as { [key: symbol]: unknown })?.[Symbol.for("functionName")] ?? "",
+          );
           if (name.includes("getSnapshot") || "name" in args) {
             events.push(`getSnapshot:${String(args.name)}`);
             if (mode === "missing") throw boatErr(404, "not_found");
@@ -631,7 +665,12 @@ describe("sandbox template isolation across deployments", () => {
         },
       } as never;
 
-      const res = await ensureBoat(fakeCtx, ref, async () => false, async () => {});
+      const res = await ensureBoat(
+        fakeCtx,
+        ref,
+        async () => false,
+        async () => {},
+      );
       expect(res.ready).toBe(true);
       return events;
     };
@@ -661,7 +700,11 @@ describe("sandbox template isolation across deployments", () => {
         "./_generated/api.js": async () => ({}),
         "./sandboxes.ts": async () => ({
           list: queryGeneric({
-            args: { ownerId: v.string(), labels: v.optional(v.record(v.string(), v.string())), limit: v.optional(v.number()) },
+            args: {
+              ownerId: v.string(),
+              labels: v.optional(v.record(v.string(), v.string())),
+              limit: v.optional(v.number()),
+            },
             handler: async (_ctx, { ownerId }) =>
               listedBoatKeys.map((key) => ({ ownerId, key, state: "archived", updatedAt: 1000 })),
           }),
@@ -691,8 +734,14 @@ describe("sandbox template isolation across deployments", () => {
     const previewCubicleLookups: string[] = [];
     const previewCubicleDeletes: string[] = [];
     const prodLegacyBox = cubicleBoxName(previewUserId, `${previewUserId}:${SANDBOX_SNAPSHOT}`);
-    const prodLegacyV2Box = cubicleBoxName(previewUserId, `v2:${previewUserId}:${SANDBOX_SNAPSHOT}`);
-    const previewActiveBox = cubicleBoxName(previewUserId, `${previewUserId}:disposabl-env-happy-otter-42`);
+    const prodLegacyV2Box = cubicleBoxName(
+      previewUserId,
+      `v2:${previewUserId}:${SANDBOX_SNAPSHOT}`,
+    );
+    const previewActiveBox = cubicleBoxName(
+      previewUserId,
+      `${previewUserId}:disposabl-env-happy-otter-42`,
+    );
 
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -702,9 +751,17 @@ describe("sandbox template isolation across deployments", () => {
       if (method === "GET") {
         previewCubicleLookups.push(boxRef);
         if (boxRef === previewActiveBox) {
-          return Response.json({ id: "box_preview_active", name: previewActiveBox, state: "paused", labels: { owner: previewUserId } });
+          return Response.json({
+            id: "box_preview_active",
+            name: previewActiveBox,
+            state: "paused",
+            labels: { owner: previewUserId },
+          });
         }
-        return Response.json({ error: { code: "not_found", message: "Not found" } }, { status: 404 });
+        return Response.json(
+          { error: { code: "not_found", message: "Not found" } },
+          { status: 404 },
+        );
       }
       if (method === "DELETE") {
         previewCubicleDeletes.push(boxRef);
@@ -713,7 +770,9 @@ describe("sandbox template isolation across deployments", () => {
       throw new Error(`Unexpected fetch: ${method} ${url}`);
     }) as typeof fetch;
 
-    await previewSetup.t.action(internal.agent.sandbox.purgeUserSandboxes, { userId: previewUserId });
+    await previewSetup.t.action(internal.agent.sandbox.purgeUserSandboxes, {
+      userId: previewUserId,
+    });
 
     expect(previewSetup.destroyedBoatKeys.sort()).toEqual(
       [
@@ -747,9 +806,17 @@ describe("sandbox template isolation across deployments", () => {
       if (method === "GET") {
         prodCubicleLookups.push(boxRef);
         if (boxRef === prodActiveBox || boxRef === prodOldBox) {
-          return Response.json({ id: `id_${boxRef}`, name: boxRef, state: "paused", labels: { owner: prodUserId } });
+          return Response.json({
+            id: `id_${boxRef}`,
+            name: boxRef,
+            state: "paused",
+            labels: { owner: prodUserId },
+          });
         }
-        return Response.json({ error: { code: "not_found", message: "Not found" } }, { status: 404 });
+        return Response.json(
+          { error: { code: "not_found", message: "Not found" } },
+          { status: 404 },
+        );
       }
       if (method === "DELETE") {
         prodCubicleDeletes.push(boxRef);
