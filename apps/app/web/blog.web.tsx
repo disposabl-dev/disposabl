@@ -6,13 +6,8 @@ import { DisposablMark } from '../components/design/Brand'
 import { apiEnabled, project } from '../lib/features'
 
 export const hydrate = 'intent' as const
-
-export async function loader({ path }: LoaderProps) {
-  return loadBlogRoute(path, apiEnabled, collectDocs('../..').hasDocs)
-}
-
-export default function Route() {
-  return (
-    <BlogRoute data={useLoader(loader)} appName={project.name} logo={<DisposablMark size={24} />} />
-  )
-}
+export const loader = ({ path }: LoaderProps) =>
+  loadBlogRoute(path, apiEnabled, collectDocs('../..').hasDocs)
+export default () => (
+  <BlogRoute data={useLoader(loader)} appName={project.name} logo={<DisposablMark size={24} />} />
+)

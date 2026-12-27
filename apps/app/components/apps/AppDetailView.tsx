@@ -2,6 +2,16 @@ import { platform } from 'one'
 import { MediaViewer } from 'one/ui'
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import {
+  Badge,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuItemIcon,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@disposabl/kit/client/ui'
+import { cn } from '@disposabl/kit/client/ui/utils'
+import {
   devSurfaceCommand,
   PLATFORM_DISPLAY_NAMES,
   resolveStoreUrl,
@@ -15,22 +25,23 @@ import {
   type AppPreviewItem,
   type PlatformKey,
 } from '../../lib/types'
-import { appShareUrl as buildAppShareUrl } from '../../lib/urlSync'
-import { cn } from '@disposabl/kit/client/ui/utils'
+import { appShareUrl } from '../../lib/urlSync'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon, PreviewStatusIcon } from '../design/Icons'
+import { DEV_PLATFORM_OPTIONS } from '../design/PlatformSelector'
 import { DomainsSummaryRow } from '../domains/DomainsSummaryRow'
-import { ActionBtn, ChipGroup, DeleteAppDialog, IconBtn, useCopyToast } from '../shared/SettingRow'
-import { useWorkspace } from '../shell/WorkspaceContext'
 import {
-  Badge,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuItemIcon,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@disposabl/kit/client/ui'
+  ActionBtn,
+  AlertBox,
+  ChipGroup,
+  DeleteAppDialog,
+  IconBtn,
+  MetaStack,
+  SearchBox,
+  useBusyTask,
+  useCopyToast,
+} from '../shared/SettingRow'
+import { useWorkspace } from '../shell/WorkspaceContext'
 import { LivePreview } from './LivePreview'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
@@ -41,17 +52,16 @@ const QrShareModal = lazy(() =>
 const IS_STORE = platform === 'ios' || platform === 'android'
 const IS_MAC = platform === 'macos'
 const RELEASE_PLATS: readonly PlatformKey[] = ['web', 'ios', 'android', 'macos']
-const DEV_PLATS: ReadonlyArray<readonly [PlatformKey, string]> = [
-  ['mcp', 'MCP'],
-  ['api', 'API'],
-  ['cli', 'CLI'],
-  ['sdk', 'SDK'],
-  ['claude-plugin', 'Claude'],
-  ['codex-plugin', 'Codex'],
-]
 const TRIG =
   'inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+const ROW_BTN =
+  'flex min-w-0 flex-1 cursor-pointer items-center justify-start gap-2.5 rounded-lg border-0 bg-transparent px-0.5 py-1 text-left text-foreground'
 
+const tap = (fn: () => void) => () => {
+  hapticSelection()
+  fn()
+}
+const depOf = (deps: AppDeployment[], k: PlatformKey) => deps.find((d) => d.platform === k)
 const depStatus = (deps: AppDeployment[], archived?: boolean, pending?: boolean) =>
   deps.some((d) => d.status === 'error' || d.status === 'failed')
     ? 'error'
@@ -61,7 +71,7 @@ const depStatus = (deps: AppDeployment[], archived?: boolean, pending?: boolean)
         ? 'archived'
         : 'published'
 
-function AppActionsMenu(p: {
+type MenuProps = {
   app: AppItem
   showShare: boolean
   canNearby: boolean
@@ -71,116 +81,59 @@ function AppActionsMenu(p: {
   onQr: () => void
   onToggleDev: () => void
   onDelete: () => void
-}) {
+}
+function AppActionsMenu(p: MenuProps) {
   const ws = useWorkspace()
   const copy = useCopyToast()
-  const dep = (k: PlatformKey) => p.app.deployments.find((d) => d.platform === k)
-  const items: ReadonlyArray<
-    readonly [
-      string,
-      (
-        | 'person.2'
-        | 'gearshape'
-        | 'globe'
-        | 'iphone.and.arrow.forward'
-        | 'doc.on.doc'
-        | 'qrcode'
-        | 'terminal'
-      ),
-      ReactNode,
-      () => void,
-    ]
-  > = [
-    ...(p.showShare
-      ? [
-          [
-            'Share & visibility',
-            'person.2',
-            <Glyph name="share" size={14} />,
-            () => {
-              hapticSelection()
-              ws.openShareSheet({ app: p.app })
-            },
-          ] as const,
-        ]
-      : []),
-    [
-      'App settings',
-      'gearshape',
-      <Glyph name="settings" size={14} />,
-      () => {
-        hapticSelection()
-        ws.openAppSettingsSheet({ app: p.app })
-      },
-    ],
-    [
-      'Custom domains',
-      'globe',
-      <Glyph name="globe" size={14} />,
-      () => {
-        hapticSelection()
-        ws.openDomainsSheet({ app: p.app })
-      },
-    ],
-    ...(p.canNearby
-      ? [
-          [
-            'Install nearby',
-            'iphone.and.arrow.forward',
-            <Glyph name="device-install" size={14} />,
-            () => {
-              hapticSelection()
-              ws.openNearbySheet({
-                app: p.app,
-                iosUrl: dep('ios')?.url,
-                androidUrl: dep('android')?.url,
-                platform: p.app.platforms.includes('ios') ? 'ios' : 'android',
-              })
-            },
-          ] as const,
-        ]
-      : []),
-    [
-      'Copy link',
-      'doc.on.doc',
-      <Glyph name="copy" size={14} />,
-      () => copy(buildAppShareUrl(p.app._id), 'Link copied'),
-    ],
-    [
-      'Share QR code',
-      'qrcode',
-      <Glyph name="qr" size={14} />,
-      () => {
-        hapticSelection()
-        p.onQr()
-      },
-    ],
-    ...(p.hasDev
-      ? [
-          [
-            p.devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints',
-            'terminal',
-            <PlatformIcon platform="mcp" size={14} />,
-            () => {
-              hapticSelection()
-              p.onToggleDev()
-            },
-          ] as const,
-        ]
-      : []),
-  ]
+  const { app } = p
+  const items = [
+    p.showShare &&
+      (['Share & visibility', 'person.2', 'share', tap(() => ws.openShareSheet({ app }))] as const),
+    ['App settings', 'gearshape', 'settings', tap(() => ws.openAppSettingsSheet({ app }))] as const,
+    ['Custom domains', 'globe', 'globe', tap(() => ws.openDomainsSheet({ app }))] as const,
+    p.canNearby &&
+      ([
+        'Install nearby',
+        'iphone.and.arrow.forward',
+        'device-install',
+        tap(() =>
+          ws.openNearbySheet({
+            app,
+            iosUrl: depOf(app.deployments, 'ios')?.url,
+            androidUrl: depOf(app.deployments, 'android')?.url,
+            platform: app.platforms.includes('ios') ? 'ios' : 'android',
+          }),
+        ),
+      ] as const),
+    ['Copy link', 'doc.on.doc', 'copy', () => copy(appShareUrl(app._id), 'Link copied')] as const,
+    ['Share QR code', 'qrcode', 'qr', tap(p.onQr)] as const,
+    p.hasDev &&
+      ([
+        p.devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints',
+        'terminal',
+        'mcp',
+        tap(p.onToggleDev),
+      ] as const),
+  ].filter((x): x is Exclude<typeof x, false> => Boolean(x))
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         className={cn(TRIG, p.triggerCls)}
-        aria-label={`More actions for ${p.app.name}`}
+        aria-label={`More actions for ${app.name}`}
       >
         <Glyph name="more" size={16} />
       </DropdownMenuTrigger>
       <DropdownMenuContent sideOffset={6} align="end" className="min-w-50">
         {items.map(([lbl, ios, icon, fn]) => (
           <DropdownMenuItem key={lbl} onClick={fn}>
-            <DropdownMenuItemIcon ios={{ name: ios }}>{icon}</DropdownMenuItemIcon>
+            <DropdownMenuItemIcon ios={{ name: ios }}>
+              {icon === 'mcp' ? (
+                <PlatformIcon platform="mcp" size={14} />
+              ) : (
+                <Glyph name={icon} size={14} />
+              )}
+            </DropdownMenuItemIcon>
             <span>{lbl}</span>
           </DropdownMenuItem>
         ))}
@@ -196,7 +149,7 @@ function AppActionsMenu(p: {
   )
 }
 
-function ReleaseRow(p: {
+type RowP = {
   selected: boolean
   status: 'published' | 'pending' | 'archived' | 'error' | 'open'
   title: string
@@ -206,86 +159,79 @@ function ReleaseRow(p: {
   onClick: () => void
   trailing: ReactNode
   children?: ReactNode
-}) {
-  return (
-    <div
-      data-selected={p.selected ? 'true' : undefined}
-      className="flex w-full flex-col border-b border-border py-1 hover:bg-accent data-[selected=true]:bg-muted"
-    >
-      <div className="flex w-full min-w-0 items-center justify-between gap-2.5">
-        <button
-          type="button"
-          aria-expanded={p.expanded}
-          onClick={p.onClick}
-          className="flex min-w-0 flex-1 cursor-pointer items-center justify-start gap-2.5 rounded-lg border-0 bg-transparent px-0.5 py-1 text-left text-foreground"
-        >
-          <PreviewStatusIcon status={p.status} size={16} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span
-              className={cn(
-                'truncate text-sm font-semibold',
-                p.muted ? 'text-muted-foreground' : 'text-foreground',
-              )}
-            >
-              {p.title}
-            </span>
+}
+const ReleaseRow = (p: RowP) => (
+  <div
+    data-selected={p.selected ? 'true' : undefined}
+    className="flex w-full flex-col border-b border-border py-1 hover:bg-accent data-[selected=true]:bg-muted"
+  >
+    <div className="flex w-full min-w-0 items-center justify-between gap-2.5">
+      <button type="button" aria-expanded={p.expanded} onClick={p.onClick} className={ROW_BTN}>
+        <PreviewStatusIcon status={p.status} size={16} />
+        <MetaStack
+          title={p.title}
+          titleCls={cn(
+            'truncate font-semibold',
+            p.muted ? 'text-muted-foreground' : 'text-foreground',
+          )}
+          sub={
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
               {p.meta}
             </div>
-          </div>
-        </button>
-        <div className="flex shrink-0 items-center gap-0.5">{p.trailing}</div>
-      </div>
-      {p.children}
+          }
+        />
+      </button>
+      <div className="flex shrink-0 items-center gap-0.5">{p.trailing}</div>
     </div>
-  )
-}
+    {p.children}
+  </div>
+)
 
 function ProofDrawer({ appName, prev }: { appName: string; prev: AppPreviewItem }) {
-  const c = prev.verification?.checks
+  const v = prev.verification
+  const c = v?.checks
   const issues = c
-    ? (c.checkErrors ?? 0) +
-      (c.overflows ?? 0) +
-      (c.verifyFailed ?? 0) +
-      (c.consoleErrors ?? 0) +
-      (c.p0Count ?? 0) +
-      (c.propertyTestsFailed ?? 0) +
-      (c.assertionsFailed ?? 0)
+    ? [
+        c.checkErrors,
+        c.overflows,
+        c.verifyFailed,
+        c.consoleErrors,
+        c.p0Count,
+        c.propertyTestsFailed,
+        c.assertionsFailed,
+      ].reduce((a: number, b) => a + (b ?? 0), 0)
     : 0
   const isVid = (u: AppPreviewItem['proofUrls'][number]) =>
     Boolean(u.contentType?.startsWith('video/') || u.device === 'video')
   const imgs = prev.proofUrls.filter((u) => !isVid(u))
-  const vids = prev.proofUrls.filter(isVid)
   return (
     <div className="mb-1 flex w-full flex-col gap-2 rounded-lg border border-border bg-muted p-3">
-      {prev.verification?.summary ? (
-        <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-          {prev.verification.summary}
-        </p>
+      {v?.summary ? (
+        <p className="m-0 text-xs leading-relaxed text-muted-foreground">{v.summary}</p>
       ) : null}
-      {c || prev.verification?.commitSha ? (
+      {c || v?.commitSha ? (
         <div className="flex flex-wrap items-center gap-1.5">
           {c ? (
             <Badge variant={issues === 0 ? 'success' : 'warning'}>
               {issues > 0
                 ? `${issues} ${issues === 1 ? 'issue' : 'issues'}`
-                : typeof prev.verification?.confidenceScore === 'number'
-                  ? `Verified ${prev.verification.confidenceScore}/100`
+                : typeof v?.confidenceScore === 'number'
+                  ? `Verified ${v.confidenceScore}/100`
                   : 'Checked'}
             </Badge>
           ) : null}
           {typeof c?.designScore === 'number' ? (
             <Badge variant="secondary">Design {c.designScore}/100</Badge>
           ) : null}
-          {prev.verification?.commitSha ? (
+          {v?.commitSha ? (
             <Badge variant="secondary" className="font-mono">
-              {prev.verification.commitSha.slice(0, 7)}
+              {v.commitSha.slice(0, 7)}
             </Badge>
           ) : null}
         </div>
       ) : null}
-      {vids.map((v) => (
-        <ProofVideo key={v.storageId} url={v.url} label={v.label} />
+      {prev.proofUrls.filter(isVid).map((u) => (
+        <ProofVideo key={u.storageId} url={u.url} label={u.label} />
       ))}
       {imgs.length > 0 ? (
         <MediaViewer
@@ -312,20 +258,21 @@ function ProofDrawer({ appName, prev }: { appName: string; prev: AppPreviewItem 
   )
 }
 
-export function AppDetailView(p: {
+type DetailProps = {
   app: AppItem
   embeddedInSplit?: boolean
   selectedPreviewUrl?: string | null
   onSelectPreviewUrl?: (url: string | null, label?: string | null) => void
-}) {
+}
+export function AppDetailView({
+  app,
+  embeddedInSplit: split = false,
+  selectedPreviewUrl: selUrl,
+  onSelectPreviewUrl: onSelUrl,
+}: DetailProps) {
   const ws = useWorkspace()
   const copy = useCopyToast()
-  const {
-    app,
-    embeddedInSplit: split = false,
-    selectedPreviewUrl: selUrl,
-    onSelectPreviewUrl: onSelUrl,
-  } = p
+  const { isBusy, run } = useBusyTask()
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'open' | 'archived'>('all')
@@ -333,13 +280,14 @@ export function AppDetailView(p: {
   const [devOpen, setDevOpen] = useState(false)
   const [errDep, setErrDep] = useState<AppDeployment | null>(null)
   const [delOpen, setDelOpen] = useState(false)
-  const [resumingId, setResumingId] = useState<string | null>(null)
 
-  const access = app.access ?? 'owner',
-    isOwner = access === 'owner',
-    canWrite = isOwner || access === 'write'
-  const webDep = app.deployments.find((d) => d.platform === 'web')
-  const devSurfaces = isOwner ? DEV_PLATS.filter(([k]) => app.platforms.includes(k)) : []
+  const access = app.access ?? 'owner'
+  const isOwner = access === 'owner'
+  const canWrite = isOwner || access === 'write'
+  const webDep = depOf(app.deployments, 'web')
+  const devSurfaces = isOwner
+    ? DEV_PLATFORM_OPTIONS.filter((o) => app.platforms.includes(o.key))
+    : []
   const canNearby = IS_MAC && (app.platforms.includes('ios') || app.platforms.includes('android'))
   const previews = canWrite ? ws.activeAppPreviews : []
 
@@ -350,66 +298,47 @@ export function AppDetailView(p: {
         (filter !== 'open' || x.status !== 'archived') &&
         (filter !== 'archived' || x.status === 'archived') &&
         (!q ||
-          x.previewSlug.toLowerCase().includes(q) ||
-          humanizePreviewSlug(x.previewSlug).toLowerCase().includes(q) ||
-          (x.branchId ?? '').toLowerCase().includes(q)),
+          [x.previewSlug, humanizePreviewSlug(x.previewSlug), x.branchId ?? ''].some((s) =>
+            s.toLowerCase().includes(q),
+          )),
     )
   }, [filter, previews, search])
-
-  const onResume = async (prev: AppPreviewItem) => {
-    if (resumingId) return
-    hapticSelection()
-    setResumingId(prev._id)
-    try {
-      await ws.resumePreview(prev._id)
-      ws.showToast(`Resumed ${humanizePreviewSlug(prev.previewSlug)}`, 'success')
-    } catch (e) {
-      ws.showToast(
-        e && typeof e === 'object' && 'data' in e && typeof e.data === 'string'
-          ? e.data
-          : 'Could not resume preview',
-        'error',
-      )
-    } finally {
-      setResumingId(null)
-    }
-  }
 
   const onPlat = (
     target: PlatformKey,
     dep?: AppDeployment,
-    isPrev = false,
-    branch?: string,
+    preview = false,
+    branchLabel?: string,
     siblings?: AppDeployment[],
   ) => {
     hapticSelection()
     if (dep && (dep.status === 'error' || dep.status === 'failed'))
       return void (canWrite && setErrDep(dep))
-    if (!app.platforms.includes(target) && !isPrev)
+    if (!app.platforms.includes(target) && !preview)
       return void (
         isOwner &&
         ws.launchPromptInChat(`Enable ${target} builds for ${app.name}`, { autoSend: false })
       )
     if (target === 'web') {
-      if (dep?.url && split && onSelUrl) {
-        if (selUrl === dep.url) void openExternalUrl(dep.url)
-        else onSelUrl(dep.url, isPrev ? (branch ?? 'Preview') : null)
-      } else if (dep?.url) void openExternalUrl(dep.url)
-      else ws.showToast('Web URL appears when build finishes')
+      if (!dep?.url) ws.showToast('Web URL appears when build finishes')
+      else if (split && onSelUrl && selUrl !== dep.url)
+        onSelUrl(dep.url, preview ? (branchLabel ?? 'Preview') : null)
+      else void openExternalUrl(dep.url)
     } else if (target === 'ios' || target === 'android') {
-      if (IS_STORE) {
-        const u = resolveStoreUrl(app, target, dep?.url)
-        if (u) void openExternalUrl(u)
-        else ws.showToast('Store listing not available yet')
-      } else
+      if (!IS_STORE)
         ws.openInstallSheet({
           app,
           platform: target,
           downloadUrl: dep?.url,
-          preview: isPrev,
-          branchLabel: branch,
+          preview,
+          branchLabel,
           siblings,
         })
+      else {
+        const u = resolveStoreUrl(app, target, dep?.url)
+        if (u) void openExternalUrl(u)
+        else ws.showToast('Store listing not available yet')
+      }
     } else if (target === 'macos' && !IS_STORE) {
       if (dep?.url) void openExternalUrl(dep.url)
       else ws.showToast('macOS build is packaging')
@@ -418,38 +347,27 @@ export function AppDetailView(p: {
 
   const fixErr = (plat: PlatformKey, slug?: string) =>
     ws.launchPromptInChat(
-      slug
-        ? `Fix the ${plat} build error on preview ${slug} for ${app.name}`
-        : `Fix the ${plat} build error for ${app.name}`,
+      `Fix the ${plat} build error${slug ? ` on preview ${slug}` : ''} for ${app.name}`,
       { autoSend: true },
     )
-  const openShare = () => {
-    hapticSelection()
-    ws.openShareSheet({ app })
-  }
-  const openDomains = () => {
-    hapticSelection()
-    ws.openDomainsSheet({ app })
-  }
+  const openShare = tap(() => ws.openShareSheet({ app }))
   const editChat = () => ws.launchPromptInChat(`Update ${app.name}: `, { autoSend: false })
-  const askDelete = () => {
-    hapticNotification('warning')
-    setDelOpen(true)
-  }
-  const menuShared = {
+  const menuProps = {
     app,
     canNearby,
     hasDev: devSurfaces.length > 0,
     devOpen,
     onQr: () => setQrOpen(true),
     onToggleDev: () => setDevOpen((v) => !v),
-    onDelete: askDelete,
+    onDelete: () => {
+      hapticNotification('warning')
+      setDelOpen(true)
+    },
   }
-
   const prodPlats = RELEASE_PLATS.filter(
     (k) =>
       !(IS_STORE && k === 'macos') &&
-      (app.deployments.some((d) => d.platform === k) || app.platforms.includes(k)),
+      (Boolean(depOf(app.deployments, k)) || app.platforms.includes(k)),
   )
   const liveUrl = (webDep?.status === 'success' ? webDep.url : undefined) ?? app.url
   const platSummary = prodPlats.map((k) => PLATFORM_DISPLAY_NAMES[k] ?? k).join(' · ')
@@ -463,26 +381,6 @@ export function AppDetailView(p: {
           : app.visibility === 'unlisted'
             ? (['Unlisted', 'secondary'] as const)
             : null
-
-  const renderChip = (
-    key: string,
-    plat: PlatformKey,
-    dep: AppDeployment | undefined,
-    ariaLabel: string,
-    isPrev: boolean,
-    branch: string,
-    siblings: AppDeployment[],
-    slug?: string,
-  ) => (
-    <PlatformStatusChip
-      key={key}
-      platform={plat}
-      deployment={dep}
-      ariaLabel={ariaLabel}
-      onReadyPress={() => onPlat(plat, dep, isPrev, branch, siblings)}
-      onFixError={isOwner ? (f) => fixErr(f.platform, slug) : undefined}
-    />
-  )
 
   return (
     <div
@@ -499,98 +397,91 @@ export function AppDetailView(p: {
       )}
     >
       {!split ? (
-        <header className="flex flex-wrap items-center justify-between gap-4 pt-2 pb-1">
-          <div className="flex min-w-[min(100%,220px)] flex-[1_1_240px] items-center gap-3.5">
-            <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={56} />
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h2 className="m-0 truncate text-[22px] leading-tight font-semibold tracking-tight text-foreground">
-                  {app.name}
-                </h2>
-                {badge ? <Badge variant={badge[1]}>{badge[0]}</Badge> : null}
-              </div>
-              <span className="truncate text-xs font-medium text-muted-foreground">
-                {platSummary ? `${platSummary} · ` : ''}
-                {formatRelativeTime(app.lastActivityAt)}
-              </span>
+        <>
+          <header className="flex flex-wrap items-center justify-between gap-4 pt-2 pb-1">
+            <div className="flex min-w-[min(100%,220px)] flex-[1_1_240px] items-center gap-3.5">
+              <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={56} />
+              <MetaStack
+                title={
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h2 className="m-0 truncate text-[22px] leading-tight font-semibold tracking-tight text-foreground">
+                      {app.name}
+                    </h2>
+                    {badge ? <Badge variant={badge[1]}>{badge[0]}</Badge> : null}
+                  </div>
+                }
+                sub={`${platSummary ? `${platSummary} · ` : ''}${formatRelativeTime(app.lastActivityAt)}`}
+                subCls="truncate font-medium"
+              />
             </div>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {liveUrl ? (
-              <ActionBtn
-                brand
-                className="px-4"
-                aria-label={`Open ${app.name}`}
-                onClick={() => {
-                  hapticSelection()
-                  void openExternalUrl(liveUrl)
-                }}
-              >
-                Open
-                <Glyph name="external" size={13.5} />
-              </ActionBtn>
-            ) : null}
-            {isOwner ? (
-              <>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {liveUrl ? (
                 <ActionBtn
-                  variant="secondary"
-                  className="px-3.5"
-                  aria-label={`Share ${app.name}`}
-                  onClick={openShare}
+                  brand
+                  endIcon="external"
+                  className="px-4"
+                  aria-label={`Open ${app.name}`}
+                  onClick={tap(() => void openExternalUrl(liveUrl))}
                 >
-                  <Glyph name="share" size={14} />
-                  Share
+                  Open
                 </ActionBtn>
-                <ActionBtn
-                  variant="secondary"
-                  brand={!liveUrl}
-                  className="px-3.5"
-                  aria-label={`Edit ${app.name} in Chat`}
-                  onClick={editChat}
-                >
-                  <Glyph name="chat" size={14} />
-                  Edit in Chat
-                </ActionBtn>
-                <AppActionsMenu
-                  {...menuShared}
-                  showShare
-                  triggerCls="h-11 w-11 border border-border bg-transparent sm:h-9 sm:w-9"
-                />
-              </>
-            ) : (
-              <>
-                <ActionBtn
-                  variant="secondary"
-                  className="px-3.5"
-                  aria-label={`Copy link for ${app.name}`}
-                  onClick={() => copy(buildAppShareUrl(app._id), 'Link copied')}
-                >
-                  <Glyph name="copy" size={14} />
-                  Copy link
-                </ActionBtn>
-                <IconBtn
-                  icon="qr"
-                  size={15}
-                  label={`Share QR code for ${app.name}`}
-                  className="h-11 w-11 border border-border sm:h-9 sm:w-9"
-                  onClick={() => {
-                    hapticSelection()
-                    setQrOpen(true)
-                  }}
-                />
-              </>
-            )}
-          </div>
-        </header>
-      ) : null}
-
-      {!split ? (
-        <LivePreview
-          app={app}
-          url={webDep?.url}
-          building={webDep?.status === 'building' || webDep?.status === 'pending'}
-          isDemo={ws.isDemo}
-        />
+              ) : null}
+              {isOwner ? (
+                <>
+                  <ActionBtn
+                    variant="secondary"
+                    icon="share"
+                    className="px-3.5"
+                    aria-label={`Share ${app.name}`}
+                    onClick={openShare}
+                  >
+                    Share
+                  </ActionBtn>
+                  <ActionBtn
+                    variant="secondary"
+                    brand={!liveUrl}
+                    icon="chat"
+                    className="px-3.5"
+                    aria-label={`Edit ${app.name} in Chat`}
+                    onClick={editChat}
+                  >
+                    Edit in Chat
+                  </ActionBtn>
+                  <AppActionsMenu
+                    {...menuProps}
+                    showShare
+                    triggerCls="h-11 w-11 border border-border bg-transparent sm:h-9 sm:w-9"
+                  />
+                </>
+              ) : (
+                <>
+                  <ActionBtn
+                    variant="secondary"
+                    icon="copy"
+                    className="px-3.5"
+                    aria-label={`Copy link for ${app.name}`}
+                    onClick={() => copy(appShareUrl(app._id), 'Link copied')}
+                  >
+                    Copy link
+                  </ActionBtn>
+                  <IconBtn
+                    icon="qr"
+                    size={15}
+                    label={`Share QR code for ${app.name}`}
+                    className="h-11 w-11 border border-border sm:h-9 sm:w-9"
+                    onClick={tap(() => setQrOpen(true))}
+                  />
+                </>
+              )}
+            </div>
+          </header>
+          <LivePreview
+            app={app}
+            url={webDep?.url}
+            building={webDep?.status === 'building' || webDep?.status === 'pending'}
+            isDemo={ws.isDemo}
+          />
+        </>
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -604,26 +495,28 @@ export function AppDetailView(p: {
           <div className="flex shrink-0 items-center gap-1">
             <ActionBtn
               variant="secondary"
-              className="min-h-11 px-3 sm:min-h-8"
+              compact
+              icon="share"
+              className="px-3"
               aria-label={`Share ${app.name}`}
               onClick={openShare}
             >
-              <Glyph name="share" size={13} />
               Share
             </ActionBtn>
             {ws.activeTab !== 'chat' ? (
               <ActionBtn
                 variant="default"
-                className="min-h-11 px-2.5 sm:min-h-8"
+                compact
+                icon="chat"
+                className="px-2.5"
                 aria-label={`Edit ${app.name} in Chat`}
                 onClick={editChat}
               >
-                <Glyph name="chat" size={13.5} />
                 Chat
               </ActionBtn>
             ) : null}
             <AppActionsMenu
-              {...menuShared}
+              {...menuProps}
               showShare={false}
               triggerCls="h-11 w-11 border-0 bg-transparent sm:h-8 sm:w-8"
             />
@@ -633,16 +526,17 @@ export function AppDetailView(p: {
 
       {devOpen && devSurfaces.length > 0 ? (
         <div aria-label="Developer endpoints" className="flex flex-wrap items-center gap-1.5 py-1">
-          {devSurfaces.map(([k, lbl]) => (
+          {devSurfaces.map(({ key, label }) => (
             <ActionBtn
-              key={k}
+              key={key}
               variant="secondary"
-              className="min-h-11 gap-1.5 px-2.5 sm:min-h-8"
-              aria-label={`Copy ${lbl} endpoint`}
-              onClick={() => copy(devSurfaceCommand(app.slug, k), 'Copied')}
+              compact
+              className="gap-1.5 px-2.5"
+              aria-label={`Copy ${label} endpoint`}
+              onClick={() => copy(devSurfaceCommand(app.slug, key), 'Copied')}
             >
-              <PlatformIcon platform={k} size={13.5} />
-              {lbl}
+              <PlatformIcon platform={key} size={13.5} />
+              {label}
               <Glyph name="copy" size={11} color="var(--muted-foreground)" />
             </ActionBtn>
           ))}
@@ -650,10 +544,7 @@ export function AppDetailView(p: {
       ) : null}
 
       {errDep ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-destructive/10 p-3"
-        >
+        <AlertBox className="justify-between gap-3 border-transparent p-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-destructive">
               <PlatformIcon platform={errDep.platform} size={13.5} />
@@ -667,7 +558,7 @@ export function AppDetailView(p: {
             {isOwner ? (
               <ActionBtn
                 variant="default"
-                className="min-h-11 sm:min-h-8"
+                compact
                 onClick={() => {
                   const plat = errDep.platform
                   setErrDep(null)
@@ -679,22 +570,20 @@ export function AppDetailView(p: {
             ) : null}
             <IconBtn icon="close" label="Dismiss error" onClick={() => setErrDep(null)} />
           </div>
-        </div>
+        </AlertBox>
       ) : null}
 
       {canWrite && (previews.length > 5 || Boolean(search)) ? (
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input bg-card px-2">
-            <Glyph name="search" size={13} color="var(--muted-foreground)" />
-            <input
-              type="search"
-              aria-label="Filter previews"
-              placeholder="Filter branches"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="min-h-8 w-full min-w-0 flex-1 border-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-          </div>
+          <SearchBox
+            value={search}
+            onChange={setSearch}
+            ariaLabel="Filter previews"
+            placeholder="Filter branches"
+            iconSize={13}
+            className="min-h-8 min-w-0 flex-1 px-2"
+            inputCls="min-h-8 text-xs"
+          />
           <ChipGroup
             value={filter}
             options={[
@@ -708,12 +597,7 @@ export function AppDetailView(p: {
         </div>
       ) : null}
 
-      <DomainsSummaryRow
-        app={app}
-        isDemo={ws.isDemo}
-        isAuthenticated={ws.isAuthenticated}
-        onOpenDomains={openDomains}
-      />
+      <DomainsSummaryRow app={app} onOpenDomains={tap(() => ws.openDomainsSheet({ app }))} />
 
       <section
         aria-label="Production and branch previews"
@@ -724,31 +608,32 @@ export function AppDetailView(p: {
           status={depStatus(app.deployments)}
           title="Production"
           meta={<span className="font-mono">main · {formatRelativeTime(app.lastActivityAt)}</span>}
-          onClick={() => {
-            hapticSelection()
+          onClick={tap(() => {
             if (split && onSelUrl) onSelUrl(webDep?.url ?? null, null)
             else if (webDep?.url) void openExternalUrl(webDep.url)
-          }}
+          })}
           trailing={prodPlats.map((plat) => {
-            const dep = app.deployments.find((d) => d.platform === plat)
-            return renderChip(
-              plat,
-              plat,
-              dep,
-              `${plat} production${dep?.status ? ` (${dep.status})` : ''}`,
-              false,
-              'Production',
-              app.deployments,
+            const dep = depOf(app.deployments, plat)
+            return (
+              <PlatformStatusChip
+                key={plat}
+                platform={plat}
+                deployment={dep}
+                ariaLabel={`${plat} production${dep?.status ? ` (${dep.status})` : ''}`}
+                onReadyPress={() => onPlat(plat, dep, false, 'Production', app.deployments)}
+                onFixError={isOwner ? (f) => fixErr(f.platform) : undefined}
+              />
             )
           })}
         />
         {filtered.map((prev) => {
-          const pWeb = prev.deployments.find((d) => d.platform === 'web')
-          const pIos = prev.deployments.find((d) => d.platform === 'ios')
-          const pAnd = prev.deployments.find((d) => d.platform === 'android')
+          const pWeb = depOf(prev.deployments, 'web')
+          const pIos = depOf(prev.deployments, 'ios')
+          const pAnd = depOf(prev.deployments, 'android')
           const title = humanizePreviewSlug(prev.previewSlug)
           const hasProof = Boolean(prev.verification || prev.proofUrls.length > 0)
           const open = expandedId === prev._id
+          const resuming = isBusy(`resume:${prev._id}`)
           return (
             <ReleaseRow
               key={prev._id}
@@ -768,39 +653,48 @@ export function AppDetailView(p: {
                   {prev.proofUrls.length > 0 ? <Badge variant="secondary">Proof</Badge> : null}
                 </>
               }
-              onClick={() => {
-                hapticSelection()
+              onClick={tap(() => {
                 if (split && onSelUrl && pWeb?.url) onSelUrl(pWeb.url, title)
                 if (hasProof) setExpandedId((c) => (c === prev._id ? null : prev._id))
                 else if (!split && pWeb?.url) void openExternalUrl(pWeb.url)
-              }}
+              })}
               trailing={
                 <>
                   {prev.status === 'archived' ? (
                     <ActionBtn
                       variant="secondary"
                       className="px-3"
-                      disabled={resumingId === prev._id}
-                      onClick={() => void onResume(prev)}
+                      disabled={resuming}
+                      onClick={() =>
+                        void run(
+                          `resume:${prev._id}`,
+                          async () => {
+                            hapticSelection()
+                            await ws.resumePreview(prev._id)
+                            ws.showToast(`Resumed ${title}`, 'success')
+                          },
+                          { fallback: 'Could not resume preview' },
+                        )
+                      }
                     >
-                      {resumingId === prev._id ? 'Resuming…' : 'Resume'}
+                      {resuming ? 'Resuming…' : 'Resume'}
                     </ActionBtn>
                   ) : null}
                   {prev.deployments
                     .filter((d) => !(IS_STORE && d.platform === 'macos'))
-                    .map((d) =>
-                      renderChip(
-                        d._id,
-                        d.platform,
-                        d,
-                        `Open ${d.platform} preview for ${title}`,
-                        true,
-                        title,
-                        prev.deployments,
-                        prev.previewSlug,
-                      ),
-                    )}
-                  {IS_MAC && Boolean(pIos || pAnd) ? (
+                    .map((d) => (
+                      <PlatformStatusChip
+                        key={d._id}
+                        platform={d.platform}
+                        deployment={d}
+                        ariaLabel={`Open ${d.platform} preview for ${title}`}
+                        onReadyPress={() => onPlat(d.platform, d, true, title, prev.deployments)}
+                        onFixError={
+                          isOwner ? (f) => fixErr(f.platform, prev.previewSlug) : undefined
+                        }
+                      />
+                    ))}
+                  {IS_MAC && (pIos || pAnd) ? (
                     <IconBtn
                       icon="device-install"
                       size={14.5}

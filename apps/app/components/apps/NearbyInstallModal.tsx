@@ -1,5 +1,7 @@
 import { platform as currentPlatform } from 'one'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Badge, Input } from '@disposabl/kit/client/ui'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import {
   hapticImpact,
   hapticNotification,
@@ -12,18 +14,23 @@ import {
   scanNearbyDevices,
   type NearbyScanResult,
 } from '../../lib/nearbyInstaller'
-import type { AppItem } from '../../lib/types'
-import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
-import { ModalShell } from '../shared/ModalShell'
-import { ActionBtn, IconBtn, useCopyToast } from '../shared/SettingRow'
+import { ModalShell, type AppModalProps } from '../shared/ModalShell'
+import {
+  ActionBtn,
+  AlertBox,
+  IconBtn,
+  MetaStack,
+  StatusDot,
+  useCopyToast,
+} from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Badge, Input } from '@disposabl/kit/client/ui'
 import { Segmented } from '../ui/segmented'
 
 type Phase = 'idle' | 'downloading' | 'signing' | 'installing' | 'done' | 'error'
-
+const PICK_BASE =
+  'flex w-full cursor-pointer items-center justify-between gap-2 border-0 text-left hover:bg-accent'
 const PickRow = (p: {
   selected: boolean
   compact?: boolean
@@ -34,7 +41,7 @@ const PickRow = (p: {
     type="button"
     onClick={p.onClick}
     className={cn(
-      'flex w-full cursor-pointer items-center justify-between gap-2 border-0 text-left hover:bg-accent',
+      PICK_BASE,
       p.compact ? 'min-h-10 px-2 py-1.5' : 'min-h-12 p-2',
       p.selected ? 'rounded-lg bg-muted' : 'bg-transparent',
     )}
@@ -43,15 +50,13 @@ const PickRow = (p: {
   </button>
 )
 
-export function NearbyInstallModal(p: {
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  app: AppItem
+type Props = AppModalProps & {
   branchLabel?: string
   iosUrl?: string
   androidUrl?: string
   initialPlatform?: 'ios' | 'android'
-}) {
+}
+export function NearbyInstallModal(p: Props) {
   const { showToast } = useWorkspaceActions()
   const copy = useCopyToast()
   const [plat, setPlat] = useState<'ios' | 'android'>(
@@ -101,10 +106,10 @@ export function NearbyInstallModal(p: {
   }, [devices, deviceId])
 
   const ids = scan?.identities ?? []
+  const isIos = plat === 'ios'
   const url =
-    plat === 'ios'
-      ? p.iosUrl || `https://${p.app.slug}.disposabl.dev/download?platform=ios`
-      : p.androidUrl || `https://${p.app.slug}.disposabl.dev/download?platform=android`
+    (isIos ? p.iosUrl : p.androidUrl) ||
+    `https://${p.app.slug}.disposabl.dev/download?platform=${plat}`
   const hasBoth =
     (Boolean(p.iosUrl) || p.app.platforms.includes('ios')) &&
     (Boolean(p.androidUrl) || p.app.platforms.includes('android'))
@@ -116,11 +121,9 @@ export function NearbyInstallModal(p: {
     if (!deviceId || busy) return
     hapticImpact('medium')
     setPhase('installing')
-    setMsg(
-      `Downloading${plat === 'ios' ? ', signing locally,' : ''} and installing over Wi-Fi / USB…`,
-    )
+    setMsg(`Downloading${isIos ? ', signing locally,' : ''} and installing over Wi-Fi / USB…`)
     try {
-      const res = await installToNearbyDevice(plat, deviceId, url, plat === 'ios' ? identityId : '')
+      const res = await installToNearbyDevice(plat, deviceId, url, isIos ? identityId : '')
       setPhase(res.ok ? 'done' : 'error')
       setMsg(res.message)
       if (res.ok) {
@@ -167,9 +170,12 @@ export function NearbyInstallModal(p: {
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <ActionBtn variant="secondary" onClick={() => void openExternalUrl(url)}>
-              <Glyph name="download" size={13} />
-              {plat === 'ios' ? 'IPA' : 'APK'}
+            <ActionBtn
+              variant="secondary"
+              icon="download"
+              onClick={() => void openExternalUrl(url)}
+            >
+              {isIos ? 'IPA' : 'APK'}
             </ActionBtn>
             <IconBtn
               icon="copy"
@@ -189,7 +195,7 @@ export function NearbyInstallModal(p: {
                 ? phase === 'signing'
                   ? 'Signing…'
                   : 'Installing…'
-                : plat === 'ios'
+                : isIos
                   ? 'Sign & install'
                   : `Install to ${selected.name}`}
             </ActionBtn>
@@ -240,72 +246,60 @@ export function NearbyInstallModal(p: {
               <Glyph name="wifi" size={15} color="var(--muted-foreground)" />
               <span className="text-sm font-semibold text-foreground">
                 {isNative
-                  ? `No ${plat === 'ios' ? 'iOS' : 'Android'} devices found`
+                  ? `No ${isIos ? 'iOS' : 'Android'} devices found`
                   : 'Disposabl for Mac required for direct Wi-Fi / USB install'}
               </span>
             </div>
             <span className="text-xs leading-relaxed text-muted-foreground">
               {isNative
-                ? plat === 'ios'
+                ? isIos
                   ? 'Connect via USB or join the same Wi-Fi network with Developer Mode enabled.'
                   : 'Enable USB or Wireless Debugging on Android, then rescan or pair over Wi-Fi.'
                 : 'Download Disposabl for Mac to discover nearby devices, sign locally, and install in one click.'}
             </span>
-            {scan?.nativeAvailable && plat === 'android' ? (
+            {scan?.nativeAvailable && !isIos ? (
               <ActionBtn
-                className="min-h-11 sm:min-h-8"
+                compact
+                icon="wifi"
                 onClick={() => setWifi((w) => ({ ...w, open: !w.open }))}
               >
-                <Glyph name="wifi" size={13} />
                 Pair over Wi-Fi
               </ActionBtn>
             ) : null}
           </div>
         ) : (
           <div className="flex flex-col divide-y divide-border border-t border-border">
-            {devices.map((dev) => {
-              const on = dev.id === deviceId
-              return (
-                <PickRow
-                  key={dev.id}
-                  selected={on}
-                  onClick={() => {
-                    hapticSelection()
-                    setDeviceId(dev.id)
-                  }}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className={cn(
-                        'h-2 w-2 shrink-0 rounded-full',
-                        dev.paired ? 'bg-success' : 'bg-warning',
-                      )}
-                    />
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-foreground">
-                        {dev.name}
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        {dev.model}
-                        {dev.osVersion ? ` · ${dev.osVersion}` : ''}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Badge variant={dev.transport === 'wifi' ? 'success' : 'secondary'}>
-                      <Glyph name={dev.transport === 'wifi' ? 'wifi' : 'usb'} size={11} />
-                      {dev.transport === 'wifi' ? 'Wi-Fi' : 'USB'}
-                    </Badge>
-                    {on ? <Glyph name="check" size={14} /> : null}
-                  </div>
-                </PickRow>
-              )
-            })}
+            {devices.map((dev) => (
+              <PickRow
+                key={dev.id}
+                selected={dev.id === deviceId}
+                onClick={() => {
+                  hapticSelection()
+                  setDeviceId(dev.id)
+                }}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <StatusDot tone={dev.paired ? 'emerald' : 'amber'} />
+                  <MetaStack
+                    title={dev.name}
+                    sub={`${dev.model}${dev.osVersion ? ` · ${dev.osVersion}` : ''}`}
+                    titleCls="truncate font-semibold"
+                  />
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge variant={dev.transport === 'wifi' ? 'success' : 'secondary'}>
+                    <Glyph name={dev.transport === 'wifi' ? 'wifi' : 'usb'} size={11} />
+                    {dev.transport === 'wifi' ? 'Wi-Fi' : 'USB'}
+                  </Badge>
+                  {dev.id === deviceId ? <Glyph name="check" size={14} /> : null}
+                </div>
+              </PickRow>
+            ))}
           </div>
         )}
       </div>
 
-      {wifi.open && plat === 'android' ? (
+      {wifi.open && !isIos ? (
         <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted p-3">
           <div className="flex items-center gap-2">
             <Input
@@ -324,15 +318,12 @@ export function NearbyInstallModal(p: {
             />
           </div>
           <div className="flex items-center justify-end gap-1.5">
-            <ActionBtn
-              className="min-h-11 sm:min-h-8"
-              onClick={() => setWifi((w) => ({ ...w, open: false }))}
-            >
+            <ActionBtn compact onClick={() => setWifi((w) => ({ ...w, open: false }))}>
               Cancel
             </ActionBtn>
             <ActionBtn
               variant="default"
-              className="min-h-11 sm:min-h-8"
+              compact
               disabled={wifi.busy || !wifi.addr.trim() || !wifi.code.trim()}
               onClick={() => void pairAndroid()}
             >
@@ -342,7 +333,7 @@ export function NearbyInstallModal(p: {
         </div>
       ) : null}
 
-      {plat === 'ios' && scan?.nativeAvailable ? (
+      {isIos && scan?.nativeAvailable ? (
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-muted-foreground">Signing</span>
           {ids.length > 0 ? (
@@ -372,20 +363,10 @@ export function NearbyInstallModal(p: {
       ) : null}
 
       {msg ? (
-        <div
-          role={phase === 'error' ? 'alert' : 'status'}
-          className={cn(
-            'flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs leading-snug',
-            phase === 'error'
-              ? 'border-destructive/30 bg-destructive/10 text-destructive'
-              : phase === 'done'
-                ? 'border-transparent bg-success/12 text-success'
-                : 'border-border bg-muted text-muted-foreground',
-          )}
-        >
+        <AlertBox tone={phase === 'error' ? 'error' : phase === 'done' ? 'done' : 'muted'}>
           {busy ? <DisposablInlineLoader /> : null}
           <span>{msg}</span>
-        </div>
+        </AlertBox>
       ) : null}
     </ModalShell>
   )

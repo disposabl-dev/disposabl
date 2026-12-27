@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { hapticImpact, hapticSelection, openExternalUrl } from '../../lib/native'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
+import { MENU_CLS } from '../design/PlatformSelector'
 import { useWidthAtLeast } from '../duo/useDuoLayout'
 import { AppSettingsWorkspace } from '../settings/AppSettingsModal'
 import { useWorkspace } from '../shell/WorkspaceContext'
@@ -11,92 +12,68 @@ import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
 import { SharedAppView } from './SharedAppView'
 
-const MENU_POPUP_CLASS =
-  'z-[70] min-w-[200px] rounded-xl border border-ds-border-strong bg-ds-elevated p-1 shadow-ds-md'
-const MENU_ITEM_CLASS =
-  'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2 text-start text-[13px] font-medium text-ds-ink box-border hover:bg-ds-hover data-[highlighted]:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
-
 export function AppsListScreen() {
-  const {
-    apps,
-    appsLoading,
-    activeApp,
-    isDemo,
-    isSplit,
-    selectedAppSlug,
-    selectApp,
-    appSection,
-    openAppSection,
-    pendingAppsSearchFocus,
-    consumeAppsSearchFocus,
-    openAppPlatform,
-    openNearbySheet,
-    launchPromptInChat,
-    startNewApp,
-  } = useWorkspace()
+  const ws = useWorkspace()
   const isWide = useWidthAtLeast(768)
   const useDesktopChrome = platform === 'macos' || (platform === 'web' && isWide)
+  const searchRef = useRef<{ focus?: () => void } | null>(null)
 
   const selectedApp = useMemo(
     () =>
-      selectedAppSlug
-        ? (apps.find(
+      ws.selectedAppSlug
+        ? (ws.apps.find(
             (a) =>
-              a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
+              a._id === ws.selectedAppSlug ||
+              a.slug.toLowerCase() === ws.selectedAppSlug!.toLowerCase(),
           ) ?? null)
         : null,
-    [apps, selectedAppSlug],
+    [ws.apps, ws.selectedAppSlug],
   )
-  const searchInputRef = useRef<{ focus?: () => void } | null>(null)
 
   useEffect(() => {
-    if (!pendingAppsSearchFocus || (!isSplit && selectedApp)) return
-    const timer = setTimeout(() => {
-      consumeAppsSearchFocus()
-      searchInputRef.current?.focus?.()
+    if (!ws.pendingAppsSearchFocus || (!ws.isSplit && selectedApp)) return
+    const t = setTimeout(() => {
+      ws.consumeAppsSearchFocus()
+      searchRef.current?.focus?.()
     }, 0)
-    return () => clearTimeout(timer)
-  }, [consumeAppsSearchFocus, isSplit, pendingAppsSearchFocus, selectedApp])
+    return () => clearTimeout(t)
+  }, [ws.consumeAppsSearchFocus, ws.isSplit, ws.pendingAppsSearchFocus, selectedApp])
 
-  if (!isSplit && selectedApp) {
-    const isOwner = (selectedApp.access ?? 'owner') === 'owner'
-    if (appSection === 'settings' && isOwner) {
-      return <AppSettingsWorkspace app={selectedApp} hideHeader={!useDesktopChrome} />
-    }
-    return <AppDetailView app={selectedApp} />
-  }
+  if (!ws.isSplit && selectedApp)
+    return ws.appSection === 'settings' && (selectedApp.access ?? 'owner') === 'owner' ? (
+      <AppSettingsWorkspace app={selectedApp} hideHeader={!useDesktopChrome} />
+    ) : (
+      <AppDetailView app={selectedApp} />
+    )
 
-  if (!isSplit && selectedAppSlug && !selectedApp) {
-    if (appsLoading) {
+  if (!ws.isSplit && ws.selectedAppSlug && !selectedApp) {
+    if (ws.appsLoading)
       return (
-        <div className="flex flex-1 w-full min-h-[360px] flex-col items-center justify-center gap-3 px-5 py-12 text-center">
+        <div className="flex min-h-[360px] w-full flex-1 items-center justify-center px-5 py-12">
           <DisposablLoader label="Loading app" />
         </div>
       )
-    }
-    if (!isDemo) return <SharedAppView appId={selectedAppSlug} embedded />
+    if (!ws.isDemo) return <SharedAppView appId={ws.selectedAppSlug} embedded />
   }
-
-  const enableContextMenu = platform === 'ios' || platform === 'android' || platform === 'macos'
 
   return (
     <AppsListView
-      apps={apps}
-      loading={appsLoading}
+      apps={ws.apps}
+      loading={ws.appsLoading}
       loadingSlot={<DisposablLoader label="Loading apps" />}
-      selectedSlug={isSplit ? (activeApp?._id ?? null) : null}
+      selectedSlug={ws.isSplit ? (ws.activeApp?._id ?? null) : null}
       onSelectionFeedback={hapticSelection}
-      onSelectApp={(app) => openAppSection(app, 'details')}
-      onPlatformClick={(app, target) => openAppPlatform(app, target)}
+      onSelectApp={(app) => ws.openAppSection(app, 'details')}
+      onPlatformClick={ws.openAppPlatform}
       onOpenUrl={(url) => void openExternalUrl(url)}
       onCreateApp={() => {
         hapticImpact('light')
-        startNewApp()
+        ws.startNewApp()
       }}
       renderSearchInput={({ value, onChange }) => (
         <Input
           ref={(el) => {
-            searchInputRef.current = el as unknown as { focus?: () => void } | null
+            searchRef.current = el as unknown as { focus?: () => void } | null
           }}
           aria-label="Search apps"
           placeholder="Search apps"
@@ -106,60 +83,58 @@ export function AppsListScreen() {
         />
       )}
       renderRowWrapper={
-        enableContextMenu
+        platform === 'ios' || platform === 'android' || platform === 'macos'
           ? (app, row) => {
-              const isOwner = (app.access ?? 'owner') === 'owner'
-              const hasStores =
-                isOwner && (app.platforms.includes('ios') || app.platforms.includes('android'))
+              const owner = (app.access ?? 'owner') === 'owner'
+              const items = [
+                [
+                  'Open details',
+                  'arrow.up.right.square',
+                  'external',
+                  () => ws.selectApp(app._id, !ws.isSplit),
+                ] as const,
+                owner &&
+                  ([
+                    'Edit in Chat',
+                    'bubble.left',
+                    'chat',
+                    () => ws.launchPromptInChat(`Update ${app.name}: `, { autoSend: false }),
+                  ] as const),
+                platform === 'macos' &&
+                  owner &&
+                  (app.platforms.includes('ios') || app.platforms.includes('android')) &&
+                  ([
+                    'Install nearby',
+                    'iphone.and.arrow.forward',
+                    'device-install',
+                    () =>
+                      ws.openNearbySheet({
+                        app,
+                        iosUrl: app.deployments?.find((d) => d.platform === 'ios')?.url,
+                        androidUrl: app.deployments?.find((d) => d.platform === 'android')?.url,
+                        platform: app.platforms.includes('ios') ? 'ios' : 'android',
+                      }),
+                  ] as const),
+              ].filter((x): x is Exclude<typeof x, false> => Boolean(x))
               return (
                 <ContextMenu.Root key={app._id}>
                   <ContextMenu.Trigger>{row}</ContextMenu.Trigger>
-                  <ContextMenu.Popup className={MENU_POPUP_CLASS}>
-                    <ContextMenu.Item
-                      className={MENU_ITEM_CLASS}
-                      onClick={() => {
-                        hapticSelection()
-                        selectApp(app._id, !isSplit)
-                      }}
-                    >
-                      <ContextMenu.ItemIcon ios={{ name: 'arrow.up.right.square' }}>
-                        <Glyph name="external" size={14} />
-                      </ContextMenu.ItemIcon>
-                      Open details
-                    </ContextMenu.Item>
-                    {isOwner ? (
+                  <ContextMenu.Popup className={MENU_CLS.popup}>
+                    {items.map(([lbl, ios, icon, fn]) => (
                       <ContextMenu.Item
-                        className={MENU_ITEM_CLASS}
+                        key={lbl}
+                        className={MENU_CLS.item}
                         onClick={() => {
                           hapticSelection()
-                          launchPromptInChat(`Update ${app.name}: `, { autoSend: false })
+                          fn()
                         }}
                       >
-                        <ContextMenu.ItemIcon ios={{ name: 'bubble.left' }}>
-                          <Glyph name="chat" size={14} />
+                        <ContextMenu.ItemIcon ios={{ name: ios }}>
+                          <Glyph name={icon} size={14} />
                         </ContextMenu.ItemIcon>
-                        Edit in Chat
+                        {lbl}
                       </ContextMenu.Item>
-                    ) : null}
-                    {platform === 'macos' && hasStores ? (
-                      <ContextMenu.Item
-                        className={MENU_ITEM_CLASS}
-                        onClick={() => {
-                          hapticSelection()
-                          openNearbySheet({
-                            app,
-                            iosUrl: app.deployments?.find((d) => d.platform === 'ios')?.url,
-                            androidUrl: app.deployments?.find((d) => d.platform === 'android')?.url,
-                            platform: app.platforms.includes('ios') ? 'ios' : 'android',
-                          })
-                        }}
-                      >
-                        <ContextMenu.ItemIcon ios={{ name: 'iphone.and.arrow.forward' }}>
-                          <Glyph name="device-install" size={14} />
-                        </ContextMenu.ItemIcon>
-                        Install nearby
-                      </ContextMenu.Item>
-                    ) : null}
+                    ))}
                   </ContextMenu.Popup>
                 </ContextMenu.Root>
               )

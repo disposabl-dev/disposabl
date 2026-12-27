@@ -5,23 +5,8 @@ import {
   type SchemeSetting,
 } from '@disposabl/kit/client/auth/hooks'
 import type { FeedbackApi } from '@disposabl/kit/client/feedback'
-import { usePaymentStatus } from '@disposabl/kit/client/payments'
-import { useQuery } from 'convex/react'
-import { One, platform, useWindowSize } from 'one'
-import { Button as OneButton, Scroll } from 'one/ui'
-import { Children, Fragment, useEffect, useState, type ReactNode } from 'react'
-import { plans, topups } from '../../../../payments'
-import { paymentsEnabled, project } from '../../lib/features'
-import {
-  getMobileSettingsItem,
-  subscribeMobileSettingsItem,
-} from '../../lib/mobileSettingsRegistry'
-import { hapticSelection } from '../../lib/native'
-import { AccountActions } from '../auth/AccountActions'
-import { DisposablMark } from '../design/Brand'
 import { FeedbackForm } from '@disposabl/kit/client/feedback/ui'
-import { PaymentsPanel } from '../payments/PaymentsPanel'
-import { BRAND_BTN } from '../shared/SettingRow'
+import { usePaymentStatus } from '@disposabl/kit/client/payments'
 import {
   Avatar,
   AvatarFallback,
@@ -39,13 +24,29 @@ import {
   SheetTitle,
   Switch,
 } from '@disposabl/kit/client/ui'
+import { useQuery } from 'convex/react'
+import { One, platform, useWindowSize } from 'one'
+import { Button as OneButton, Scroll } from 'one/ui'
+import { useEffect, useState, type ReactNode } from 'react'
+import { plans, topups } from '../../../../payments'
+import { paymentsEnabled, project } from '../../lib/features'
+import {
+  getMobileSettingsItem,
+  subscribeMobileSettingsItem,
+} from '../../lib/mobileSettingsRegistry'
+import { hapticSelection } from '../../lib/native'
+import { AccountActions } from '../auth/AccountActions'
+import { DisposablMark } from '../design/Brand'
+import { Glyph } from '../design/Icons'
+import { PaymentsPanel } from '../payments/PaymentsPanel'
+import { AlertBox, BRAND_BTN, MetaStack, SettingGroup } from '../shared/SettingRow'
 import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
-const SCROLL = { flex: 1 } as const
+
 const APPEARANCE: Record<SchemeSetting, string> = { system: 'System', light: 'Light', dark: 'Dark' }
-const EYE_D = [
-  'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Zm10-2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z',
-  'M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6',
-] as const
+const ROW_CLS =
+  'flex min-h-12 w-full min-w-0 items-center justify-between gap-3 rounded-none border-0 bg-transparent px-4 py-3 text-left text-foreground'
+const TRIG_CLS =
+  'flex min-h-12 w-full cursor-pointer items-center justify-between border-0 bg-transparent px-4 text-left text-sm font-medium text-foreground hover:bg-accent'
 
 const readVersion = () => {
   try {
@@ -57,8 +58,8 @@ const readVersion = () => {
   }
 }
 const mask = (raw: string) => {
-  const s = raw.trim(),
-    at = s.indexOf('@')
+  const s = raw.trim()
+  const at = s.indexOf('@')
   return at > 0 ? `${s[0]}••••${s.slice(at)}` : s.length <= 2 ? '••••' : `${s.slice(0, 2)}••••`
 }
 
@@ -71,13 +72,13 @@ function SheetFrame(p: {
 }) {
   const { value } = useAppScheme()
   const { height } = useWindowSize()
-  const iosStyle =
-    platform === 'ios' && height > 0 ? { minHeight: Math.round(height * 0.92) } : undefined
   return (
     <Sheet open={p.open} onOpenChange={p.onOpenChange} snapPoints={[p.snap]}>
       <SheetContent
         showCloseButton={false}
-        style={iosStyle}
+        style={
+          platform === 'ios' && height > 0 ? { minHeight: Math.round(height * 0.92) } : undefined
+        }
         className={`h-[88dvh] bg-background px-4 pt-3 ${value === 'dark' ? 'mobile-dark scheme-dark' : 'mobile-light scheme-light'}`}
       >
         <div className="flex items-center justify-between gap-2 px-1">
@@ -87,7 +88,7 @@ function SheetFrame(p: {
           </SheetHeader>
           <ModalCloseSpacer />
         </div>
-        <Scroll style={SCROLL}>
+        <Scroll style={{ flex: 1 }}>
           <div className="flex flex-col gap-4 pb-6">{p.children}</div>
         </Scroll>
       </SheetContent>
@@ -119,14 +120,11 @@ function ProfileCard(p: {
               {p.signedIn && !reveal ? '•' : (acct?.label?.slice(0, 2).toUpperCase() ?? '?')}
             </AvatarFallback>
           </Avatar>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm font-semibold text-foreground">
-              {masked && acct?.label ? mask(acct.label) : label}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {p.signedIn ? 'Manage your account' : 'Sync your data across devices'}
-            </span>
-          </div>
+          <MetaStack
+            title={masked && acct?.label ? mask(acct.label) : label}
+            sub={p.signedIn ? 'Manage your account' : 'Sync your data across devices'}
+            titleCls="truncate font-semibold"
+          />
         </div>
         <span aria-hidden="true" className="text-base text-muted-foreground">
           ›
@@ -144,36 +142,10 @@ function ProfileCard(p: {
             setReveal((v) => !v)
           }}
         >
-          <svg
-            width={18}
-            height={18}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.7}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d={EYE_D[reveal ? 1 : 0]} />
-          </svg>
+          <Glyph name={reveal ? 'eye-off' : 'eye'} size={18} />
         </Button>
       ) : null}
     </Card>
-  )
-}
-
-function SheetList({ children }: { children: ReactNode }) {
-  const items = Children.toArray(children).filter(Boolean)
-  return (
-    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
-      {items.map((child, idx) => (
-        <Fragment key={idx}>
-          {idx > 0 ? <div role="none" className="h-px w-full shrink-0 bg-border" /> : null}
-          {child}
-        </Fragment>
-      ))}
-    </div>
   )
 }
 
@@ -187,16 +159,7 @@ function SheetRow(p: {
 }) {
   const inner = (
     <>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm leading-snug font-medium break-words text-foreground">
-          {p.title}
-        </span>
-        {p.subtitle ? (
-          <span className="text-xs leading-snug break-words text-muted-foreground">
-            {p.subtitle}
-          </span>
-        ) : null}
-      </div>
+      <MetaStack title={p.title} sub={p.subtitle} titleCls="break-words" />
       {p.trailing || p.chevron ? (
         <span className="inline-flex shrink-0 items-center gap-2 text-muted-foreground">
           {p.trailing}
@@ -209,11 +172,9 @@ function SheetRow(p: {
       ) : null}
     </>
   )
-  const cls =
-    'flex min-h-12 w-full min-w-0 items-center justify-between gap-3 rounded-none border-0 bg-transparent px-4 py-3 text-left text-foreground'
   return p.onClick ? (
     <OneButton
-      className={`${cls} cursor-pointer transition-colors hover:bg-accent/50`}
+      className={`${ROW_CLS} cursor-pointer transition-colors hover:bg-accent/50`}
       onClick={() => {
         if (p.haptics) hapticSelection()
         p.onClick!()
@@ -222,7 +183,7 @@ function SheetRow(p: {
       {inner}
     </OneButton>
   ) : (
-    <div className={cls}>{inner}</div>
+    <div className={ROW_CLS}>{inner}</div>
   )
 }
 
@@ -297,14 +258,7 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
         </Card>
       ) : (
         <>
-          {legal.error ? (
-            <p
-              role="alert"
-              className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-            >
-              {legal.error}
-            </p>
-          ) : null}
+          {legal.error ? <AlertBox>{legal.error}</AlertBox> : null}
           {p.api && p.onOpenLogin ? (
             <ProfileCard
               api={p.api}
@@ -314,7 +268,7 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
             />
           ) : null}
           {p.signedIn && ((paymentsEnabled && p.onOpenPlans) || extra) ? (
-            <SheetList>
+            <SettingGroup>
               {paymentsEnabled && p.onOpenPlans ? (
                 <BillingRow haptics={p.haptics} onOpen={() => after(p.onOpenPlans!)} />
               ) : null}
@@ -329,12 +283,12 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
                   onClick={() => after(extra.onOpen)}
                 />
               ) : null}
-            </SheetList>
+            </SettingGroup>
           ) : null}
-          <SheetList>
+          <SettingGroup>
             <DropdownMenu>
               <DropdownMenuTrigger
-                className="flex min-h-12 w-full cursor-pointer items-center justify-between border-0 bg-transparent px-4 text-left text-sm font-medium text-foreground hover:bg-accent"
+                className={TRIG_CLS}
                 aria-label={`Appearance, ${APPEARANCE[scheme.setting]}`}
               >
                 <span>Appearance</span>
@@ -378,24 +332,18 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
                 onClick={() => setReporting(true)}
               />
             ) : null}
-          </SheetList>
-          <SheetList>
-            {legal.canOpen ? (
-              <SheetRow
-                title="Privacy Policy"
-                trailing="↗"
-                haptics={p.haptics}
-                onClick={legal.openPrivacy}
-              />
-            ) : null}
-            {legal.canOpen ? (
-              <SheetRow
-                title="Terms of Use"
-                trailing="↗"
-                haptics={p.haptics}
-                onClick={legal.openTerms}
-              />
-            ) : null}
+          </SettingGroup>
+          <SettingGroup>
+            {legal.canOpen
+              ? (
+                  [
+                    ['Privacy Policy', legal.openPrivacy],
+                    ['Terms of Use', legal.openTerms],
+                  ] as const
+                ).map(([t, fn]) => (
+                  <SheetRow key={t} title={t} trailing="↗" haptics={p.haptics} onClick={fn} />
+                ))
+              : null}
             <SheetRow
               title="Version"
               trailing={<span className="font-mono text-xs">{copied ? 'Copied' : version}</span>}
@@ -406,7 +354,7 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
                   .catch(() => {})
               }
             />
-          </SheetList>
+          </SettingGroup>
           {p.api && p.signedIn && p.open ? (
             <AccountActions api={p.api} onSignedOut={() => close(false)} />
           ) : null}
@@ -416,87 +364,85 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
   )
 }
 
-export function MobilePlansSheet(p: {
+export const MobilePlansSheet = (p: {
   open: boolean
   onOpenChange: (o: boolean) => void
   signedIn?: boolean
   site?: string
   onOpenLogin?: () => void
-}) {
-  return (
-    <SheetFrame open={p.open} onOpenChange={p.onOpenChange} title="Plans & credits" snap={0.92}>
-      {p.signedIn && paymentsEnabled ? (
-        <PaymentsPanel defaultExpanded site={p.site} />
-      ) : (
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {plans.map((pl, i) => {
-              const top = i === plans.length - 1 && plans.length > 1
-              return (
-                <div
-                  key={pl.id}
-                  className={`flex flex-col gap-2 rounded-xl border bg-card p-4 ${top ? 'border-brand/40' : 'border-border'}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <DisposablMark size={16} />
-                      <strong className="text-sm font-semibold text-card-foreground">
-                        {pl.name}
-                      </strong>
-                      {top ? (
-                        <Badge variant="outline" className="border-brand/40 text-brand">
-                          Popular
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <span className="text-sm font-semibold text-card-foreground tabular-nums">
-                      ${pl.dollars}/mo
-                    </span>
-                  </div>
-                  <span className="text-xs text-muted-foreground">{pl.tagline}</span>
-                </div>
-              )
-            })}
-          </div>
-          <SheetList>
-            {topups.map((t) => (
-              <SheetRow
-                key={t.id}
-                title={
-                  <span className="inline-flex items-center gap-2">
-                    <strong className="font-semibold tabular-nums">
-                      {t.credits.toLocaleString()} {t.name}
+}) => (
+  <SheetFrame open={p.open} onOpenChange={p.onOpenChange} title="Plans & credits" snap={0.92}>
+    {p.signedIn && paymentsEnabled ? (
+      <PaymentsPanel defaultExpanded site={p.site} />
+    ) : (
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {plans.map((pl, i) => {
+            const top = i === plans.length - 1 && plans.length > 1
+            return (
+              <div
+                key={pl.id}
+                className={`flex flex-col gap-2 rounded-xl border bg-card p-4 ${top ? 'border-brand/40' : 'border-border'}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <DisposablMark size={16} />
+                    <strong className="text-sm font-semibold text-card-foreground">
+                      {pl.name}
                     </strong>
-                    <Badge variant="secondary">Once</Badge>
+                    {top ? (
+                      <Badge variant="outline" className="border-brand/40 text-brand">
+                        Popular
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <span className="text-sm font-semibold text-card-foreground tabular-nums">
+                    ${pl.dollars}/mo
                   </span>
-                }
-                subtitle={t.tagline}
-                trailing={
-                  <strong className="text-sm font-semibold text-foreground tabular-nums">
-                    ${t.dollars}
-                  </strong>
-                }
-              />
-            ))}
-          </SheetList>
-          {p.onOpenLogin ? (
-            <Button
-              size="lg"
-              className={`${BRAND_BTN} w-full`}
-              onClick={() => {
-                p.onOpenChange(false)
-                setTimeout(p.onOpenLogin!, 120)
-              }}
-            >
-              Sign in to subscribe or top up
-            </Button>
-          ) : (
-            <p className="m-0 pt-1 text-center text-xs text-muted-foreground">
-              Sign in with your {project.name} account to subscribe or top up credits.
-            </p>
-          )}
+                </div>
+                <span className="text-xs text-muted-foreground">{pl.tagline}</span>
+              </div>
+            )
+          })}
         </div>
-      )}
-    </SheetFrame>
-  )
-}
+        <SettingGroup>
+          {topups.map((t) => (
+            <SheetRow
+              key={t.id}
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <strong className="font-semibold tabular-nums">
+                    {t.credits.toLocaleString()} {t.name}
+                  </strong>
+                  <Badge variant="secondary">Once</Badge>
+                </span>
+              }
+              subtitle={t.tagline}
+              trailing={
+                <strong className="text-sm font-semibold text-foreground tabular-nums">
+                  ${t.dollars}
+                </strong>
+              }
+            />
+          ))}
+        </SettingGroup>
+        {p.onOpenLogin ? (
+          <Button
+            size="lg"
+            className={`${BRAND_BTN} w-full`}
+            onClick={() => {
+              p.onOpenChange(false)
+              setTimeout(p.onOpenLogin!, 120)
+            }}
+          >
+            Sign in to subscribe or top up
+          </Button>
+        ) : (
+          <p className="m-0 pt-1 text-center text-xs text-muted-foreground">
+            Sign in with your {project.name} account to subscribe or top up credits.
+          </p>
+        )}
+      </div>
+    )}
+  </SheetFrame>
+)

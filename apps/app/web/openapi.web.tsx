@@ -6,17 +6,11 @@ import { DisposablMark } from '../components/design/Brand'
 import { project } from '../lib/features'
 
 export const hydrate = 'intent' as const
-
-export async function loader() {
-  return loadOpenApiRoute(collectDocs('../..').hasDocs)
-}
-
-export default function Route() {
-  return (
-    <OpenApiRoute
-      data={useLoader(loader)}
-      appName={project.name}
-      logo={<DisposablMark size={24} />}
-    />
-  )
-}
+export const loader = () => loadOpenApiRoute(collectDocs('../..').hasDocs)
+export default () => (
+  <OpenApiRoute
+    data={useLoader(loader)}
+    appName={project.name}
+    logo={<DisposablMark size={24} />}
+  />
+)

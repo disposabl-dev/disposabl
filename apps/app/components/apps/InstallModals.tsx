@@ -1,15 +1,14 @@
 import { One, platform } from 'one'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Badge, Button } from '@disposabl/kit/client/ui'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { resolveBinaryArtifactUrl, resolveStoreUrl } from '../../lib/appDistribution'
 import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
 import { encodeQrVector } from '../../lib/qr'
-import type { AppItem } from '../../lib/types'
-import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph, PlatformIcon } from '../design/Icons'
-import { ModalShell } from '../shared/ModalShell'
+import { ModalShell, type AppModalProps } from '../shared/ModalShell'
 import { ActionBtn, BRAND_BTN, IconBtn, radioDotCls, useCopyToast } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Badge, Button } from '@disposabl/kit/client/ui'
 import { Segmented } from '../ui/segmented'
 
 const IS_STORE = platform === 'ios' || platform === 'android'
@@ -20,8 +19,7 @@ type ChoiceId = 'direct' | 'mac' | 'store'
 
 export function QrVectorView({ value, size = 152 }: { value: string; size?: number }) {
   const qr = useMemo(() => encodeQrVector(value || 'https://www.disposabl.dev'), [value])
-  if (!qr) return null
-  return (
+  return qr ? (
     <div className="inline-flex items-center justify-center rounded-2xl border border-slate-900/10 bg-white p-3">
       <svg
         width={size}
@@ -36,20 +34,18 @@ export function QrVectorView({ value, size = 152 }: { value: string; size?: numb
         <path d={qr.path} fill="#0f172a" />
       </svg>
     </div>
-  )
+  ) : null
 }
 
-function MobileInstallModal(p: {
+type InstallProps = AppModalProps & {
   kind: 'ios' | 'android'
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  app: AppItem
   downloadUrl?: string
   previewMode?: boolean
   onOpenNearby?: () => void
-}) {
+}
+function MobileInstallModal(p: InstallProps) {
   const copy = useCopyToast()
-  const isIos = p.kind === 'ios'
+  const ios = p.kind === 'ios'
   const storeUrl = resolveStoreUrl(p.app, p.kind, p.downloadUrl)
   const binUrl = resolveBinaryArtifactUrl(p.app, p.kind, p.downloadUrl)
   const [choice, setChoice] = useState<ChoiceId>(() =>
@@ -59,66 +55,45 @@ function MobileInstallModal(p: {
   const canStore = !p.previewMode && Boolean(storeUrl)
   const ids: readonly ChoiceId[] = canStore ? ['direct', 'mac', 'store'] : ['direct', 'mac']
   const active: ChoiceId = !canStore && choice === 'store' ? 'direct' : choice
+  const storeName = ios ? 'TestFlight & App Store' : 'Google Play'
+  const storeOpen = ios ? 'Open TestFlight' : 'Open Google Play'
 
-  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const i = ids.indexOf(active),
-      len = ids.length
-    const next =
-      e.key === 'ArrowDown' || e.key === 'ArrowRight'
-        ? (i + 1) % len
-        : e.key === 'ArrowUp' || e.key === 'ArrowLeft'
-          ? (i - 1 + len) % len
-          : e.key === 'Home'
-            ? 0
-            : e.key === 'End'
-              ? len - 1
-              : -1
-    if (next < 0) return
-    e.preventDefault()
-    hapticSelection()
-    setChoice(ids[next]!)
-    refs.current[ids[next]!]?.focus()
-  }
-
-  if (IS_STORE) {
+  if (IS_STORE)
     return (
       <ModalShell
         open={p.open}
         onOpenChange={p.onOpenChange}
-        ariaLabel={
-          isIos ? `${p.app.name} on App Store & TestFlight` : `${p.app.name} on Google Play`
-        }
-        title={isIos ? 'TestFlight & App Store' : 'Google Play'}
+        ariaLabel={`${p.app.name} on ${ios ? 'App Store & TestFlight' : 'Google Play'}`}
+        title={storeName}
         leading={<PlatformIcon platform={p.kind} size={22} />}
       >
         <p className="m-0 text-sm leading-relaxed text-muted-foreground">
           {storeUrl
-            ? `Open this release ${isIos ? 'in TestFlight or the App Store.' : 'on Google Play.'}`
-            : `No ${isIos ? 'TestFlight or App Store' : 'Google Play'} link is available for this build yet.`}
+            ? `Open this release ${ios ? 'in TestFlight or the App Store.' : 'on Google Play.'}`
+            : `No ${storeName} link is available for this build yet.`}
         </p>
         {storeUrl ? (
-          <Button
-            type="button"
-            className={`${BRAND_BTN} min-h-11 w-full sm:min-h-11`}
+          <ActionBtn
+            brand
+            className="min-h-11 w-full sm:min-h-11"
+            endIcon="external"
             onClick={() => {
               p.onOpenChange(false)
               void openExternalUrl(storeUrl)
             }}
           >
-            {isIos ? 'Open TestFlight' : 'Open Google Play'}
-            <Glyph name="external" size={14} />
-          </Button>
+            {storeOpen}
+          </ActionBtn>
         ) : null}
       </ModalShell>
     )
-  }
 
   const opts: ReadonlyArray<readonly [ChoiceId, string, string, string]> = [
     [
       'direct',
-      isIos ? (IS_MAC ? 'Direct via AppDrop' : 'No Mac needed') : 'Direct install',
+      ios ? (IS_MAC ? 'Direct via AppDrop' : 'No Mac needed') : 'Direct install',
       'Free',
-      isIos
+      ios
         ? 'Download the build and install straight from your browser with AppDrop.'
         : 'Scan with your phone camera or download directly — no store account required.',
     ],
@@ -126,60 +101,63 @@ function MobileInstallModal(p: {
       'mac',
       IS_MAC ? 'Install from this Mac' : 'With your Mac',
       'Free',
-      isIos
+      ios
         ? IS_MAC
           ? 'Sign and install over Wi-Fi or USB to nearby devices directly from this Mac.'
           : 'Sign and install over Wi-Fi or USB with a free Apple ID using Disposabl for Mac.'
         : `One-click Wi-Fi or USB install to nearby Android phones from ${IS_MAC ? 'this Mac' : 'Disposabl for Mac'}.`,
     ],
     ...(canStore
-      ? [
+      ? ([
           [
             'store',
-            isIos ? 'App Store & TestFlight' : 'Google Play',
-            isIos ? '$99/yr' : '$25 once',
-            isIos
+            ios ? 'App Store & TestFlight' : 'Google Play',
+            ios ? '$99/yr' : '$25 once',
+            ios
               ? 'Official beta testing, automatic background updates, and public App Store releases.'
               : 'Closed testing tracks, automatic updates, and public Google Play releases.',
-          ] as const,
-        ]
+          ],
+        ] as const)
       : []),
   ]
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const i = ids.indexOf(active)
+    const n = ids.length
+    const next = {
+      ArrowDown: (i + 1) % n,
+      ArrowRight: (i + 1) % n,
+      ArrowUp: (i - 1 + n) % n,
+      ArrowLeft: (i - 1 + n) % n,
+      Home: 0,
+      End: n - 1,
+    }[e.key]
+    if (next === undefined) return
+    e.preventDefault()
+    hapticSelection()
+    setChoice(ids[next]!)
+    refs.current[ids[next]!]?.focus()
+  }
   const cta =
     active === 'direct'
-      ? isIos
+      ? ios
         ? 'Open AppDrop'
         : 'Download for Android'
       : active === 'mac'
         ? IS_MAC && p.onOpenNearby
           ? 'Install to nearby device'
           : 'Get Disposabl for Mac'
-        : isIos
-          ? 'Open TestFlight'
-          : 'Open Google Play'
-  const runCta = () => {
-    hapticSelection()
-    if (active === 'direct') return void openExternalUrl(isIos ? APPDROP_URL : binUrl)
-    if (active === 'mac') {
-      if (IS_MAC && p.onOpenNearby) {
-        p.onOpenChange(false)
-        p.onOpenNearby()
-      } else void openExternalUrl(MAC_URL)
-      return
-    }
-    if (storeUrl) void openExternalUrl(storeUrl)
-  }
+        : storeOpen
 
   return (
     <ModalShell
       open={p.open}
       onOpenChange={p.onOpenChange}
-      ariaLabel={`Install ${p.app.name} on ${isIos ? 'iPhone' : 'Android'}`}
-      title={`Install on ${isIos ? 'iPhone' : 'Android'}`}
+      ariaLabel={`Install ${p.app.name} on ${ios ? 'iPhone' : 'Android'}`}
+      title={`Install on ${ios ? 'iPhone' : 'Android'}`}
       leading={<PlatformIcon platform={p.kind} size={22} />}
     >
       <p className="m-0 text-sm leading-relaxed text-muted-foreground">
-        Pick how you want to put this app on your {isIos ? 'iPhone' : 'Android phone'}.
+        Pick how you want to put this app on your {ios ? 'iPhone' : 'Android phone'}.
       </p>
       <div role="radiogroup" aria-label="Install method" className="flex flex-col gap-2">
         {opts.map(([id, title, badge, sub]) => {
@@ -229,56 +207,57 @@ function MobileInstallModal(p: {
           <QrVectorView value={binUrl} size={108} />
           <div className="flex min-w-[150px] flex-1 flex-col gap-2">
             <span className="text-xs leading-relaxed text-muted-foreground">
-              {isIos
+              {ios
                 ? 'Download the build file or copy its link to upload in AppDrop.'
                 : 'Scan this QR code on your Android phone to install right away.'}
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
-              {isIos ? (
-                <ActionBtn
-                  className="min-h-11 sm:min-h-8"
-                  onClick={() => void openExternalUrl(binUrl)}
-                >
-                  <Glyph name="download" size={13} />
+              {ios ? (
+                <ActionBtn compact icon="download" onClick={() => void openExternalUrl(binUrl)}>
                   Download build
                 </ActionBtn>
               ) : null}
               <ActionBtn
-                className="min-h-11 sm:min-h-8"
+                compact
+                icon="copy"
                 aria-label="Copy install link"
                 onClick={() => copy(binUrl, 'Install link copied')}
               >
-                <Glyph name="copy" size={13} />
                 Copy link
               </ActionBtn>
             </div>
           </div>
         </div>
       ) : null}
-      <Button
-        type="button"
-        className={`${BRAND_BTN} mt-1 min-h-11 w-full sm:min-h-11`}
-        onClick={runCta}
+      <ActionBtn
+        brand
+        className="mt-1 min-h-11 w-full sm:min-h-11"
+        endIcon="chevron-right"
+        onClick={() => {
+          hapticSelection()
+          if (active === 'direct') void openExternalUrl(ios ? APPDROP_URL : binUrl)
+          else if (active === 'mac') {
+            if (IS_MAC && p.onOpenNearby) {
+              p.onOpenChange(false)
+              p.onOpenNearby()
+            } else void openExternalUrl(MAC_URL)
+          } else if (storeUrl) void openExternalUrl(storeUrl)
+        }}
       >
         {cta}
-        <Glyph name="chevron-right" size={14} />
-      </Button>
+      </ActionBtn>
     </ModalShell>
   )
 }
 
-export const IosInstallModal = (p: Omit<Parameters<typeof MobileInstallModal>[0], 'kind'>) => (
+export const IosInstallModal = (p: Omit<InstallProps, 'kind'>) => (
   <MobileInstallModal {...p} kind="ios" />
 )
-export const AndroidInstallModal = (p: Omit<Parameters<typeof MobileInstallModal>[0], 'kind'>) => (
+export const AndroidInstallModal = (p: Omit<InstallProps, 'kind'>) => (
   <MobileInstallModal {...p} kind="android" />
 )
 
-export function QrShareModal(p: {
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  app: AppItem
-}) {
+export function QrShareModal(p: AppModalProps) {
   const { showToast } = useWorkspaceActions()
   const copy = useCopyToast()
   const [target, setTarget] = useState<'web' | 'ios' | 'android'>('web')
@@ -291,15 +270,13 @@ export function QrShareModal(p: {
         : resolveBinaryArtifactUrl(p.app, eff),
     [p.app, eff],
   )
-
   const share = async () => {
     hapticSelection()
-    const items: Array<{ type: 'text' | 'url'; value: string }> = [
-      ...(p.app.name.trim() ? [{ type: 'text' as const, value: p.app.name.trim() }] : []),
-      { type: 'url', value: url },
-    ]
     try {
-      await One.Share.share(items)
+      await One.Share.share([
+        ...(p.app.name.trim() ? [{ type: 'text' as const, value: p.app.name.trim() }] : []),
+        { type: 'url', value: url },
+      ])
     } catch (e) {
       if (typeof e === 'object' && e !== null && 'code' in e && String(e.code) === 'E_SHARE_BUSY')
         return
@@ -311,7 +288,6 @@ export function QrShareModal(p: {
       }
     }
   }
-
   return (
     <ModalShell
       open={p.open}
@@ -343,15 +319,14 @@ export function QrShareModal(p: {
             <Glyph name="share" size={14} />
             Share
           </Button>
-          <Button
-            type="button"
+          <ActionBtn
             variant="secondary"
+            icon="copy"
             className="min-h-11 sm:min-h-10"
             onClick={() => copy(url, 'Link copied')}
           >
-            <Glyph name="copy" size={14} />
             Copy
-          </Button>
+          </ActionBtn>
           <IconBtn
             icon="external"
             size={15}

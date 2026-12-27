@@ -1,18 +1,15 @@
-import { plans, topups } from '../../../payments'
 import { Head } from 'one'
+import { plans, topups } from '../../../payments'
 import { DisposablMark } from '../components/design/Brand'
 import {
   PUB_ACCENT_CTA_CLASS,
-  PUB_H1_CLASS,
-  PUB_HERO_CLASS,
   PUB_SECONDARY_CTA_CLASS,
-  PUB_SUBTITLE_CLASS,
+  PublicHero,
   PublicPageShell,
 } from '../components/home/PublicPageShell'
 
 export default function PricingPage() {
   const topup = topups[0]
-
   return (
     <>
       <Head>
@@ -23,13 +20,12 @@ export default function PricingPage() {
         />
       </Head>
       <PublicPageShell activePage="pricing">
-        <section className={PUB_HERO_CLASS}>
-          <h1 className={PUB_H1_CLASS}>Simple credit plans</h1>
-          <p className={PUB_SUBTITLE_CLASS}>One balance across iPhone, Android, Mac, and the web</p>
-        </section>
-
+        <PublicHero
+          title="Simple credit plans"
+          subtitle="One balance across iPhone, Android, Mac, and the web"
+        />
         <section
-          className="w-full max-w-[760px] mx-auto grid grid-cols-[repeat(auto-fit,minmax(min(290px,100%),1fr))] gap-5"
+          className="mx-auto grid w-full max-w-[760px] grid-cols-[repeat(auto-fit,minmax(min(290px,100%),1fr))] gap-5"
           aria-label="Monthly plans"
         >
           {plans.map((plan) => {
@@ -37,9 +33,7 @@ export default function PricingPage() {
             return (
               <div
                 key={plan.id}
-                className={`p-6 rounded-2xl bg-ds-surface border flex flex-col gap-5 ${
-                  isPro ? 'border-ds-border-strong' : 'border-ds-border'
-                }`}
+                className={`flex flex-col gap-5 rounded-2xl border bg-ds-surface p-6 ${isPro ? 'border-ds-border-strong' : 'border-ds-border'}`}
               >
                 <div className="flex flex-row items-baseline justify-between gap-3">
                   <div className="inline-flex items-center gap-[9px]">
@@ -52,19 +46,16 @@ export default function PricingPage() {
                     <span className="text-xs font-medium text-ds-accent">Recommended</span>
                   ) : null}
                 </div>
-
                 <div className="flex flex-row items-baseline gap-1">
-                  <span className="font-display text-5xl font-medium tracking-[-0.025em] leading-none tabular-nums text-ds-ink">
+                  <span className="font-display text-5xl leading-none font-medium tracking-[-0.025em] text-ds-ink tabular-nums">
                     ${plan.dollars}
                   </span>
                   <span className="text-sm text-ds-ink-muted">/ month</span>
                 </div>
-
-                <p className="m-0 text-sm leading-[1.55] text-ds-ink-secondary tabular-nums flex-1">
+                <p className="m-0 flex-1 text-sm leading-[1.55] text-ds-ink-secondary tabular-nums">
                   {plan.credits.toLocaleString()} credits every month for building, previewing, and
                   shipping apps
                 </p>
-
                 <a href="/login" className={isPro ? PUB_ACCENT_CTA_CLASS : PUB_SECONDARY_CTA_CLASS}>
                   Choose {plan.name}
                 </a>
@@ -72,10 +63,9 @@ export default function PricingPage() {
             )
           })}
         </section>
-
         {topup ? (
           <section
-            className="w-full max-w-[760px] mx-auto py-5 border-y border-ds-border flex flex-row flex-wrap items-center justify-between gap-x-5 gap-y-3"
+            className="mx-auto flex w-full max-w-[760px] flex-row flex-wrap items-center justify-between gap-x-5 gap-y-3 border-y border-ds-border py-5"
             aria-label="One-time credit pack"
           >
             <div className="flex flex-col gap-1">
@@ -89,7 +79,6 @@ export default function PricingPage() {
             </a>
           </section>
         ) : null}
-
         <p className="mx-auto my-0 max-w-[560px] text-center text-sm leading-[1.55] text-ds-ink-muted">
           Credits pay for AI builds, live previews, and instant updates on every device. Cancel or
           switch plans anytime.

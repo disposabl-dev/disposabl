@@ -3,16 +3,7 @@ import { extractAppleKeyIdFromFilename, extractGoogleFromJson } from '../../lib/
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { ActionBtn, ErrorText, INPUT_CLS, TextField } from './SettingRow'
 
-const FILE_CLS =
-  'inline-flex cursor-pointer items-center gap-1 rounded-md border border-input bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-accent'
-
-export type AppleAuthDraft = {
-  teamId: string
-  keyId: string
-  privateKey: string
-  fileName: string
-}
-
+export type AppleAuthDraft = { teamId: string; keyId: string; privateKey: string; fileName: string }
 export type GoogleAuthDraft = {
   clientId: string
   clientSecret: string
@@ -20,61 +11,70 @@ export type GoogleAuthDraft = {
   parseErr: string | null
 }
 
-export const emptyAppleDraft = (
-  saved?: { teamId: string; keyId: string } | null,
-): AppleAuthDraft => ({
-  teamId: saved?.teamId ?? '',
-  keyId: saved?.keyId ?? '',
+export const emptyAppleDraft = (s?: { teamId: string; keyId: string } | null): AppleAuthDraft => ({
+  teamId: s?.teamId ?? '',
+  keyId: s?.keyId ?? '',
   privateKey: '',
   fileName: '',
 })
-
 export const emptyGoogleDraft = (clientId = ''): GoogleAuthDraft => ({
   clientId,
   clientSecret: '',
   json: '',
   parseErr: null,
 })
-
 export const clearAppleSecret = (d: AppleAuthDraft): AppleAuthDraft => ({
   ...d,
   privateKey: '',
   fileName: '',
 })
-
 export const clearGoogleSecret = (d: GoogleAuthDraft): GoogleAuthDraft => ({
   ...d,
   clientSecret: '',
   json: '',
   parseErr: null,
 })
-
 export const buildApplePayload = (
   d: AppleAuthDraft,
-  saved?: { teamId: string; keyId: string } | null,
+  s?: { teamId: string; keyId: string } | null,
 ) => ({
-  teamId: (d.teamId || saved?.teamId || '').trim() || undefined,
-  keyId: (d.keyId || saved?.keyId || '').trim() || undefined,
+  teamId: (d.teamId || s?.teamId || '').trim() || undefined,
+  keyId: (d.keyId || s?.keyId || '').trim() || undefined,
   privateKey: d.privateKey.trim() || undefined,
   fileName: d.fileName || undefined,
 })
-
 export const buildGooglePayload = (d: GoogleAuthDraft) => ({
   clientId: d.clientId.trim() || undefined,
   clientSecret: d.clientSecret.trim() || undefined,
   clientSecretJson: d.json.trim() || undefined,
 })
 
-async function pickFile(e: { target: unknown }) {
-  const el = e.target as { files?: ArrayLike<File>; value?: string } | null
-  const file = el?.files?.[0]
-  if (!file) return null
-  const text = await file.text()
-  if (el) el.value = ''
-  return { name: file.name, text }
-}
+export const FileUploadBtn = (p: {
+  label: string
+  accept: string
+  onPick: (f: { name: string; text: string }) => void
+}) =>
+  platform === 'web' ? (
+    <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-input bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-accent">
+      <span>{p.label}</span>
+      <input
+        type="file"
+        accept={p.accept}
+        className="hidden"
+        onChange={(e) => {
+          const el = e.target as { files?: ArrayLike<File>; value?: string } | null
+          const file = el?.files?.[0]
+          if (!file) return
+          void file.text().then((text) => {
+            if (el) el.value = ''
+            p.onPick({ name: file.name, text })
+          })
+        }}
+      />
+    </label>
+  ) : null
 
-function FileArea(p: {
+export const FileArea = (p: {
   label: string
   btn: string
   accept: string
@@ -83,60 +83,23 @@ function FileArea(p: {
   value: string
   onChange: (v: string) => void
   onPick: (f: { name: string; text: string }) => void
-}) {
-  return (
-    <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-      <div className="flex items-center justify-between gap-2">
-        <span>{p.label}</span>
-        {platform === 'web' ? (
-          <label className={FILE_CLS}>
-            <span>{p.btn}</span>
-            <input
-              type="file"
-              accept={p.accept}
-              className="hidden"
-              onChange={(e) => void pickFile(e).then((f) => f && p.onPick(f))}
-            />
-          </label>
-        ) : null}
-      </div>
-      <textarea
-        className={cn(INPUT_CLS, 'min-h-16 resize-none')}
-        rows={p.rows}
-        placeholder={p.placeholder}
-        value={p.value}
-        onChange={(e) => p.onChange(e.target.value)}
-      />
-    </div>
-  )
-}
-
-function Footer(p: {
-  canRm: boolean
-  busy?: boolean
-  disabled?: boolean
-  label: string
-  busyLbl?: string
-  onRm?: () => void
-  onSave: () => void
-}) {
-  return (
+}) => (
+  <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
     <div className="flex items-center justify-between gap-2">
-      {p.canRm && p.onRm ? (
-        <ActionBtn danger disabled={p.busy} onClick={p.onRm}>
-          Remove
-        </ActionBtn>
-      ) : (
-        <span />
-      )}
-      <ActionBtn variant="default" disabled={p.busy || p.disabled} onClick={p.onSave}>
-        {p.busy ? (p.busyLbl ?? 'Saving…') : p.label}
-      </ActionBtn>
+      <span>{p.label}</span>
+      <FileUploadBtn label={p.btn} accept={p.accept} onPick={p.onPick} />
     </div>
-  )
-}
+    <textarea
+      className={cn(INPUT_CLS, 'min-h-16 resize-none')}
+      rows={p.rows}
+      placeholder={p.placeholder}
+      value={p.value}
+      onChange={(e) => p.onChange(e.target.value)}
+    />
+  </div>
+)
 
-type CommonProps = {
+export type AuthProviderEditorProps = {
   saveLabel: string
   savingLabel?: string
   disabled?: boolean
@@ -145,24 +108,21 @@ type CommonProps = {
   error?: string | null
   onSave?: () => Promise<boolean | void> | void
   onRemove?: () => Promise<void>
-}
-
-export type AuthProviderEditorProps = CommonProps &
-  (
-    | {
-        provider: 'apple'
-        saved?: { teamId: string; keyId: string } | null
-        draft: AppleAuthDraft
-        onDraftChange: (updater: (prev: AppleAuthDraft) => AppleAuthDraft) => void
-      }
-    | {
-        provider: 'google'
-        hasSaved?: boolean
-        secretPlaceholder?: string
-        draft: GoogleAuthDraft
-        onDraftChange: (updater: (prev: GoogleAuthDraft) => GoogleAuthDraft) => void
-      }
-  )
+} & (
+  | {
+      provider: 'apple'
+      saved?: { teamId: string; keyId: string } | null
+      draft: AppleAuthDraft
+      onDraftChange: (u: (prev: AppleAuthDraft) => AppleAuthDraft) => void
+    }
+  | {
+      provider: 'google'
+      hasSaved?: boolean
+      secretPlaceholder?: string
+      draft: GoogleAuthDraft
+      onDraftChange: (u: (prev: GoogleAuthDraft) => GoogleAuthDraft) => void
+    }
+)
 
 export function AuthProviderEditor(p: AuthProviderEditorProps) {
   if (p.demoNote && p.provider === 'google')
@@ -174,8 +134,23 @@ export function AuthProviderEditor(p: AuthProviderEditorProps) {
       p.onDraftChange((d) => ({ ...d, parseErr: null }))
     void p.onSave()
   }
+  const footer = (canRm: boolean) => (
+    <div className="flex items-center justify-between gap-2">
+      {canRm && p.onRemove ? (
+        <ActionBtn danger disabled={p.busy} onClick={() => void p.onRemove!()}>
+          Remove
+        </ActionBtn>
+      ) : (
+        <span />
+      )}
+      <ActionBtn variant="default" disabled={p.busy || p.disabled} onClick={save}>
+        {p.busy ? (p.savingLabel ?? 'Saving…') : p.saveLabel}
+      </ActionBtn>
+    </div>
+  )
 
   if (p.provider === 'apple') {
+    const patch = (u: Partial<AppleAuthDraft>) => p.onDraftChange((d) => ({ ...d, ...u }))
     return (
       <>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -185,7 +160,7 @@ export function AuthProviderEditor(p: AuthProviderEditorProps) {
             upper
             disabled={p.disabled}
             value={p.draft.teamId}
-            onChange={(teamId) => p.onDraftChange((d) => ({ ...d, teamId }))}
+            onChange={(teamId) => patch({ teamId })}
           />
           <TextField
             label="Key ID"
@@ -193,7 +168,7 @@ export function AuthProviderEditor(p: AuthProviderEditorProps) {
             upper
             disabled={p.disabled}
             value={p.draft.keyId}
-            onChange={(keyId) => p.onDraftChange((d) => ({ ...d, keyId }))}
+            onChange={(keyId) => patch({ keyId })}
           />
         </div>
         {p.demoNote ? (
@@ -207,27 +182,18 @@ export function AuthProviderEditor(p: AuthProviderEditorProps) {
               rows={3}
               placeholder="-----BEGIN PRIVATE KEY-----"
               value={p.draft.privateKey}
-              onChange={(privateKey) => p.onDraftChange((d) => ({ ...d, privateKey }))}
-              onPick={({ name, text }) => {
-                const kid = extractAppleKeyIdFromFilename(name)
+              onChange={(privateKey) => patch({ privateKey })}
+              onPick={({ name, text }) =>
                 p.onDraftChange((d) => ({
                   ...d,
                   fileName: name,
                   privateKey: text.trim(),
-                  keyId: kid ?? d.keyId,
+                  keyId: extractAppleKeyIdFromFilename(name) ?? d.keyId,
                 }))
-              }}
+              }
             />
             <ErrorText error={p.error} />
-            <Footer
-              canRm={Boolean(p.saved)}
-              busy={p.busy}
-              disabled={p.disabled}
-              label={p.saveLabel}
-              busyLbl={p.savingLabel}
-              onRm={p.onRemove ? () => void p.onRemove!() : undefined}
-              onSave={save}
-            />
+            {footer(Boolean(p.saved))}
           </>
         )}
       </>
@@ -250,12 +216,14 @@ export function AuthProviderEditor(p: AuthProviderEditorProps) {
             json: raw,
             parseErr: strict
               ? 'Could not find web.client_id and web.client_secret in this JSON file.'
-              : !raw.trim()
-                ? null
-                : d.parseErr,
+              : raw.trim()
+                ? d.parseErr
+                : null,
           },
     )
   }
+  const patchG = (u: Partial<GoogleAuthDraft>) =>
+    p.onDraftChange((d) => ({ ...d, ...u, parseErr: null }))
 
   return (
     <>
@@ -273,27 +241,17 @@ export function AuthProviderEditor(p: AuthProviderEditorProps) {
         label="Client ID"
         placeholder="1234567890-xxx.apps.googleusercontent.com"
         value={p.draft.clientId}
-        onChange={(clientId) => p.onDraftChange((d) => ({ ...d, clientId, parseErr: null }))}
+        onChange={(clientId) => patchG({ clientId })}
       />
       <TextField
         label="Client Secret"
         type="password"
         placeholder={p.secretPlaceholder ?? 'GOCSPX-…'}
         value={p.draft.clientSecret}
-        onChange={(clientSecret) =>
-          p.onDraftChange((d) => ({ ...d, clientSecret, parseErr: null }))
-        }
+        onChange={(clientSecret) => patchG({ clientSecret })}
       />
       <ErrorText error={p.error ?? p.draft.parseErr} />
-      <Footer
-        canRm={Boolean(p.hasSaved)}
-        busy={p.busy}
-        disabled={p.disabled}
-        label={p.saveLabel}
-        busyLbl={p.savingLabel}
-        onRm={p.onRemove ? () => void p.onRemove!() : undefined}
-        onSave={save}
-      />
+      {footer(Boolean(p.hasSaved))}
     </>
   )
 }

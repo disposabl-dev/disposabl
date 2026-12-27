@@ -1,9 +1,10 @@
 import { Dialog, SafeArea, Scroll } from 'one/ui'
 import type { ReactNode } from 'react'
 import { cn } from '@disposabl/kit/client/ui/utils'
+import type { AppItem } from '../../lib/types'
 import { ModalClose } from '../ui/modal-close'
 
-const SCROLL = { flex: 1, minHeight: 0 } as const
+export type AppModalProps = { open: boolean; onOpenChange: (o: boolean) => void; app: AppItem }
 const W = {
   sm: 'w-[min(480px,calc(100%-2rem))]',
   md: 'w-[min(520px,calc(100%-2rem))]',
@@ -73,7 +74,7 @@ export function ModalShell(p: {
               className="flex min-h-0 flex-1 flex-col overflow-hidden"
             >
               {header}
-              <Scroll style={SCROLL} keyboardDismissMode="interactive">
+              <Scroll style={{ flex: 1, minHeight: 0 }} keyboardDismissMode="interactive">
                 <div className="flex flex-col gap-4 px-5 pb-6">{p.children}</div>
               </Scroll>
               {p.footer ? (

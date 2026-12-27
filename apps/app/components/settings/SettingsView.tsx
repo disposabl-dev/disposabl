@@ -1,5 +1,6 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { useEffect, useState } from 'react'
+import { Badge } from '@disposabl/kit/client/ui'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { plans } from '../../../../payments'
 import { hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
@@ -20,23 +21,19 @@ import {
 } from '../shared/AuthProviderEditor'
 import { ActionBtn, SettingRow, SettingSection, useBusyTask } from '../shared/SettingRow'
 import { useWorkspace } from '../shell/WorkspaceContext'
-import { Badge } from '@disposabl/kit/client/ui'
 import { ApnsCredentialsForm } from './ApnsCredentialsForm'
 
 export type SettingsFocusSection = 'overview' | 'apple' | 'google' | 'googleCloud' | 'apns'
-type Conn = ReturnType<typeof useQuery<typeof api.connections.index.get>>
-type SaveFn = ReturnType<typeof useAction<typeof api.connections.index.save>>
-type DiscFn = ReturnType<typeof useMutation<typeof api.connections.index.disconnect>>
+type Props = { initialSection?: SettingsFocusSection; embeddedPage?: boolean }
+type LiveProps = Props & {
+  liveMode: boolean
+  conn?: ReturnType<typeof useQuery<typeof api.connections.index.get>>
+  save?: ReturnType<typeof useAction<typeof api.connections.index.save>>
+  disc?: ReturnType<typeof useMutation<typeof api.connections.index.disconnect>>
+}
 type EdKey = 'apple' | 'google' | 'apns'
 
-function SettingsContent(p: {
-  liveMode: boolean
-  initialSection?: SettingsFocusSection
-  embeddedPage?: boolean
-  conn?: Conn
-  save?: SaveFn
-  disc?: DiscFn
-}) {
+function SettingsContent(p: LiveProps) {
   const ws = useWorkspace()
   const { value: scheme, set: setScheme, canToggle } = useAppScheme()
   const { isBusy, errs, setErr, run } = useBusyTask<'apple' | 'google'>()
@@ -46,7 +43,6 @@ function SettingsContent(p: {
       : null,
   )
   const [pendingGc, setPendingGc] = useState<{ url: string; prev?: number } | null>(null)
-  const [gcOp, setGcOp] = useState<'connect' | 'disconnect' | null>(null)
 
   const planName = ws.activePlan
     ? (plans.find((x) => x.id === ws.activePlan)?.name ?? ws.activePlan)
@@ -55,46 +51,37 @@ function SettingsContent(p: {
   const google = p.conn?.googleAuth ?? null
   const gc = p.conn?.googleCloud ?? null
   const apns = p.conn?.apns ?? null
-
   const [appleDraft, setAppleDraft] = useState<AppleAuthDraft>(() => emptyAppleDraft(apple))
   const [googleDraft, setGoogleDraft] = useState<GoogleAuthDraft>(() =>
     emptyGoogleDraft(google?.clientId),
   )
 
-  const appleTeamId = apple?.teamId
-  const appleKeyId = apple?.keyId
   useEffect(() => {
-    if (!appleTeamId && !appleKeyId) return
-    setAppleDraft((d) =>
-      d.teamId && d.keyId
-        ? d
-        : { ...d, teamId: d.teamId || appleTeamId || '', keyId: d.keyId || appleKeyId || '' },
-    )
-  }, [appleTeamId, appleKeyId])
-
+    if (apple?.teamId || apple?.keyId)
+      setAppleDraft((d) =>
+        d.teamId && d.keyId
+          ? d
+          : { ...d, teamId: d.teamId || apple.teamId || '', keyId: d.keyId || apple.keyId || '' },
+      )
+  }, [apple?.teamId, apple?.keyId])
   useEffect(() => {
-    if (!google?.clientId) return
-    setGoogleDraft((d) => (d.clientId ? d : { ...d, clientId: google.clientId }))
+    if (google?.clientId)
+      setGoogleDraft((d) => (d.clientId ? d : { ...d, clientId: google.clientId }))
   }, [google?.clientId])
 
   const connect = (prov: 'github' | 'convex' | 'googleCloud') =>
     p.liveMode &&
-    void run(prov, async () => {
-      if (prov === 'googleCloud') setGcOp('connect')
-      try {
-        hapticSelection()
-        const flow = await ws.connectProvider(prov)
-        if (flow?.url) {
-          if (prov === 'googleCloud') setPendingGc({ url: flow.url, prev: gc?.connectedAt })
-          await openExternalUrl(flow.url)
-        } else
-          ws.showToast(
-            `Sign in first to connect ${prov === 'github' ? 'GitHub' : prov === 'convex' ? 'Convex' : 'Google Cloud'}`,
-            'neutral',
-          )
-      } finally {
-        if (prov === 'googleCloud') setGcOp(null)
-      }
+    void run(prov === 'googleCloud' ? 'gc:connect' : prov, async () => {
+      hapticSelection()
+      const flow = await ws.connectProvider(prov)
+      if (flow?.url) {
+        if (prov === 'googleCloud') setPendingGc({ url: flow.url, prev: gc?.connectedAt })
+        await openExternalUrl(flow.url)
+      } else
+        ws.showToast(
+          `Sign in first to connect ${prov === 'github' ? 'GitHub' : prov === 'convex' ? 'Convex' : 'Google Cloud'}`,
+          'neutral',
+        )
     })
 
   const disconnect = (
@@ -104,20 +91,15 @@ function SettingsContent(p: {
   ) =>
     p.disc &&
     run(
-      errSlot ?? slot,
+      slot === 'googleCloud' ? 'gc:disconnect' : (errSlot ?? slot),
       async () => {
-        if (slot === 'googleCloud') setGcOp('disconnect')
-        try {
-          hapticSelection()
-          await p.disc!({ slot })
-          if (slot === 'googleCloud') setPendingGc(null)
-          if (slot === 'appleAuth') setAppleDraft(emptyAppleDraft(null))
-          if (slot === 'googleAuth') setGoogleDraft(emptyGoogleDraft())
-          if (errSlot) setOpenEd(null)
-          ws.showToast(`${lbl} disconnected`, 'neutral')
-        } finally {
-          if (slot === 'googleCloud') setGcOp(null)
-        }
+        hapticSelection()
+        await p.disc!({ slot })
+        if (slot === 'googleCloud') setPendingGc(null)
+        if (slot === 'appleAuth') setAppleDraft(emptyAppleDraft(null))
+        if (slot === 'googleAuth') setGoogleDraft(emptyGoogleDraft())
+        if (errSlot) setOpenEd(null)
+        ws.showToast(`${lbl} disconnected`, 'neutral')
       },
       { slot: errSlot },
     )
@@ -162,6 +144,24 @@ function SettingsContent(p: {
       </ActionBtn>
     </>
   )
+  const authBase = (
+    k: 'apple' | 'google',
+    saveLabel: string,
+    demoNote: string,
+    discSlot: 'appleAuth' | 'googleAuth',
+    discLbl: string,
+  ) => ({
+    saveLabel,
+    disabled: !p.liveMode,
+    demoNote: p.liveMode ? undefined : demoNote,
+    busy: isBusy(k),
+    error: errs[k],
+    onSave: () => saveAuth(k),
+    onRemove: async () => {
+      await disconnect(discSlot, discLbl, k)
+    },
+  })
+  const gcBusy = isBusy('gc:connect') || isBusy('gc:disconnect')
 
   return (
     <div
@@ -184,8 +184,7 @@ function SettingsContent(p: {
               Sign in
             </ActionBtn>
           ) : ws.onOpenSettings ? (
-            <ActionBtn onClick={ws.onOpenSettings}>
-              <Glyph name="user" size={14} />
+            <ActionBtn icon="user" onClick={ws.onOpenSettings}>
               {ws.userLabel ? 'Account' : 'Sign in'}
             </ActionBtn>
           ) : null}
@@ -253,7 +252,7 @@ function SettingsContent(p: {
 
       <SettingSection label="Sign-In Defaults">
         <SettingRow
-          icon={<PlatformIcon platform="ios" size={18} monochrome />}
+          icon={<PlatformIcon platform="ios" size={18} />}
           title="Sign in with Apple"
           subtitle={
             apple
@@ -268,19 +267,13 @@ function SettingsContent(p: {
               saved={apple}
               draft={appleDraft}
               onDraftChange={setAppleDraft}
-              saveLabel="Save Apple connection"
-              disabled={!p.liveMode}
-              demoNote={
-                p.liveMode
-                  ? undefined
-                  : 'Sign in to save encrypted Apple Sign-In defaults across your apps.'
-              }
-              busy={isBusy('apple')}
-              error={errs.apple}
-              onSave={() => saveAuth('apple')}
-              onRemove={async () => {
-                await disconnect('appleAuth', 'Apple Sign-In', 'apple')
-              }}
+              {...authBase(
+                'apple',
+                'Save Apple connection',
+                'Sign in to save encrypted Apple Sign-In defaults across your apps.',
+                'appleAuth',
+                'Apple Sign-In',
+              )}
             />
           ) : null}
         </SettingRow>
@@ -300,19 +293,13 @@ function SettingsContent(p: {
               hasSaved={Boolean(google)}
               draft={googleDraft}
               onDraftChange={setGoogleDraft}
-              saveLabel="Save Google connection"
-              disabled={!p.liveMode}
-              demoNote={
-                p.liveMode
-                  ? undefined
-                  : 'Sign in to upload Google Cloud client_secret.json or enter Client ID & Secret.'
-              }
-              busy={isBusy('google')}
-              error={errs.google}
-              onSave={() => saveAuth('google')}
-              onRemove={async () => {
-                await disconnect('googleAuth', 'Google OAuth', 'google')
-              }}
+              {...authBase(
+                'google',
+                'Save Google connection',
+                'Sign in to upload Google Cloud client_secret.json or enter Client ID & Secret.',
+                'googleAuth',
+                'Google OAuth',
+              )}
             />
           ) : null}
         </SettingRow>
@@ -321,7 +308,7 @@ function SettingsContent(p: {
       {p.liveMode ? (
         <SettingSection label="Push Notifications">
           <SettingRow
-            icon={<PlatformIcon platform="android" size={18} monochrome />}
+            icon={<PlatformIcon platform="android" size={18} />}
             title="Google Cloud"
             subtitle={gc ? gc.email : 'Android push provisioning via Firebase Cloud Messaging'}
             trailing={
@@ -329,24 +316,18 @@ function SettingsContent(p: {
                 {gc ? (
                   <ActionBtn
                     danger
-                    disabled={isBusy('googleCloud')}
+                    disabled={gcBusy}
                     onClick={() => void disconnect('googleCloud', 'Google Cloud')}
                   >
-                    {isBusy('googleCloud') && gcOp === 'disconnect'
-                      ? 'Disconnecting…'
-                      : 'Disconnect'}
+                    {isBusy('gc:disconnect') ? 'Disconnecting…' : 'Disconnect'}
                   </ActionBtn>
                 ) : null}
                 <ActionBtn
                   variant={gc ? 'outline' : 'default'}
-                  disabled={isBusy('googleCloud')}
+                  disabled={gcBusy}
                   onClick={() => connect('googleCloud')}
                 >
-                  {isBusy('googleCloud') && gcOp === 'connect'
-                    ? 'Opening…'
-                    : gc
-                      ? 'Reconnect'
-                      : 'Connect'}
+                  {isBusy('gc:connect') ? 'Opening…' : gc ? 'Reconnect' : 'Connect'}
                 </ActionBtn>
               </>
             }
@@ -358,6 +339,7 @@ function SettingsContent(p: {
                 </span>
                 <ActionBtn
                   variant="default"
+                  endIcon="external"
                   className="self-start"
                   onClick={() => {
                     hapticSelection()
@@ -365,13 +347,12 @@ function SettingsContent(p: {
                   }}
                 >
                   Open Google Cloud OAuth
-                  <Glyph name="external" size={13} />
                 </ActionBtn>
               </>
             ) : null}
           </SettingRow>
           <SettingRow
-            icon={<PlatformIcon platform="ios" size={18} monochrome />}
+            icon={<PlatformIcon platform="ios" size={18} />}
             title="Apple Push Notifications (APNs)"
             subtitle={
               apns
@@ -395,34 +376,36 @@ function SettingsContent(p: {
       ) : null}
 
       <SettingSection label="Native Signing & Delivery">
-        <SettingRow
-          icon={<PlatformIcon platform="testflight" size={18} />}
-          title="App Store Connect"
-          subtitle={
-            p.conn?.apple
-              ? `Issuer ${p.conn.apple.issuerId.slice(0, 8)}…${p.conn.apple.macosCert ? ' · macOS signing ready' : ''}`
-              : 'Configure via CLI (disposabl connections save)'
-          }
-          trailing={
-            <Badge variant={p.conn?.apple ? 'success' : 'secondary'}>
-              {p.conn?.apple ? 'Connected' : 'Not set'}
-            </Badge>
-          }
-        />
-        <SettingRow
-          icon={<PlatformIcon platform="google-play" size={18} />}
-          title="Google Play Console"
-          subtitle={
-            p.conn?.play
-              ? p.conn.play.clientEmail
-              : 'Configure via CLI (disposabl connections save)'
-          }
-          trailing={
-            <Badge variant={p.conn?.play ? 'success' : 'secondary'}>
-              {p.conn?.play ? 'Connected' : 'Not set'}
-            </Badge>
-          }
-        />
+        {(
+          [
+            [
+              'testflight',
+              'App Store Connect',
+              p.conn?.apple
+                ? `Issuer ${p.conn.apple.issuerId.slice(0, 8)}…${p.conn.apple.macosCert ? ' · macOS signing ready' : ''}`
+                : 'Configure via CLI (disposabl connections save)',
+              Boolean(p.conn?.apple),
+            ],
+            [
+              'google-play',
+              'Google Play Console',
+              p.conn?.play
+                ? p.conn.play.clientEmail
+                : 'Configure via CLI (disposabl connections save)',
+              Boolean(p.conn?.play),
+            ],
+          ] as const
+        ).map(([plat, title, sub, ok]) => (
+          <SettingRow
+            key={plat}
+            icon={<PlatformIcon platform={plat} size={18} />}
+            title={title}
+            subtitle={sub}
+            trailing={
+              <Badge variant={ok ? 'success' : 'secondary'}>{ok ? 'Connected' : 'Not set'}</Badge>
+            }
+          />
+        ))}
       </SettingSection>
 
       {p.embeddedPage ? (
@@ -432,9 +415,7 @@ function SettingsContent(p: {
             title="Plans & credits"
             subtitle={
               ws.credits !== null ? (
-                <span className="tabular-nums">
-                  {`${planName ? `${planName} · ` : ''}${Math.floor(ws.credits).toLocaleString()} credits`}
-                </span>
+                <span className="tabular-nums">{`${planName ? `${planName} · ` : ''}${Math.floor(ws.credits).toLocaleString()} credits`}</span>
               ) : (
                 'Manage subscription and top-ups'
               )
@@ -470,21 +451,20 @@ function SettingsContent(p: {
   )
 }
 
-function LiveSettingsData(props: {
-  initialSection?: SettingsFocusSection
-  embeddedPage?: boolean
-}) {
+function LiveSettingsData(props: Props) {
   const { isAuthenticated } = useWorkspace()
-  const conn = useQuery(api.connections.index.get, isAuthenticated ? {} : 'skip')
-  const save = useAction(api.connections.index.save)
-  const disc = useMutation(api.connections.index.disconnect)
-  return <SettingsContent {...props} liveMode conn={conn} save={save} disc={disc} />
+  return (
+    <SettingsContent
+      {...props}
+      liveMode
+      conn={useQuery(api.connections.index.get, isAuthenticated ? {} : 'skip')}
+      save={useAction(api.connections.index.save)}
+      disc={useMutation(api.connections.index.disconnect)}
+    />
+  )
 }
 
-export function SettingsView(props: {
-  initialSection?: SettingsFocusSection
-  embeddedPage?: boolean
-}) {
+export function SettingsView(props: Props) {
   const { isDemo } = useWorkspace()
   return canUseLiveConvex() && !isDemo ? (
     <LiveSettingsData {...props} />

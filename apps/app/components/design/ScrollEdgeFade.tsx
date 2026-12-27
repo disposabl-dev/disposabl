@@ -1,14 +1,24 @@
+import { platform } from 'one'
 import { EdgeFade } from 'one/ui'
 import type { ReactNode } from 'react'
 
-type Props = {
+export const ScrollEdgeFade = ({
+  children,
+  top = 16,
+  bottom,
+  style,
+}: {
   children: ReactNode
   top?: number
   bottom?: number
   style?: { flex?: number; minHeight?: number; width?: string | number }
-}
-export const ScrollEdgeFade = ({ children, top = 16, bottom, style }: Props) => (
-  <EdgeFade top={top} bottom={bottom} style={style}>
-    {children}
-  </EdgeFade>
-)
+}) =>
+  platform === 'macos' ? (
+    <div className="flex min-h-0 flex-col" style={style}>
+      {children}
+    </div>
+  ) : (
+    <EdgeFade top={top} bottom={bottom} style={style}>
+      {children}
+    </EdgeFade>
+  )

@@ -1,17 +1,12 @@
-import * as UI from 'one/ui'
+import { platform } from 'one'
+import { ReservedRegions } from 'one/ui'
 import type { ReactNode } from 'react'
 
-export function DuoRootProvider({ children }: { children: ReactNode }) {
-  return (
-    <UI.ReservedRegions.Provider
-      style={{
-        flex: 1,
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: '100dvh',
-      }}
-    >
-      {children}
-    </UI.ReservedRegions.Provider>
+const STYLE = { flex: 1, display: 'flex', flexDirection: 'column', minHeight: '100dvh' } as const
+
+export const DuoRootProvider = ({ children }: { children: ReactNode }) =>
+  platform === 'macos' ? (
+    <div style={STYLE}>{children}</div>
+  ) : (
+    <ReservedRegions.Provider style={STYLE}>{children}</ReservedRegions.Provider>
   )
-}

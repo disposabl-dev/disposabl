@@ -1,14 +1,16 @@
 import { useMutation, useQuery } from 'convex/react'
 import { useEffect, useMemo, useState } from 'react'
+import { Button } from '@disposabl/kit/client/ui'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
 import { hapticSelection } from '../../lib/native'
 import type { AppItem, AppMemberRole, AppVisibility } from '../../lib/types'
 import { appShareUrl } from '../../lib/urlSync'
-import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph } from '../design/Icons'
-import { ModalShell } from '../shared/ModalShell'
+import { ModalShell, type AppModalProps } from '../shared/ModalShell'
 import {
+  AlertBox,
   CopyRow,
   IconBtn,
   radioDotCls,
@@ -17,7 +19,6 @@ import {
   useIsLiveApp,
 } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Button } from '@disposabl/kit/client/ui'
 import { Segmented } from '../ui/segmented'
 
 const VIS: ReadonlyArray<readonly [AppVisibility, string, string, string]> = [
@@ -41,47 +42,9 @@ function LiveShareBody({ app }: { app: AppItem }) {
   useEffect(() => setVis(app.visibility), [app.visibility])
   const shareUrl = useMemo(() => appShareUrl(app._id), [app._id])
 
-  const pickVis = (next: AppVisibility, toast: string) => {
-    if (isBusy('vis') || next === vis) return
-    const prev = vis
-    void run(
-      'vis',
-      async () => {
-        hapticSelection()
-        setVis(next)
-        await updateAppVisibility(app._id, next)
-        showToast(toast, 'success')
-      },
-      { slot: 'main', fallback: 'Could not update visibility.', onError: () => setVis(prev) },
-    )
-  }
-
-  const submitInvite = (e: { preventDefault: () => void }) => {
-    e.preventDefault()
-    const clean = email.trim()
-    if (!clean) return
-    void run(
-      'inv',
-      async () => {
-        hapticSelection()
-        await invite({ appId, email: clean, role })
-        setEmail('')
-        showToast(`Invited ${clean}`, 'success')
-      },
-      { slot: 'main', fallback: 'Could not send invite.' },
-    )
-  }
-
   return (
     <div className="flex flex-col gap-5">
-      {errs.main ? (
-        <div
-          role="alert"
-          className="rounded-xl bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
-        >
-          {errs.main}
-        </div>
-      ) : null}
+      {errs.main ? <AlertBox>{errs.main}</AlertBox> : null}
 
       <section aria-label="App visibility" className="flex flex-col gap-2">
         <span className="text-xs font-semibold text-foreground">Visibility</span>
@@ -100,7 +63,24 @@ function LiveShareBody({ app }: { app: AppItem }) {
                 aria-checked={on}
                 disabled={isBusy('vis')}
                 data-selected={on ? 'true' : undefined}
-                onClick={() => pickVis(val, toast)}
+                onClick={() => {
+                  if (isBusy('vis') || val === vis) return
+                  const prev = vis
+                  void run(
+                    'vis',
+                    async () => {
+                      hapticSelection()
+                      setVis(val)
+                      await updateAppVisibility(app._id, val)
+                      showToast(toast, 'success')
+                    },
+                    {
+                      slot: 'main',
+                      fallback: 'Could not update visibility.',
+                      onError: () => setVis(prev),
+                    },
+                  )
+                }}
                 className={cn(
                   'flex min-h-[52px] w-full cursor-pointer items-center gap-3 border-0 border-b border-border px-2 py-3 text-left hover:bg-accent disabled:opacity-50',
                   on ? 'bg-muted' : 'bg-transparent',
@@ -133,7 +113,24 @@ function LiveShareBody({ app }: { app: AppItem }) {
             Read only shows the app and downloads. Write adds previews and deployments.
           </span>
         </div>
-        <form onSubmit={submitInvite} className="flex flex-col gap-2">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            const clean = email.trim()
+            if (!clean) return
+            void run(
+              'inv',
+              async () => {
+                hapticSelection()
+                await invite({ appId, email: clean, role })
+                setEmail('')
+                showToast(`Invited ${clean}`, 'success')
+              },
+              { slot: 'main', fallback: 'Could not send invite.' },
+            )
+          }}
+          className="flex flex-col gap-2"
+        >
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="email"
@@ -182,7 +179,7 @@ function LiveShareBody({ app }: { app: AppItem }) {
                   icon="close"
                   label={`Remove ${m.email}`}
                   disabled={isBusy(`rm:${m.memberId}`)}
-                  onClick={() => {
+                  onClick={() =>
                     void run(
                       `rm:${m.memberId}`,
                       async () => {
@@ -192,7 +189,7 @@ function LiveShareBody({ app }: { app: AppItem }) {
                       },
                       { slot: 'main', fallback: 'Could not remove member.' },
                     )
-                  }}
+                  }
                 />
               </div>
             ))}
@@ -203,11 +200,7 @@ function LiveShareBody({ app }: { app: AppItem }) {
   )
 }
 
-export function ShareAppModal(p: {
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  app: AppItem
-}) {
+export function ShareAppModal(p: AppModalProps) {
   const live = useIsLiveApp(p.app)
   return (
     <ModalShell

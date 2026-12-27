@@ -2,84 +2,64 @@ import { Android } from 'one/android'
 import { iOS } from 'one/ios'
 import { useEffect, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
-import { Glyph } from '../design/Icons'
 import { MaterialSurface } from '../design/MaterialSurface'
+import { ActionBtn, IconBtn } from '../shared/SettingRow'
 
 export function ProofVideo({ url, label }: { url: string; label?: string }) {
   const safeUrl = /^https?:\/\//i.test(url.trim()) ? url.trim() : null
   const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    setFailed(false)
-  }, [safeUrl])
-
+  useEffect(() => setFailed(false), [safeUrl])
   if (!safeUrl) return null
 
   const openVideo = () => {
     hapticSelection()
     void openExternalUrl(safeUrl)
   }
-
   const isIos = process.env.ONE_PLATFORM === 'ios'
   const isAndroid = process.env.ONE_PLATFORM === 'android'
-
-  if (!isIos && !isAndroid) {
+  if (!isIos && !isAndroid)
     return (
       <button
         type="button"
         onClick={openVideo}
-        className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-ds-border bg-ds-surface-2 px-3.5 py-2.5 text-[13px] font-semibold text-ds-ink hover:bg-ds-hover active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
+        className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-ds-border bg-ds-surface-2 px-3.5 py-2.5 text-[13px] font-semibold text-ds-ink hover:bg-ds-hover active:opacity-80"
       >
         <span>{label ?? 'Verification video'}</span>
         <span className="text-xs text-ds-emerald">Play</span>
       </button>
     )
-  }
 
+  const Player = isIos ? iOS.VideoPlayer : Android.VideoPlayer
   const body = (
     <>
       {failed ? (
-        <div className="flex h-[180px] w-full items-center justify-center bg-ds-surface-2 p-4 box-border">
-          <button
-            type="button"
-            onClick={openVideo}
-            className="inline-flex min-h-11 sm:min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-ds-border bg-ds-surface-2 px-3 text-[13px] font-medium text-ds-ink hover:bg-ds-surface-3 active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
-          >
-            <Glyph name="play" size={14} />
-            <span>Open video externally</span>
-          </button>
+        <div className="box-border flex h-[180px] w-full items-center justify-center bg-ds-surface-2 p-4">
+          <ActionBtn variant="secondary" icon="play" onClick={openVideo}>
+            Open video externally
+          </ActionBtn>
         </div>
-      ) : isIos ? (
-        <iOS.VideoPlayer
-          url={safeUrl}
-          contentFit="contain"
-          onVideoError={() => setFailed(true)}
-          style={{ width: '100%', height: 210, backgroundColor: '#000000' }}
-        />
       ) : (
-        <Android.VideoPlayer
+        <Player
           url={safeUrl}
           contentFit="contain"
           onVideoError={() => setFailed(true)}
           style={{ width: '100%', height: 210, backgroundColor: '#000000' }}
         />
       )}
-      <div className="flex items-center justify-between gap-2 py-1.5 pe-2 ps-3">
+      <div className="flex items-center justify-between gap-2 py-1.5 ps-3 pe-2">
         <span className="text-[12.5px] font-semibold text-ds-ink-secondary">
           {label ?? 'Verification video'}
         </span>
-        <button
-          type="button"
-          aria-label="Open full video"
+        <IconBtn
+          icon="external"
+          size={14.5}
+          label="Open full video"
+          className="sm:h-11 sm:w-11"
           onClick={openVideo}
-          className="inline-flex h-11 w-11 min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-ds-ink-secondary hover:bg-ds-hover hover:text-ds-ink active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
-        >
-          <Glyph name="external" size={14.5} />
-        </button>
+        />
       </div>
     </>
   )
-
   return isAndroid ? (
     <MaterialSurface
       level="low"
