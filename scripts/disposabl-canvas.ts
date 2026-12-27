@@ -171,8 +171,12 @@ const ENV_WITH_PATH = {
   PATH: `${path.join(HOME, ".bun/bin")}:${path.join(HOME, ".local/bin")}:/usr/local/bin:${process.env.PATH ?? ""}`,
 };
 const getFlag = (argv: string[], name: string) => {
-  const i = argv.indexOf(name);
-  return i >= 0 && argv[i + 1] && !argv[i + 1]!.startsWith("--") ? argv[i + 1] : undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a.startsWith(`${name}=`)) return a.slice(name.length + 1) || undefined;
+    if (a === name) return argv[i + 1] && !argv[i + 1]!.startsWith("--") ? argv[i + 1] : undefined;
+  }
+  return undefined;
 };
 const readFirstJson = <T>(paths: string[]): { data: T; file: string } | null => {
   for (const file of paths)
