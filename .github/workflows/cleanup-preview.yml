@@ -1,0 +1,56 @@
+name: Cleanup PR Preview
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      prune_closed_prs:
+        description: 'Delete all preview deployments whose PR suffix is no longer open (requires CONVEX_TEAM_TOKEN or CONVEX_MANAGEMENT_TOKEN)'
+        type: boolean
+        default: false
+      preview_name:
+        description: 'Optional specific Convex preview name to clean up when prune_closed_prs is false'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: write
+
+concurrency:
+  group: cleanup-preview-${{ github.event.pull_request.number || 'dispatch' }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup-convex-preview:
+    name: cleanup-convex-preview
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Clean up Convex PR preview deployment
+        env:
+          CONVEX_DEPLOY_KEY_PREVIEW: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
+          CONVEX_TEAM_TOKEN: ${{ secrets.CONVEX_TEAM_TOKEN }}
+          CONVEX_MANAGEMENT_TOKEN: ${{ secrets.CONVEX_MANAGEMENT_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PREVIEW_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PRUNE_CLOSED_PRS: ${{ github.event_name == 'workflow_dispatch' && inputs.prune_closed_prs == true && 'true' || 'false' }}
+          PREVIEW_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_name || '' }}
+        run: node .github/scripts/cleanup-convex-preview.mjs

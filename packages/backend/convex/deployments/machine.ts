@@ -1,6 +1,6 @@
 import { defineMachine } from "@convex-dev/state-machines";
 import { v } from "convex/values";
-import { components } from "../_generated/api";
+import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { GITHUB_ACTIONS_ISSUER } from "../constants";
 import schema from "../schema";
@@ -36,6 +36,7 @@ export const deploymentMachine = defineMachine(
         START_PENDING: startArgs, START_BUILDING: startArgs, START_SUCCEEDED: { ...startArgs, url: v.optional(v.string()) },
         START_ERRORED: { ...startArgs, errorMessage: v.string() }, START_SKIPPED: startArgs,
         JOB_PROGRESS: jobArgs, JOB_SUCCEEDED: { ...jobArgs, url: v.optional(v.string()) }, JOB_ERRORED: { ...jobArgs, errorMessage: v.string() }, JOB_SKIPPED: jobArgs,
+        PRUNE_ARTIFACTS: {},
       },
     },
     guards: {
@@ -43,13 +44,14 @@ export const deploymentMachine = defineMachine(
       isNewerJob: "Deployment already reached a terminal state for this job.",
       matchesActiveRun: "Upload request does not match the active workflow run.",
       noArtifactsYet: "Upload URLs were already issued for this build.",
+      hasArtifacts: "Deployment has no uploaded artifacts to prune.",
     },
     states: {
       start: {
         on: {
           START_PENDING: { to: "pending", effect: "enterPending", description: "Creates a pending deployment when a GitHub Actions job queues." },
           START_BUILDING: { to: "building", effect: "enterBuilding", description: "Creates a building deployment when an active CI job starts." },
-          START_SUCCEEDED: { to: "success", effect: "enterSuccess", description: "Creates a succeeded deployment when a completed success webhook arrives first." },
+          START_SUCCEEDED: { to: "success", effect: "enterSuccess", job: "scheduleArtifactRetention", description: "Creates a succeeded deployment when a completed success webhook arrives first." },
           START_ERRORED: { to: "error", effect: "enterError", description: "Creates an errored deployment when a failed webhook arrives first." },
           START_SKIPPED: { to: "skipped", effect: "enterSkipped", description: "Creates a skipped deployment when a skipped webhook arrives first." },
         },
@@ -59,7 +61,7 @@ export const deploymentMachine = defineMachine(
         timers: { TIMEOUT: { at: "staleAt", description: "Marks a queued deployment errored if GitHub Actions never reports progress within 2 hours." } },
         on: {
           JOB_PROGRESS: { to: "building", guard: "isFreshOrNewer", effect: "enterBuilding", description: "Moves into building when its CI job starts." },
-          JOB_SUCCEEDED: { to: "success", guard: "isFreshOrNewer", effect: "enterSuccess", description: "Completes directly when the CI job succeeds." },
+          JOB_SUCCEEDED: { to: "success", guard: "isFreshOrNewer", effect: "enterSuccess", job: "scheduleArtifactRetention", description: "Completes directly when the CI job succeeds." },
           JOB_ERRORED: { to: "error", guard: "isFreshOrNewer", effect: "enterError", description: "Records a CI job error directly from pending." },
           JOB_SKIPPED: { to: "skipped", guard: "isFreshOrNewer", effect: "enterSkipped", description: "Marks skipped when the CI job is skipped or cancelled." },
           TIMEOUT: { to: "error", effect: "timeoutPending", description: "Marks errored after waiting 2 hours with no CI update." },
@@ -71,7 +73,7 @@ export const deploymentMachine = defineMachine(
         on: {
           REGISTER_ARTIFACTS: { guard: ["matchesActiveRun", "noArtifactsYet"], effect: "registerArtifacts", description: "Attaches Backblaze B2 artifact metadata for native builds." },
           JOB_PROGRESS: { guard: "isNewerJob", effect: "enterBuilding", description: "Resets artifacts and deadline when a re-run job starts." },
-          JOB_SUCCEEDED: { to: "success", guard: "isFreshOrNewer", effect: "succeedFromBuilding", description: "Publishes the build with its uploaded artifacts or live web URL." },
+          JOB_SUCCEEDED: { to: "success", guard: "isFreshOrNewer", effect: "succeedFromBuilding", job: "scheduleArtifactRetention", description: "Publishes the build with its uploaded artifacts or live web URL." },
           JOB_ERRORED: { to: "error", guard: "isFreshOrNewer", effect: "enterError", description: "Records the failed step and drops incomplete artifacts." },
           JOB_SKIPPED: { to: "skipped", guard: "isFreshOrNewer", effect: "enterSkipped", description: "Marks an interrupted build skipped and drops incomplete artifacts." },
           TIMEOUT: { to: "error", effect: "timeoutBuilding", description: "Marks errored when a build is stuck in progress for over 2 hours." },
@@ -81,16 +83,17 @@ export const deploymentMachine = defineMachine(
         description: "Deployment succeeded and is ready for users.",
         on: {
           JOB_PROGRESS: { to: "building", guard: "isNewerJob", effect: "enterBuilding", description: "Re-enters building for a re-run or newer CI job." },
-          JOB_SUCCEEDED: { guard: "isNewerJob", effect: "enterSuccess", description: "Updates the deployment when a newer CI job succeeds." },
+          JOB_SUCCEEDED: { guard: "isNewerJob", effect: "enterSuccess", job: "scheduleArtifactRetention", description: "Updates the deployment when a newer CI job succeeds." },
           JOB_ERRORED: { to: "error", guard: "isNewerJob", effect: "enterError", description: "Records an error from a newer CI job." },
           JOB_SKIPPED: { to: "skipped", guard: "isNewerJob", effect: "enterSkipped", description: "Marks skipped for a newer CI job." },
+          PRUNE_ARTIFACTS: { guard: "hasArtifacts", effect: "pruneArtifacts", description: "Prunes superseded native build artifacts from Backblaze B2 while keeping the deployment history row." },
         },
       },
       error: {
         description: "CI job failed or timed out; still accepts a late result from the same run or a newer re-run.",
         on: {
           JOB_PROGRESS: { to: "building", guard: "isFreshOrNewer", effect: "enterBuilding", description: "Moves into building when a delayed or re-run job starts." },
-          JOB_SUCCEEDED: { to: "success", guard: "isFreshOrNewer", effect: "enterSuccess", description: "Recovers to success if a late completion or re-run succeeds." },
+          JOB_SUCCEEDED: { to: "success", guard: "isFreshOrNewer", effect: "enterSuccess", job: "scheduleArtifactRetention", description: "Recovers to success if a late completion or re-run succeeds." },
           JOB_ERRORED: { guard: "isFreshOrNewer", effect: "enterError", description: "Updates the error message from a newer or late CI webhook." },
           JOB_SKIPPED: { to: "skipped", guard: "isFreshOrNewer", effect: "enterSkipped", description: "Marks skipped if CI reports skipped after timeout or re-run." },
         },
@@ -99,7 +102,7 @@ export const deploymentMachine = defineMachine(
         description: "Skipped or cancelled in CI; accepts a late terminal result or a newer job.",
         on: {
           JOB_PROGRESS: { to: "building", guard: "isNewerJob", effect: "enterBuilding", description: "Moves into building when a newer CI job runs." },
-          JOB_SUCCEEDED: { to: "success", guard: "isFreshOrNewer", effect: "enterSuccess", description: "Accepts a late success result or a newer successful job." },
+          JOB_SUCCEEDED: { to: "success", guard: "isFreshOrNewer", effect: "enterSuccess", job: "scheduleArtifactRetention", description: "Accepts a late success result or a newer successful job." },
           JOB_ERRORED: { to: "error", guard: "isFreshOrNewer", effect: "enterError", description: "Accepts a late error result or a newer failed job." },
         },
       },
@@ -112,6 +115,7 @@ export const deploymentMachine = defineMachine(
       isNewerJob: (_ctx, { state, event }) => isNewerJob(state, event),
       matchesActiveRun: (_ctx, { state, event }) => state.runId === event.runId,
       noArtifactsYet: (_ctx, { state }) => !state.artifacts?.length,
+      hasArtifacts: (_ctx, { state }) => Boolean(state.artifacts?.length),
     },
     effects: {
       enterPending: async (_ctx, { event }) => ({ kind: "pending", ...meta(event), staleAt: Date.now() + DEPLOYMENT_STALE_TIMEOUT_MS }),
@@ -128,6 +132,26 @@ export const deploymentMachine = defineMachine(
       enterSkipped: async (ctx, { row, state, event }) => { if (state) await dropArtifacts(ctx, row.appId, state); return { kind: "skipped", ...meta(event) }; },
       timeoutPending: async (_ctx, { state }) => ({ kind: "error", ...meta(state), errorMessage: "Timed out waiting for GitHub Actions job to start." }),
       timeoutBuilding: async (ctx, { row, state }) => { await dropArtifacts(ctx, row.appId, state); return { kind: "error", ...meta(state), errorMessage: "Timed out waiting for GitHub Actions job to complete." }; },
+      pruneArtifacts: async (ctx, { row, state }) => {
+        await dropArtifacts(ctx, row.appId, state);
+        return { kind: "success", ...meta(state), ...(state.url !== undefined && { url: state.url }) };
+      },
+    },
+    jobs: {
+      scheduleArtifactRetention: async (ctx, { row, next }) => {
+        if (
+          next.kind === "success" &&
+          row.type === "native" &&
+          (row.platform === "ios" || row.platform === "android" || row.platform === "macos") &&
+          next.artifacts?.length
+        ) {
+          await ctx.scheduler.runAfter(0, internal.deployments.retention.pruneForTarget, {
+            appId: row.appId,
+            ...(row.previewId !== undefined ? { previewId: row.previewId } : {}),
+            platform: row.platform,
+          });
+        }
+      },
     },
   },
 );

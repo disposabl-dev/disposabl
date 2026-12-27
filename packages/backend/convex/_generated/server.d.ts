@@ -62,6 +62,7 @@ type Env = {
   readonly CUBICLE_SNAPSHOT_ID: string | undefined;
   readonly CUBICLE_SSH_PRIVATE_KEY: string | undefined;
   readonly DISPOSABL_SANDBOX_PROVIDER: string | undefined;
+  readonly DISPOSABL_SANDBOX_SNAPSHOT: string | undefined;
   readonly DISPOSABL_SITE_URL: string | undefined;
   readonly FEEDBACK_GITHUB_REPO: string | undefined;
   readonly GITHUB_APP_PRIVATE_KEY: string | undefined;

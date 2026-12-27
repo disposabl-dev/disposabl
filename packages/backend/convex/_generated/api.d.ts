@@ -37,6 +37,7 @@ import type * as deployments_github from "../deployments/github.js";
 import type * as deployments_index from "../deployments/index.js";
 import type * as deployments_internal from "../deployments/internal.js";
 import type * as deployments_machine from "../deployments/machine.js";
+import type * as deployments_retention from "../deployments/retention.js";
 import type * as domains_index from "../domains/index.js";
 import type * as domains_internal from "../domains/internal.js";
 import type * as domains_machine from "../domains/machine.js";
@@ -113,6 +114,7 @@ declare const fullApi: ApiFromModules<{
   "deployments/index": typeof deployments_index;
   "deployments/internal": typeof deployments_internal;
   "deployments/machine": typeof deployments_machine;
+  "deployments/retention": typeof deployments_retention;
   "domains/index": typeof domains_index;
   "domains/internal": typeof domains_internal;
   "domains/machine": typeof domains_machine;

@@ -31,6 +31,7 @@ const app = defineApp({
     BOAT_API_KEY: v.string(), BOAT_WEBHOOK_SECRET: opt,
     // Provider switch: "boat" (legacy default) | "cubicle"
     DISPOSABL_SANDBOX_PROVIDER: opt,
+    DISPOSABL_SANDBOX_SNAPSHOT: opt,
     CUBICLE_API_KEY: opt, CUBICLE_API_URL: opt, CUBICLE_ORG: opt,
     CUBICLE_SNAPSHOT_ID: opt, CUBICLE_SANDBOX_SIZE: opt, CUBICLE_BASE_IMAGE: opt,
     CUBICLE_SSH_PRIVATE_KEY: opt,

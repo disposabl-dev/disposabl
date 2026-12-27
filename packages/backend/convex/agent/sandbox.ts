@@ -17,11 +17,11 @@ import { resolveGithubToken } from "../lib/github";
 import { cubicleBoxRef, cubicleError, cubicleTemplateBoxName, type CubicleBox } from "./cubicleClient";
 import {
   boat, BOAT_OPTS, BROKEN_STATES, createTickStarter, CUBICLE_RUNNING, DISPOSABL_CANVAS_URL,
-  ensureBoat, ensureCubicle, getCubicle, getCubicleClient, getCubicleConfig, isBoatMissing, quote,
+  ensureBoat, ensureCubicle, getCubicle, getCubicleClient, getCubicleConfig, isBoatMissing, isBoatSnapshotMissing, quote,
   READY_STATES, SANDBOX_IDLE_SECONDS, SANDBOX_SETUP_URL, scheduleNextTick, sleep, SLOT_MS,
   startCubicleSafe, stopCanvasSandbox, stopProvider,
 } from "./sandboxCore";
-import { getSandboxProvider, SANDBOX_SNAPSHOT, sandboxRefFor, type SandboxProvider } from "./sandboxProvider";
+import { getActiveSnapshot, getSandboxProvider, isProductionConvexDeployment, SANDBOX_SNAPSHOT, sandboxRefFor, shouldAutoRefreshTemplates, type SandboxProvider } from "./sandboxProvider";
 import { SANDBOX_TOOLCHAIN_SYNC_SCRIPT, TOOLCHAIN_SYNC_KEY_FILE, TOOLCHAIN_SYNC_MARKER, TOOLCHAIN_SYNC_PATH, TOOLCHAIN_SYNC_VERSION } from "./toolchainSync";
 
 export { detectImageMime, getSandboxProvider, SANDBOX_IDLE_SECONDS, stopCanvasSandbox, type SandboxProvider };
@@ -372,19 +372,20 @@ export async function waitForBoatTemplateReady<T extends BoatTemplateRow>(
 }
 
 export const finishBoatTemplateSnapshot = internalAction({
-  args: { refKey: v.string(), startedAt: v.number() },
-  handler: async (ctx, { refKey, startedAt }): Promise<{ status: string }> => {
+  args: { refKey: v.string(), startedAt: v.number(), snapshot: v.optional(v.string()) },
+  handler: async (ctx, { refKey, startedAt, snapshot }): Promise<{ status: string }> => {
+    const snapshotName = snapshot ?? getActiveSnapshot();
     const ref: SandboxRef = { ownerId: "system", key: refKey };
     let stillSaving = false;
     try {
       for (const sliceDeadline = Date.now() + 240_000, maxDeadline = startedAt + 900_000; ; ) {
-        const snap = await boat.getSnapshot(ctx, { name: SANDBOX_SNAPSHOT });
+        const snap = await boat.getSnapshot(ctx, { name: snapshotName });
         if (snap.status === "ready") return { status: "ready" };
-        if (snap.status === "failed") throw new Error(`Boat snapshot ${SANDBOX_SNAPSHOT} failed: ${snap.error ?? "unknown error"}`);
-        if (Date.now() >= maxDeadline) throw new Error(`Timed out waiting for Boat snapshot ${SANDBOX_SNAPSHOT}`);
+        if (snap.status === "failed") throw new Error(`Boat snapshot ${snapshotName} failed: ${snap.error ?? "unknown error"}`);
+        if (Date.now() >= maxDeadline) throw new Error(`Timed out waiting for Boat snapshot ${snapshotName}`);
         if (Date.now() >= sliceDeadline) {
           stillSaving = true;
-          await ctx.scheduler.runAfter(5_000, internal.agent.sandbox.finishBoatTemplateSnapshot, { refKey, startedAt });
+          await ctx.scheduler.runAfter(5_000, internal.agent.sandbox.finishBoatTemplateSnapshot, { refKey, startedAt, snapshot: snapshotName });
           return { status: "saving" };
         }
         await sleep(5_000);
@@ -396,20 +397,22 @@ export const finishBoatTemplateSnapshot = internalAction({
 export const refreshBoatTemplate = internalAction({
   args: { force: v.optional(v.boolean()) },
   handler: async (ctx, { force = false }): Promise<TemplateRefreshResult<"boat">> => {
+    if (!force && !shouldAutoRefreshTemplates()) return { provider: "boat", skipped: true, reason: "non_production_deployment" };
     if (!force && getSandboxProvider() !== "boat") return { provider: "boat", skipped: true, reason: `active provider is ${getSandboxProvider()}` };
     if (!env.BOAT_API_KEY.trim()) return { provider: "boat", skipped: true, reason: "BOAT_API_KEY not configured" };
+    const snapshot = getActiveSnapshot();
     let hasSnapshot = false;
     try {
-      const snap = await boat.getSnapshot(ctx, { name: SANDBOX_SNAPSHOT });
+      const snap = await boat.getSnapshot(ctx, { name: snapshot });
       if (snap.status === "saving") return { provider: "boat", skipped: true, reason: "snapshot_already_saving" };
       hasSnapshot = snap.status === "ready";
-    } catch (err) { if (!isBoatMissing(err)) throw err; }
+    } catch (err) { if (!isBoatSnapshotMissing(err)) throw err; }
 
     const setupAssets = await fetchSetupAssets();
-    const ref: SandboxRef = { ownerId: "system", key: `template-sync:${SANDBOX_SNAPSHOT}:${crypto.randomUUID().slice(0, 8)}` };
+    const ref: SandboxRef = { ownerId: "system", key: `template-sync:${snapshot}:${crypto.randomUUID().slice(0, 8)}` };
     let handedOff = false;
     try {
-      const initial = await boat.create(ctx, { ...ref, options: { type: "default", noEnv: true, ttlSeconds: 1800, ...(hasSnapshot && { from: SANDBOX_SNAPSHOT }) } });
+      const initial = await boat.create(ctx, { ...ref, options: { type: "default", noEnv: true, ttlSeconds: 1800, ...(hasSnapshot && { from: snapshot }) } });
       await waitForBoatTemplateReady(initial, () => ctx.runQuery(components.boat.sandboxes.get, ref));
       const { beforeRaw, afterRaw, versions } = await runTemplateSync({
         user: "user", forceFullSetup: !hasSnapshot || force, setupAssets,
@@ -421,8 +424,8 @@ export const refreshBoatTemplate = internalAction({
         writeFile: async (path, content) => { await boat.writeFile(ctx, { ...ref, path, content, encoding: "utf8" }); },
       });
       if (!force && hasSnapshot && beforeRaw === afterRaw) return { provider: "boat", updated: false, firstSetup: false, ...versions, setupSha: setupAssets.setupSha };
-      await boat.saveSnapshot(ctx, { ...ref, name: SANDBOX_SNAPSHOT });
-      await ctx.scheduler.runAfter(5_000, internal.agent.sandbox.finishBoatTemplateSnapshot, { refKey: ref.key, startedAt: Date.now() });
+      await boat.saveSnapshot(ctx, { ...ref, name: snapshot });
+      await ctx.scheduler.runAfter(5_000, internal.agent.sandbox.finishBoatTemplateSnapshot, { refKey: ref.key, startedAt: Date.now(), snapshot });
       handedOff = true;
       return { provider: "boat", updated: true, firstSetup: !hasSnapshot, ...versions, setupSha: setupAssets.setupSha };
     } finally { if (!handedOff) await boat.destroy(ctx, ref).catch(() => {}); }
@@ -451,10 +454,11 @@ export const cleanupCubicleTemplate = internalAction({
 export const refreshCubicleTemplate = internalAction({
   args: { force: v.optional(v.boolean()) },
   handler: async (ctx, { force = false }): Promise<TemplateRefreshResult<"cubicle">> => {
+    if (!force && !shouldAutoRefreshTemplates()) return { provider: "cubicle", skipped: true, reason: "non_production_deployment" };
     if (!force && getSandboxProvider() !== "cubicle") return { provider: "cubicle", skipped: true, reason: `active provider is ${getSandboxProvider()}` };
     if (!env.CUBICLE_API_KEY?.trim()) return { provider: "cubicle", skipped: true, reason: "CUBICLE_API_KEY not configured" };
     const setupAssets = await fetchSetupAssets(), client = getCubicleClient();
-    const envName = SANDBOX_SNAPSHOT.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), templateBoxName = cubicleTemplateBoxName(envName);
+    const envName = getActiveSnapshot().toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), templateBoxName = cubicleTemplateBoxName(envName);
     let box = await client.getBox(cubicleBoxRef(templateBoxName, env.CUBICLE_ORG));
     const isNew = !box;
     let wasMemorySaved = false;
@@ -522,14 +526,43 @@ export const refreshCubicleTemplate = internalAction({
 export const purgeUserSandboxes = internalAction({
   args: { userId: v.id("users"), attempt: v.optional(v.number()) },
   handler: async (ctx, { userId, attempt = 0 }): Promise<void> => {
+    const activeSnapshot = getActiveSnapshot();
+    const activeKeys = [sandboxRefFor(userId).key, `v2:${userId}:${activeSnapshot}`];
+    const legacyKeys = [`${userId}:${SANDBOX_SNAPSHOT}`, `v2:${userId}:${SANDBOX_SNAPSHOT}`];
     let failed = false;
-    for (const ref of [sandboxRefFor(userId), { ownerId: userId, key: `v2:${userId}:${SANDBOX_SNAPSHOT}` }]) {
-      if (env.BOAT_API_KEY.trim()) { try { await boat.destroy(ctx, ref); } catch (err) { if (!isBoatMissing(err)) failed = true; } }
-      if (env.CUBICLE_API_KEY?.trim()) {
-        try { const box = await getCubicle(ref); if (box) await getCubicleClient().deleteBox(box.id, { wait: false }); }
-        catch (err) { const c = cubicleError(err); if (!c || (c.status !== 404 && c.status !== 410)) failed = true; }
+
+    if (env.BOAT_API_KEY.trim()) {
+      // `components.boat` is scoped per Convex deployment, so enumerating all records for `userId`
+      // safely purges active, legacy, and prior-override Boat sandboxes in this deployment only.
+      const boatKeys = new Set<string>([...activeKeys, ...legacyKeys]);
+      try {
+        const rows = await ctx.runQuery(components.boat.sandboxes.list, { ownerId: userId, limit: 500 });
+        for (const row of rows) boatKeys.add(row.key);
+      } catch {
+        failed = true;
+      }
+      for (const key of boatKeys) {
+        try { await boat.destroy(ctx, { ownerId: userId, key }); } catch (err) { if (!isBoatMissing(err)) failed = true; }
       }
     }
+
+    if (env.CUBICLE_API_KEY?.trim()) {
+      // Cubicle shares an org namespace across deployments; only production may purge legacy
+      // `disposabl-environment` boxes so preview/dev deletion can never touch a production user box.
+      const cubicleKeys = new Set<string>(
+        isProductionConvexDeployment(env.CONVEX_CLOUD_URL) ? [...activeKeys, ...legacyKeys] : activeKeys,
+      );
+      for (const key of cubicleKeys) {
+        try {
+          const box = await getCubicle({ ownerId: userId, key });
+          if (box) await getCubicleClient().deleteBox(box.id, { wait: false });
+        } catch (err) {
+          const c = cubicleError(err);
+          if (!c || (c.status !== 404 && c.status !== 410)) failed = true;
+        }
+      }
+    }
+
     if (failed && attempt < 10) await ctx.scheduler.runAfter(Math.min(3_600_000, 30_000 * 2 ** attempt), internal.agent.sandbox.purgeUserSandboxes, { userId, attempt: attempt + 1 });
   },
 });

@@ -232,6 +232,7 @@ jobs:
           PR_NUMBER: ${{ github.event.number }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PREVIEW_BRANCH: ${{ github.head_ref || github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CONVEX_DEPLOY_KEY_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.CONVEX_DEPLOY_KEY_PREVIEW || '' }}
           CONVEX_DEPLOY_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || '' }}
         run: |
@@ -262,6 +263,12 @@ jobs:
 
             rm -rf apps/app/dist
             if [[ ("$needs_preview" == "true" || "$has_preview_label" == "true") && "$IS_SAME_REPO_PR" == "true" && -n "$CONVEX_DEPLOY_KEY_PREVIEW" ]]; then
+              pr_state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .state 2>/dev/null || echo open)
+              pr_state="${pr_state:-open}"
+              if [[ "$pr_state" != "open" ]]; then
+                echo "::notice::PR #$PR_NUMBER is closed; skipping Convex preview deployment."
+                exit 0
+              fi
               [[ "$CONVEX_DEPLOY_KEY_PREVIEW" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
               branch=$(printf '%s' "${PREVIEW_BRANCH:-$GITHUB_HEAD_REF}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
               export CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY_PREVIEW"
