@@ -9,7 +9,9 @@ import {
   cubicleTemplateBoxName,
   isIncompatibleMemoryError,
 } from "../convex/agent/cubicleClient";
-import { detectImageMime } from "../convex/agent/sandbox";
+import { detectImageMime, SANDBOX_IDLE_SECONDS, stopCanvasSandbox } from "../convex/agent/sandbox";
+import type { ActionCtx } from "../convex/_generated/server";
+import type { Id } from "../convex/_generated/dataModel";
 import { formatProviderLabel, resolveSandboxProvider, sandboxRefFor } from "../convex/agent/sandboxProvider";
 import {
   buildPreviewHeaders,
@@ -425,5 +427,120 @@ describe("CLI canvas auth & 1:1 simulator passthrough helpers", () => {
     expect(validateSimArgs(["describe", "--sim", "other"]).ok).toBe(false);
     expect(validateSimArgs(["describe", "--port=9999"]).ok).toBe(false);
     expect(validateSimArgs([]).ok).toBe(false);
+  });
+});
+
+describe("sandbox idle auto-stop and 10-minute default TTL", () => {
+  test("defaults sandbox idle TTL to 10 minutes (600s) and stops only when both agent and Canvas are idle", async () => {
+    expect(SANDBOX_IDLE_SECONDS).toBe(600);
+
+    const savedProvider = process.env.DISPOSABL_SANDBOX_PROVIDER;
+    const savedKey = process.env.CUBICLE_API_KEY;
+    const savedUrl = process.env.CUBICLE_API_URL;
+    const originalFetch = globalThis.fetch;
+
+    process.env.DISPOSABL_SANDBOX_PROVIDER = "cubicle";
+    process.env.CUBICLE_API_KEY = "cbk_test_idle";
+    process.env.CUBICLE_API_URL = "https://api.cubicle.test";
+
+    let paused = false;
+    let activeTunnels: number[] = [];
+    let activeAgent = false;
+    let revokedKey = false;
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url.includes("/boxes/")) {
+        return jsonResponse({
+          id: "box-idle-1",
+          name: "dsp-user-idle",
+          org: { id: "o1", name: "acme" },
+          size: "default",
+          baseImage: "ubuntu-ci",
+          isDesktop: false,
+          environment: null,
+          labels: { app: "disposabl", owner: "user_idle_1", session: "s1" },
+          pauseOnIdleSeconds: 600,
+          state: "running",
+          ssh: { host: null, port: null, user: "cubicle", hostKey: null },
+          createdAt: "2026-12-27T00:00:00Z",
+          updatedAt: "2026-12-27T00:00:00Z",
+        });
+      }
+      if (method === "POST" && url.endsWith("/commands")) {
+        return jsonResponse({
+          id: "cmd-health-1",
+          state: "complete",
+          exitCode: 0,
+          stdout: JSON.stringify({ ready: true, tunnels: activeTunnels, slots: [] }),
+          stderr: "",
+        });
+      }
+      if (method === "PATCH" && url.includes("/boxes/box-idle-1")) {
+        return jsonResponse({
+          id: "box-idle-1",
+          name: "dsp-user-idle",
+          org: { id: "o1", name: "acme" },
+          size: "default",
+          baseImage: "ubuntu-ci",
+          isDesktop: false,
+          environment: null,
+          labels: { app: "disposabl", owner: "user_idle_1" },
+          pauseOnIdleSeconds: 600,
+          state: "running",
+          ssh: { host: null, port: null, user: "cubicle", hostKey: null },
+          createdAt: "2026-12-27T00:00:00Z",
+          updatedAt: "2026-12-27T00:00:00Z",
+        });
+      }
+      if (method === "POST" && url.endsWith("/pause")) {
+        paused = true;
+        return jsonResponse({ id: "box-idle-1", state: "paused" });
+      }
+      return new Response(`Unexpected ${method} ${url}`, { status: 500 });
+    }) as typeof fetch;
+
+    const fakeCtx = {
+      runQuery: async () => ({ isActive: activeAgent }),
+      runMutation: async () => {
+        revokedKey = true;
+        return null;
+      },
+    } as unknown as ActionCtx;
+
+    try {
+      const userId = "user_idle_1" as Id<"users">;
+
+      // Active agent -> refuses to stop
+      activeAgent = true;
+      activeTunnels = [];
+      const whenAgentBusy = await stopCanvasSandbox(fakeCtx, userId);
+      expect(whenAgentBusy.stopped).toBe(false);
+      expect(paused).toBe(false);
+
+      // Active Canvas tunnel -> refuses to stop
+      activeAgent = false;
+      activeTunnels = [3100];
+      const whenCanvasBusy = await stopCanvasSandbox(fakeCtx, userId);
+      expect(whenCanvasBusy.stopped).toBe(false);
+      expect(paused).toBe(false);
+
+      // Both idle -> pauses Cubicle box and revokes sandbox key
+      activeAgent = false;
+      activeTunnels = [];
+      const whenIdle = await stopCanvasSandbox(fakeCtx, userId);
+      expect(whenIdle).toEqual({ ok: true, stopped: true });
+      expect(paused).toBe(true);
+      expect(revokedKey).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (savedProvider === undefined) delete process.env.DISPOSABL_SANDBOX_PROVIDER;
+      else process.env.DISPOSABL_SANDBOX_PROVIDER = savedProvider;
+      if (savedKey === undefined) delete process.env.CUBICLE_API_KEY;
+      else process.env.CUBICLE_API_KEY = savedKey;
+      if (savedUrl === undefined) delete process.env.CUBICLE_API_URL;
+      else process.env.CUBICLE_API_URL = savedUrl;
+    }
   });
 });

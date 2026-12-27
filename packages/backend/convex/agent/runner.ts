@@ -10,7 +10,7 @@ import {
   type FxStopReason,
   type Persistence,
 } from "libfx";
-import { components } from "../_generated/api";
+import { components, internal } from "../_generated/api";
 import { internalAction, type ActionCtx } from "../_generated/server";
 import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
 import { createImageGenerationTool } from "./imageGen";
@@ -328,6 +328,7 @@ export const runStep = internalAction({
     const output = collectOutput(streamer, stepIndex);
     let activeOrder = order;
     let yieldRequested = false;
+    let continuing = false;
     let lastPoll = Date.now();
     const pollControl = async () => {
       const state = await ctx.runQuery(components.agent.workflow.getTurnContext, { threadId, assistantMessageId, afterOrder: activeOrder });
@@ -411,6 +412,7 @@ export const runStep = internalAction({
           continuation: { resume: shouldYield },
         });
         if (!committed.committed || !committed.nextAssistantMessageId) return done;
+        continuing = true;
         return nextStep({ assistantMessageId: committed.nextAssistantMessageId, order: activeOrder, resume: shouldYield });
       }
 
@@ -431,6 +433,9 @@ export const runStep = internalAction({
     } finally {
       await openRouter.drain().catch(() => {});
       await engine.close().catch(() => {});
+      if (!continuing) {
+        await ctx.scheduler.runAfter(5_000, internal.agent.sandbox.stopIfIdle, { userId }).catch(() => {});
+      }
     }
   },
 });

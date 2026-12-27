@@ -64,7 +64,8 @@ export type ShellOptions = {
 
 const SLOT_MINUTES = 10;
 const SLOT_MS = SLOT_MINUTES * 60_000;
-const BOAT_OPTS = { type: "default", noEnv: true, ttlSeconds: 3600 } as const;
+export const SANDBOX_IDLE_SECONDS = 600;
+const BOAT_OPTS = { type: "default", noEnv: true, ttlSeconds: SANDBOX_IDLE_SECONDS } as const;
 const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const MAX_VIEW_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_BOAT_WRITE_BYTES = 5 * 1024 * 1024;
@@ -75,7 +76,7 @@ const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
 const CANVAS_PREVIEW_CACHE_FILE = "/dev/shm/.disposabl-canvas-preview.json";
 const SANDBOX_SETUP_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
 const DISPOSABL_CANVAS_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/disposabl-canvas.ts";
-const DEFAULT_CANVAS_TTL_SECONDS = 1800;
+const DEFAULT_CANVAS_TTL_SECONDS = SANDBOX_IDLE_SECONDS;
 const SETUP_SHA_FILE = "/var/lib/disposabl/setup.sha";
 const TEMPLATE_CLEANUP_LABELS: Record<string, null> = {
   role: null, template: null, snapshot: null, one_version: null, peach_cli: null, peach_runtime: null, sync_version: null, setup_sha: null,
@@ -298,7 +299,7 @@ async function getCubicle(ref: SandboxRef) {
 
 async function createCubicle(ref: SandboxRef, sessionId: string): Promise<CubicleBox> {
   const client = getCubicleClient();
-  const params = { name: cubicleBoxName(ref.ownerId, ref.key), pauseOnIdleSeconds: 3600, wait: true };
+  const params = { name: cubicleBoxName(ref.ownerId, ref.key), pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS, wait: true };
   const labels = { app: "disposabl", owner: ref.ownerId, session: sessionId };
   const template = cubicleBoxRef(cubicleTemplateBoxName(SANDBOX_SNAPSHOT), env.CUBICLE_ORG);
   let includeMemory = true;
@@ -362,8 +363,15 @@ async function ensureCubicle(
     if (!ready || ready.state !== "running") throw new ConvexError("Cubicle could not start.");
     box = ready;
   }
-  if (existing?.state === "paused" || !box.labels.session) {
-    box = await client.updateBox(box.id, { labels: { session: sid } });
+  const needsSession = existing?.state === "paused" || !box.labels.session;
+  const needsIdleCap =
+    existing?.state !== "running" &&
+    (box.pauseOnIdleSeconds === null || box.pauseOnIdleSeconds > SANDBOX_IDLE_SECONDS);
+  if (needsSession || needsIdleCap) {
+    box = await client.updateBox(box.id, {
+      ...(needsSession ? { labels: { session: sid } } : {}),
+      ...(needsIdleCap ? { pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS } : {}),
+    });
   }
   if (existing?.state !== "running") {
     const key = env.PEACH_API_KEY?.trim() || "";
@@ -1501,8 +1509,16 @@ export async function stopCanvasSandbox(
   }
 
   await stopProvider(ctx, ref, provider, box);
+  await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId }).catch(() => {});
   return { ok: true, stopped: true };
 }
+
+export const stopIfIdle = internalAction({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }): Promise<void> => {
+    await stopCanvasSandbox(ctx, userId).catch(() => {});
+  },
+});
 
 export const canvasStart = internalAction({
   args: { userId: v.id("users"), ttlSeconds: v.optional(v.number()) },
