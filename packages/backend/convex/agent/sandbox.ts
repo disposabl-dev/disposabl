@@ -368,7 +368,7 @@ async function ensureCubicle(
     if (!ready || ready.state !== "running") throw new ConvexError("Cubicle could not start.");
     box = ready;
   }
-  const needsSession = existing?.state === "paused" || !box.labels.session;
+  const needsSession = existing?.state !== "running" || !box.labels.session;
   const needsIdleCap =
     existing?.state !== "running" &&
     (box.pauseOnIdleSeconds === null || box.pauseOnIdleSeconds > SANDBOX_IDLE_SECONDS);
@@ -446,12 +446,12 @@ async function stopProvider(
 ): Promise<boolean> {
   if (provider === "cubicle") {
     const client = getCubicleClient();
-    const box = existing ?? (await getCubicle(ref));
+    const box = expectedSessionId ? await getCubicle(ref) : (existing ?? (await getCubicle(ref)));
     if (!box) return false;
-    if (expectedSessionId && box.labels.session && box.labels.session !== expectedSessionId) return false;
-    // Pause first to avoid an extra pre-pause round-trip widening the race window with new turns.
+    if (expectedSessionId && box.labels.session !== expectedSessionId) return false;
+    // Pause directly without clearing labels.session afterward (tick ignores paused boxes, and
+    // ensureCubicle always writes a fresh session ID whenever resuming from non-running states).
     if (box.state !== "paused") await client.pauseBox(box.id, { includeMemory: true, wait: true });
-    if (box.labels.session) await client.updateBox(box.id, { labels: { session: null } }).catch(() => {});
     return true;
   }
   await boat.stop(ctx, ref).catch((e) => {
@@ -718,7 +718,19 @@ export const stop = internalAction({
       if (args.reason === "out_of_credits") {
         // Re-check credits before stopping/retrying so a user who topped up is never interrupted by a stale retry.
         const balance = await ctx.runAction(internal.payments.checkCredits, { userId: args.userId, required: 1e-6 });
-        if (!balance.enabled || balance.allowed || balance.balance > 0) return;
+        if (!balance.enabled || balance.allowed || balance.balance > 0) {
+          // Restore periodic compute checks/billing in case the sandbox stayed running while the stop retried.
+          const now = Date.now();
+          const nextSlot = Math.floor(now / SLOT_MS) + 1;
+          const delayMs = Math.max(60_000, nextSlot * SLOT_MS - now);
+          await ctx.scheduler.runAfter(delayMs, internal.agent.sandbox.tick, {
+            userId: args.userId,
+            provider: args.provider,
+            slot: nextSlot,
+            ...(args.sessionId ? { sinceMs: now, sessionId: args.sessionId } : {}),
+          });
+          return;
+        }
       }
       const stopped = await stopProvider(
         ctx,
@@ -1239,12 +1251,14 @@ async function probeCanvasHealth(
   if (!body) return { ready: false, clients: 0, tunnels: [], slots: [], verifiedIdle: false };
   try {
     const parsed = JSON.parse(body) as { ok?: unknown; clients?: unknown; tunnels?: unknown; items?: unknown };
-    const clients =
-      typeof parsed.clients === "number" && Number.isFinite(parsed.clients) && parsed.clients > 0
-        ? Math.floor(parsed.clients)
-        : 0;
-    const tunnels = Array.isArray(parsed.tunnels)
-      ? parsed.tunnels.filter((port): port is number => typeof port === "number" && Number.isInteger(port))
+    const rawClients = parsed.clients;
+    const hasValidClients =
+      typeof rawClients === "number" && Number.isFinite(rawClients) && rawClients >= 0;
+    const clients = hasValidClients ? Math.floor(rawClients) : 0;
+    const rawTunnels = parsed.tunnels;
+    const hasValidTunnels = Array.isArray(rawTunnels);
+    const tunnels = hasValidTunnels
+      ? rawTunnels.filter((port): port is number => typeof port === "number" && Number.isInteger(port))
       : [];
     const slots: CanvasHealthSlot[] = Array.isArray(parsed.items)
       ? parsed.items
@@ -1259,7 +1273,9 @@ async function probeCanvasHealth(
           }))
           .filter((slot) => Boolean(slot.id))
       : [];
-    return { ready: parsed.ok === true, clients, tunnels, slots, verifiedIdle: tunnels.length === 0 && clients === 0 };
+    const verifiedIdle =
+      parsed.ok === true && hasValidClients && hasValidTunnels && clients === 0 && tunnels.length === 0;
+    return { ready: parsed.ok === true, clients, tunnels, slots, verifiedIdle };
   } catch {
     return { ready: false, clients: 0, tunnels: [], slots: [], verifiedIdle: false };
   }
@@ -1340,13 +1356,13 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
     ];
     const unitArgs = unitLines.map(quote).join(" ");
     const upgradeLegacyCanvas = [
-      `is_ready() { [ -f /usr/local/lib/disposabl-canvas.ts ] && curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"clients":'; }`,
+      `is_ready() { [ -f /usr/local/lib/disposabl-canvas.ts ] && curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
       `if ! is_ready; then`,
       `  exec 9>/tmp/disposabl-canvas-start.lock`,
       `  flock -w 40 9 || exit 1`,
       `  if ! is_ready; then`,
       `    UPGRADED=0`,
-      `    if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! grep -Fq 'clients: clients.size' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; then`,
+      `    if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! grep -Fq 'apiSim: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; then`,
       `      TMP_CANVAS="$(mktemp /tmp/disposabl-canvas.XXXXXX)"`,
       `      curl -fsSL --retry 2 --connect-timeout 15 '${DISPOSABL_CANVAS_URL}' -o "$TMP_CANVAS" || { rm -f "$TMP_CANVAS"; exit 1; }`,
       `      sudo install -m 0644 -o root -g root "$TMP_CANVAS" /usr/local/lib/disposabl-canvas.ts && rm -f "$TMP_CANVAS"`,
@@ -1596,7 +1612,7 @@ export async function stopCanvasSandbox(
   }
 
   const expectedSessionId = !force && box?.labels.session ? box.labels.session : undefined;
-  const stopped = await stopProvider(ctx, ref, provider, box, expectedSessionId);
+  const stopped = await stopProvider(ctx, ref, provider, expectedSessionId ? undefined : box, expectedSessionId);
   if (!stopped) {
     return {
       ok: false,

@@ -446,7 +446,9 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
     let paused = false;
     let resumed = false;
     let boxState: "running" | "starting" = "running";
-    let probeMode: "json" | "not_running" | "error" = "json";
+    let boxSession = "s1";
+    let changeSessionDuringProbe = false;
+    let probeMode: "json" | "legacy_json" | "not_running" | "error" = "json";
     let activeClients = 0;
     let activeTunnels: number[] = [];
     let activeAgent = false;
@@ -466,7 +468,7 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
           baseImage: "ubuntu-ci",
           isDesktop: false,
           environment: null,
-          labels: { app: "disposabl", owner: "user_idle_1", session: "s1" },
+          labels: { app: "disposabl", owner: "user_idle_1", session: boxSession },
           pauseOnIdleSeconds: 600,
           state: boxState,
           ssh: { host: null, port: null, user: "cubicle", hostKey: null },
@@ -476,6 +478,7 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
       }
       if (method === "POST" && url.endsWith("/commands")) {
         if (activateAgentDuringProbe) activeAgent = true;
+        if (changeSessionDuringProbe) boxSession = "s2";
         if (probeMode === "error") {
           return jsonResponse({ id: "cmd-health-err", state: "complete", exitCode: 28, stdout: "", stderr: "timeout" });
         }
@@ -486,7 +489,9 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
           stdout:
             probeMode === "not_running"
               ? "__NOT_RUNNING__"
-              : JSON.stringify({ ready: true, clients: activeClients, tunnels: activeTunnels, slots: [] }),
+              : probeMode === "legacy_json"
+                ? JSON.stringify({ ok: true, tunnels: activeTunnels, items: [] })
+                : JSON.stringify({ ok: true, clients: activeClients, tunnels: activeTunnels, items: [] }),
           stderr: "",
         });
       }
@@ -563,6 +568,12 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
       expect(paused).toBe(false);
       activeClients = 0;
 
+      // Legacy Canvas daemon without `clients` field in /health -> fails closed on auto-stop
+      probeMode = "legacy_json";
+      const whenLegacyCanvas = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
+      expect(whenLegacyCanvas.stopped).toBe(false);
+      expect(paused).toBe(false);
+
       // Failed / timed-out Canvas probe -> auto-stop skips pausing active Canvas
       activeAgent = false;
       activeTunnels = [];
@@ -570,6 +581,15 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
       const whenProbeFailed = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
       expect(whenProbeFailed.stopped).toBe(false);
       expect(paused).toBe(false);
+
+      // Session rotated mid-probe -> fresh getCubicle check in stopProvider aborts pause
+      probeMode = "json";
+      changeSessionDuringProbe = true;
+      const whenSessionRotated = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
+      expect(whenSessionRotated.stopped).toBe(false);
+      expect(paused).toBe(false);
+      changeSessionDuringProbe = false;
+      boxSession = "s1";
 
       // Follow-up turn starts mid-probe -> re-check after probe aborts pause and key revocation
       probeMode = "not_running";

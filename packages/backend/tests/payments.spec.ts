@@ -725,15 +725,18 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
         t.action(internal.agent.sandbox.canvasHeartbeat, { userId, ttlSeconds: 600 }),
       ).rejects.toThrow("Out of credits. Add credits to continue.");
 
-      // Stale out_of_credits stop retry is discarded cleanly once user tops up (does not call Cubicle)
+      // Stale out_of_credits stop retry is discarded once user tops up and restores compute tick
       state.credits = 500;
       await expect(
         t.action(internal.agent.sandbox.stop, {
           userId,
           provider: "cubicle",
+          sessionId: "sess-topup-1",
           reason: "out_of_credits",
         }),
       ).resolves.toBeNull();
+      const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+      expect(scheduled.some((job) => job.name === "agent/sandbox.js:tick" || job.name.endsWith(":tick"))).toBe(true);
     } finally {
       restoreAutumn();
     }
