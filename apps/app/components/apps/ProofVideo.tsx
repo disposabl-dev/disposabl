@@ -5,22 +5,10 @@ export function ProofVideo({ url, label }: { url: string; label?: string }) {
     <button
       type="button"
       onClick={() => void openExternalUrl(url)}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 10,
-        padding: '10px 14px',
-        borderRadius: 12,
-        border: '1px solid var(--ds-border)',
-        backgroundColor: 'var(--ds-surface-2)',
-        color: 'var(--ds-ink)',
-        fontSize: 13,
-        fontWeight: 600,
-      }}
+      className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-ds-border bg-ds-surface-2 px-3.5 py-2.5 text-[13px] font-semibold text-ds-ink hover:bg-ds-hover active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
     >
       <span>{label ?? 'Verification Video'}</span>
-      <span style={{ color: 'var(--ds-emerald)', fontSize: 12 }}>Play</span>
+      <span className="text-xs text-ds-emerald">Play</span>
     </button>
   )
 }

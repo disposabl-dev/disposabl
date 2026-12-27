@@ -500,3 +500,39 @@ html.t_dark,
     opacity: 0;
   }
 }
+
+@keyframes ds-dictation-breath {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes ds-story-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@utility animate-dictation-breath {
+  animation: ds-dictation-breath 1.8s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --ds-glass-bg: var(--ds-elevated);
+    --ds-border: var(--ds-control-border);
+    --ds-border-strong: var(--ds-ink-muted);
+  }
+}

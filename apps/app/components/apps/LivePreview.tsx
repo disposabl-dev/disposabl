@@ -1,4 +1,5 @@
 import type { AppItem } from '../../lib/types'
+import { cn } from '../../lib/utils'
 import { DisposablLoader } from '../design/Brand'
 import { DemoAppCanvas } from './DemoAppCanvas'
 import type { PreviewAppearance, PreviewViewportPreset } from './previewAnnotation'
@@ -33,29 +34,21 @@ export function LivePreview({
 }: LivePreviewProps) {
   return (
     <div
-      className="ds-workbench-stage"
-      style={{
-        width: '100%',
-        minHeight: compact ? 236 : flush ? 264 : 264,
-        borderRadius: flush ? 0 : 16,
-        border: flush ? 'none' : '1px solid var(--ds-border)',
-        borderBottom: '1px solid var(--ds-border)',
-        padding: flush ? 0 : '12px 12px 12px',
-      }}
+      className={cn(
+        'relative flex w-full items-center justify-center overflow-hidden bg-ds-canvas box-border',
+        compact ? 'min-h-[236px]' : 'min-h-[264px]',
+        flush ? 'border-b border-ds-border p-0' : 'rounded-2xl border border-ds-border p-3',
+      )}
     >
       {building && !url ? (
         <DisposablLoader label="Building preview" />
       ) : (
         <div
-          className={flush ? undefined : 'ds-web-frame'}
-          style={{
-            width: '100%',
-            minHeight: compact ? 210 : 244,
-            display: 'flex',
-            flexDirection: 'column',
-            backgroundColor: 'var(--ds-screen)',
-            overflow: 'hidden',
-          }}
+          className={cn(
+            'flex w-full flex-col overflow-hidden bg-ds-screen',
+            compact ? 'min-h-[210px]' : 'min-h-[244px]',
+            !flush && 'rounded-[14px] border border-ds-border-strong shadow-ds-md',
+          )}
         >
           <DemoAppCanvas app={app} url={url} compact />
         </div>

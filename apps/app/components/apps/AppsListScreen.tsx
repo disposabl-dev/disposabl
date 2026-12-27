@@ -11,6 +11,11 @@ import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
 import { SharedAppView } from './SharedAppView'
 
+const MENU_POPUP_CLASS =
+  'z-[70] min-w-[200px] rounded-xl border border-ds-border-strong bg-ds-elevated p-1 shadow-ds-md'
+const MENU_ITEM_CLASS =
+  'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2 text-start text-[13px] font-medium text-ds-ink box-border hover:bg-ds-hover data-[highlighted]:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+
 export function AppsListScreen() {
   const {
     apps,
@@ -45,8 +50,7 @@ export function AppsListScreen() {
   const searchInputRef = useRef<{ focus?: () => void } | null>(null)
 
   useEffect(() => {
-    if (!pendingAppsSearchFocus) return
-    if (!isSplit && selectedApp) return
+    if (!pendingAppsSearchFocus || (!isSplit && selectedApp)) return
     const timer = setTimeout(() => {
       consumeAppsSearchFocus()
       searchInputRef.current?.focus?.()
@@ -65,14 +69,12 @@ export function AppsListScreen() {
   if (!isSplit && selectedAppSlug && !selectedApp) {
     if (appsLoading) {
       return (
-        <div className="ds-shared-state">
+        <div className="flex flex-1 w-full min-h-[360px] flex-col items-center justify-center gap-3 px-5 py-12 text-center">
           <DisposablLoader label="Loading app" />
         </div>
       )
     }
-    if (!isDemo) {
-      return <SharedAppView appId={selectedAppSlug} embedded />
-    }
+    if (!isDemo) return <SharedAppView appId={selectedAppSlug} embedded />
   }
 
   const enableContextMenu = platform === 'ios' || platform === 'android' || platform === 'macos'
@@ -100,17 +102,7 @@ export function AppsListScreen() {
           placeholder="Search apps"
           value={value}
           onValueChange={onChange}
-          style={{
-            flex: 1,
-            width: '100%',
-            minWidth: 0,
-            minHeight: 36,
-            border: 0,
-            backgroundColor: 'transparent',
-            color: 'var(--ds-ink)',
-            fontSize: 13,
-            fontFamily: 'var(--app-font)',
-          }}
+          className="min-h-9 w-full min-w-0 flex-1 border-0 bg-transparent font-sans text-[13px] text-ds-ink caret-ds-ink focus:outline-none"
         />
       )}
       renderRowWrapper={
@@ -119,14 +111,12 @@ export function AppsListScreen() {
               const isOwner = (app.access ?? 'owner') === 'owner'
               const hasStores =
                 isOwner && (app.platforms.includes('ios') || app.platforms.includes('android'))
-              const iosDep = app.deployments?.find((d) => d.platform === 'ios')
-              const androidDep = app.deployments?.find((d) => d.platform === 'android')
               return (
                 <ContextMenu.Root key={app._id}>
                   <ContextMenu.Trigger>{row}</ContextMenu.Trigger>
-                  <ContextMenu.Popup className="ds-menu-popup">
+                  <ContextMenu.Popup className={MENU_POPUP_CLASS}>
                     <ContextMenu.Item
-                      className="ds-menu-item"
+                      className={MENU_ITEM_CLASS}
                       onClick={() => {
                         hapticSelection()
                         selectApp(app._id, !isSplit)
@@ -139,7 +129,7 @@ export function AppsListScreen() {
                     </ContextMenu.Item>
                     {isOwner ? (
                       <ContextMenu.Item
-                        className="ds-menu-item"
+                        className={MENU_ITEM_CLASS}
                         onClick={() => {
                           hapticSelection()
                           launchPromptInChat(`Update ${app.name}: `, { autoSend: false })
@@ -153,13 +143,13 @@ export function AppsListScreen() {
                     ) : null}
                     {platform === 'macos' && hasStores ? (
                       <ContextMenu.Item
-                        className="ds-menu-item"
+                        className={MENU_ITEM_CLASS}
                         onClick={() => {
                           hapticSelection()
                           openNearbySheet({
                             app,
-                            iosUrl: iosDep?.url,
-                            androidUrl: androidDep?.url,
+                            iosUrl: app.deployments?.find((d) => d.platform === 'ios')?.url,
+                            androidUrl: app.deployments?.find((d) => d.platform === 'android')?.url,
                             platform: app.platforms.includes('ios') ? 'ios' : 'android',
                           })
                         }}

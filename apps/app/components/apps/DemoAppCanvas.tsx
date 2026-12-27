@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import type { AppItem } from '../../lib/types'
+import { cn } from '../../lib/utils'
 import { Glyph } from '../design/Icons'
-
-export type PreviewFrameMode = 'ios' | 'web' | 'both'
 
 export type DemoChecklistItem = { id: string; title: string; meta: string; done: boolean }
 
@@ -33,6 +32,17 @@ export const INITIAL_DRIFT_STATE: DriftLapState = {
   bestMs: 72400,
   deltaMs: -420,
 }
+
+const DRIFT_SECTORS = [
+  { label: 'Sector 1', time: '00:22.18', racePct: 100, idlePct: 88, accent: true },
+  { label: 'Sector 2', time: '00:26.14', racePct: 92, idlePct: 76, accent: false },
+  { label: 'Sector 3', time: '00:24.08', racePct: 78, idlePct: 64, accent: false },
+] as const
+
+const FILTER_TABS = ['all', 'open', 'done'] as const
+
+const BTN_INTERACTIVE =
+  'inline-flex cursor-pointer items-center justify-center font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 
 function formatLapTime(ms: number): string {
   const mins = Math.floor(ms / 60000)
@@ -69,9 +79,7 @@ export function DemoAppCanvas({
   const isDrift = app.slug === 'neon-drift'
   const isInbox = app.slug === 'inbox-zero'
   const [localItems, setLocalItems] = useState<DemoChecklistItem[]>(() =>
-    isInbox
-      ? INITIAL_INBOX_ITEMS.map((x) => ({ ...x }))
-      : INITIAL_SNOWGLOBE_ITEMS.map((x) => ({ ...x })),
+    (isInbox ? INITIAL_INBOX_ITEMS : INITIAL_SNOWGLOBE_ITEMS).map((x) => ({ ...x })),
   )
   const [localFilter, setLocalFilter] = useState<'all' | 'open' | 'done'>('all')
   const [localDrift, setLocalDrift] = useState<DriftLapState>(INITIAL_DRIFT_STATE)
@@ -80,151 +88,86 @@ export function DemoAppCanvas({
   const filter = controlledFilter ?? localFilter
   const drift = controlledDrift ?? localDrift
 
-  const updateDrift = (next: DriftLapState) => {
-    if (onDriftChange) onDriftChange(next)
-    else setLocalDrift(next)
-  }
-
-  const updateFilter = (next: 'all' | 'open' | 'done') => {
-    if (onFilterChange) onFilterChange(next)
-    else setLocalFilter(next)
-  }
-
+  const updateDrift = (next: DriftLapState) =>
+    onDriftChange ? onDriftChange(next) : setLocalDrift(next)
+  const updateFilter = (next: 'all' | 'open' | 'done') =>
+    onFilterChange ? onFilterChange(next) : setLocalFilter(next)
   const toggleItem = (id: string) => {
     hapticSelection()
-    if (onToggleItem) {
-      onToggleItem(id)
-    } else {
-      setLocalItems((prev) => prev.map((it) => (it.id === id ? { ...it, done: !it.done } : it)))
-    }
+    if (onToggleItem) onToggleItem(id)
+    else setLocalItems((prev) => prev.map((it) => (it.id === id ? { ...it, done: !it.done } : it)))
   }
 
   if (isDrift) {
-    const sectors = [
-      { label: 'Sector 1', time: '00:22.18', pct: drift.mode === 'race' ? 100 : 88 },
-      { label: 'Sector 2', time: '00:26.14', pct: drift.mode === 'race' ? 92 : 76 },
-      { label: 'Sector 3', time: '00:24.08', pct: drift.mode === 'race' ? 78 : 64 },
-    ]
     const currentMs = drift.mode === 'race' ? drift.bestMs + drift.deltaMs : drift.bestMs
-
     return (
       <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          backgroundColor: 'var(--ds-screen)',
-          color: 'var(--ds-ink)',
-          padding: compact ? 16 : 24,
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-          gap: 16,
-          boxSizing: 'border-box',
-        }}
+        className={cn(
+          'flex min-h-0 flex-1 flex-col justify-between gap-4 bg-ds-screen text-ds-ink box-border',
+          compact ? 'p-4' : 'p-6',
+        )}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'baseline',
-              justifyContent: 'space-between',
-              gap: 8,
-            }}
-          >
+        <div className="flex flex-col gap-3">
+          <div className="flex items-baseline justify-between gap-2">
             <div>
               <div
-                style={{
-                  fontFamily: 'var(--app-font-display)',
-                  fontSize: compact ? 18 : 20,
-                  fontWeight: 600,
-                  lineHeight: 1.2,
-                }}
+                className={cn(
+                  'font-display font-semibold leading-tight',
+                  compact ? 'text-lg' : 'text-xl',
+                )}
               >
                 Neon Drift
               </div>
-              <div style={{ fontSize: 12, color: 'var(--ds-ink-muted)', marginTop: 4 }}>
+              <div className="mt-1 text-xs text-ds-ink-muted">
                 {drift.mode === 'garage'
                   ? 'Midnight GT · Street Spec'
                   : `Lap ${drift.lap} · Rain Circuit`}
               </div>
             </div>
             <span
-              style={{
-                fontFamily: 'var(--app-font-mono)',
-                fontSize: 12,
-                fontWeight: 500,
-                fontVariantNumeric: 'tabular-nums',
-                color: drift.mode === 'race' ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)',
-              }}
+              className={cn(
+                'font-mono text-xs font-medium tabular-nums',
+                drift.mode === 'race' ? 'text-ds-coral' : 'text-ds-ink-secondary',
+              )}
             >
               {drift.mode === 'race' ? '-0.42s' : '60 fps'}
             </span>
           </div>
 
-          {/* Primary Telemetry Figure */}
           <div
-            style={{
-              padding: compact ? 12 : 16,
-              borderRadius: 12,
-              backgroundColor: 'var(--ds-screen-card)',
-              border: '1px solid var(--ds-border)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
+            className={cn(
+              'flex flex-col gap-3 rounded-xl border border-ds-border bg-ds-screen-card',
+              compact ? 'p-3' : 'p-4',
+            )}
           >
-            <div
-              style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}
-            >
-              <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs text-ds-ink-muted">
                 {drift.mode === 'race' ? 'Live split' : 'Best lap'}
               </span>
               <span
-                style={{
-                  fontFamily: 'var(--app-font-mono)',
-                  fontSize: compact ? 22 : 28,
-                  fontWeight: 500,
-                  lineHeight: 1,
-                  fontVariantNumeric: 'tabular-nums',
-                  color: 'var(--ds-ink)',
-                }}
+                className={cn(
+                  'font-mono font-medium leading-none tabular-nums text-ds-ink',
+                  compact ? 'text-[22px]' : 'text-[28px]',
+                )}
               >
                 {formatLapTime(currentMs)}
               </span>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {sectors.map((sec) => (
-                <div key={sec.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: 11,
-                      color: 'var(--ds-ink-muted)',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
+            <div className="flex flex-col gap-2">
+              {DRIFT_SECTORS.map((sec) => (
+                <div key={sec.label} className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[11px] tabular-nums text-ds-ink-muted">
                     <span>{sec.label}</span>
-                    <span style={{ fontFamily: 'var(--app-font-mono)' }}>{sec.time}</span>
+                    <span className="font-mono">{sec.time}</span>
                   </div>
-                  <div
-                    style={{
-                      width: '100%',
-                      height: 4,
-                      borderRadius: 4,
-                      backgroundColor: 'var(--ds-border)',
-                      overflow: 'hidden',
-                    }}
-                  >
+                  <div className="h-1 w-full overflow-hidden rounded bg-ds-border">
                     <div
-                      style={{
-                        width: `${sec.pct}%`,
-                        height: '100%',
-                        borderRadius: 4,
-                        backgroundColor:
-                          sec.label === 'Sector 1' ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)',
-                      }}
+                      className={cn(
+                        'h-full rounded',
+                        sec.accent ? 'bg-ds-coral' : 'bg-ds-ink-secondary',
+                      )}
+                      style={{ width: `${drift.mode === 'race' ? sec.racePct : sec.idlePct}%` }}
                     />
                   </div>
                 </div>
@@ -233,10 +176,13 @@ export function DemoAppCanvas({
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'row', gap: 8 }}>
+        <div className="flex flex-row gap-2">
           <button
             type="button"
-            className="ds-btn"
+            className={cn(
+              BTN_INTERACTIVE,
+              'min-h-11 sm:min-h-9 flex-1 rounded-lg border-0 bg-ds-inverse text-[13px] font-medium text-ds-inverse-ink hover:opacity-90',
+            )}
             onClick={() => {
               hapticSelection()
               if (url) void openExternalUrl(url)
@@ -247,39 +193,19 @@ export function DemoAppCanvas({
                     : { ...drift, mode: 'race' },
                 )
             }}
-            style={{
-              flex: 1,
-              minHeight: 36,
-              borderRadius: 8,
-              backgroundColor: 'var(--ds-inverse)',
-              color: 'var(--ds-inverse-ink)',
-              fontSize: 13,
-              fontWeight: 500,
-            }}
           >
             {drift.mode === 'race' ? 'Finish lap' : 'Run ghost lap'}
           </button>
           <button
             type="button"
-            className="ds-btn"
+            className={cn(
+              BTN_INTERACTIVE,
+              'min-h-11 sm:min-h-9 rounded-lg border border-ds-border-strong bg-ds-screen-card px-3 text-[13px] font-medium text-ds-ink hover:bg-ds-hover',
+            )}
             onClick={() => {
               hapticSelection()
               if (url) void openExternalUrl(url)
-              else
-                updateDrift({
-                  ...drift,
-                  mode: drift.mode === 'garage' ? 'ready' : 'garage',
-                })
-            }}
-            style={{
-              minHeight: 36,
-              padding: '0 12px',
-              borderRadius: 8,
-              backgroundColor: 'var(--ds-screen-card)',
-              border: '1px solid var(--ds-border-strong)',
-              color: 'var(--ds-ink)',
-              fontSize: 13,
-              fontWeight: 500,
+              else updateDrift({ ...drift, mode: drift.mode === 'garage' ? 'ready' : 'garage' })
             }}
           >
             {drift.mode === 'garage' ? 'Track' : 'Garage'}
@@ -294,135 +220,77 @@ export function DemoAppCanvas({
   const visible = items.filter((i) =>
     filter === 'open' ? !i.done : filter === 'done' ? i.done : true,
   )
-  const heading = isInbox ? 'Inbox' : app.name
-  const subtitle = isInbox
-    ? `${remainingCount} to triage`
-    : `${remainingCount} layers · ${doneCount} baked`
   const nextUp = items.find((i) => !i.done)
 
   return (
     <div
-      style={{
-        flex: 1,
-        minHeight: 0,
-        backgroundColor: 'var(--ds-screen)',
-        color: 'var(--ds-ink)',
-        padding: compact ? 16 : 20,
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        gap: 12,
-        boxSizing: 'border-box',
-        overflow: 'hidden',
-      }}
+      className={cn(
+        'flex min-h-0 flex-1 flex-col justify-between gap-3 overflow-hidden bg-ds-screen text-ds-ink box-border',
+        compact ? 'p-4' : 'p-5',
+      )}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, flex: 1 }}>
-        {/* Crisp Header */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'baseline',
-            justifyContent: 'space-between',
-            gap: 8,
-          }}
-        >
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="flex items-baseline justify-between gap-2">
           <div>
             <div
-              style={{
-                fontFamily: 'var(--app-font-display)',
-                fontSize: compact ? 18 : 20,
-                fontWeight: 600,
-                lineHeight: 1.2,
-              }}
+              className={cn(
+                'font-display font-semibold leading-tight',
+                compact ? 'text-lg' : 'text-xl',
+              )}
             >
-              {heading}
+              {isInbox ? 'Inbox' : app.name}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--ds-ink-muted)', marginTop: 4 }}>
-              {subtitle}
+            <div className="mt-1 text-xs text-ds-ink-muted">
+              {isInbox
+                ? `${remainingCount} to triage`
+                : `${remainingCount} layers · ${doneCount} baked`}
             </div>
           </div>
-          <span
-            style={{
-              fontFamily: 'var(--app-font-mono)',
-              fontSize: 12,
-              fontWeight: 500,
-              fontVariantNumeric: 'tabular-nums',
-              color: 'var(--ds-ink-secondary)',
-            }}
-          >
+          <span className="font-mono text-xs font-medium tabular-nums text-ds-ink-secondary">
             {doneCount}/{items.length}
           </span>
         </div>
 
-        {/* Desktop Web splits checklist + live timer summary; Phone stays single-column */}
         <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: compact ? '1fr' : 'minmax(0, 1.35fr) minmax(0, 0.85fr)',
-            gap: 12,
-            minHeight: 0,
-            alignItems: 'start',
-          }}
+          className={cn(
+            'grid min-h-0 items-start gap-3',
+            compact ? 'grid-cols-1' : 'grid-cols-[minmax(0,1.35fr)_minmax(0,0.85fr)]',
+          )}
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'hidden' }}>
+          <div className="flex flex-col gap-2 overflow-hidden">
             {visible.slice(0, compact ? 3 : 4).map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className="ds-btn"
                 onClick={() => toggleItem(item.id)}
-                style={{
-                  width: '100%',
-                  justifyContent: 'space-between',
-                  padding: compact ? '8px 12px' : '12px',
-                  borderRadius: 10,
-                  backgroundColor: 'var(--ds-screen-card)',
-                  border: '1px solid var(--ds-border)',
-                  textAlign: 'left',
-                  gap: 8,
-                }}
+                className={cn(
+                  BTN_INTERACTIVE,
+                  'w-full justify-between gap-2 rounded-[10px] border border-ds-border bg-ds-screen-card text-start hover:bg-ds-hover',
+                  compact ? 'px-3 py-2' : 'p-3',
+                )}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <div className="flex min-w-0 items-center gap-2">
                   <span
                     aria-hidden="true"
-                    style={{
-                      width: 16,
-                      height: 16,
-                      borderRadius: 999,
-                      flexShrink: 0,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: item.done ? 'var(--ds-inverse)' : 'transparent',
-                      border: item.done
-                        ? '1px solid transparent'
-                        : '1.5px solid var(--ds-border-strong)',
-                      color: 'var(--ds-inverse-ink)',
-                    }}
+                    className={cn(
+                      'inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-ds-inverse-ink',
+                      item.done
+                        ? 'border border-transparent bg-ds-inverse'
+                        : 'border-[1.5px] border-ds-border-strong bg-transparent',
+                    )}
                   >
                     {item.done ? <Glyph name="check" size={11} /> : null}
                   </span>
-                  <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div className="flex min-w-0 flex-col gap-0.5">
                     <span
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 500,
-                        color: item.done ? 'var(--ds-ink-muted)' : 'var(--ds-ink)',
-                        textDecoration: item.done ? 'line-through' : 'none',
-                        overflowWrap: 'anywhere',
-                      }}
+                      className={cn(
+                        'wrap-anywhere text-[13px] font-medium',
+                        item.done ? 'text-ds-ink-muted line-through' : 'text-ds-ink',
+                      )}
                     >
                       {item.title}
                     </span>
-                    <span
-                      style={{
-                        fontSize: 11,
-                        color: 'var(--ds-ink-muted)',
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {item.meta}
-                    </span>
+                    <span className="text-[11px] tabular-nums text-ds-ink-muted">{item.meta}</span>
                   </div>
                 </div>
                 <Glyph name="chevron-right" size={12} color="var(--ds-ink-muted)" />
@@ -431,51 +299,25 @@ export function DemoAppCanvas({
           </div>
 
           {!compact ? (
-            <div
-              style={{
-                padding: 16,
-                borderRadius: 12,
-                backgroundColor: 'var(--ds-screen-card)',
-                border: '1px solid var(--ds-border)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-              }}
-            >
-              <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
+            <div className="flex flex-col gap-3 rounded-xl border border-ds-border bg-ds-screen-card p-4">
+              <span className="text-xs text-ds-ink-muted">
                 {nextUp ? (isInbox ? 'Next item' : '3D engine') : 'Status'}
               </span>
               <div
-                style={{
-                  fontFamily: 'var(--app-font-mono)',
-                  fontSize: 28,
-                  fontWeight: 500,
-                  lineHeight: 1,
-                  fontVariantNumeric: 'tabular-nums',
-                  color: nextUp ? 'var(--ds-ink)' : 'var(--ds-emerald)',
-                }}
+                className={cn(
+                  'font-mono text-[28px] font-medium leading-none tabular-nums',
+                  nextUp ? 'text-ds-ink' : 'text-ds-emerald',
+                )}
               >
                 {nextUp ? (isInbox ? `${remainingCount} open` : '60 fps') : 'Done'}
               </div>
-              <div style={{ fontSize: 13, color: 'var(--ds-ink-secondary)', lineHeight: 1.4 }}>
+              <div className="text-[13px] leading-[1.4] text-ds-ink-secondary">
                 {nextUp ? nextUp.title : 'All 3D layers ready to share'}
               </div>
-              <div
-                style={{
-                  width: '100%',
-                  height: 4,
-                  borderRadius: 4,
-                  backgroundColor: 'var(--ds-border)',
-                  overflow: 'hidden',
-                }}
-              >
+              <div className="h-1 w-full overflow-hidden rounded bg-ds-border">
                 <div
-                  style={{
-                    width: `${Math.round((doneCount / Math.max(1, items.length)) * 100)}%`,
-                    height: '100%',
-                    borderRadius: 4,
-                    backgroundColor: 'var(--ds-coral)',
-                  }}
+                  className="h-full rounded bg-ds-coral"
+                  style={{ width: `${Math.round((doneCount / Math.max(1, items.length)) * 100)}%` }}
                 />
               </div>
             </div>
@@ -483,45 +325,27 @@ export function DemoAppCanvas({
         </div>
       </div>
 
-      {/* Bottom Filter Control (concentric 10px / 6px) */}
-      <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4 }}>
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 4,
-            padding: 4,
-            borderRadius: 10,
-            backgroundColor: 'var(--ds-surface-2)',
-            border: '1px solid var(--ds-border)',
-          }}
-        >
-          {(['all', 'open', 'done'] as const).map((tab) => {
-            const active = filter === tab
-            return (
-              <button
-                key={tab}
-                type="button"
-                className="ds-btn"
-                onClick={() => {
-                  hapticSelection()
-                  updateFilter(tab)
-                }}
-                style={{
-                  minHeight: 28,
-                  padding: '0 12px',
-                  borderRadius: 6,
-                  backgroundColor: active ? 'var(--ds-inverse)' : 'transparent',
-                  color: active ? 'var(--ds-inverse-ink)' : 'var(--ds-ink-secondary)',
-                  fontSize: 12,
-                  fontWeight: 500,
-                  textTransform: 'capitalize',
-                }}
-              >
-                {tab}
-              </button>
-            )
-          })}
+      <div className="flex justify-center pt-1">
+        <div className="inline-flex items-center gap-1 rounded-[10px] border border-ds-border bg-ds-surface-2 p-1">
+          {FILTER_TABS.map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => {
+                hapticSelection()
+                updateFilter(tab)
+              }}
+              className={cn(
+                BTN_INTERACTIVE,
+                'min-h-7 rounded-md border-0 px-3 text-xs font-medium capitalize',
+                filter === tab
+                  ? 'bg-ds-inverse text-ds-inverse-ink'
+                  : 'bg-transparent text-ds-ink-secondary hover:text-ds-ink',
+              )}
+            >
+              {tab}
+            </button>
+          ))}
         </div>
       </div>
     </div>

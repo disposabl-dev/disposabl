@@ -3,6 +3,7 @@ import { isSubscription, plans, topups, type Product } from '../../../../payment
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { hapticImpact, openExternalUrl } from '../../lib/native'
+import { cn } from '../../lib/utils'
 import { DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import {
@@ -12,6 +13,20 @@ import {
 } from '../shell/WorkspaceContext'
 
 const IS_MOBILE = platform === 'ios' || platform === 'android'
+const BTN_BASE =
+  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none active:opacity-80 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+const GATE_COLLAPSED_CLASS =
+  'flex w-full max-w-[440px] items-center justify-between gap-2.5 rounded-[14px] border border-ds-border bg-ds-surface px-[13px] py-2.5 box-border'
+const GATE_DONE_ICON_CLASS =
+  'inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-ds-emerald-soft text-ds-emerald'
+const GATE_PLAN_CLASS = cn(
+  BTN_BASE,
+  'w-full justify-between gap-3 rounded-xl border bg-ds-surface p-3 text-start hover:bg-ds-hover',
+)
+const CTA_PILL_BASE =
+  'inline-flex min-h-9 shrink-0 items-center justify-center rounded-[10px] px-3.5 text-xs font-medium'
+const CTA_CORAL_PILL = cn(CTA_PILL_BASE, 'bg-ds-coral text-ds-accent-ink')
+const CTA_SECONDARY_PILL = cn(CTA_PILL_BASE, 'border border-ds-border bg-ds-surface-2 text-ds-ink')
 
 export type ChatGateKind = 'billing' | 'connections' | null
 
@@ -106,12 +121,12 @@ function SequentialConnectionStep({
 
   if (connected) {
     return (
-      <div className="ds-gate-collapsed">
-        <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-          <span className="ds-gate-done-icon" aria-hidden="true">
+      <div className={GATE_COLLAPSED_CLASS}>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={GATE_DONE_ICON_CLASS} aria-hidden="true">
             <Glyph name="check" size={12} />
           </span>
-          <span style={{ fontSize: 13.5, fontWeight: 560, color: 'var(--ds-ink)' }}>
+          <span className="text-[13.5px] font-medium text-ds-ink">
             {connectedLabel ? `${name} connected (${connectedLabel})` : `${name} connected`}
           </span>
         </div>
@@ -120,19 +135,21 @@ function SequentialConnectionStep({
   }
 
   return (
-    <div className="ds-col" style={{ gap: 10 }}>
-      <div className="ds-chat-assistant-body" style={{ fontSize: 15 }}>
-        <strong style={{ fontWeight: 650 }}>{headline}</strong>{' '}
-        <span style={{ color: 'var(--ds-ink-secondary)' }}>{subtitle}</span>
+    <div className="flex flex-col gap-2.5">
+      <div className="wrap-anywhere text-[15px] leading-[1.6] text-ds-ink">
+        <strong className="font-semibold">{headline}</strong>{' '}
+        <span className="text-ds-ink-secondary">{subtitle}</span>
       </div>
 
-      <div className="ds-gate-action-row">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          className="ds-btn ds-primary-pill"
+          className={cn(
+            BTN_BASE,
+            'min-h-[42px] rounded-xl border-0 bg-ds-inverse px-4 text-[13px] font-medium text-ds-inverse-ink hover:opacity-90',
+          )}
           disabled={busy}
           onClick={() => void startOrReopen(false)}
-          style={{ minHeight: 42, padding: '0 16px', borderRadius: 12, gap: 8 }}
         >
           {busy ? <DisposablInlineLoader /> : <Glyph name={provider} size={15} />}
           <span>
@@ -143,10 +160,12 @@ function SequentialConnectionStep({
         {pendingUrl ? (
           <button
             type="button"
-            className="ds-btn ds-secondary-pill"
+            className={cn(
+              BTN_BASE,
+              'min-h-[42px] rounded-xl border border-ds-border bg-ds-surface-2 px-[13px] text-[13px] font-medium text-ds-ink hover:bg-ds-surface-3',
+            )}
             disabled={busy}
             onClick={() => void startOrReopen(true)}
-            style={{ minHeight: 42, padding: '0 13px', borderRadius: 12, fontSize: 13 }}
           >
             <span>New link</span>
           </button>
@@ -154,7 +173,7 @@ function SequentialConnectionStep({
       </div>
 
       {pendingUrl ? (
-        <span className="ds-gate-waiting" role="status">
+        <span className="text-[12.5px] leading-[1.4] text-ds-ink-muted" role="status">
           Waiting for {name} authorization — updates automatically once finished.
         </span>
       ) : null}
@@ -205,12 +224,12 @@ export function ChatConnectionsCard({
 
   if (allReady) {
     return (
-      <div className="ds-gate-collapsed">
-        <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-          <span className="ds-gate-done-icon" aria-hidden="true">
+      <div className={GATE_COLLAPSED_CLASS}>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={GATE_DONE_ICON_CLASS} aria-hidden="true">
             <Glyph name="check" size={12} />
           </span>
-          <span style={{ fontSize: 13.5, fontWeight: 560, color: 'var(--ds-ink)' }}>
+          <span className="text-[13.5px] font-medium text-ds-ink">
             {autoStartedRef.current
               ? 'GitHub & Convex connected · Starting your build…'
               : 'GitHub & Convex connected · Your data stays in your control'}
@@ -221,7 +240,7 @@ export function ChatConnectionsCard({
   }
 
   return (
-    <div className="ds-col" style={{ gap: 10 }} role="region" aria-label="Connect accounts">
+    <div className="flex flex-col gap-2.5" role="region" aria-label="Connect accounts">
       <SequentialConnectionStep
         provider="github"
         connected={githubReady}
@@ -384,13 +403,13 @@ export function ChatBillingCard({
 
   if (paymentComplete) {
     return (
-      <div className="ds-col" style={{ gap: 12 }}>
-        <div className="ds-gate-collapsed">
-          <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-            <span className="ds-gate-done-icon" aria-hidden="true">
+      <div className="flex flex-col gap-3">
+        <div className={GATE_COLLAPSED_CLASS}>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className={GATE_DONE_ICON_CLASS} aria-hidden="true">
               <Glyph name="check" size={12} />
             </span>
-            <span style={{ fontSize: 13.5, fontWeight: 560, color: 'var(--ds-ink)' }}>
+            <span className="text-[13.5px] font-medium text-ds-ink">
               {autoStartedRef.current
                 ? `Payment complete · ${Math.floor(effectiveCredits).toLocaleString()} credits ready · Starting…`
                 : `Payment complete · ${Math.floor(effectiveCredits).toLocaleString()} credits ready`}
@@ -416,18 +435,19 @@ export function ChatBillingCard({
     : 'Add credits to start building.'
 
   return (
-    <div className="ds-col" style={{ gap: 10 }} role="region" aria-label="Choose a plan or top up">
-      <div className="ds-chat-assistant-body" style={{ fontSize: 15 }}>
-        {heading}
-      </div>
+    <div className="flex flex-col gap-2.5" role="region" aria-label="Choose a plan or top up">
+      <div className="wrap-anywhere text-[15px] leading-[1.6] text-ds-ink">{heading}</div>
 
       {storeSession?.notice ? (
-        <div className="ds-gate-notice" role="status">
+        <div
+          className="rounded-[10px] bg-ds-surface-2 px-[11px] py-[9px] text-[12.5px] text-ds-ink-secondary"
+          role="status"
+        >
           {storeSession.notice}
         </div>
       ) : null}
 
-      <div className="ds-col" style={{ gap: 8, maxWidth: 420 }}>
+      <div className="flex max-w-[420px] flex-col gap-2">
         {upgradePlans.map((plan) => {
           const isFeatured = upgradePlans.length > 1 && plan.id === highestPlanId
           const isLoading = pendingProductId === plan.id
@@ -436,29 +456,24 @@ export function ChatBillingCard({
             <button
               key={plan.id}
               type="button"
-              className={`ds-btn ds-gate-plan${isFeatured ? ' is-featured' : ''}`}
+              className={cn(GATE_PLAN_CLASS, isFeatured ? 'border-ds-ink' : 'border-ds-border')}
               disabled={busy}
               aria-label={`${plan.name} — ${cta}`}
               onClick={() => void handleSelectProduct(plan)}
             >
-              <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1, textAlign: 'left' }}>
-                <div className="ds-row" style={{ gap: 6 }}>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
+                <div className="flex items-center gap-1.5">
                   <DisposablMark size={15} />
-                  <strong style={{ fontSize: 14.5, fontWeight: 660, color: 'var(--ds-ink)' }}>
-                    {plan.name}
-                  </strong>
+                  <strong className="text-[14.5px] font-semibold text-ds-ink">{plan.name}</strong>
                 </div>
-                <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
+                <span className="text-[12.5px] tabular-nums text-ds-ink-secondary">
                   {plan.credits.toLocaleString()} credits / mo
                 </span>
               </div>
               <span
                 className={
-                  isFeatured || upgradePlans.length === 1
-                    ? 'ds-btn ds-coral-pill ds-pill-sm'
-                    : 'ds-btn ds-secondary-pill ds-pill-sm'
+                  isFeatured || upgradePlans.length === 1 ? CTA_CORAL_PILL : CTA_SECONDARY_PILL
                 }
-                style={{ minHeight: 36, padding: '0 14px', borderRadius: 10, flexShrink: 0 }}
               >
                 {isLoading ? <DisposablInlineLoader /> : <span>{cta}</span>}
               </span>
@@ -473,27 +488,18 @@ export function ChatBillingCard({
             <button
               key={pack.id}
               type="button"
-              className={`ds-btn ds-gate-plan${onlyTopup ? ' is-featured' : ''}`}
+              className={cn(GATE_PLAN_CLASS, onlyTopup ? 'border-ds-ink' : 'border-ds-border')}
               disabled={busy}
               aria-label={`${pack.name} — Top up ${priceLabel(pack)}`}
               onClick={() => void handleSelectProduct(pack)}
             >
-              <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1, textAlign: 'left' }}>
-                <strong style={{ fontSize: 14.5, fontWeight: 660, color: 'var(--ds-ink)' }}>
-                  {pack.name}
-                </strong>
-                <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
+                <strong className="text-[14.5px] font-semibold text-ds-ink">{pack.name}</strong>
+                <span className="text-[12.5px] tabular-nums text-ds-ink-secondary">
                   {pack.credits.toLocaleString()} credits · One-time
                 </span>
               </div>
-              <span
-                className={
-                  onlyTopup
-                    ? 'ds-btn ds-coral-pill ds-pill-sm'
-                    : 'ds-btn ds-secondary-pill ds-pill-sm'
-                }
-                style={{ minHeight: 36, padding: '0 14px', borderRadius: 10, flexShrink: 0 }}
-              >
+              <span className={onlyTopup ? CTA_CORAL_PILL : CTA_SECONDARY_PILL}>
                 {isLoading ? (
                   <DisposablInlineLoader />
                 ) : (

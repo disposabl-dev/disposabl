@@ -4,6 +4,7 @@ import { platform } from 'one'
 import { Dialog } from 'one/ui'
 import { lazy, Suspense } from 'react'
 import { openExternalUrl } from '../../lib/native'
+import { cn } from '../../lib/utils'
 import { DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from './WorkspaceContext'
@@ -23,12 +24,17 @@ export function PlansModal() {
   return (
     <Dialog.Root open presentation="adaptive" onOpenChange={setPlansModalOpen}>
       <Dialog.Viewport>
-        <Dialog.Backdrop className="ds-dialog-backdrop" />
-        <Dialog.Popup className="ds-dialog-popup" aria-label="Plans and credits">
-          <div className="ds-row-between">
-            <div className="ds-row" style={{ gap: 8 }}>
+        <Dialog.Backdrop className="fixed inset-0 bg-[light-dark(rgba(16,26,50,0.34),rgba(0,0,0,0.72))]" />
+        <Dialog.Popup
+          className="relative z-[62] flex max-h-[86dvh] w-[min(520px,calc(100%-32px))] flex-col gap-4 overflow-y-auto rounded-2xl border border-ds-border-strong bg-ds-surface p-5 text-ds-ink shadow-ds-lg box-border data-[presentation=sheet]:max-h-none data-[presentation=sheet]:w-full data-[presentation=sheet]:max-w-[560px] data-[presentation=sheet]:overflow-visible data-[presentation=sheet]:rounded-t-3xl data-[presentation=sheet]:rounded-b-none data-[presentation=sheet]:border-x-0 data-[presentation=sheet]:border-b-0 data-[presentation=sheet]:pb-[calc(24px+env(safe-area-inset-bottom,0px))]"
+          aria-label="Plans and credits"
+        >
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
               <Glyph name="credit" size={18} color="var(--ds-ink-secondary)" />
-              <Dialog.Title className="ds-modal-title">Plans & credits</Dialog.Title>
+              <Dialog.Title className="m-0 text-lg font-semibold tracking-normal">
+                Plans & credits
+              </Dialog.Title>
             </div>
             <ModalClose onClose={() => setPlansModalOpen(false)} label="Close" />
           </div>
@@ -38,34 +44,37 @@ export function PlansModal() {
               <LazyPayments defaultExpanded />
             </Suspense>
           ) : (
-            <div className="ds-col" style={{ gap: 10 }}>
-              <div className="ds-plans-grid">
+            <div className="flex flex-col gap-2.5">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2.5">
                 {plans.map((plan) => {
                   const isFeatured =
                     plans.length > 1 && plan.dollars === Math.max(...plans.map((p) => p.dollars))
                   return (
-                    <div key={plan.id} className={`ds-plan-card${isFeatured ? ' is-pro' : ''}`}>
-                      <div className="ds-row-between">
-                        <div className="ds-row" style={{ gap: 7 }}>
+                    <div
+                      key={plan.id}
+                      className={cn(
+                        'flex flex-col gap-2.5 rounded-2xl bg-ds-surface-2 p-4',
+                        isFeatured ? 'border-[1.5px] border-ds-ink' : 'border border-ds-border',
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-[7px]">
                           <DisposablMark size={17} />
-                          <strong style={{ fontSize: 15, letterSpacing: '-0.015em' }}>
-                            {plan.name}
-                          </strong>
+                          <strong className="text-[15px] tracking-[-0.015em]">{plan.name}</strong>
                         </div>
-                        {isFeatured ? <span className="ds-plan-tag">Popular</span> : null}
+                        {isFeatured ? (
+                          <span className="rounded-md bg-ds-inverse px-2 py-0.5 text-xs font-medium text-ds-inverse-ink">
+                            Popular
+                          </span>
+                        ) : null}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>
-                        <span className="ds-plan-price">${plan.dollars}</span>
-                        <span
-                          style={{ fontSize: 13, fontWeight: 550, color: 'var(--ds-ink-muted)' }}
-                        >
-                          /mo
+                      <div className="flex items-baseline gap-0.5">
+                        <span className="text-[28px] leading-none font-medium tracking-[-0.02em] tabular-nums">
+                          ${plan.dollars}
                         </span>
+                        <span className="text-[13px] font-medium text-ds-ink-muted">/mo</span>
                       </div>
-                      <div
-                        className="ds-tabular"
-                        style={{ fontSize: 13, fontWeight: 600, color: 'var(--ds-ink-secondary)' }}
-                      >
+                      <div className="text-[13px] font-semibold tabular-nums text-ds-ink-secondary">
                         {plan.credits.toLocaleString()} credits / mo
                       </div>
                     </div>
@@ -74,32 +83,27 @@ export function PlansModal() {
               </div>
 
               {topups.map((pack) => (
-                <div key={pack.id} className="ds-modal-card" style={{ padding: '14px 16px' }}>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-                    <strong style={{ fontSize: 15, fontWeight: 500 }}>Credit pack</strong>
-                    <span
-                      className="ds-tabular"
-                      style={{ fontSize: 13, fontWeight: 500, color: 'var(--ds-ink-secondary)' }}
-                    >
+                <div
+                  key={pack.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-ds-border bg-ds-surface-2 px-4 py-3.5"
+                >
+                  <div className="flex items-baseline gap-2.5">
+                    <strong className="text-[15px] font-medium">Credit pack</strong>
+                    <span className="text-[13px] font-medium tabular-nums text-ds-ink-secondary">
                       {pack.credits.toLocaleString()} credits
                     </span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
-                    <strong className="ds-tabular" style={{ fontSize: 20, fontWeight: 500 }}>
-                      ${pack.dollars}
-                    </strong>
-                    <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)', fontWeight: 400 }}>
-                      once
-                    </span>
+                  <div className="flex items-baseline gap-1">
+                    <strong className="text-xl font-medium tabular-nums">${pack.dollars}</strong>
+                    <span className="text-xs font-normal text-ds-ink-muted">once</span>
                   </div>
                 </div>
               ))}
 
               <button
                 type="button"
-                className="ds-btn ds-coral-pill"
+                className="mt-1 inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-ds-coral px-4 font-sans text-[13px] font-medium text-ds-accent-ink select-none transition-colors duration-[140ms] ease-ds hover:bg-ds-accent-hover active:opacity-80 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
                 onClick={handleSignIn}
-                style={{ width: '100%', minHeight: 44, marginTop: 4 }}
               >
                 <span>Sign in</span>
               </button>

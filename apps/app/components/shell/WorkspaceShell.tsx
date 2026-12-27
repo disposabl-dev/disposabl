@@ -27,6 +27,7 @@ import { uploadPendingAttachments } from '../../lib/attachments'
 import { extractAppIdFromPath } from '../../lib/urlSync'
 import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
+import { cn } from '../../lib/utils'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { DisposablLoader } from '../design/Brand'
 import { PublicPageShell } from '../home/PublicPageShell'
@@ -212,8 +213,12 @@ function ToastViewport() {
   const { toast } = useWorkspaceToast()
   if (!toast) return null
   return (
-    <div className="ds-toast-viewport" role="status" aria-live="polite">
-      <div className="ds-toast-item">
+    <div
+      className="pointer-events-none fixed inset-x-4 top-[calc(16px+env(safe-area-inset-top,0px))] z-[90] flex flex-col items-center gap-2"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="pointer-events-auto inline-flex items-center gap-2 rounded-[10px] bg-ds-inverse px-4 py-2 text-[13px] font-medium text-ds-inverse-ink shadow-ds-md">
         {toast.tone === 'success' ? (
           <Glyph name="check" size={14} color="var(--ds-emerald)" />
         ) : toast.tone === 'error' ? (
@@ -409,22 +414,14 @@ function SharedOverlays() {
       {previewSheetOpen ? (
         <Sheet.Root open onOpenChange={setPreviewSheetOpen} snapPoints={[0.92]}>
           <Sheet.Viewport>
-            <Sheet.Backdrop className="ds-sheet-backdrop" />
+            <Sheet.Backdrop className="fixed inset-0 z-0 bg-[light-dark(rgba(0,0,0,0.32),rgba(0,0,0,0.72))]" />
             <Sheet.Popup
               aria-label="Live app preview"
-              className="ds-sheet-popup"
-              style={{ height: '100%' }}
+              className="relative z-[1] mx-auto flex h-full w-full max-w-[min(560px,100vw)] flex-1 flex-col overflow-hidden rounded-t-[22px] bg-ds-bg font-sans text-ds-ink shadow-ds-lg box-border"
             >
               <SafeArea.View
                 edges={['left', 'right', 'bottom']}
-                style={{
-                  flex: 1,
-                  minHeight: 0,
-                  height: '100%',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  boxSizing: 'border-box',
-                }}
+                className="flex h-full min-h-0 flex-1 flex-col box-border"
               >
                 <LazySlot
                   fallback={
@@ -580,7 +577,7 @@ function DesktopSidebarBody() {
   ) {
     const sharedLoadingFallback = (
       <PublicPageShell activePage="showcase">
-        <div className="ds-shared-state">
+        <div className="flex min-h-[360px] w-full flex-1 flex-col items-center justify-center gap-3 px-5 py-12 text-center">
           <DisposablLoader label="Loading app" />
         </div>
       </PublicPageShell>
@@ -655,7 +652,7 @@ function DesktopSidebarBody() {
     return (
       <>
         <DesktopCommandBindings onToggleSplit={duo.toggleSplit} />
-        <div className="ds-root ds-desktop-surface">
+        <div className="ds-desktop-surface relative flex min-h-dvh w-full flex-1 flex-row bg-ds-bg font-sans text-ds-ink box-border">
           <DesktopRail
             duoActive={duo.isSplit}
             canToggleDuo={duo.canToggleSplit}
@@ -663,9 +660,10 @@ function DesktopSidebarBody() {
             unreadGuidesCount={unreadGuidesCount}
           />
           <div
-            className={
-              fixedStage ? 'ds-main-column h-dvh max-h-dvh overflow-hidden' : 'ds-main-column'
-            }
+            className={cn(
+              'relative flex min-h-0 min-w-0 flex-1 flex-col',
+              fixedStage && 'h-dvh max-h-dvh overflow-hidden',
+            )}
           >
             {!duo.isSplit && !showDetailBack ? <DesktopTopBar title={topTitle} /> : null}
             {settingsPageOpen ? (
@@ -686,16 +684,7 @@ function DesktopSidebarBody() {
                 fullHeight={fixedStage}
                 primary={
                   duo.isSplit ? (
-                    <div
-                      style={{
-                        flex: 1,
-                        height: '100%',
-                        minHeight: 0,
-                        overflow: 'hidden',
-                        display: 'flex',
-                        flexDirection: 'column',
-                      }}
-                    >
+                    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
                       <DesktopTopBar
                         title={
                           showDetailBack
@@ -710,15 +699,7 @@ function DesktopSidebarBody() {
                         onBack={() => selectApp(null, true)}
                         splitPaneHeader
                       />
-                      <div
-                        style={{
-                          flex: 1,
-                          minHeight: 0,
-                          overflow: 'hidden',
-                          display: 'flex',
-                          flexDirection: 'column',
-                        }}
-                      >
+                      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                         {activeTab === 'chat' ? (
                           <Slot />
                         ) : (
@@ -729,16 +710,7 @@ function DesktopSidebarBody() {
                       </div>
                     </div>
                   ) : activeTab === 'chat' ? (
-                    <div
-                      style={{
-                        flex: 1,
-                        height: '100%',
-                        minHeight: 0,
-                        overflow: 'hidden',
-                        display: 'flex',
-                        flexDirection: 'column',
-                      }}
-                    >
+                    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
                       <Slot />
                     </div>
                   ) : (
@@ -772,17 +744,7 @@ function DesktopSidebarBody() {
 
   return (
     <>
-      <div
-        className="ds-root"
-        style={{
-          position: 'fixed',
-          inset: 0,
-          flexDirection: 'column',
-          height: '100dvh',
-          minHeight: 0,
-          overflow: 'hidden',
-        }}
-      >
+      <div className="fixed inset-0 flex h-dvh min-h-0 w-full flex-1 flex-col overflow-hidden bg-ds-bg font-sans text-ds-ink box-border">
         <TopChromeBar
           title={topTitle}
           appContext={showDetailBack ? selectedApp : null}
@@ -801,13 +763,10 @@ function DesktopSidebarBody() {
           />
         ) : null}
         <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: !isSettingsActive && activeTab === 'chat' ? 'hidden' : 'auto',
-          }}
+          className={cn(
+            'flex min-h-0 flex-1 flex-col',
+            !isSettingsActive && activeTab === 'chat' ? 'overflow-hidden' : 'overflow-auto',
+          )}
         >
           {settingsPageOpen && pathname !== '/settings' ? (
             <LazySlot
@@ -945,18 +904,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
 
   const screenNode =
     tab === 'chat' ? (
-      <div
-        style={{
-          flex: 1,
-          height: '100%',
-          minHeight: 0,
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-        }}
-      >
-        {children}
-      </div>
+      <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
     ) : (
       children
     )
@@ -984,17 +932,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
           : 'Guides'
 
   const primaryPane = (
-    <div
-      style={{
-        flex: 1,
-        height: '100%',
-        minHeight: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: 'var(--ds-bg)',
-        overflow: 'hidden',
-      }}
-    >
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-ds-bg">
       <TopChromeBar
         title={title}
         appContext={showDetailBack ? selectedApp : null}
@@ -1013,15 +951,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
           onChange={(next) => openAppSection(selectedApp, next)}
         />
       ) : null}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}
-      >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {tab === 'chat' ? (
           screenNode
         ) : (
