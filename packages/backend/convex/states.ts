@@ -66,7 +66,7 @@ export const domainState = v.union(
 );
 
 // === Apps ===
-export const appFeature = v.union(v.literal("authentication"), v.literal("payments"));
+export const appFeature = v.union(v.literal("authentication"), v.literal("payments"), v.literal("notifications"));
 export const appVisibility = v.union(v.literal("private"), v.literal("unlisted"), v.literal("public"));
 export const appMemberRole = v.union(v.literal("read"), v.literal("write"));
 export const appAccessLevel = v.union(v.literal("owner"), v.literal("write"), v.literal("read"));

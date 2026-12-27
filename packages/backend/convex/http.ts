@@ -9,6 +9,7 @@ import { components } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
 import { callback } from "./connections/flows";
 import { workflowEvent } from "./deployments/github";
+import { relay } from "./notifications/relay";
 import { relayFeedback } from "./feedbackRelay";
 import { callbackPath } from "./lib/core";
 import { registerRoutes } from "./platformKeys";
@@ -17,6 +18,7 @@ const http = createHttpRouter(
   components.staticHosting,
   (http) => {
     registerRoutes(http);
+    http.route({ path: "/api/notifications", method: "POST", handler: relay });
     http.route({ path: "/webhooks/github", method: "POST", handler: workflowEvent });
     http.route({ path: feedbackRelayPath, method: "POST", handler: relayFeedback });
     for (const provider of ["github", "convex", "cloudflare", "googleCloud"] as const) {

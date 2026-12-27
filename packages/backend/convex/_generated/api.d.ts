@@ -61,6 +61,8 @@ import type * as lib_secretsNode from "../lib/secretsNode.js";
 import type * as machines from "../machines.js";
 import type * as notifications_index from "../notifications/index.js";
 import type * as notifications_internal from "../notifications/internal.js";
+import type * as notifications_relay from "../notifications/relay.js";
+import type * as notifications_sender from "../notifications/sender.js";
 import type * as notifications_machine from "../notifications/machine.js";
 import type * as payments from "../payments.js";
 import type * as platformKeys from "../platformKeys.js";
@@ -131,6 +133,8 @@ declare const fullApi: ApiFromModules<{
   machines: typeof machines;
   "notifications/index": typeof notifications_index;
   "notifications/internal": typeof notifications_internal;
+  "notifications/relay": typeof notifications_relay;
+  "notifications/sender": typeof notifications_sender;
   "notifications/machine": typeof notifications_machine;
   payments: typeof payments;
   platformKeys: typeof platformKeys;

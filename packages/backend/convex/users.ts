@@ -124,6 +124,7 @@ export const purgeAccount = internalMutation({
       for (const dom of domains) {
         await domainMachine.purge(ctx, dom._id, { force: true });
       }
+      await ctx.runMutation(internal.notifications.relay.purgeAppReceipts, { appId: app._id });
       if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {
         await ctx.storage.delete(app.iconStorageId);
       }

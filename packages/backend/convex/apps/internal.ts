@@ -19,6 +19,7 @@ import {
   validateIconBytes,
 } from "../lib/core";
 import { appMachine, deploymentMachine, domainMachine, notificationProviderMachine, previewMachine } from "../machines";
+import { bumpNotificationConfigSeq } from "../notifications/internal";
 import schema, { secretTarget, androidKeystore } from "../schema";
 import {
   appAccessLevel,
@@ -539,6 +540,15 @@ export const applyUpdate = internalMutation({
     }
 
     if (Object.keys(patch).length) await ctx.db.patch("apps", appId, patch);
+    if (patch.features || patch.platforms) {
+      const enabled = (patch.features ?? app.features).includes("notifications");
+      if (!enabled && app.features.includes("notifications")) {
+        await ctx.runMutation(internal.notifications.internal.disable, { userId, appId });
+      } else if (enabled && app.state.kind === "ready" && (patch.platforms || !app.features.includes("notifications"))) {
+        const configSeq = await bumpNotificationConfigSeq(ctx, appId);
+        await ctx.scheduler.runAfter(0, internal.notifications.internal.configureGeneratedApp, { userId, appId, configSeq });
+      }
+    }
     if (prevIcon && (clearIcon || (iconStorageId !== undefined && iconStorageId !== prevIcon))) {
       if (await ctx.db.system.get("_storage", prevIcon)) await ctx.storage.delete(prevIcon);
     }
@@ -724,6 +734,8 @@ export const purgeRecords = internalMutation({
 
     const appConns = await ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).collect();
     for (const c of appConns) await ctx.db.delete("appConnections", c._id);
+
+    await ctx.runMutation(internal.notifications.relay.purgeAppReceipts, { appId });
 
     const notifProviders = await ctx.db
       .query("notificationProviders")

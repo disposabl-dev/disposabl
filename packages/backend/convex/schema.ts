@@ -1,3 +1,4 @@
+import { result as pushResult } from "@disposabl/kit/server/notifications/schema";
 import { authTables } from "@disposabl/kit/server/auth/schema";
 import { feedbackTables } from "@disposabl/kit/server/feedback";
 import { defineSchema, defineTable } from "convex/server";
@@ -79,6 +80,8 @@ export default defineSchema({
     platforms: v.array(platform),
     features: v.array(appFeature),
     visibility: appVisibility,
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- monotonic notification config sequence is optional in every app state
+    notificationConfigSeq: v.optional(v.number()),
     state: appState,
   })
     .index("by_userId_and_state", ["userId", "state.kind"])
@@ -190,6 +193,11 @@ export default defineSchema({
     .index("by_hostname", ["hostname"])
     .index("by_userId", ["userId"])
     .index("by_state_nextCheckAt", ["state.kind", "state.nextCheckAt"]),
+
+  // Token-free replay log. Retention exceeds the relay signature and retry windows.
+  pushReceipts: defineTable({
+    appId: v.id("apps"), deliveryId: v.string(), attempt: v.number(), digest: v.string(), result: v.optional(pushResult),
+  }).index("by_delivery", ["appId", "deliveryId", "attempt"]),
 
   notificationProviders: defineTable({
     userId: v.id("users"),

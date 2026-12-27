@@ -595,7 +595,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -666,7 +667,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -965,7 +967,8 @@
                 "items": {
                   "enum": [
                     "authentication",
-                    "payments"
+                    "payments",
+                    "notifications"
                   ]
                 }
               },
@@ -1180,7 +1183,8 @@
                     "items": {
                       "enum": [
                         "authentication",
-                        "payments"
+                        "payments",
+                        "notifications"
                       ]
                     }
                   },
@@ -1576,7 +1580,8 @@
                   "items": {
                     "enum": [
                       "authentication",
-                      "payments"
+                      "payments",
+                      "notifications"
                     ]
                   }
                 },
@@ -1934,7 +1939,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -1997,7 +2003,8 @@
                 "items": {
                   "enum": [
                     "authentication",
-                    "payments"
+                    "payments",
+                    "notifications"
                   ]
                 }
               },
@@ -2215,7 +2222,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -2394,7 +2402,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -2452,7 +2461,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -2635,7 +2645,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
@@ -2703,7 +2714,8 @@
             "items": {
               "enum": [
                 "authentication",
-                "payments"
+                "payments",
+                "notifications"
               ]
             }
           },
