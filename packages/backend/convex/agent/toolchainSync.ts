@@ -86,10 +86,10 @@ sync_peach() {
   peach_log="$(mktemp /tmp/peach-upgrade.XXXXXX)"
   if [ ! -x "$peach_bin" ]; then
     local install_sh; install_sh="$(mktemp /tmp/peach-install.XXXXXX)"
-    if curl -fsSL --retry 2 --connect-timeout 15 https://peachsim.com/install.sh -o "$install_sh" && chmod 0644 "$install_sh" && timeout 180 as_sb env PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 sh "$install_sh" >"$peach_log" 2>&1; then log "peach: installed CLI into $peach_bin"
+    if curl -fsSL --retry 2 --connect-timeout 15 https://peachsim.com/install.sh -o "$install_sh" && chmod 0644 "$install_sh" && as_sb timeout 180 env PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 sh "$install_sh" >"$peach_log" 2>&1; then log "peach: installed CLI into $peach_bin"
     else log_tail "peach: CLI install failed" "$peach_log"; ok=0; fi
     rm -f "$install_sh"
-  elif ! timeout 180 as_sb "$peach_bin" upgrade >"$peach_log" 2>&1; then
+  elif ! as_sb timeout 180 "$peach_bin" upgrade >"$peach_log" 2>&1; then
     grep -Fq "Sign-in needed" "$peach_log" 2>/dev/null || { log_tail "peach: CLI upgrade failed" "$peach_log"; ok=0; }
   fi
   rm -f "$peach_log"; [ -x "$peach_bin" ] || return 1

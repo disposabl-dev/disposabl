@@ -14,7 +14,7 @@ private struct ScanPayload: Codable, Sendable {
 private struct ActionResult: Codable, Sendable { let ok: Bool; let step, message: String }
 private final class DataBox: @unchecked Sendable { var data = Data() }
 
-private let fm = FileManager.default
+private var fm: FileManager { .default }
 private func trim(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
 private func utf8(_ data: Data) -> String { String(data: data, encoding: .utf8) ?? "" }
 private func isSafeArg(_ v: String) -> Bool { let t = trim(v); return !t.isEmpty && !t.hasPrefix("-") && !t.contains("\0") }

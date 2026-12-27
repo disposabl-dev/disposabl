@@ -294,7 +294,8 @@ export const reconcileAndroidSecret = internalAction({
     if (!plain || !job) return null;
     try { await syncGithubSecrets(ctx, job.app, job.account, [{ name: "GOOGLE_SERVICES_JSON", value: plain }]); } catch (err) {
       const retryable = isRetryableHttp(err);
-      await ctx.runMutation(internal.notifications.internal.finishProvision, { providerId, opSeq, result: { ok: false, retryable, errorCode: retryable ? "android_push_transient" : "android_push_error", errorMessage: errText(err, "Could not reconcile GOOGLE_SERVICES_JSON in GitHub.") } });
+      if (!(err instanceof ConvexError)) console.error(`[notifications] reconcileAndroidSecret failed for ${providerId}:`, err);
+      await ctx.runMutation(internal.notifications.internal.finishProvision, { providerId, opSeq, result: { ok: false, retryable, errorCode: retryable ? "android_push_transient" : "android_push_error", errorMessage: err instanceof ConvexError && typeof err.data === "string" ? err.data : "Could not reconcile GOOGLE_SERVICES_JSON in GitHub." } });
     }
     return null;
   },

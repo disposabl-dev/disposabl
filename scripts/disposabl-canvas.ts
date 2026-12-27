@@ -130,7 +130,8 @@ async function runLocalCli(rawArgv: string[]) {
 
 function startCanvasServer(rawArgv: string[]) {
   const args = rawArgv[0] === 'serve' ? rawArgv.slice(1) : rawArgv
-  const appTarget: string | null = getFlag(args, '--app-port') ?? args.find((a) => /^\d+$/.test(a)) ?? null
+  const VALUE_FLAGS = new Set(['--port', '--bridge-port', '--max-active', '--host', '--app-port', '--app-name', '--resolution', '--project-root'])
+  const appTarget: string | null = getFlag(args, '--app-port') ?? args.find((a, i) => /^\d+$/.test(a) && !VALUE_FLAGS.has(args[i - 1] ?? '')) ?? null
   const appName = getFlag(args, '--app-name') ?? null, canvasPort = Number(getFlag(args, '--port') ?? 7670), bridgePort = Number(getFlag(args, '--bridge-port') ?? 7668)
   const canvasHost = getFlag(args, '--host') ?? (process.platform === 'linux' ? '0.0.0.0' : '127.0.0.1')
   const resolution = (getFlag(args, '--resolution') ?? (process.platform === 'linux' ? 'low' : 'medium')) as 'low' | 'medium' | 'high'
@@ -373,7 +374,7 @@ buildWorld(true);fitAll();connect();</script></body></html>`
           })))
         } else {
           await runPool(targets, (st) => enqueueSlot(st.slot.id, async (s) => {
-            if (simArgs[0] === 'device' && simArgs[1] === 'posture' && POSTURES.has(simArgs[2] as Posture) && s.slot.foldable) { byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ...(await applyPosture(s, simArgs[2] as Posture)) }); return }
+            if (simArgs[0] === 'device' && simArgs[1] === 'posture' && POSTURES.has(simArgs[2] as Posture) && s.slot.foldable) { const result = await applyPosture(s, simArgs[2] as Posture); byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ...result }); return }
             if (!(await ensureSlotActive(s)) || !s.simId || !bridgeMeta) { byId.set(s.slot.id, { id: s.slot.id, simId: null, ok: false, output: `slot '${s.slot.id}' failed to activate` }); return }
             const r = await runSim(s.simId, simArgs); if (MUTATING_VERBS.has(simArgs[0]!)) { await Bun.sleep(150); await captureSlotFrame(s) }
             byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: r.ok, output: r.stdout || r.stderr })

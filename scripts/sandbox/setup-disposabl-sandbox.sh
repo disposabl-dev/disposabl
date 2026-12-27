@@ -75,7 +75,7 @@ else
     curl -fsSL https://peachsim.com/install.sh -o /tmp/peach-install.sh && as_sb env PEACH_HOME="$SB_HOME/.peach" PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 sh /tmp/peach-install.sh >/dev/null && rm -f /tmp/peach-install.sh
   else
     plog="$(mktemp /tmp/peach-upgrade.XXXXXX)"
-    if ! timeout 180 as_sb env PEACH_HOME="$SB_HOME/.peach" "$SB_HOME/.local/bin/peach" upgrade >"$plog" 2>&1; then grep -Fq "Sign-in needed" "$plog" 2>/dev/null || { tail -n 30 "$plog" >&2 || true; rm -f "$plog"; exit 1; }; fi
+    if ! as_sb timeout 180 env PEACH_HOME="$SB_HOME/.peach" "$SB_HOME/.local/bin/peach" upgrade >"$plog" 2>&1; then grep -Fq "Sign-in needed" "$plog" 2>/dev/null || { tail -n 30 "$plog" >&2 || true; rm -f "$plog"; exit 1; }; fi
     rm -f "$plog"
   fi
   ln -sfn "$SB_HOME/.local/bin/peach" /usr/local/bin/peach
