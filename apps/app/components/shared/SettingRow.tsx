@@ -36,9 +36,14 @@ export function useIsLiveApp(app: AppItem) {
 export function useCopyToast() {
   const { showToast } = useWorkspaceActions()
   return (val: string, msg: string) => {
-    void copyText(val)
-    hapticSelection()
-    showToast(msg, 'success')
+    void copyText(val).then((ok) => {
+      if (ok) {
+        hapticSelection()
+        showToast(msg, 'success')
+      } else {
+        showToast('Could not copy to clipboard', 'error')
+      }
+    })
   }
 }
 
