@@ -58,6 +58,9 @@ export function CreditBreakdownCard({
 
   useEffect(() => {
     setNow(Date.now())
+    if (!activityOpen) return
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
   }, [data, activityOpen])
 
   if (loading) {
