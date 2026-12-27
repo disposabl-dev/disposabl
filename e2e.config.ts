@@ -1,6 +1,7 @@
 import { htmlReporter } from '@e2e-dev/html-reporter'
 import { web } from '@e2e-dev/web'
 import { defineConfig } from 'e2e'
+import { githubEmulator } from './e2e/services/emulators.ts'
 
 const appUrl = process.env.APP_URL?.trim()
 
@@ -11,6 +12,9 @@ const targetApp = appUrl
       command: {
         executable: 'bun',
         args: ['scripts/serve-e2e.ts', '--port', '{port}'],
+        env: ({ services }: { services: { github: { url: string } } }) => ({
+          GITHUB_API_URL: services.github.url,
+        }),
         log: '.e2e/logs/app.log',
       },
     }
@@ -18,8 +22,11 @@ const targetApp = appUrl
 export default defineConfig({
   tests: 'e2e/**/*.e2e.ts',
   output: '.e2e',
-  trace: 'on',
-  video: 'on',
+  trace: 'retain-on-failure',
+  video: 'retain-on-failure',
+  services: {
+    github: githubEmulator,
+  },
   reporters: ['list', htmlReporter()],
   targets: [
     {
