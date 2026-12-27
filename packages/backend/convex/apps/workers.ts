@@ -1,5 +1,5 @@
 import { vOnCompleteArgs, Workpool } from "@convex-dev/workpool";
-import { ConvexError, v, type Infer } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalAction, type ActionCtx } from "../_generated/server";
@@ -12,13 +12,14 @@ import {
   resolveConvexProject,
   verifyConvexToken,
 } from "../lib/convex";
-import { HttpError, sealSecret } from "../lib/core";
+import { convexErrorMessage, HttpError, sealSecret } from "../lib/core";
 import { SCOPES } from "../lib/crypto";
 import { createGithubRepo } from "../lib/github";
 import { sealAndroidKeystore } from "../lib/google";
 import { appMachine } from "../machines";
 import { bumpNotificationConfigSeq } from "../notifications/internal";
 import { appConvexInfo, appErrorCode, appStage } from "../states";
+import { hasCustomGoogleServices } from "./access";
 import { allocateSlug } from "./internal";
 
 type ErrorCode = Infer<typeof appErrorCode>;
@@ -298,10 +299,7 @@ export const provisionSecrets = internalAction({
       await runAppSync(ctx, app.userId, app._id);
     } catch (err) {
       if (err instanceof HttpError) throw err;
-      const msg =
-        err instanceof ConvexError && typeof err.data === "string"
-          ? err.data
-          : "Secret sync failed.";
+      const msg = convexErrorMessage(err) ?? "Secret sync failed.";
       if (/unavailable|rate limit|retry later/i.test(msg)) throw new HttpError(msg, 502);
       return fail("secrets_sync_error", msg);
     }
@@ -368,21 +366,16 @@ export const onStepComplete = internalMutation({
             appId,
             configSeq: await bumpNotificationConfigSeq(ctx, appId),
           });
-        const [row, customGs] = await Promise.all([
+        const [row, hasCustomGs] = await Promise.all([
           ctx.db
             .query("notificationProviders")
             .withIndex("by_app_and_provider", (q) =>
               q.eq("appId", appId).eq("provider", "androidPush"),
             )
             .unique(),
-          ctx.db
-            .query("appSecrets")
-            .withIndex("by_appId_and_name", (q) =>
-              q.eq("appId", appId).eq("name", "GOOGLE_SERVICES_JSON"),
-            )
-            .unique(),
+          hasCustomGoogleServices(ctx, appId),
         ]);
-        if (row?.state.kind === "ready" && !(customGs && customGs.target !== "convex"))
+        if (row?.state.kind === "ready" && !hasCustomGs)
           await ctx.scheduler.runAfter(0, internal.notifications.internal.reconcileAndroidSecret, {
             providerId: row._id,
             opSeq: row.state.opSeq,

@@ -4,6 +4,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation, query, type MutationCtx } from "./_generated/server";
 import { budget, toCredits } from "./billing";
+import { deleteBatch } from "./lib/core";
 
 export const USAGE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const PRUNE_BATCH_SIZE = 200;
@@ -385,17 +386,18 @@ export const recordEvent = internalMutation({
 export const pruneOldEvents = internalMutation({
   args: {},
   returns: v.number(),
-  handler: async (ctx): Promise<number> => {
-    const cutoff = Date.now() - USAGE_RETENTION_MS;
-    const rows = await ctx.db
-      .query("usageEvents")
-      .withIndex("by_finishedAt", (q) => q.lt("finishedAt", cutoff))
-      .take(PRUNE_BATCH_SIZE);
-    await Promise.all(rows.map((r) => ctx.db.delete("usageEvents", r._id)));
-    if (rows.length === PRUNE_BATCH_SIZE)
-      await ctx.scheduler.runAfter(0, internal.usage.pruneOldEvents, {});
-    return rows.length;
-  },
+  handler: async (ctx): Promise<number> =>
+    deleteBatch(
+      ctx,
+      "usageEvents",
+      await ctx.db
+        .query("usageEvents")
+        .withIndex("by_finishedAt", (q) => q.lt("finishedAt", Date.now() - USAGE_RETENTION_MS))
+        .take(PRUNE_BATCH_SIZE),
+      PRUNE_BATCH_SIZE,
+      internal.usage.pruneOldEvents,
+      {},
+    ),
 });
 
 export const breakdown = query({

@@ -1,8 +1,9 @@
+import type { FunctionArgs, SchedulableFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { base64url } from "jose";
 import { z } from "zod/mini";
-import type { Id } from "../_generated/dataModel";
-import { env } from "../_generated/server";
+import type { Id, TableNames } from "../_generated/dataModel";
+import { env, type MutationCtx } from "../_generated/server";
 
 export class HttpError extends ConvexError<string> {
   constructor(
@@ -14,6 +15,28 @@ export class HttpError extends ConvexError<string> {
 }
 export function ensure(condition: unknown, message: string, status?: number): asserts condition {
   if (!condition) throw status ? new HttpError(message, status) : new ConvexError(message);
+}
+export const convexErrorMessage = (err: unknown): string | null =>
+  err instanceof ConvexError && typeof err.data === "string" ? err.data : null;
+export const errorMessage = (err: unknown, fallback: string): string =>
+  convexErrorMessage(err)?.trim() || (err instanceof Error && err.message.trim()) || fallback;
+export const isTransientHttpError = (err: unknown): boolean =>
+  err instanceof HttpError && (err.status === 429 || err.status >= 500);
+
+export async function deleteBatch<T extends TableNames, F extends SchedulableFunctionReference>(
+  ctx: {
+    db: { delete: (table: T, id: Id<T>) => Promise<void> };
+    scheduler: MutationCtx["scheduler"];
+  },
+  table: T,
+  rows: ReadonlyArray<{ _id: Id<T> }>,
+  batchSize: number,
+  next: F,
+  args: FunctionArgs<F>,
+): Promise<number> {
+  await Promise.all(rows.map((r) => ctx.db.delete(table, r._id)));
+  if (rows.length === batchSize) await ctx.scheduler.runAfter(0, next, args);
+  return rows.length;
 }
 
 export const providers = {

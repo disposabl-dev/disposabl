@@ -18,6 +18,7 @@ import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import { httpAction } from "../_generated/server";
 import { internalMutation, internalQuery } from "../functions";
+import { deleteBatch } from "../lib/core";
 import {
   appVerifiedOrigins,
   resolveReadyAppBySiteUrl,
@@ -110,13 +111,17 @@ export const prune = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx): Promise<null> => {
-    const rows = await ctx.db
-      .query("pushReceipts")
-      .withIndex("by_creation_time", (q) => q.lt("_creationTime", Date.now() - 86_400_000))
-      .take(500);
-    await Promise.all(rows.map((r) => ctx.db.delete("pushReceipts", r._id)));
-    if (rows.length === 500)
-      await ctx.scheduler.runAfter(0, internal.notifications.relay.prune, {});
+    await deleteBatch(
+      ctx,
+      "pushReceipts",
+      await ctx.db
+        .query("pushReceipts")
+        .withIndex("by_creation_time", (q) => q.lt("_creationTime", Date.now() - 86_400_000))
+        .take(500),
+      500,
+      internal.notifications.relay.prune,
+      {},
+    );
     return null;
   },
 });
@@ -125,13 +130,17 @@ export const purgeAppReceipts = internalMutation({
   args: { appId: binding.appId },
   returns: v.null(),
   handler: async (ctx, { appId }): Promise<null> => {
-    const rows = await ctx.db
-      .query("pushReceipts")
-      .withIndex("by_delivery", (q) => q.eq("appId", appId))
-      .take(500);
-    await Promise.all(rows.map((r) => ctx.db.delete("pushReceipts", r._id)));
-    if (rows.length === 500)
-      await ctx.scheduler.runAfter(0, internal.notifications.relay.purgeAppReceipts, { appId });
+    await deleteBatch(
+      ctx,
+      "pushReceipts",
+      await ctx.db
+        .query("pushReceipts")
+        .withIndex("by_delivery", (q) => q.eq("appId", appId))
+        .take(500),
+      500,
+      internal.notifications.relay.purgeAppReceipts,
+      { appId },
+    );
     return null;
   },
 });
