@@ -19,24 +19,27 @@ import {
 import { hapticSelection } from '../../lib/native'
 import { AccountActions } from '../auth/AccountActions'
 import { DisposablMark } from '../design/Brand'
-import { FeedbackForm } from '../FeedbackDialog'
+import { FeedbackForm } from '@disposabl/kit/client/feedback/ui'
 import { PaymentsPanel } from '../payments/PaymentsPanel'
 import { BRAND_BTN } from '../shared/SettingRow'
-import { Avatar, AvatarFallback } from '../ui/avatar'
-import { Badge } from '../ui/badge'
-import { Button } from '../ui/button'
-import { Card } from '../ui/card'
 import {
+  Avatar,
+  AvatarFallback,
+  Badge,
+  Button,
+  Card,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from '../ui/dropdown-menu'
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  Switch,
+} from '@disposabl/kit/client/ui'
 import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../ui/sheet'
-import { Switch } from '../ui/switch'
-
 const SCROLL = { flex: 1 } as const
 const APPEARANCE: Record<SchemeSetting, string> = { system: 'System', light: 'Light', dark: 'Dark' }
 const EYE_D = [

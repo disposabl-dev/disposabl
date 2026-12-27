@@ -26,12 +26,19 @@ import { One, useReducedMotion } from 'one'
 import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from 'react'
 import { api as backendApi } from '../../../../packages/backend/convex/_generated/api'
 import { features, project } from '../../lib/features'
-import { Avatar, AvatarFallback } from '../ui/avatar'
-import { Button, buttonVariants } from '../ui/button'
-import { Field, FieldLabel, Form, FormSubmit } from '../ui/field'
-import { Input } from '../ui/input'
-import { Separator } from '../ui/separator'
-import { Spinner } from '../ui/spinner'
+import {
+  Avatar,
+  AvatarFallback,
+  Button,
+  buttonVariants,
+  Field,
+  FieldLabel,
+  Form,
+  FormSubmit,
+  Input,
+  Separator,
+  Spinner,
+} from '@disposabl/kit/client/ui'
 import { SessionActions } from './AccountActions'
 
 const LazyPaymentsPanel = lazy(() => import('../payments/PaymentsPanel'))

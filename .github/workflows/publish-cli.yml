@@ -6,8 +6,6 @@ on:
     paths:
       - 'packages/cli/**'
       - 'packages/backend/platforms.generated.json'
-      - 'packages/backend/convex/**'
-      - 'disposabl.json'
       - '.github/workflows/publish-cli.yml'
   workflow_dispatch:
 
@@ -57,22 +55,33 @@ jobs:
       - name: Bump the version from changes since the last npm release
         id: release
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'disposabl-dev/disposabl'
+        shell: bash
         run: |
+          set -euo pipefail
           published=$(npm view @disposabl/cli@latest --prefer-online --json 2>/dev/null || true)
-          version=$(printf '%s' "$published" | node version.mjs)
+          version=$(printf '%s' "$published" | node ../../node_modules/@disposabl/kit/scripts/semver.mjs --allow-unrelated --paths ':(top)packages/cli' ':(top)packages/backend/platforms.generated.json')
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Pack the CLI
         id: pack
+        shell: bash
         run: |
+          set -euo pipefail
           npm pack --pack-destination "$RUNNER_TEMP"
           digest=$(sha256sum "$RUNNER_TEMP"/disposabl-cli-*.tgz)
           echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
       - name: Smoke-test the packed CLI tarball
+        shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/cli-smoke"
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/cli-smoke" "$RUNNER_TEMP/cli-smoke-cwd"
+          mkdir -p "$RUNNER_TEMP/cli-smoke" "$RUNNER_TEMP/cli-smoke-cwd"
           tar -xzf "$RUNNER_TEMP"/disposabl-cli-*.tgz -C "$RUNNER_TEMP/cli-smoke"
-          node "$RUNNER_TEMP/cli-smoke/package/index.mjs" --version
-          node "$RUNNER_TEMP/cli-smoke/package/index.mjs" --help
+          (
+            cd "$RUNNER_TEMP/cli-smoke-cwd"
+            node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --version </dev/null
+            node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --help </dev/null
+          )
+          test -z "$(ls -A "$RUNNER_TEMP/cli-smoke-cwd")"
 
   publish:
     needs: package
@@ -93,11 +102,22 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Cache Bun packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - name: Install workspace dependencies
+        working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Reproduce the tested CLI before publishing
+        shell: bash
         env:
           VERSION: ${{ needs.package.outputs.version }}
           DIGEST: ${{ needs.package.outputs.digest }}
         run: |
+          set -euo pipefail
           node -e '
             const fs = require("node:fs");
             const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
@@ -105,6 +125,7 @@ jobs:
             pkg.gitHead = process.env.GITHUB_SHA;
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
           '
+          bun run build
           npm pack
           echo "$DIGEST  disposabl-cli-${VERSION#v}.tgz" | sha256sum -c -
       - run: npm publish ./disposabl-cli-*.tgz --provenance --access public

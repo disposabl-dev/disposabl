@@ -2,7 +2,7 @@ import { platform, useSafeAreaInsets } from 'one'
 import { Menu as M, Scroll } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { AppDetailView } from '../apps/AppDetailView'
 import { LivePreview } from '../apps/LivePreview'
 import type { PreviewAppearance, PreviewViewportPreset } from '../apps/previewAnnotation'
@@ -13,8 +13,7 @@ import { MENU_CLS } from '../design/PlatformSelector'
 import { AppSettingsWorkspace } from '../settings/AppSettingsModal'
 import { AppSectionBar } from '../shell/NavChrome'
 import { useWorkspace } from '../shell/WorkspaceContext'
-import { Button } from '../ui/button'
-
+import { Button } from '@disposabl/kit/client/ui'
 const BTN =
   'inline-flex cursor-pointer items-center justify-center border-0 select-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none'
 const S = {

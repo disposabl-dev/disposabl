@@ -5,7 +5,7 @@ import type { Id } from '../../../../packages/backend/convex/_generated/dataMode
 import { hapticSelection } from '../../lib/native'
 import type { AppItem, AppMemberRole, AppVisibility } from '../../lib/types'
 import { appShareUrl } from '../../lib/urlSync'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph } from '../design/Icons'
 import { ModalShell } from '../shared/ModalShell'
 import {
@@ -17,7 +17,7 @@ import {
   useIsLiveApp,
 } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Button } from '../ui/button'
+import { Button } from '@disposabl/kit/client/ui'
 import { Segmented } from '../ui/segmented'
 
 const VIS: ReadonlyArray<readonly [AppVisibility, string, string, string]> = [

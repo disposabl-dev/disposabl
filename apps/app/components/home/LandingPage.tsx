@@ -5,7 +5,7 @@ import { STARTER_IDEAS } from '../../lib/starters'
 import { STORE_DOWNLOADS } from '../../lib/storeDownloads'
 import type { PlatformKey } from '../../lib/types'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { SAMPLE_APPS } from '../../lib/workspaceData'
 import {
   DemoAppCanvas,

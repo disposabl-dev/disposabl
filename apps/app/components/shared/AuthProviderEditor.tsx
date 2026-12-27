@@ -1,6 +1,6 @@
 import { platform } from 'one'
 import { extractAppleKeyIdFromFilename, extractGoogleFromJson } from '../../lib/settingsData'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { ActionBtn, ErrorText, INPUT_CLS, TextField } from './SettingRow'
 
 const FILE_CLS =

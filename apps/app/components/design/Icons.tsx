@@ -1,6 +1,6 @@
 import { createElement, type ReactNode } from 'react'
 import type { DeploymentStatus, DeploymentType, PlatformKey } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 
 const GLYPHS = {
   home: 't:M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z',

@@ -13,14 +13,13 @@ import {
   type NearbyScanResult,
 } from '../../lib/nearbyInstaller'
 import type { AppItem } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { ModalShell } from '../shared/ModalShell'
 import { ActionBtn, IconBtn, useCopyToast } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Badge } from '../ui/badge'
-import { Input } from '../ui/input'
+import { Badge, Input } from '@disposabl/kit/client/ui'
 import { Segmented } from '../ui/segmented'
 
 type Phase = 'idle' | 'downloading' | 'signing' | 'installing' | 'done' | 'error'

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { DemoAppCanvas } from './DemoAppCanvas'

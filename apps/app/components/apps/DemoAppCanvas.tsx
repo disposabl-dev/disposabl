@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import type { AppItem } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph } from '../design/Icons'
 
 export type DemoChecklistItem = { id: string; title: string; meta: string; done: boolean }

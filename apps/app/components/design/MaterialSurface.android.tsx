@@ -2,7 +2,7 @@ import { useSystemScheme } from 'one'
 import { Android } from 'one/android'
 import type { ReactNode } from 'react'
 import { useAppScheme } from '../../lib/useScheme'
-import type { HostProps } from '../../lib/utils'
+import type { HostProps } from '@disposabl/kit/client/ui/utils'
 
 const FALLBACK = {
   light: { low: '#f2f0eb', container: '#efedf1', high: '#e7e4ec' },

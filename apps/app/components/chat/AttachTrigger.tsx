@@ -1,6 +1,6 @@
 import { pickPendingAttachments, type PendingAttachment } from '../../lib/attachments'
 import { hapticSelection } from '../../lib/native'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph } from '../design/Icons'
 
 export function AttachTrigger({

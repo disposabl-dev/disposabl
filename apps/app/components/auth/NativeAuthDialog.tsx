@@ -15,11 +15,19 @@ import type { FeedbackApi } from '@disposabl/kit/client/feedback'
 import { useState } from 'react'
 import { project } from '../../lib/features'
 import { DisposablMark } from '../design/Brand'
-import { FeedbackForm } from '../FeedbackDialog'
-import { Button } from '../ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog'
+import { FeedbackForm } from '@disposabl/kit/client/feedback/ui'
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from '@disposabl/kit/client/ui'
 import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../ui/sheet'
 import { AccountPanel, ConnectedAuthForm, DesktopSignInPanel } from './AuthForm'
 
 function MobileLegalAgreement({ site }: { site?: string }) {

@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { copyText, hapticNotification, hapticSelection } from '../../lib/native'
 import { settingsErrorMessage } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, type GlyphName } from '../design/Icons'
 import {
@@ -18,9 +18,9 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '../ui/alert-dialog'
-import { Button, type ButtonProps } from '../ui/button'
-
+  Button,
+  type ButtonProps,
+} from '@disposabl/kit/client/ui'
 export const INPUT_CLS =
   'min-h-10 w-full rounded-lg border border-input bg-card px-2.5 py-2 font-mono text-xs leading-snug text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none disabled:opacity-50'
 export const BRAND_BTN = 'border-transparent bg-brand text-brand-foreground hover:opacity-90'

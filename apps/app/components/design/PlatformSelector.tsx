@@ -2,7 +2,7 @@ import { Menu as M } from 'one/ui'
 import { useState, type ReactNode } from 'react'
 import { hapticSelection } from '../../lib/native'
 import type { PlatformKey } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph, PlatformIcon } from './Icons'
 
 const PLATFORMS = {

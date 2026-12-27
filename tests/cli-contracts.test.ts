@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { runCanvasCommand, validateSlotSelector } from '../packages/cli/canvas.mjs'
-import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '../packages/cli/commands.mjs'
+import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
 import { resolveSlotSelection, SLOTS, validateSimArgs } from '../scripts/disposabl-canvas'
 
 const makeJwt = (exp: number) =>
@@ -108,6 +109,85 @@ describe('Canvas slot and simulator argument guards', () => {
       let apiCalls = 0
       await expect(runCanvasCommand({ bin: 'disposabl', tail, showHelp: false, callCanvasApi: async () => (++apiCalls, {}) })).rejects.toThrow(/Invalid --slots selector/)
       expect(apiCalls).toBe(0)
+    }
+  })
+})
+
+describe('Bundled CLI startup and self-update contracts', () => {
+  test('bundled dist/index.mjs runs cleanly from an empty dir and re-execs itself on auto-update', async () => {
+    const repoRoot = resolve(import.meta.dir, '..')
+    const cliDir = join(repoRoot, 'packages/cli')
+    const distPath = join(cliDir, 'dist/index.mjs')
+    const cliPkg = JSON.parse(readFileSync(join(cliDir, 'package.json'), 'utf8')) as { version: string }
+
+    const build = spawnSync('bun', ['run', '--cwd', cliDir, 'build'], { encoding: 'utf8' })
+    expect(build.status).toBe(0)
+
+    const bundled = readFileSync(distPath, 'utf8')
+    expect(bundled).not.toMatch(/\breadFileSync\d*\(\s*0\b/)
+    expect(bundled).not.toMatch(/\bwriteFileSync\d*\(\s*["']package\.json["']/)
+
+    const emptyDir = mkdtempSync(join(tmpdir(), 'dsp-cli-bundle-'))
+    const profile = { userId: 'u_123', username: 'alice', label: 'alice' }
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url)
+        if (url.pathname === '/%40disposabl%2Fcli/latest' || url.pathname === '/@disposabl/cli/latest') {
+          return Response.json({ version: '99.0.0' })
+        }
+        if (url.pathname === '/api/users/profile' && req.headers.get('authorization') === 'Bearer dsp_test_key') {
+          return Response.json(profile)
+        }
+        return Response.json({ error: 'Not found' }, { status: 404 })
+      },
+    })
+
+    const runNode = async (args: string[], envOverrides?: Record<string, string>) => {
+      const proc = Bun.spawn(['node', distPath, ...args], {
+        cwd: emptyDir,
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: { ...process.env, ...envOverrides },
+      })
+      const [exitCode, stdout, stderr] = await Promise.all([
+        proc.exited,
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+      ])
+      return { exitCode, stdout, stderr }
+    }
+
+    try {
+      const versionRun = await runNode(['--version'])
+      expect(versionRun.exitCode).toBe(0)
+      expect(versionRun.stdout.trim()).toBe(cliPkg.version)
+      expect(versionRun.stderr).toBe('')
+      expect(readdirSync(emptyDir)).toEqual([])
+
+      const helpRun = await runNode(['--help'])
+      expect(helpRun.exitCode).toBe(0)
+      expect(helpRun.stdout).toContain('Disposabl CLI')
+      expect(readdirSync(emptyDir)).toEqual([])
+
+      const origin = `http://127.0.0.1:${server.port}`
+      const updateRun = await runNode(['whoami', '--origin', origin], {
+        CI: '',
+        DISPOSABL_NO_AUTO_UPDATE: '',
+        DISPOSABL_UPDATED: '',
+        DISPOSABL_API_KEY: 'dsp_test_key',
+        DISPOSABL_FORCE_AUTO_UPDATE: '1',
+        DISPOSABL_UPDATE_REGISTRY: origin,
+        DISPOSABL_UPDATE_COMMAND: JSON.stringify(['node', '-e', 'process.exit(0)']),
+      })
+      expect(updateRun.exitCode).toBe(0)
+      expect(updateRun.stderr).toContain(`Updating @disposabl/cli ${cliPkg.version} -> 99.0.0`)
+      expect(JSON.parse(updateRun.stdout)).toEqual(profile)
+      expect(readdirSync(emptyDir)).toEqual([])
+    } finally {
+      server.stop(true)
+      rmSync(emptyDir, { recursive: true, force: true })
     }
   })
 })

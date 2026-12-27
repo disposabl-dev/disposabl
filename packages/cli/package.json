@@ -7,20 +7,14 @@
     "node": ">=22.12.0"
   },
   "bin": {
-    "disposabl": "./index.mjs"
+    "disposabl": "./dist/index.mjs"
   },
   "disposabl": {
     "origin": "https://www.disposabl.dev",
     "cloudOrigin": "https://patient-giraffe-483.convex.cloud"
   },
   "files": [
-    "index.mjs",
-    "auth.mjs",
-    "auth-setup.mjs",
-    "commands.mjs",
-    "canvas.mjs",
-    "notifications.mjs",
-    "update.mjs",
+    "dist/index.mjs",
     "platforms.generated.json"
   ],
   "repository": {
@@ -31,11 +25,16 @@
   "publishConfig": {
     "access": "public"
   },
+  "dependencies": {},
+  "devDependencies": {
+    "@disposabl/kit": "^1.19.0"
+  },
   "scripts": {
-    "prepack": "node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.copyFileSync('../backend/platforms.generated.json','platforms.generated.json')\"",
+    "build": "bun build.mjs",
+    "prepack": "bun run build && node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.copyFileSync('../backend/platforms.generated.json','platforms.generated.json')\"",
     "postpack": "node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.rmSync('platforms.generated.json',{force:true})\"",
-    "dev": "bun run dev.mjs",
-    "check": "node --check index.mjs auth.mjs auth-setup.mjs commands.mjs canvas.mjs notifications.mjs update.mjs dev.mjs version.mjs",
-    "lint": "node --check index.mjs auth.mjs auth-setup.mjs commands.mjs canvas.mjs notifications.mjs update.mjs dev.mjs version.mjs"
+    "dev": "bun run build && bun -e \"import { runCliDev } from '@disposabl/kit/cli/dev'; runCliDev(process.cwd());\"",
+    "check": "node --check build.mjs && node --check index.mjs && node --check auth-setup.mjs && node --check canvas.mjs && node --check notifications.mjs",
+    "lint": "bun run check"
   }
 }
