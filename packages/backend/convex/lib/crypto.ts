@@ -21,8 +21,8 @@ export const SCOPES = {
   appSecret: (id: Id<"apps">, name: string) => `v2:app:${id}:secret:${name}`,
 } as const;
 
-export const defined = (obj: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
+export const defined = <T extends Record<string, unknown>>(obj: T): Partial<T> =>
+  Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
 export function parseJson<T>(raw: string, message: string): T {
   try {
     return JSON.parse(raw) as T;

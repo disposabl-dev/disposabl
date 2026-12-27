@@ -29,6 +29,7 @@ import {
   sanitizeSvgIcon,
   validateIconBytes,
 } from "../lib/core";
+import { defined } from "../lib/crypto";
 import {
   appGithub,
   appGithubOwner,
@@ -380,11 +381,8 @@ export async function presentApp(
     status: app.state.kind,
     createdAt: app._creationTime,
     ...(isOwner && { packageName: defaultPackageName(appGithubOwner(app), app.state.slug) }),
-    ...(github && { github }),
-    ...(convex && { convex }),
     ...(app.state.kind === "ready" && { url: appOrigin(app.state.slug) }),
-    ...(iconUrl && { iconUrl }),
-    ...(error && { error }),
+    ...defined({ github, convex, iconUrl, error }),
   };
 }
 
@@ -591,8 +589,7 @@ export const markConvexProgress = internalMutation({
       await appMachine.trySend(ctx, appId, {
         type: "MARK_CONVEX_PROGRESS",
         opSeq,
-        ...(attemptedAt !== undefined && { attemptedAt }),
-        ...(pendingProjectId !== undefined && { pendingProjectId }),
+        ...defined({ attemptedAt, pendingProjectId }),
         ...(clearPendingProject && { clearPendingProject }),
       })
     ).status === "done",
@@ -1253,12 +1250,55 @@ export const getPreflightContext = internalQuery({
     return {
       existingApp: null,
       account,
-      ...(cleanName !== undefined && { cleanName }),
-      ...(allocatedSlug !== undefined && { allocatedSlug }),
+      ...defined({ cleanName, allocatedSlug }),
       inputIssues,
     };
   },
 });
+
+async function checkProvider<Conn, Meta extends Record<string, unknown>, Data>(
+  conn: Conn | undefined,
+  prefix: "github" | "convex",
+  meta: (conn: Conn) => Meta,
+  run: (
+    conn: Conn,
+  ) => Promise<{ ok: true; data: Data } | { ok: false; errorCode: string; message: string }>,
+) {
+  const label = prefix === "github" ? "GitHub" : "Convex";
+  if (!conn)
+    return {
+      ok: false as const,
+      transient: false,
+      check: {
+        ok: false,
+        errorCode: `${prefix}_not_connected`,
+        message: `${label} is not connected. Call connections/startFlow with provider="${prefix}" first.`,
+      },
+    };
+  const m = meta(conn);
+  try {
+    const res = await run(conn);
+    return res.ok
+      ? { ok: true as const, transient: false, meta: m, data: res.data }
+      : {
+          ok: false as const,
+          transient: false,
+          check: { ok: false, ...m, errorCode: res.errorCode, message: res.message },
+        };
+  } catch (err) {
+    const transient = isTransientHttpError(err);
+    return {
+      ok: false as const,
+      transient,
+      check: {
+        ok: false,
+        ...m,
+        errorCode: `${prefix}_${transient ? "unavailable" : "error"}`,
+        message: errorMessage(err, `${label} verification failed.`),
+      },
+    };
+  }
+}
 
 async function runPreflight(
   ctx: ActionCtx,
@@ -1285,9 +1325,11 @@ async function runPreflight(
 > {
   const pre = await ctx.runQuery(internal.apps.internal.getPreflightContext, {
     userId: input.userId,
-    ...(input.name !== undefined && { name: input.name }),
-    ...(input.iconStorageId !== undefined && { iconStorageId: input.iconStorageId }),
-    ...(input.idempotencyKey !== undefined && { idempotencyKey: input.idempotencyKey }),
+    ...defined({
+      name: input.name,
+      iconStorageId: input.iconStorageId,
+      idempotencyKey: input.idempotencyKey,
+    }),
   });
   if (pre.existingApp) return { existingApp: pre.existingApp };
 
@@ -1317,17 +1359,11 @@ async function runPreflight(
   }
 
   const [ghCheck, cxCheck] = await Promise.all([
-    (async () => {
-      const gh = pre.account?.github;
-      if (!gh)
-        return {
-          ok: false,
-          transient: false,
-          errorCode: "github_not_connected",
-          message:
-            'GitHub is not connected. Call connections/startFlow with provider="github" first.',
-        };
-      try {
+    checkProvider(
+      pre.account?.github,
+      "github",
+      (gh) => ({ owner: gh.owner }),
+      async (gh) => {
         const res = await verifyGithubAccess(input.userId, gh, async (tokens) => {
           await ctx.runMutation(internal.connections.internal.updateGithubTokens, {
             userId: input.userId,
@@ -1335,94 +1371,51 @@ async function runPreflight(
             ...tokens,
           });
         });
-        if (!res.ok)
-          return {
-            ok: false,
-            transient: false,
-            owner: gh.owner,
-            errorCode: res.errorCode,
-            message: res.message,
-          };
-        return {
-          ok: true,
-          transient: false,
-          owner: gh.owner,
-          slugTakenOnGithub:
-            advisory && pre.allocatedSlug
-              ? await checkGithubRepoExists(
-                  res.repoClient,
-                  gh.owner,
-                  pre.allocatedSlug,
-                  res.repositorySelection === "all",
-                )
-              : undefined,
-        };
-      } catch (err) {
-        const transient = isTransientHttpError(err);
-        return {
-          ok: false,
-          transient,
-          owner: gh.owner,
-          errorCode: transient ? "github_unavailable" : "github_error",
-          message: errorMessage(err, "GitHub verification failed."),
-        };
-      }
-    })(),
-    (async () => {
-      const cx = pre.account?.convex;
-      if (!cx)
-        return {
-          ok: false as const,
-          transient: false,
-          errorCode: "convex_not_connected",
-          message:
-            'Convex is not connected. Call connections/startFlow with provider="convex" first.',
-        };
-      try {
+        return res.ok
+          ? {
+              ok: true,
+              data:
+                advisory && pre.allocatedSlug
+                  ? await checkGithubRepoExists(
+                      res.repoClient,
+                      gh.owner,
+                      pre.allocatedSlug,
+                      res.repositorySelection === "all",
+                    )
+                  : undefined,
+            }
+          : res;
+      },
+    ),
+    checkProvider(
+      pre.account?.convex,
+      "convex",
+      (cx) => ({ teamId: cx.teamId, teamSlug: cx.teamSlug }),
+      async (cx) => {
         const res = await verifyConvexToken(input.userId, cx);
-        if (!res.ok)
-          return {
-            ok: false as const,
-            transient: false,
-            teamId: cx.teamId,
-            teamSlug: cx.teamSlug,
-            errorCode: res.errorCode,
-            message: res.message,
-          };
-        const counts = advisory ? await countConvexTeamProjects(res.data, cx.teamId) : null;
-        return {
-          ok: true as const,
-          transient: false,
-          teamId: cx.teamId,
-          teamSlug: cx.teamSlug,
-          ...(counts && { projectCount: counts.count, projectCountHasMore: counts.hasMore }),
-        };
-      } catch (err) {
-        const transient = isTransientHttpError(err);
-        return {
-          ok: false as const,
-          transient,
-          teamId: cx.teamId,
-          teamSlug: cx.teamSlug,
-          errorCode: transient ? "convex_unavailable" : "convex_error",
-          message: errorMessage(err, "Convex verification failed."),
-        };
-      }
-    })(),
+        return res.ok
+          ? {
+              ok: true,
+              data: advisory ? await countConvexTeamProjects(res.data, cx.teamId) : null,
+            }
+          : res;
+      },
+    ),
   ]);
 
+  const slugTakenOnGithub = ghCheck.ok ? ghCheck.data : undefined;
   const warnings: string[] = [];
-  if (ghCheck.slugTakenOnGithub === true && pre.allocatedSlug && ghCheck.owner)
+  if (slugTakenOnGithub === true && pre.allocatedSlug && ghCheck.ok)
     warnings.push(
-      `Repository ${ghCheck.owner}/${pre.allocatedSlug} already exists on GitHub; creation will automatically allocate the next available suffix.`,
+      `Repository ${ghCheck.meta.owner}/${pre.allocatedSlug} already exists on GitHub; creation will automatically allocate the next available suffix.`,
     );
   if (
     cxCheck.ok &&
-    cxCheck.projectCount !== undefined &&
-    (cxCheck.projectCount >= CONVEX_FREE_PROJECT_LIMIT || cxCheck.projectCountHasMore)
+    cxCheck.data &&
+    (cxCheck.data.count >= CONVEX_FREE_PROJECT_LIMIT || cxCheck.data.hasMore)
   )
     warnings.push(
-      `Convex team ${cxCheck.teamSlug} currently has ${cxCheck.projectCountHasMore ? `${cxCheck.projectCount}+` : cxCheck.projectCount} projects. Free Convex accounts are capped at ${CONVEX_FREE_PROJECT_LIMIT} projects — creation may fail with convex_project_limit unless you delete an unused project or are on a paid plan.`,
+      `Convex team ${cxCheck.meta.teamSlug} currently has ${cxCheck.data.hasMore ? `${cxCheck.data.count}+` : cxCheck.data.count} projects. Free Convex accounts are capped at ${CONVEX_FREE_PROJECT_LIMIT} projects — creation may fail with convex_project_limit unless you delete an unused project or are on a paid plan.`,
     );
   const preview =
     pre.cleanName && pre.allocatedSlug && pre.account?.github
@@ -1434,9 +1427,7 @@ async function runPreflight(
           githubOwner: pre.account.github.owner,
           platforms: [...new Set(["web" as const, ...(input.platforms ?? [])])],
           features: normalizeFeatures(input.features),
-          ...(ghCheck.slugTakenOnGithub !== undefined && {
-            slugTakenOnGithub: ghCheck.slugTakenOnGithub,
-          }),
+          ...defined({ slugTakenOnGithub }),
         }
       : undefined;
   const inputCheck = inputIssues.length
@@ -1448,7 +1439,7 @@ async function runPreflight(
     : { ok: true };
   return {
     existingApp: null,
-    ...(inlineIcon !== undefined && { inlineIcon }),
+    ...defined({ inlineIcon }),
     githubTransient: ghCheck.transient,
     convexTransient: cxCheck.transient,
     result: {
@@ -1457,25 +1448,17 @@ async function runPreflight(
       warnings,
       checks: {
         input: inputCheck,
-        github: {
-          ok: ghCheck.ok,
-          ...(ghCheck.owner !== undefined && { owner: ghCheck.owner }),
-          ...(ghCheck.errorCode !== undefined && { errorCode: ghCheck.errorCode }),
-          ...(ghCheck.message !== undefined && { message: ghCheck.message }),
-        },
-        convex: {
-          ok: cxCheck.ok,
-          ...(cxCheck.teamId !== undefined && { teamId: cxCheck.teamId }),
-          ...(cxCheck.teamSlug !== undefined && { teamSlug: cxCheck.teamSlug }),
-          ...(cxCheck.ok &&
-            cxCheck.projectCount !== undefined && { projectCount: cxCheck.projectCount }),
-          ...(cxCheck.ok &&
-            cxCheck.projectCountHasMore !== undefined && {
-              projectCountHasMore: cxCheck.projectCountHasMore,
-            }),
-          ...(cxCheck.errorCode !== undefined && { errorCode: cxCheck.errorCode }),
-          ...(cxCheck.message !== undefined && { message: cxCheck.message }),
-        },
+        github: ghCheck.ok ? { ok: true, ...ghCheck.meta } : ghCheck.check,
+        convex: cxCheck.ok
+          ? {
+              ok: true,
+              ...cxCheck.meta,
+              ...(cxCheck.data && {
+                projectCount: cxCheck.data.count,
+                projectCountHasMore: cxCheck.data.hasMore,
+              }),
+            }
+          : cxCheck.check,
       },
     },
   };
@@ -1597,12 +1580,14 @@ export const update = platform.internalAction({
         result: await ctx.runMutation(internal.apps.internal.applyUpdate, {
           userId,
           appId,
-          ...(name !== undefined && { name }),
-          ...(platforms !== undefined && { platforms }),
-          ...(features !== undefined && { features }),
-          ...(visibility !== undefined && { visibility }),
-          ...(nextIconId !== undefined && { iconStorageId: nextIconId }),
-          ...(clearIcon !== undefined && { clearIcon }),
+          ...defined({
+            name,
+            platforms,
+            features,
+            visibility,
+            iconStorageId: nextIconId,
+            clearIcon,
+          }),
         }),
       }),
     );

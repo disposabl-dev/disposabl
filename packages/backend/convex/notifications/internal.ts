@@ -1,4 +1,5 @@
 import type { InternalCtx, JobCtx } from "@convex-dev/state-machines";
+import type { FunctionArgs } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
@@ -687,6 +688,9 @@ export const resumeAwaiting = internalMutation({
   },
 });
 
+const pushFailureCode = (provider: MobileProvider, retryable: boolean): PushErrorCode =>
+  `${provider === "androidPush" ? "android_push" : "apple_push"}_${retryable ? "transient" : "error"}`;
+
 async function executeProvision(
   ctx: ActionCtx,
   j: {
@@ -709,31 +713,19 @@ async function executeProvision(
       checkpoint,
     });
   const finish = (
-    result:
-      | {
-          ok: true;
-          targetId: string;
-          syncedGithub?: boolean;
-          androidPush?: NonNullable<Doc<"appConnections">["androidPush"]>;
-          applePush?: NonNullable<Doc<"appConnections">["applePush"]>;
-        }
-      | { ok: false; retryable: boolean; errorCode: PushErrorCode; errorMessage: string },
+    result: FunctionArgs<typeof internal.notifications.internal.finishProvision>["result"],
   ) =>
     ctx.runMutation(internal.notifications.internal.finishProvision, {
       providerId: j.providerId,
       opSeq: j.opSeq,
       result,
     });
+  const fail = (errorCode: PushErrorCode, errorMessage: string, retryable = false) =>
+    finish({ ok: false, retryable, errorCode, errorMessage });
   try {
     if (j.provider === "androidPush") {
       let gc = j.account?.googleCloud;
-      if (!gc)
-        return void (await finish({
-          ok: false,
-          retryable: false,
-          errorCode: "google_cloud_not_connected",
-          errorMessage: GC_MISSING_MSG,
-        }));
+      if (!gc) return void (await fail("google_cloud_not_connected", GC_MISSING_MSG));
       const res = await provisionAndroidPush({
         userId: j.userId,
         appId: j.app._id,
@@ -758,13 +750,7 @@ async function executeProvision(
             gc = { ...gc!, ...upd };
         },
       });
-      if (!res.ok)
-        return void (await finish({
-          ok: false,
-          retryable: res.retryable,
-          errorCode: res.code,
-          errorMessage: res.message,
-        }));
+      if (!res.ok) return void (await fail(res.code, res.message, res.retryable));
       const shouldSyncGh = j.app.state.kind === "ready" && !j.hasCustomGoogleServices;
       for (let pass = 0; pass < 3; pass++) {
         if (shouldSyncGh) {
@@ -791,20 +777,14 @@ async function executeProvision(
         )
           return;
       }
-      return void (await finish({
-        ok: false,
-        retryable: true,
-        errorCode: "android_push_transient",
-        errorMessage: "Concurrent Android secret updates collided. Retrying automatically.",
-      }));
+      return void (await fail(
+        "android_push_transient",
+        "Concurrent Android secret updates collided. Retrying automatically.",
+        true,
+      ));
     }
     if (!hasApnsCredentials(j.account?.apns))
-      return void (await finish({
-        ok: false,
-        retryable: false,
-        errorCode: "apns_not_connected",
-        errorMessage: APNS_MISSING_MSG,
-      }));
+      return void (await fail("apns_not_connected", APNS_MISSING_MSG));
     const res = await provisionApplePush({
       userId: j.userId,
       appName: j.app.name,
@@ -817,30 +797,15 @@ async function executeProvision(
         await onCheckpoint(cp);
       },
     });
-    if (!res.ok)
-      return void (await finish({
-        ok: false,
-        retryable: res.retryable,
-        errorCode: res.code,
-        errorMessage: res.message,
-      }));
+    if (!res.ok) return void (await fail(res.code, res.message, res.retryable));
     await finish({ ok: true, targetId: res.applePush.bundleId, applePush: res.applePush });
   } catch (err) {
     const retryable = isTransientHttpError(err);
-    const errorCode: PushErrorCode =
-      j.provider === "androidPush"
-        ? retryable
-          ? "android_push_transient"
-          : "android_push_error"
-        : retryable
-          ? "apple_push_transient"
-          : "apple_push_error";
-    await finish({
-      ok: false,
+    await fail(
+      pushFailureCode(j.provider, retryable),
+      errorMessage(err, "Push provisioning failed unexpectedly."),
       retryable,
-      errorCode,
-      errorMessage: errorMessage(err, "Push provisioning failed unexpectedly."),
-    });
+    );
   }
 }
 
@@ -876,7 +841,7 @@ export const reconcileAndroidSecret = internalAction({
         result: {
           ok: false,
           retryable,
-          errorCode: retryable ? "android_push_transient" : "android_push_error",
+          errorCode: pushFailureCode("androidPush", retryable),
           errorMessage:
             convexErrorMessage(err) ?? "Could not reconcile GOOGLE_SERVICES_JSON in GitHub.",
         },

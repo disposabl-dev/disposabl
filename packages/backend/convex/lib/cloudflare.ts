@@ -6,16 +6,21 @@ import { BaseZones } from "cloudflare/resources/zones/zones";
 import { createClient } from "cloudflare/tree-shakable";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import { credentials, ensure, keyBytes, sealSecret } from "./core";
+import { credentials, ensure, sealSecret } from "./core";
 import type { DnsRecord } from "./domains";
-import { postOAuthToken, resolveOAuthAccessToken, type OAuthTokensUpdate } from "./oauth";
+import {
+  oauthFlowUrl,
+  postOAuthToken,
+  resolveOAuthAccessToken,
+  type OAuthTokensUpdate,
+} from "./oauth";
 
 export const CLOUDFLARE_REGISTER_URL = "https://dash.cloudflare.com/?to=/:account/domains/register";
 const CLOUDFLARE_AUTH_URL = "https://dash.cloudflare.com/oauth2/auth",
   CLOUDFLARE_TOKEN_URL = "https://dash.cloudflare.com/oauth2/token";
 const RECONNECT_CF_MSG =
   'Cloudflare authorization expired. Reconnect Cloudflare via connections/startFlow with provider="cloudflare".';
-export const CLOUDFLARE_OAUTH_SCOPES = [
+const CLOUDFLARE_OAUTH_SCOPES = [
   "account-settings.read",
   "registrar-domains.read",
   "registrar-domains.admin",
@@ -45,7 +50,7 @@ export const cloudflareConnectionKey = (conn: Doc<"connections">["cloudflare"]) 
   conn?.accessToken;
 const cfScope = (accountId: string) => `cloudflare:${accountId}`;
 const formEncode = (v: string) => encodeURIComponent(v).replace(/%20/g, "+");
-export const basicAuthHeader = (clientId: string, clientSecret: string) =>
+const basicAuthHeader = (clientId: string, clientSecret: string) =>
   `Basic ${btoa(`${formEncode(clientId)}:${formEncode(clientSecret)}`)}`;
 export const cloudflareClient = (accessToken: string) =>
   createClient({
@@ -55,13 +60,10 @@ export const cloudflareClient = (accessToken: string) =>
     resources: [BaseAccounts, BaseZones, BaseRecords, BaseRegistrar, BaseRegistrations],
   });
 
-export function cloudflareFlowUrl(state: string) {
-  keyBytes();
-  const { client_id, redirect_uri } = credentials("cloudflare");
-  return {
-    url: `${CLOUDFLARE_AUTH_URL}?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", scope: CLOUDFLARE_OAUTH_SCOPES.join(" "), state })}`,
-  };
-}
+export const cloudflareFlowUrl = (state: string) =>
+  oauthFlowUrl("cloudflare", CLOUDFLARE_AUTH_URL, state, {
+    scope: CLOUDFLARE_OAUTH_SCOPES.join(" "),
+  });
 
 const postCloudflareToken = (body: URLSearchParams) => {
   const { client_id, client_secret } = credentials("cloudflare");
@@ -136,28 +138,25 @@ async function withCfAuthRefresh<T>(
   accessToken: string,
   run: (token: string) => Promise<T>,
   refreshToken?: () => Promise<string | null>,
-  opts?: { throwOnAuth?: boolean },
+  throwOnAuth = false,
 ): Promise<{ data: T; accessToken: string } | null> {
   try {
     return { data: await run(accessToken), accessToken };
   } catch (err) {
-    if (isAuthError(err) && refreshToken) {
-      const next = await refreshToken().catch(() => null);
+    if (isAuthError(err)) {
+      const next = refreshToken ? await refreshToken().catch(() => null) : null;
       if (next) {
         try {
           return { data: await run(next), accessToken: next };
         } catch (retryErr) {
-          if (opts?.throwOnAuth) throw retryErr;
+          if (throwOnAuth) throw retryErr;
           return null;
         }
       }
-      if (opts?.throwOnAuth) throw new ConvexError(RECONNECT_CF_MSG);
+      if (throwOnAuth) throw new ConvexError(RECONNECT_CF_MSG);
       return null;
     }
-    if (opts?.throwOnAuth) {
-      if (isAuthError(err)) throw new ConvexError(RECONNECT_CF_MSG);
-      throw err;
-    }
+    if (throwOnAuth) throw err;
     return null;
   }
 }
@@ -272,7 +271,7 @@ export async function checkCloudflareBuyEligibility(
     accessToken,
     (t) => cloudflareClient(t).registrar.check({ account_id: accountId, domains: [apexDomain] }),
     refreshToken,
-    { throwOnAuth: true },
+    true,
   );
   const entry = res!.data.domains?.find((d) => d.name.toLowerCase() === apexDomain.toLowerCase());
   ensure(entry, `Cloudflare could not check "${apexDomain}". Try again shortly.`);

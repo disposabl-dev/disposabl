@@ -1,12 +1,18 @@
 import type { Doc, Id } from "../_generated/dataModel";
-import { credentials, ensure, HttpError, keyBytes, sealSecret } from "./core";
-import { postOAuthToken, resolveOAuthAccessToken, type OAuthTokensUpdate } from "./oauth";
+import { credentials, ensure, HttpError, sealSecret } from "./core";
+import {
+  fetchJson,
+  oauthFlowUrl,
+  postOAuthToken,
+  resolveOAuthAccessToken,
+  type OAuthTokensUpdate,
+} from "./oauth";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth",
   TOKEN_URL = "https://oauth2.googleapis.com/token",
   USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 export const REQUIRED_GOOGLE_CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
-export const GOOGLE_CLOUD_OAUTH_SCOPES = ["openid", "email", REQUIRED_GOOGLE_CLOUD_SCOPE] as const;
+const GOOGLE_CLOUD_OAUTH_SCOPES = ["openid", "email", REQUIRED_GOOGLE_CLOUD_SCOPE] as const;
 
 export type GoogleCloudConn = NonNullable<Doc<"connections">["googleCloud"]>;
 export type GoogleCloudTokensUpdate = OAuthTokensUpdate;
@@ -23,13 +29,13 @@ export const googleCloudConnectionKey = (conn: Doc<"connections">["googleCloud"]
   conn?.accessToken;
 const gcScope = (subject: string) => `googleCloud:${subject}`;
 
-export function googleCloudFlowUrl(state: string) {
-  keyBytes();
-  const { client_id, redirect_uri } = credentials("googleCloud");
-  return {
-    url: `${AUTH_URL}?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", scope: GOOGLE_CLOUD_OAUTH_SCOPES.join(" "), access_type: "offline", prompt: "consent", include_granted_scopes: "true", state })}`,
-  };
-}
+export const googleCloudFlowUrl = (state: string) =>
+  oauthFlowUrl("googleCloud", AUTH_URL, state, {
+    scope: GOOGLE_CLOUD_OAUTH_SCOPES.join(" "),
+    access_type: "offline",
+    prompt: "consent",
+    include_granted_scopes: "true",
+  });
 
 const postGoogleToken = (params: Record<string, string>) => {
   const { client_id, client_secret } = credentials("googleCloud");
@@ -60,16 +66,13 @@ export async function verifyGoogleCloudCode(
     "Google did not issue an offline refresh token. Reconnect Google Cloud and approve consent.",
   );
 
-  const infoRes = await fetch(USERINFO_URL, {
-    headers: { Authorization: `Bearer ${tokens.accessToken}`, Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => null);
+  const infoRes = await fetchJson<{ sub?: unknown; email?: unknown }>(USERINFO_URL, {
+    token: tokens.accessToken,
+    timeoutMs: 15_000,
+  });
   if (!infoRes || (!infoRes.ok && infoRes.status >= 500))
     throw new HttpError("Google userinfo unavailable. Retry later.", 502);
-  const info = infoRes.ok
-    ? ((await infoRes.json().catch(() => null)) as { sub?: unknown; email?: unknown } | null)
-    : null;
+  const info = infoRes.ok ? infoRes.data : null;
   const subject = typeof info?.sub === "string" ? info.sub.trim() : "",
     email = typeof info?.email === "string" ? info.email.trim() : "";
   ensure(
@@ -113,28 +116,20 @@ export async function googleApiRequest<T>(
   token: string,
   init?: { method?: "GET" | "POST"; body?: unknown },
 ): Promise<GoogleApiResponse<T>> {
-  const res = await fetch(url, {
+  const res = await fetchJson<T & { error?: { status?: string; message?: string } }>(url, {
+    token,
     method: init?.method ?? "GET",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-      ...(init?.body !== undefined && { "Content-Type": "application/json" }),
-    },
-    ...(init?.body !== undefined && { body: JSON.stringify(init.body) }),
-    redirect: "error",
-    signal: AbortSignal.timeout(30_000),
-  }).catch(() => null);
+    body: init?.body,
+  });
   if (!res) return { ok: false, status: 503, message: "Google Cloud API unavailable." };
-  const json = (await res.json().catch(() => null)) as
-    (T & { error?: { status?: string; message?: string } }) | null;
   if (!res.ok)
     return {
       ok: false,
       status: res.status,
-      code: json?.error?.status,
-      message: json?.error?.message?.trim() || `Google API returned HTTP ${res.status}.`,
+      code: res.data?.error?.status,
+      message: res.data?.error?.message?.trim() || `Google API returned HTTP ${res.status}.`,
     };
-  return { ok: true, data: (json ?? {}) as T };
+  return { ok: true, data: (res.data ?? {}) as T };
 }
 
 const RPC_STATUS: Record<number, { status: number; code?: string }> = {

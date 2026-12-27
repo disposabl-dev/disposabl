@@ -5,6 +5,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { ensure, HttpError, sealSecret } from "./core";
 import { defined, matchId, p12Input, pemKey, SCOPES, unsealJson, unsealOrThrow } from "./crypto";
+import { fetchJson } from "./oauth";
 
 export const apnsEnvironment = v.union(
   v.literal("production"),
@@ -168,9 +169,7 @@ export function mergeAppAppleAuth(
       "Provide Apple Team ID, Key ID, and .p8 private key together, or omit all three to inherit your account default.",
       400,
     );
-  return defined({ servicesId, teamId, keyId, privateKey }) as NonNullable<
-    Doc<"appConnections">["appleAuth"]
-  >;
+  return { servicesId, ...defined({ teamId, keyId, privateKey }) };
 }
 
 export function mergeAppleStore(
@@ -192,13 +191,15 @@ export function mergeAppleStore(
     "Provide App Store Connect Issuer ID, Key ID, and .p8 API key.",
     400,
   );
-  return defined({
+  return {
     issuerId,
     keyId,
     apiKey,
-    iosCert: next.iosCert ?? (sameIssuer ? prev?.iosCert : undefined),
-    macosCert: next.macosCert ?? (sameIssuer ? prev?.macosCert : undefined),
-  }) as NonNullable<Doc<"connections">["apple"]>;
+    ...defined({
+      iosCert: next.iosCert ?? (sameIssuer ? prev?.iosCert : undefined),
+      macosCert: next.macosCert ?? (sameIssuer ? prev?.macosCert : undefined),
+    }),
+  };
 }
 
 export type ApnsKeyInput = { keyId?: string; privateKey?: string; fileName?: string };
@@ -302,7 +303,7 @@ export function mergeApns(
     "Provide Apple Team ID and at least one APNs key.",
     400,
   );
-  return defined({ teamId, production, sandbox }) as NonNullable<Doc<"connections">["apns"]>;
+  return { teamId, ...defined({ production, sandbox }) };
 }
 
 async function signEs256Jwt(pem: string, kid: string, iss: string, aud?: string) {
@@ -356,22 +357,12 @@ export async function ascRequest<T>(
   path: string,
   body?: unknown,
 ): Promise<{ ok: true; data: T } | { ok: false; status: number; message: string }> {
-  const res = await fetch(`${ASC_ORIGIN}${path}`, {
-    method: body !== undefined ? "POST" : "GET",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: "application/json",
-      ...(body !== undefined && { "Content-Type": "application/json" }),
-    },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-    redirect: "error",
-    signal: AbortSignal.timeout(30_000),
-  }).catch(() => null);
+  const res = await fetchJson<
+    T & { errors?: Array<{ code?: string; detail?: string; title?: string }> }
+  >(`${ASC_ORIGIN}${path}`, { token, body });
   if (!res) return { ok: false, status: 503, message: "App Store Connect API unavailable." };
-  const json = (await res.json().catch(() => null)) as
-    (T & { errors?: Array<{ code?: string; detail?: string; title?: string }> }) | null;
   if (!res.ok) {
-    const e = json?.errors?.[0];
+    const e = res.data?.errors?.[0];
     return {
       ok: false,
       status: res.status,
@@ -380,7 +371,7 @@ export async function ascRequest<T>(
         `App Store Connect returned HTTP ${res.status}.`,
     };
   }
-  return { ok: true, data: (json ?? {}) as T };
+  return { ok: true, data: (res.data ?? {}) as T };
 }
 
 export function resolveAppleAuth(

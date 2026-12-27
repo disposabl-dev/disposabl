@@ -2,7 +2,7 @@ import type { Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { platform as platformValidator, pushCheckpoint, pushErrorCode } from "../states";
 import { ascRequest, signAscJwt } from "./apple";
-import { sealSecret, unsealSecret } from "./core";
+import { base64ToBytes, sealSecret, unsealSecret } from "./core";
 import { SCOPES } from "./crypto";
 import {
   googleApiRequest,
@@ -57,6 +57,8 @@ const fail = (code: PushErrorCode, message: string, retryable = false): Provisio
   retryable,
   message,
 });
+const matchingCheckpoint = (cp: PushCheckpoint | undefined, accountKey: string) =>
+  cp && (!cp.accountKey || cp.accountKey === accountKey) ? cp : undefined;
 const projectNumber = (name?: string) => /^projects\/(\d+)$/.exec(name?.trim() ?? "")?.[1];
 const gcpProjectId = (slug: string) =>
   `disposabl-${
@@ -207,11 +209,7 @@ export async function provisionAndroidPush(input: {
     return s.ok ? pollGoogleOperation<T>(origin, s.data, token!) : s;
   };
   const reuse = input.existing?.packageName === packageName ? input.existing : undefined;
-  const validCp =
-    input.checkpoint &&
-    (!input.checkpoint.accountKey || input.checkpoint.accountKey === input.googleCloud.subject)
-      ? input.checkpoint
-      : undefined;
+  const validCp = matchingCheckpoint(input.checkpoint, input.googleCloud.subject);
   const cp: PushCheckpoint = {
     accountKey: input.googleCloud.subject,
     projectId: validCp?.projectId ?? reuse?.projectId,
@@ -336,9 +334,7 @@ export async function provisionAndroidPush(input: {
   let decoded: string;
   try {
     decoded = new TextDecoder().decode(
-      Uint8Array.from(atob(cfg.data.configFileContents.replace(/\s+/g, "")), (c) =>
-        c.charCodeAt(0),
-      ),
+      base64ToBytes(cfg.data.configFileContents.replace(/\s+/g, "")),
     );
   } catch {
     return fail("android_push_error", "Firebase returned invalid base64 for google-services.json.");
@@ -417,11 +413,7 @@ export async function provisionApplePush(input: {
     );
   }
 
-  const validCp =
-    input.checkpoint &&
-    (!input.checkpoint.accountKey || input.checkpoint.accountKey === input.apple.issuerId)
-      ? input.checkpoint
-      : undefined;
+  const validCp = matchingCheckpoint(input.checkpoint, input.apple.issuerId);
   const resolveBundle = async () => {
     const listed = await ascRequest<{
       data?: Array<{ id?: string; attributes?: { identifier?: string } }>;
