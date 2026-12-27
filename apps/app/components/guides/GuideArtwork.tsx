@@ -1,10 +1,76 @@
+import { createElement } from 'react'
+import { cn } from '../../lib/utils'
 import type { GuideArtKind } from './catalog'
 
-/**
- * Dual-polarity architectural SVG illustrations for Guides and StoryPlayer.
- * Uses only canonical Disposabl surface, hairline, ink, and Coral accent tokens
- * so every guide looks editorial and razor-sharp in both warm alabaster light and OLED dark.
- */
+const T: Record<string, string> = Object.fromEntries(
+  's=var(--card);m=var(--secondary);b=var(--input);i=var(--foreground);u=var(--muted-foreground);c=var(--brand);cs=light-dark(#ffede9,#2e1411);e=var(--success);es=light-dark(#e3f1e8,#12261c)'
+    .split(';')
+    .map((e) => e.split('=')),
+)
+const SCENES: Record<GuideArtKind, string> = {
+  build:
+    'r 22 18 126 78 12 s b 1.2|c 34 29 2.5 b|c 43 29 2.5 b|r 34 42 58 7 3.5 i @.85|r 34 55 84 5 2.5 u @.38|r 34 68 44 16 8 c|r 132 14 58 86 14 s b 1.3|r 151 21 20 3 1.5 b|r 142 34 38 22 7 m|c 152 45 4.5 c|r 142 63 38 5 2.5 i @.6|r 142 73 26 5 2.5 u @.35',
+  split:
+    'r 24 16 172 80 14 s b 1.3|l 110 16 110 96 b 1.2|r 36 30 52 14 7 m|r 48 51 48 14 7 cs|r 36 73 60 11 5.5 m|r 122 28 62 36 9 m|c 136 46 6 c|r 148 40 26 4.5 2.2 i @.7|r 148 48 18 4 2 u @.4|r 122 72 36 10 5 i @.8',
+  voice:
+    'r 34 30 152 52 26 s b 1.3|r 64 50 4.5 12 2.25 u @.5|r 76 42 4.5 28 2.25 i @.75|r 88 37 4.5 38 2.25 c|r 100 45 4.5 22 2.25 c @.85|r 112 39 4.5 34 2.25 c|r 124 46 4.5 20 2.25 i @.75|r 136 42 4.5 28 2.25 i @.6|r 148 50 4.5 12 2.25 u @.5',
+  code: 'p c 2.2:M46 78 C72 78, 74 36, 110 36 L172 36|l 46 78 172 78 b 2|c 46 78 7 s i 2|c 110 36 7 s c 2.2|c 110 78 6 s b 2|c 172 36 7 c|c 172 78 6 s i 2',
+  stores:
+    'r 44 18 60 76 15 s b 1.3|r 116 18 60 76 15 s b 1.3|c 74 48 14 cs|p c 2.2:M68 48 L72.5 52.5 L80.5 43.5|r 57 72 34 5 2.5 i @.65|c 146 48 14 es|p e 2.2:M140 48 L144.5 52.5 L152.5 43.5|r 129 72 34 5 2.5 i @.65',
+  credits:
+    'r 30 22 74 68 14 s b 1.2|r 42 35 26 5 2.5 u @.45|r 42 48 34 10 5 i @.85|r 42 67 44 5 2.5 u @.35|r 114 18 76 76 14 s c 1.6|r 126 31 26 5 2.5 c|r 126 45 42 11 5.5 i @.9|r 126 66 52 12 6 c',
+}
+
+function renderEl(tok: string, key: number) {
+  if (tok[0] === 'p') {
+    const [head, d] = tok.slice(2).split(':')
+    const [st, sw] = head!.split(' ')
+    return createElement('path', {
+      key,
+      d,
+      stroke: T[st!],
+      strokeWidth: +sw!,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+    })
+  }
+  const [kind, ...a] = tok.split(' ')
+  if (kind === 'l')
+    return createElement('line', {
+      key,
+      x1: +a[0]!,
+      y1: +a[1]!,
+      x2: +a[2]!,
+      y2: +a[3]!,
+      stroke: T[a[4]!],
+      strokeWidth: +a[5]!,
+      strokeLinecap: 'round',
+    })
+  const st = (k?: string, w?: string) =>
+    k ? { stroke: T[k], strokeWidth: w ? +w : undefined } : null
+  if (kind === 'c')
+    return createElement('circle', {
+      key,
+      cx: +a[0]!,
+      cy: +a[1]!,
+      r: +a[2]!,
+      fill: T[a[3]!],
+      ...st(a[4], a[5]),
+    })
+  const op = a[6]?.startsWith('@') ? +a[6].slice(1) : undefined
+  return createElement('rect', {
+    key,
+    x: +a[0]!,
+    y: +a[1]!,
+    width: +a[2]!,
+    height: +a[3]!,
+    rx: +a[4]!,
+    fill: T[a[5]!],
+    opacity: op,
+    ...(op ? null : st(a[6], a[7])),
+  })
+}
+
 export function GuideArtwork({
   kind,
   size = 'card',
@@ -12,379 +78,23 @@ export function GuideArtwork({
   kind: GuideArtKind
   size?: 'card' | 'hero'
 }) {
-  const height = size === 'hero' ? 168 : 112
+  const hero = size === 'hero'
+  const svg = {
+    width: hero ? 280 : 220,
+    height: hero ? 168 : 112,
+    viewBox: '0 0 220 112',
+    fill: 'none',
+    className: 'block max-w-full',
+  }
   return (
     <div
       aria-hidden="true"
-      style={{
-        width: '100%',
-        height,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        position: 'relative',
-        overflow: 'hidden',
-      }}
+      className={cn(
+        'relative flex w-full items-center justify-center overflow-hidden',
+        hero ? 'h-[168px]' : 'h-[112px]',
+      )}
     >
-      <svg
-        width={size === 'hero' ? 280 : 220}
-        height={height}
-        viewBox="0 0 220 112"
-        fill="none"
-        style={{ display: 'block', maxWidth: '100%' }}
-      >
-        {kind === 'build' ? (
-          <>
-            <rect
-              x="22"
-              y="18"
-              width="126"
-              height="78"
-              rx="12"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="1.2"
-            />
-            <circle cx="34" cy="29" r="2.5" fill="var(--ds-border-strong)" />
-            <circle cx="43" cy="29" r="2.5" fill="var(--ds-border-strong)" />
-            <rect
-              x="34"
-              y="42"
-              width="58"
-              height="7"
-              rx="3.5"
-              fill="var(--ds-ink)"
-              opacity="0.85"
-            />
-            <rect
-              x="34"
-              y="55"
-              width="84"
-              height="5"
-              rx="2.5"
-              fill="var(--ds-ink-muted)"
-              opacity="0.38"
-            />
-            <rect x="34" y="68" width="44" height="16" rx="8" fill="var(--ds-coral)" />
-            <rect
-              x="132"
-              y="14"
-              width="58"
-              height="86"
-              rx="14"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="1.3"
-            />
-            <rect x="151" y="21" width="20" height="3" rx="1.5" fill="var(--ds-border-strong)" />
-            <rect x="142" y="34" width="38" height="22" rx="7" fill="var(--ds-surface-2)" />
-            <circle cx="152" cy="45" r="4.5" fill="var(--ds-coral)" />
-            <rect
-              x="142"
-              y="63"
-              width="38"
-              height="5"
-              rx="2.5"
-              fill="var(--ds-ink)"
-              opacity="0.6"
-            />
-            <rect
-              x="142"
-              y="73"
-              width="26"
-              height="5"
-              rx="2.5"
-              fill="var(--ds-ink-muted)"
-              opacity="0.35"
-            />
-          </>
-        ) : null}
-
-        {kind === 'split' ? (
-          <>
-            <rect
-              x="24"
-              y="16"
-              width="172"
-              height="80"
-              rx="14"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="1.3"
-            />
-            <line
-              x1="110"
-              y1="16"
-              x2="110"
-              y2="96"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="1.2"
-            />
-            <rect x="36" y="30" width="52" height="14" rx="7" fill="var(--ds-surface-2)" />
-            <rect x="48" y="51" width="48" height="14" rx="7" fill="var(--ds-coral-soft)" />
-            <rect x="36" y="73" width="60" height="11" rx="5.5" fill="var(--ds-surface-2)" />
-            <rect x="122" y="28" width="62" height="36" rx="9" fill="var(--ds-surface-2)" />
-            <circle cx="136" cy="46" r="6" fill="var(--ds-coral)" />
-            <rect
-              x="148"
-              y="40"
-              width="26"
-              height="4.5"
-              rx="2.2"
-              fill="var(--ds-ink)"
-              opacity="0.7"
-            />
-            <rect
-              x="148"
-              y="48"
-              width="18"
-              height="4"
-              rx="2"
-              fill="var(--ds-ink-muted)"
-              opacity="0.4"
-            />
-            <rect x="122" y="72" width="36" height="10" rx="5" fill="var(--ds-ink)" opacity="0.8" />
-          </>
-        ) : null}
-
-        {kind === 'voice' ? (
-          <>
-            <rect
-              x="34"
-              y="30"
-              width="152"
-              height="52"
-              rx="26"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="1.3"
-            />
-            <rect
-              x="64"
-              y="50"
-              width="4.5"
-              height="12"
-              rx="2.25"
-              fill="var(--ds-ink-muted)"
-              opacity="0.5"
-            />
-            <rect
-              x="76"
-              y="42"
-              width="4.5"
-              height="28"
-              rx="2.25"
-              fill="var(--ds-ink)"
-              opacity="0.75"
-            />
-            <rect x="88" y="37" width="4.5" height="38" rx="2.25" fill="var(--ds-coral)" />
-            <rect
-              x="100"
-              y="45"
-              width="4.5"
-              height="22"
-              rx="2.25"
-              fill="var(--ds-coral)"
-              opacity="0.85"
-            />
-            <rect x="112" y="39" width="4.5" height="34" rx="2.25" fill="var(--ds-coral)" />
-            <rect
-              x="124"
-              y="46"
-              width="4.5"
-              height="20"
-              rx="2.25"
-              fill="var(--ds-ink)"
-              opacity="0.75"
-            />
-            <rect
-              x="136"
-              y="42"
-              width="4.5"
-              height="28"
-              rx="2.25"
-              fill="var(--ds-ink)"
-              opacity="0.6"
-            />
-            <rect
-              x="148"
-              y="50"
-              width="4.5"
-              height="12"
-              rx="2.25"
-              fill="var(--ds-ink-muted)"
-              opacity="0.5"
-            />
-          </>
-        ) : null}
-
-        {kind === 'code' ? (
-          <>
-            <path
-              d="M46 78 C72 78, 74 36, 110 36 L172 36"
-              stroke="var(--ds-coral)"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
-            <line
-              x1="46"
-              y1="78"
-              x2="172"
-              y2="78"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-            <circle
-              cx="46"
-              cy="78"
-              r="7"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-ink)"
-              strokeWidth="2"
-            />
-            <circle
-              cx="110"
-              cy="36"
-              r="7"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-coral)"
-              strokeWidth="2.2"
-            />
-            <circle
-              cx="110"
-              cy="78"
-              r="6"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="2"
-            />
-            <circle cx="172" cy="36" r="7" fill="var(--ds-coral)" />
-            <circle
-              cx="172"
-              cy="78"
-              r="6"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-ink)"
-              strokeWidth="2"
-            />
-          </>
-        ) : null}
-
-        {kind === 'stores' ? (
-          <>
-            <rect
-              x="44"
-              y="18"
-              width="60"
-              height="76"
-              rx="15"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="1.3"
-            />
-            <rect
-              x="116"
-              y="18"
-              width="60"
-              height="76"
-              rx="15"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="1.3"
-            />
-            <circle cx="74" cy="48" r="14" fill="var(--ds-coral-soft)" />
-            <path
-              d="M68 48 L72.5 52.5 L80.5 43.5"
-              stroke="var(--ds-coral)"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <rect
-              x="57"
-              y="72"
-              width="34"
-              height="5"
-              rx="2.5"
-              fill="var(--ds-ink)"
-              opacity="0.65"
-            />
-            <circle cx="146" cy="48" r="14" fill="var(--ds-emerald-soft)" />
-            <path
-              d="M140 48 L144.5 52.5 L152.5 43.5"
-              stroke="var(--ds-emerald)"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <rect
-              x="129"
-              y="72"
-              width="34"
-              height="5"
-              rx="2.5"
-              fill="var(--ds-ink)"
-              opacity="0.65"
-            />
-          </>
-        ) : null}
-
-        {kind === 'credits' ? (
-          <>
-            <rect
-              x="30"
-              y="22"
-              width="74"
-              height="68"
-              rx="14"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-border-strong)"
-              strokeWidth="1.2"
-            />
-            <rect
-              x="42"
-              y="35"
-              width="26"
-              height="5"
-              rx="2.5"
-              fill="var(--ds-ink-muted)"
-              opacity="0.45"
-            />
-            <rect x="42" y="48" width="34" height="10" rx="5" fill="var(--ds-ink)" opacity="0.85" />
-            <rect
-              x="42"
-              y="67"
-              width="44"
-              height="5"
-              rx="2.5"
-              fill="var(--ds-ink-muted)"
-              opacity="0.35"
-            />
-            <rect
-              x="114"
-              y="18"
-              width="76"
-              height="76"
-              rx="14"
-              fill="var(--ds-surface)"
-              stroke="var(--ds-coral)"
-              strokeWidth="1.6"
-            />
-            <rect x="126" y="31" width="26" height="5" rx="2.5" fill="var(--ds-coral)" />
-            <rect
-              x="126"
-              y="45"
-              width="42"
-              height="11"
-              rx="5.5"
-              fill="var(--ds-ink)"
-              opacity="0.9"
-            />
-            <rect x="126" y="66" width="52" height="12" rx="6" fill="var(--ds-coral)" />
-          </>
-        ) : null}
-      </svg>
+      <svg {...svg}>{SCENES[kind].split('|').map(renderEl)}</svg>
     </div>
   )
 }

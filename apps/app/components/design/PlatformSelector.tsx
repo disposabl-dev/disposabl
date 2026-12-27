@@ -1,295 +1,277 @@
-import { Menu } from 'one/ui'
-import { useState } from 'react'
+import { Menu as M } from 'one/ui'
+import { useState, type ReactNode } from 'react'
 import { hapticSelection } from '../../lib/native'
 import type { PlatformKey } from '../../lib/types'
+import { cn } from '../../lib/utils'
 import { Glyph, PlatformIcon } from './Icons'
 
-export const CORE_PLATFORM_OPTIONS: ReadonlyArray<{ key: PlatformKey; label: string }> = [
-  { key: 'web', label: 'Web' },
-  { key: 'ios', label: 'iOS' },
-  { key: 'android', label: 'Android' },
-  { key: 'macos', label: 'Mac' },
-]
+const PLATFORMS = {
+  web: ['Web', 'globe'],
+  ios: ['iOS', 'iphone'],
+  android: ['Android', 'iphone.gen3'],
+  macos: ['Mac', 'laptopcomputer'],
+  mcp: ['MCP', 'puzzlepiece.extension'],
+  api: ['API', 'curlybraces'],
+  cli: ['CLI', 'terminal'],
+  sdk: ['SDK', 'shippingbox'],
+  'claude-plugin': ['Claude', 'cpu'],
+  'codex-plugin': ['Codex', 'chevron.left.forwardslash.chevron.right'],
+} as const satisfies Record<PlatformKey, readonly [string, string]>
+type Sym = (typeof PLATFORMS)[PlatformKey][1] | 'wrench.and.screwdriver' | 'square.grid.2x2'
+type Opt = { key: PlatformKey; label: string }
+type Align = 'start' | 'center' | 'end'
 
-export const DEV_PLATFORM_OPTIONS: ReadonlyArray<{ key: PlatformKey; label: string }> = [
-  { key: 'mcp', label: 'MCP' },
-  { key: 'api', label: 'API' },
-  { key: 'cli', label: 'CLI' },
-  { key: 'sdk', label: 'SDK' },
-  { key: 'claude-plugin', label: 'Claude' },
-  { key: 'codex-plugin', label: 'Codex' },
-]
+export const PLATFORM_LABELS = Object.fromEntries(
+  (Object.keys(PLATFORMS) as PlatformKey[]).map((k) => [k, PLATFORMS[k][0]]),
+) as Record<PlatformKey, string>
+const toOpts = (ks: readonly PlatformKey[]) =>
+  ks.map((key) => ({ key, label: PLATFORM_LABELS[key] }))
+export const CORE_PLATFORM_OPTIONS = toOpts(['web', 'ios', 'android', 'macos'])
+export const DEV_PLATFORM_OPTIONS = toOpts([
+  'mcp',
+  'api',
+  'cli',
+  'sdk',
+  'claude-plugin',
+  'codex-plugin',
+])
+const DEV_KEYS = new Set<PlatformKey>(DEV_PLATFORM_OPTIONS.map((o) => o.key))
 
-const DEV_PLATFORM_KEY_SET = new Set<PlatformKey>(DEV_PLATFORM_OPTIONS.map((o) => o.key))
+const TRIGGER =
+  'inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-border bg-transparent px-2 text-muted-foreground select-none transition-colors duration-150 ease-out hover:border-input hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:opacity-80 disabled:opacity-40 motion-reduce:transition-none sm:min-h-9'
+export const MENU_CLS = {
+  popup:
+    'z-[70] min-w-[200px] rounded-xl border border-input bg-popover p-1 text-popover-foreground shadow-md outline-none',
+  item: 'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2 text-start text-[13px] font-medium text-popover-foreground outline-none select-none hover:bg-accent data-[highlighted]:bg-accent',
+  sep: 'mx-2 my-1 h-px bg-border',
+  label: 'px-2 py-1 text-xs font-medium text-muted-foreground',
+} as const
+const SW =
+  'inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full border p-0.5 transition-colors duration-150'
+const CHK = <Glyph name="check" size={14} />
 
-export const PLATFORM_LABELS: Record<PlatformKey, string> = {
-  web: 'Web',
-  ios: 'iOS',
-  android: 'Android',
-  macos: 'Mac',
-  mcp: 'MCP',
-  api: 'API',
-  cli: 'CLI',
-  sdk: 'SDK',
-  'claude-plugin': 'Claude',
-  'codex-plugin': 'Codex',
+const Row = (p: { icon: ReactNode; ios: Sym; label: string; tail?: ReactNode }) => (
+  <>
+    <M.ItemIcon ios={{ name: p.ios }}>{p.icon}</M.ItemIcon>
+    <span className="flex-1">{p.label}</span>
+    {p.tail}
+  </>
+)
+const Icons = (p: { keys: readonly PlatformKey[]; size?: number }) => (
+  <span className="inline-flex items-center gap-1.5" aria-hidden="true">
+    {p.keys.map((k) => (
+      <PlatformIcon key={k} platform={k} size={p.size ?? 15} monochrome />
+    ))}
+  </span>
+)
+const Dropdown = (p: {
+  trig: ReactNode
+  aria: string
+  cls?: string
+  active?: boolean
+  align?: Align
+  side?: 'top' | 'bottom'
+  children: ReactNode
+}) => (
+  <M.Root>
+    <M.Trigger
+      className={cn(TRIGGER, p.cls)}
+      aria-label={p.aria}
+      data-active={p.active ? 'true' : undefined}
+    >
+      {p.trig}
+      <Glyph name="chevron-down" size={12} color="var(--muted-foreground)" />
+    </M.Trigger>
+    <M.Popup align={p.align} side={p.side} sideOffset={8} className={MENU_CLS.popup}>
+      {p.children}
+    </M.Popup>
+  </M.Root>
+)
+
+function PlatformList(p: {
+  opts: readonly Opt[]
+  sel?: readonly PlatformKey[]
+  toggle?: (k: PlatformKey) => void
+}) {
+  return p.opts.map(({ key, label }) => {
+    const icon = <PlatformIcon platform={key} size={15} monochrome />
+    if (p.toggle) {
+      const toggle = p.toggle
+      const tail = <M.CheckboxItemIndicator>{CHK}</M.CheckboxItemIndicator>
+      return (
+        <M.CheckboxItem
+          key={key}
+          className={MENU_CLS.item}
+          checked={p.sel!.includes(key)}
+          closeOnClick={false}
+          onCheckedChange={() => toggle(key)}
+        >
+          <Row icon={icon} ios={PLATFORMS[key][1]} label={label} tail={tail} />
+        </M.CheckboxItem>
+      )
+    }
+    return (
+      <M.RadioItem key={key} value={key} closeOnClick className={MENU_CLS.item}>
+        <Row
+          icon={icon}
+          ios={PLATFORMS[key][1]}
+          label={label}
+          tail={<M.RadioItemIndicator>{CHK}</M.RadioItemIndicator>}
+        />
+      </M.RadioItem>
+    )
+  })
 }
 
-const IOS_SYMBOL_FOR_PLATFORM = {
-  web: 'globe',
-  ios: 'iphone',
-  android: 'iphone.gen3',
-  macos: 'laptopcomputer',
-  mcp: 'puzzlepiece.extension',
-  api: 'curlybraces',
-  cli: 'terminal',
-  sdk: 'shippingbox',
-  'claude-plugin': 'cpu',
-  'codex-plugin': 'chevron.left.forwardslash.chevron.right',
-} as const
-
-/**
- * Streamlined monochrome platform icon-cluster dropdown (multi-select).
- * Developer targets stay hidden behind a Developer switch (off by default)
- * and reveal as multi-select items when toggled on.
- */
-export function PlatformTargetsDropdown({
-  value,
-  onChange,
-  includeDev = true,
-  align = 'start',
-  side = 'bottom',
-  ariaLabel = 'Target platforms',
-  className,
-}: {
+type TargetsProps = {
   value: readonly PlatformKey[]
-  onChange: (next: PlatformKey[]) => void
+  onChange: (n: PlatformKey[]) => void
   includeDev?: boolean
-  align?: 'start' | 'center' | 'end'
+  align?: Align
   side?: 'top' | 'bottom'
   ariaLabel?: string
   className?: string
-}) {
-  const [devEnabled, setDevEnabled] = useState(() =>
-    value.some((key) => DEV_PLATFORM_KEY_SET.has(key)),
-  )
-
-  const toggle = (key: PlatformKey) => {
+}
+export function PlatformTargetsDropdown(p: TargetsProps) {
+  const {
+    value,
+    onChange,
+    includeDev = true,
+    align = 'start',
+    side = 'bottom',
+    ariaLabel = 'Target platforms',
+    className,
+  } = p
+  const [devOpen, setDevOpen] = useState(() => value.some((k) => DEV_KEYS.has(k)))
+  const toggle = (k: PlatformKey) => {
     hapticSelection()
-    if (value.includes(key)) {
-      if (value.length <= 1) return
-      onChange(value.filter((item) => item !== key))
-    } else {
-      onChange([...value, key])
+    if (!value.includes(k)) onChange([...value, k])
+    else if (value.length > 1) onChange(value.filter((x) => x !== k))
+  }
+  const showDev = includeDev && (devOpen || value.some((k) => DEV_KEYS.has(k)))
+  const toggleDev = () => {
+    hapticSelection()
+    const next = !showDev
+    setDevOpen(next)
+    if (!next) {
+      const r = value.filter((k) => !DEV_KEYS.has(k))
+      onChange(r.length ? r : ['web'])
     }
   }
-
-  const toggleDeveloper = () => {
-    hapticSelection()
-    setDevEnabled((prev) => {
-      const next = !prev
-      if (!next) {
-        const remaining = value.filter((item) => !DEV_PLATFORM_KEY_SET.has(item))
-        onChange(remaining.length > 0 ? remaining : ['web'])
-      }
-      return next
-    })
-  }
-
-  const showDev = includeDev && (devEnabled || value.some((key) => DEV_PLATFORM_KEY_SET.has(key)))
-  const visibleIcons = value.slice(0, 4)
-  const overflowCount = Math.max(0, value.length - visibleIcons.length)
-  const selectedNames = value.map((k) => PLATFORM_LABELS[k]).join(', ')
-
+  const extra = Math.max(0, value.length - 4)
+  const sw = (
+    <span
+      aria-hidden="true"
+      className={cn(
+        SW,
+        showDev ? 'justify-end border-brand bg-brand' : 'justify-start border-input bg-muted',
+      )}
+    >
+      <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
+    </span>
+  )
+  const trig = (
+    <>
+      <Icons keys={value.slice(0, 4)} />
+      {extra > 0 ? (
+        <span className="font-mono text-xs text-muted-foreground tabular-nums">+{extra}</span>
+      ) : null}
+    </>
+  )
   return (
-    <Menu.Root>
-      <Menu.Trigger
-        className={`ds-btn ds-platform-trigger${className ? ` ${className}` : ''}`}
-        aria-label={`${ariaLabel}: ${selectedNames}`}
-      >
-        <span className="ds-platform-trigger-icons" aria-hidden="true">
-          {visibleIcons.map((key) => (
-            <PlatformIcon key={key} platform={key} size={15} monochrome />
-          ))}
-        </span>
-        {overflowCount > 0 ? (
-          <span className="ds-platform-trigger-more ds-tabular">+{overflowCount}</span>
-        ) : null}
-        <Glyph name="chevron-down" size={12} color="var(--ds-ink-muted)" />
-      </Menu.Trigger>
-
-      <Menu.Popup align={align} side={side} sideOffset={8} className="ds-menu-popup">
-        <Menu.Group>
-          {CORE_PLATFORM_OPTIONS.map((opt) => {
-            const checked = value.includes(opt.key)
-            return (
-              <Menu.CheckboxItem
-                key={opt.key}
-                className="ds-menu-item"
-                checked={checked}
-                closeOnClick={false}
-                onCheckedChange={() => toggle(opt.key)}
-              >
-                <Menu.ItemIcon ios={{ name: IOS_SYMBOL_FOR_PLATFORM[opt.key] }}>
-                  <PlatformIcon platform={opt.key} size={15} monochrome />
-                </Menu.ItemIcon>
-                <span style={{ flex: 1 }}>{opt.label}</span>
-                <Menu.CheckboxItemIndicator>
-                  <Glyph name="check" size={14} color="var(--ds-ink)" />
-                </Menu.CheckboxItemIndicator>
-              </Menu.CheckboxItem>
-            )
-          })}
-        </Menu.Group>
-
-        {includeDev ? (
-          <>
-            <Menu.Separator className="ds-menu-sep" />
-            <Menu.CheckboxItem
-              className="ds-menu-item"
-              aria-label="Developer platforms"
-              checked={showDev}
-              closeOnClick={false}
-              onCheckedChange={toggleDeveloper}
-            >
-              <Menu.ItemIcon ios={{ name: 'wrench.and.screwdriver' }}>
-                <PlatformIcon platform="cli" size={15} monochrome />
-              </Menu.ItemIcon>
-              <span style={{ flex: 1 }}>Developer</span>
-              <span aria-hidden="true" className={`ds-dev-switch${showDev ? ' is-on' : ''}`}>
-                <span className="ds-dev-switch-thumb" />
-              </span>
-            </Menu.CheckboxItem>
-
-            {showDev ? (
-              <Menu.Group>
-                {DEV_PLATFORM_OPTIONS.map((opt) => {
-                  const checked = value.includes(opt.key)
-                  return (
-                    <Menu.CheckboxItem
-                      key={opt.key}
-                      className="ds-menu-item"
-                      checked={checked}
-                      closeOnClick={false}
-                      onCheckedChange={() => toggle(opt.key)}
-                    >
-                      <Menu.ItemIcon ios={{ name: IOS_SYMBOL_FOR_PLATFORM[opt.key] }}>
-                        <PlatformIcon platform={opt.key} size={15} monochrome />
-                      </Menu.ItemIcon>
-                      <span style={{ flex: 1 }}>{opt.label}</span>
-                      <Menu.CheckboxItemIndicator>
-                        <Glyph name="check" size={14} color="var(--ds-ink)" />
-                      </Menu.CheckboxItemIndicator>
-                    </Menu.CheckboxItem>
-                  )
-                })}
-              </Menu.Group>
-            ) : null}
-          </>
-        ) : null}
-      </Menu.Popup>
-    </Menu.Root>
+    <Dropdown
+      trig={trig}
+      cls={className}
+      align={align}
+      side={side}
+      aria={`${ariaLabel}: ${value.map((k) => PLATFORM_LABELS[k]).join(', ')}`}
+    >
+      <M.Group>
+        <PlatformList opts={CORE_PLATFORM_OPTIONS} sel={value} toggle={toggle} />
+      </M.Group>
+      {includeDev ? (
+        <>
+          <M.Separator className={MENU_CLS.sep} />
+          <M.CheckboxItem
+            className={MENU_CLS.item}
+            aria-label="Developer platforms"
+            checked={showDev}
+            closeOnClick={false}
+            onCheckedChange={toggleDev}
+          >
+            <Row
+              icon={<PlatformIcon platform="cli" size={15} monochrome />}
+              ios="wrench.and.screwdriver"
+              label="Developer"
+              tail={sw}
+            />
+          </M.CheckboxItem>
+          {showDev ? (
+            <M.Group>
+              <PlatformList opts={DEV_PLATFORM_OPTIONS} sel={value} toggle={toggle} />
+            </M.Group>
+          ) : null}
+        </>
+      ) : null}
+    </Dropdown>
   )
 }
 
-/**
- * Compact icon-triggered platform filter dropdown (single-select).
- * Replaces the horizontal pill wall in AppsListView.
- */
+type FilterProps = {
+  value: PlatformKey | 'all'
+  extraOptions?: readonly Opt[]
+  onChange: (n: PlatformKey | 'all') => void
+  align?: Align
+}
 export function PlatformFilterDropdown({
   value,
   extraOptions = [],
   onChange,
   align = 'end',
-}: {
-  value: PlatformKey | 'all'
-  extraOptions?: ReadonlyArray<{ key: PlatformKey; label: string }>
-  onChange: (next: PlatformKey | 'all') => void
-  align?: 'start' | 'center' | 'end'
-}) {
-  const activeLabel = value === 'all' ? 'All platforms' : PLATFORM_LABELS[value]
-  const isFiltered = value !== 'all'
-
+}: FilterProps) {
+  const filtered = value !== 'all'
+  const label = filtered ? PLATFORM_LABELS[value] : 'All platforms'
+  const trig = filtered ? (
+    <>
+      <PlatformIcon platform={value} size={15} monochrome />
+      <span className="text-[13px] leading-none font-medium">{label}</span>
+    </>
+  ) : (
+    <Icons keys={['web', 'ios', 'android']} size={14} />
+  )
+  const onPick = (n: string) => {
+    hapticSelection()
+    onChange(n === 'all' ? 'all' : (n as PlatformKey))
+  }
   return (
-    <Menu.Root>
-      <Menu.Trigger
-        className={`ds-btn ds-platform-trigger${isFiltered ? ' is-filtered' : ''}`}
-        aria-label={`Filter by platform: ${activeLabel}`}
-        data-active={isFiltered ? 'true' : undefined}
-      >
-        {isFiltered ? (
+    <Dropdown
+      trig={trig}
+      cls={filtered ? 'border-input bg-secondary text-foreground' : undefined}
+      active={filtered}
+      align={align}
+      aria={`Filter by platform: ${label}`}
+    >
+      <M.RadioGroup value={value} onValueChange={onPick}>
+        <M.RadioItem value="all" closeOnClick className={MENU_CLS.item}>
+          <Row
+            icon={<Glyph name="apps" size={15} />}
+            ios="square.grid.2x2"
+            label="All platforms"
+            tail={<M.RadioItemIndicator>{CHK}</M.RadioItemIndicator>}
+          />
+        </M.RadioItem>
+        <M.Separator className={MENU_CLS.sep} />
+        <PlatformList opts={CORE_PLATFORM_OPTIONS} />
+        {extraOptions.length > 0 ? (
           <>
-            <PlatformIcon platform={value} size={15} monochrome />
-            <span className="ds-platform-trigger-label">{activeLabel}</span>
+            <M.Separator className={MENU_CLS.sep} />
+            <M.Group>
+              <M.GroupLabel className={MENU_CLS.label}>Developer</M.GroupLabel>
+              <PlatformList opts={extraOptions} />
+            </M.Group>
           </>
-        ) : (
-          <span className="ds-platform-trigger-icons" aria-hidden="true">
-            <PlatformIcon platform="web" size={14} monochrome />
-            <PlatformIcon platform="ios" size={14} monochrome />
-            <PlatformIcon platform="android" size={14} monochrome />
-          </span>
-        )}
-        <Glyph name="chevron-down" size={12} color="var(--ds-ink-muted)" />
-      </Menu.Trigger>
-
-      <Menu.Popup align={align} sideOffset={8} className="ds-menu-popup">
-        <Menu.RadioGroup
-          value={value}
-          onValueChange={(next) => {
-            hapticSelection()
-            onChange(next === 'all' ? 'all' : (next as PlatformKey))
-          }}
-        >
-          <Menu.RadioItem value="all" closeOnClick className="ds-menu-item">
-            <Menu.ItemIcon ios={{ name: 'square.grid.2x2' }}>
-              <Glyph name="apps" size={15} />
-            </Menu.ItemIcon>
-            <span style={{ flex: 1 }}>All platforms</span>
-            <Menu.RadioItemIndicator>
-              <Glyph name="check" size={14} color="var(--ds-ink)" />
-            </Menu.RadioItemIndicator>
-          </Menu.RadioItem>
-
-          <Menu.Separator className="ds-menu-sep" />
-
-          {CORE_PLATFORM_OPTIONS.map((opt) => (
-            <Menu.RadioItem key={opt.key} value={opt.key} closeOnClick className="ds-menu-item">
-              <Menu.ItemIcon ios={{ name: IOS_SYMBOL_FOR_PLATFORM[opt.key] }}>
-                <PlatformIcon platform={opt.key} size={15} monochrome />
-              </Menu.ItemIcon>
-              <span style={{ flex: 1 }}>{opt.label}</span>
-              <Menu.RadioItemIndicator>
-                <Glyph name="check" size={14} color="var(--ds-ink)" />
-              </Menu.RadioItemIndicator>
-            </Menu.RadioItem>
-          ))}
-
-          {extraOptions.length > 0 ? (
-            <>
-              <Menu.Separator className="ds-menu-sep" />
-              <Menu.Group>
-                <Menu.GroupLabel className="ds-menu-group-label">Developer</Menu.GroupLabel>
-                {extraOptions.map((opt) => (
-                  <Menu.RadioItem
-                    key={opt.key}
-                    value={opt.key}
-                    closeOnClick
-                    className="ds-menu-item"
-                  >
-                    <Menu.ItemIcon ios={{ name: IOS_SYMBOL_FOR_PLATFORM[opt.key] }}>
-                      <PlatformIcon platform={opt.key} size={15} monochrome />
-                    </Menu.ItemIcon>
-                    <span style={{ flex: 1 }}>{opt.label}</span>
-                    <Menu.RadioItemIndicator>
-                      <Glyph name="check" size={14} color="var(--ds-ink)" />
-                    </Menu.RadioItemIndicator>
-                  </Menu.RadioItem>
-                ))}
-              </Menu.Group>
-            </>
-          ) : null}
-        </Menu.RadioGroup>
-      </Menu.Popup>
-    </Menu.Root>
+        ) : null}
+      </M.RadioGroup>
+    </Dropdown>
   )
 }
