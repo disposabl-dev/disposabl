@@ -252,3 +252,17 @@ test("TestFlight requires production APNs even if sandbox is configured", async 
   });
   expect(requests.filter((x) => !x.endsWith("jwks.json"))).toEqual([]);
 });
+
+test("purgeAppReceipts removes relay receipts for a deleted app", async () => {
+  const { t, appId, sign, send, body } = await setup();
+  expect(await (await send(await sign(body))).json()).toMatchObject({
+    status: "accepted",
+  });
+  expect(
+    await t.run((ctx) => ctx.db.query("pushReceipts").collect()),
+  ).toHaveLength(1);
+  await t.mutation(internal.notifications.relay.purgeAppReceipts, { appId });
+  expect(
+    await t.run((ctx) => ctx.db.query("pushReceipts").collect()),
+  ).toHaveLength(0);
+});

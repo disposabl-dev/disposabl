@@ -152,7 +152,9 @@ export const prepareEnable = internalMutation({
     const byKind = new Map(existing.map((r) => [r.provider, r]));
     const started: Array<{ provider: MobileProvider; providerId: Id<"notificationProviders">; opSeq: number; targetId: string; checkpoint?: PushCheckpoint }> = [];
     for (const s of start) {
-      if (byKind.get(s.provider)?.state.kind === "provisioning" && byKind.get(s.provider)!.state.targetId === s.targetId) continue;
+      const existingRow = byKind.get(s.provider);
+      if (existingRow?.state.kind === "provisioning" && existingRow.state.targetId === s.targetId) continue;
+      if (automatic && existingRow?.state.kind === "ready" && existingRow.state.targetId === s.targetId) continue;
       const providerId = await sendOrCreate(ctx, userId, appId, s.provider, { type: "BEGIN_PROVISION", targetId: s.targetId });
       const row = await ctx.db.get("notificationProviders", providerId);
       ensure(row?.state.kind === "provisioning", "Failed to start push provisioning.", 500);

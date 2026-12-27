@@ -12,16 +12,24 @@ index 0c0e6b3e2c2fb4f72f6259fdc1ce6bc35188811e..3d8c502dc64d5ddf43240c1ffe017bf1
      "./server/files/convex.config.js": "./server/files/convex.config.ts",
 diff --git a/server/notifications/message.ts b/server/notifications/message.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a7f0f8035b5c4a0a7adad9fe0da2bec20f067912
+index 0000000000000000000000000000000000000000..89a064a9d1b322559143c06fa6c00b51dd68f910
 --- /dev/null
 +++ b/server/notifications/message.ts
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,158 @@
 +import { ConvexError } from "convex/values";
 +import type { Content, Endpoint, Result } from "./schema";
 +
++function parseUrl(raw: string, message: string) {
++  try {
++    return new URL(raw);
++  } catch {
++    throw new ConvexError(message);
++  }
++}
++
 +export function validateEndpoint(e: Endpoint) {
 +  if (e.platform === "web") {
-+    const url = new URL(e.endpoint);
++    const url = parseUrl(e.endpoint, "Unsupported Web Push subscription.");
 +    // Never let a registration turn the delivery worker into an arbitrary HTTP client.
 +    if (
 +      url.protocol !== "https:" ||
@@ -62,7 +70,7 @@ index 0000000000000000000000000000000000000000..a7f0f8035b5c4a0a7adad9fe0da2bec2
 +  }
 +  for (const asset of [c.image, c.web?.icon, c.web?.badge]) {
 +    if (asset !== undefined) {
-+      const url = new URL(asset);
++      const url = parseUrl(asset, "Media requires a public HTTPS URL.");
 +      if (url.protocol !== "https:" || url.username || url.password)
 +        throw new ConvexError("Media requires a public HTTPS URL.");
 +    }
@@ -168,10 +176,10 @@ index 0000000000000000000000000000000000000000..a7f0f8035b5c4a0a7adad9fe0da2bec2
 +}
 diff --git a/server/notifications/native.ts b/server/notifications/native.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b74ddb3e377b885603d8326f2ce416440ba6b8a
+index 0000000000000000000000000000000000000000..cb8a9acd5af579353ec5a7c54ab4e8a3e4ac63b8
 --- /dev/null
 +++ b/server/notifications/native.ts
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,134 @@
 +import { connect } from "node:http2";
 +import {
 +  classify,
@@ -250,8 +258,16 @@ index 0000000000000000000000000000000000000000..2b74ddb3e377b885603d8326f2ce4164
 +  );
 +  try {
 +    return await new Promise<Result>((resolve, reject) => {
-+      client.on("error", reject);
-+      client.setTimeout(15000, () => reject(new Error("APNs timeout")));
++      let settled = false;
++      const done = (fn: () => void) => {
++        if (settled) return;
++        settled = true;
++        fn();
++      };
++      client.on("error", (err) => done(() => reject(err)));
++      client.setTimeout(15000, () =>
++        done(() => reject(new Error("APNs timeout"))),
++      );
 +      const stream = client.request({
 +        ":method": "POST",
 +        ":path": "/3/device/" + e.token,
@@ -266,7 +282,10 @@ index 0000000000000000000000000000000000000000..2b74ddb3e377b885603d8326f2ce4164
 +        response = "",
 +        providerId = "",
 +        retryAfter = "";
-+      stream.on("error", reject);
++      stream.on("error", (err) => done(() => reject(err)));
++      stream.on("close", () =>
++        done(() => reject(new Error("APNs stream closed"))),
++      );
 +      stream.on("response", (h) => {
 +        status = Number(h[":status"]);
 +        providerId = String(h["apns-id"] ?? "");
@@ -278,14 +297,16 @@ index 0000000000000000000000000000000000000000..2b74ddb3e377b885603d8326f2ce4164
 +      });
 +      stream.on("end", () => {
 +        if (status === 200)
-+          return resolve({ status: "accepted", code: "apns", providerId });
++          return done(() =>
++            resolve({ status: "accepted", code: "apns", providerId }),
++          );
 +        let reason = "apns_" + status;
 +        try {
 +          reason = JSON.parse(response).reason ?? reason;
 +        } catch {
 +          /* empty response */
 +        }
-+        resolve(classify(status || 503, reason, retryAfter));
++        done(() => resolve(classify(status || 503, reason, retryAfter)));
 +      });
 +      stream.end(body);
 +    });

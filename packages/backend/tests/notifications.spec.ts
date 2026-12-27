@@ -271,6 +271,44 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
     expect((await t.run(ctx => ctx.db.get("apps", appId)))?.features).toEqual([]);
   });
 
+  test("automatic re-enable does not pull an already-ready provider back to provisioning", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await seedApp(t, userId, ["web", "android"]);
+    await t.run((ctx) => ctx.db.patch("apps", appId, { features: ["notifications"] }));
+    const [job] = await t.mutation(internal.notifications.internal.prepareEnable, {
+      userId,
+      appId,
+      platforms: ["web", "android"],
+      webOnly: false,
+      waiting: [],
+      start: [{ provider: "androidPush", targetId: "dev.pulse" }],
+    });
+    await t.mutation(internal.notifications.internal.finishProvision, {
+      providerId: job.providerId,
+      opSeq: job.opSeq,
+      result: {
+        ok: true,
+        targetId: "dev.pulse",
+        syncedGithub: true,
+        androidPush: { projectId: "p1", projectNumber: "1", androidAppId: "a1", packageName: "dev.pulse" },
+      },
+    });
+    const autoJobs = await t.mutation(internal.notifications.internal.prepareEnable, {
+      userId,
+      appId,
+      platforms: ["web", "android", "ios"],
+      automatic: true,
+      webOnly: false,
+      waiting: [{ provider: "applePush", targetId: "dev.pulse", errorCode: "apns_not_connected", errorMessage: "Missing APNs" }],
+      start: [{ provider: "androidPush", targetId: "dev.pulse" }],
+    });
+    expect(autoJobs).toEqual([]);
+    const st = await t.query(internal.notifications.internal.status, { userId, appId });
+    expect(st!.providers.androidPush.state).toBe("ready");
+    expect(st!.providers.applePush.state).toBe("awaiting_connection");
+  });
+
   test("web-only enables immediately; missing mobile prerequisites stay disabled and report both errors simultaneously", async () => {
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));

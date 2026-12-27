@@ -133,6 +133,25 @@ export const prune = internalMutation({
   },
 });
 
+export const purgeAppReceipts = internalMutation({
+  args: { appId: binding.appId },
+  returns: v.null(),
+  handler: async (ctx, { appId }): Promise<null> => {
+    const rows = await ctx.db
+      .query("pushReceipts")
+      .withIndex("by_delivery", (q) => q.eq("appId", appId))
+      .take(500);
+    for (const row of rows) await ctx.db.delete("pushReceipts", row._id);
+    if (rows.length === 500)
+      await ctx.scheduler.runAfter(
+        0,
+        internal.notifications.relay.purgeAppReceipts,
+        { appId },
+      );
+    return null;
+  },
+});
+
 const error = (status: number) =>
   Response.json(
     { error: status === 401 ? "unauthorized" : "invalid_request" },
