@@ -66,21 +66,23 @@ export type AppPreviewVerification = {
   confidenceScore?: number
   mergeTier?: 'auto_merge' | 'auto_fix' | 'human_review'
   verdict?: 'held' | 'broken' | 'needs_human' | 'unverified'
-  checks?: Record<
-    | 'checkErrors'
-    | 'verifyPassed'
-    | 'verifyFailed'
-    | 'overflows'
-    | 'slowFramePct'
-    | 'consoleErrors'
-    | 'propertyTestsPassed'
-    | 'propertyTestsFailed'
-    | 'designScore'
-    | 'p0Count'
-    | 'p1Count'
-    | 'assertionsPassed'
-    | 'assertionsFailed',
-    number | undefined
+  checks?: Partial<
+    Record<
+      | 'checkErrors'
+      | 'verifyPassed'
+      | 'verifyFailed'
+      | 'overflows'
+      | 'slowFramePct'
+      | 'consoleErrors'
+      | 'propertyTestsPassed'
+      | 'propertyTestsFailed'
+      | 'designScore'
+      | 'p0Count'
+      | 'p1Count'
+      | 'assertionsPassed'
+      | 'assertionsFailed',
+      number
+    >
   >
   updatedAt: number
 }

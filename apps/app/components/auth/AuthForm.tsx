@@ -421,7 +421,7 @@ function MobileHandoffCard(p: {
       <OutlineBtn
         onClick={() =>
           void copyText(p.emailCode).then(
-            () => setCopied(true),
+            (success) => setCopied(success),
             () => setCopied(false),
           )
         }
