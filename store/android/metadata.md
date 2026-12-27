@@ -48,11 +48,14 @@ Support: https://www.disposabl.dev/legal/support
 ---
 
 ## Release Notes (max 500 chars)
-`• Make everyday apps, playable 3D games & helpful AI assistants just by chatting or speaking
+
+• Make everyday apps, playable 3D games & helpful AI assistants just by chatting or speaking
 • Fresh custom app icons, dark mode & instant shareable links
 • Simple, easy layout for phones, tablets & foldables
 • Clear plans: Lite ($5/mo), Factory ($49/mo), or $5 credit pack that never expires
-• One-tap feedback reporting & easy account deletion in Settings` *(349 chars)*
+• One-tap feedback reporting & easy account deletion in Settings
+
+*(349 chars)*
 
 ---
 

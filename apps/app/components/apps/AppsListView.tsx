@@ -476,33 +476,41 @@ export function AppsListView<T extends AppsListViewItem>({
                 handleSelectApp?.(app)
               }
             }
+            const handleOpenApp = () => {
+              onSelectionFeedback?.()
+              handleSelectApp?.(app)
+            }
             const rowNode = (
               <div
                 key={app._id}
                 className="ds-app-row"
-                onClick={() => {
-                  onSelectionFeedback?.()
-                  handleSelectApp?.(app)
-                }}
                 style={
                   selected
                     ? {
+                        position: 'relative',
                         padding: '12px 10px',
                         borderRadius: 12,
                         backgroundColor: 'var(--ds-selected)',
                       }
-                    : { padding: '12px 6px' }
+                    : { position: 'relative', padding: '12px 6px' }
                 }
               >
                 <button
                   type="button"
                   className="ds-btn ds-app-row-main"
                   aria-label={`Open ${app.name} details`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onSelectionFeedback?.()
-                    handleSelectApp?.(app)
+                  onClick={handleOpenApp}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    borderRadius: selected ? 12 : 0,
                   }}
+                />
+                <div
+                  className="ds-app-row-main"
+                  style={{ position: 'relative', zIndex: 1, pointerEvents: 'none' }}
                 >
                   {renderCover ? (
                     renderCover(app)
@@ -534,9 +542,12 @@ export function AppsListView<T extends AppsListViewItem>({
                       {formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
                     </span>
                   </div>
-                </button>
+                </div>
 
-                <div className="ds-app-row-trailing">
+                <div
+                  className="ds-app-row-trailing"
+                  style={{ position: 'relative', zIndex: 1, pointerEvents: 'none' }}
+                >
                   <div
                     role="group"
                     aria-label={`${app.name} platforms`}
@@ -550,15 +561,13 @@ export function AppsListView<T extends AppsListViewItem>({
                           key={plat}
                           type="button"
                           className="ds-btn ds-app-plat-btn"
+                          style={{ pointerEvents: 'auto' }}
                           aria-label={
                             isStoreMobile
                               ? `Open ${app.name} on ${platLabel}`
                               : `Install or open ${app.name} on ${platLabel}`
                           }
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handlePlatPress(plat)
-                          }}
+                          onClick={() => handlePlatPress(plat)}
                         >
                           <PlatformStatusGlyph platform={plat} status={dep?.status} size={22} />
                         </button>
