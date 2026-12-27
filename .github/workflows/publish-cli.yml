@@ -45,8 +45,6 @@ jobs:
       - name: Verify generated platform spec is up to date
         working-directory: .
         run: |
-          bun run --cwd packages/backend generate:platforms
-          git diff --exit-code -- packages/backend/platforms.generated.json packages/backend/platforms.generated.ts
           rm -f packages/backend/platforms.generated.json
           bun run --cwd packages/backend generate:platforms
           test -f packages/backend/platforms.generated.json

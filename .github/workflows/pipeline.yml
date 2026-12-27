@@ -476,6 +476,8 @@ jobs:
         with:
           path: ~/.one/native
           key: one-ota-${{ runner.os }}-${{ steps.one-version.outputs.version }}-v1
+          restore-keys: |
+            one-ota-${{ runner.os }}-
       - run: bun install --frozen-lockfile --ignore-scripts
       - *install-one
       - name: Sign mobile updates
