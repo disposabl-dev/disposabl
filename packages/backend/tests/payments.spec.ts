@@ -724,6 +724,16 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
       await expect(
         t.action(internal.agent.sandbox.canvasHeartbeat, { userId, ttlSeconds: 600 }),
       ).rejects.toThrow("Out of credits. Add credits to continue.");
+
+      // Stale out_of_credits stop retry is discarded cleanly once user tops up (does not call Cubicle)
+      state.credits = 500;
+      await expect(
+        t.action(internal.agent.sandbox.stop, {
+          userId,
+          provider: "cubicle",
+          reason: "out_of_credits",
+        }),
+      ).resolves.toBeNull();
     } finally {
       restoreAutumn();
     }

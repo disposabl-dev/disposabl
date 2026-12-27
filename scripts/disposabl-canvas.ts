@@ -546,7 +546,7 @@ buildWorld(true);fitAll();connectWs();
         return srv.upgrade(req, { data: { kind: 'tunnel', port, tunnelId: url.searchParams.get('id')?.trim() || crypto.randomUUID() } }) ? undefined : new Response('Tunnel upgrade failed', { status: 400 })
       }
       if (url.pathname === '/health') {
-        return Response.json({ ok: true, apiSim: true, canvasPort, bridgePort: bridgeMeta?.bridgePort ?? bridgePort, total: SLOTS.length, maxActive, tunnels: [...tunnels.keys()], items: [...slotStates.values()].map((s) => serializeSlot(s, false)) })
+        return Response.json({ ok: true, apiSim: true, canvasPort, bridgePort: bridgeMeta?.bridgePort ?? bridgePort, total: SLOTS.length, maxActive, clients: clients.size, tunnels: [...tunnels.keys()], items: [...slotStates.values()].map((s) => serializeSlot(s, false)) })
       }
       if ((url.pathname === '/api/load' || url.pathname === '/api/clear') && req.method === 'POST') {
         const isLoad = url.pathname === '/api/load'

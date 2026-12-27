@@ -444,11 +444,14 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
     process.env.CUBICLE_API_URL = "https://api.cubicle.test";
 
     let paused = false;
+    let resumed = false;
     let boxState: "running" | "starting" = "running";
     let probeMode: "json" | "not_running" | "error" = "json";
+    let activeClients = 0;
     let activeTunnels: number[] = [];
     let activeAgent = false;
     let activateAgentDuringProbe = false;
+    let activateAgentDuringPause = false;
     let revokedKey = false;
 
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -483,7 +486,7 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
           stdout:
             probeMode === "not_running"
               ? "__NOT_RUNNING__"
-              : JSON.stringify({ ready: true, tunnels: activeTunnels, slots: [] }),
+              : JSON.stringify({ ready: true, clients: activeClients, tunnels: activeTunnels, slots: [] }),
           stderr: "",
         });
       }
@@ -506,7 +509,12 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
       }
       if (method === "POST" && url.endsWith("/pause")) {
         paused = true;
+        if (activateAgentDuringPause) activeAgent = true;
         return jsonResponse({ id: "box-idle-1", state: "paused" });
+      }
+      if (method === "POST" && url.endsWith("/start")) {
+        resumed = true;
+        return jsonResponse({ id: "box-idle-1", state: "running" });
       }
       return new Response(`Unexpected ${method} ${url}`, { status: 500 });
     }) as typeof fetch;
@@ -531,6 +539,7 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
 
       // Active agent -> refuses to stop
       activeAgent = true;
+      activeClients = 0;
       activeTunnels = [];
       const whenAgentBusy = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
       expect(whenAgentBusy.stopped).toBe(false);
@@ -538,10 +547,21 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
 
       // Active Canvas tunnel -> refuses to stop
       activeAgent = false;
+      activeClients = 0;
       activeTunnels = [3100];
       const whenCanvasBusy = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
       expect(whenCanvasBusy.stopped).toBe(false);
       expect(paused).toBe(false);
+
+      // Active Canvas browser client (without local tunnel) -> auto-stop refuses to pause
+      activeAgent = false;
+      activeClients = 1;
+      activeTunnels = [];
+      probeMode = "json";
+      const whenBrowserOpen = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
+      expect(whenBrowserOpen.stopped).toBe(false);
+      expect(paused).toBe(false);
+      activeClients = 0;
 
       // Failed / timed-out Canvas probe -> auto-stop skips pausing active Canvas
       activeAgent = false;
@@ -559,6 +579,17 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
       expect(paused).toBe(false);
       expect(revokedKey).toBe(false);
       activateAgentDuringProbe = false;
+
+      // Follow-up turn starts mid-pause -> immediately resumes sandbox and skips key revocation
+      activeAgent = false;
+      probeMode = "not_running";
+      activateAgentDuringPause = true;
+      const whenRaceDuringPause = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
+      expect(whenRaceDuringPause.stopped).toBe(false);
+      expect(resumed).toBe(true);
+      expect(revokedKey).toBe(false);
+      activateAgentDuringPause = false;
+      paused = false;
 
       // Both idle and Canvas confirmed not running (curl exit 7) -> pauses Cubicle and revokes key
       activeAgent = false;

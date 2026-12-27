@@ -72,6 +72,7 @@ const MAX_BOAT_WRITE_BYTES = 5 * 1024 * 1024;
 const READY_STATES = READY_SANDBOX_STATES;
 const BROKEN_STATES = BROKEN_SANDBOX_STATES;
 const CUBICLE_RUNNING = new Set<CubicleBoxState>(["running"]);
+const CUBICLE_PAUSED_OR_RUNNING = new Set<CubicleBoxState>(["paused", "running"]);
 const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
 const CANVAS_PREVIEW_CACHE_FILE = "/dev/shm/.disposabl-canvas-preview.json";
 const SANDBOX_SETUP_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
@@ -351,6 +352,10 @@ async function ensureCubicle(
   }
   let box = existing ?? (await createCubicle(ref, sid));
   if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
+  if (box.state === "pausing") {
+    const settled = await client.waitForBoxState(box.id, CUBICLE_PAUSED_OR_RUNNING, { halted });
+    if (settled) box = settled;
+  }
   if (box.state === "paused") {
     try { box = await client.startBox(box.id, { wait: true }); } catch (error) {
       if (!isIncompatibleMemoryError(error)) throw error;
@@ -432,18 +437,27 @@ async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: 
   }
 }
 
-async function stopProvider(ctx: ActionCtx, ref: SandboxRef, provider: SandboxProvider, existing?: CubicleBox | null) {
+async function stopProvider(
+  ctx: ActionCtx,
+  ref: SandboxRef,
+  provider: SandboxProvider,
+  existing?: CubicleBox | null,
+  expectedSessionId?: string,
+): Promise<boolean> {
   if (provider === "cubicle") {
     const client = getCubicleClient();
     const box = existing ?? (await getCubicle(ref));
-    if (!box) return;
-    if (box.labels.session) await client.updateBox(box.id, { labels: { session: null } }).catch(() => {});
+    if (!box) return false;
+    if (expectedSessionId && box.labels.session && box.labels.session !== expectedSessionId) return false;
+    // Pause first to avoid an extra pre-pause round-trip widening the race window with new turns.
     if (box.state !== "paused") await client.pauseBox(box.id, { includeMemory: true, wait: true });
-  } else {
-    await boat.stop(ctx, ref).catch((e) => {
-      if (!isBoatMissing(e)) throw e;
-    });
+    if (box.labels.session) await client.updateBox(box.id, { labels: { session: null } }).catch(() => {});
+    return true;
   }
+  await boat.stop(ctx, ref).catch((e) => {
+    if (!isBoatMissing(e)) throw e;
+  });
+  return true;
 }
 
 function createSessionManager({ ctx, userId, login, isHalted }: ShellOptions) {
@@ -670,7 +684,12 @@ export const tick = internalAction({
       }
 
       if (outOfCredits) {
-        await ctx.scheduler.runAfter(0, internal.agent.sandbox.stop, { userId, provider });
+        await ctx.scheduler.runAfter(0, internal.agent.sandbox.stop, {
+          userId,
+          provider,
+          ...(sessionId ? { sessionId } : {}),
+          reason: "out_of_credits",
+        });
       } else {
         const nextSlot = slot + 1;
         const delayMs = Math.max(60_000, nextSlot * SLOT_MS - Date.now());
@@ -688,11 +707,29 @@ export const tick = internalAction({
 });
 
 export const stop = internalAction({
-  args: { userId: v.id("users"), provider: v.union(v.literal("boat"), v.literal("cubicle")) },
+  args: {
+    userId: v.id("users"),
+    provider: v.union(v.literal("boat"), v.literal("cubicle")),
+    sessionId: v.optional(v.string()),
+    reason: v.optional(v.literal("out_of_credits")),
+  },
   handler: async (ctx, args): Promise<void> => {
     try {
-      await stopProvider(ctx, sandboxRefFor(args.userId), args.provider);
-      await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId: args.userId });
+      if (args.reason === "out_of_credits") {
+        // Re-check credits before stopping/retrying so a user who topped up is never interrupted by a stale retry.
+        const balance = await ctx.runAction(internal.payments.checkCredits, { userId: args.userId, required: 1e-6 });
+        if (!balance.enabled || balance.allowed || balance.balance > 0) return;
+      }
+      const stopped = await stopProvider(
+        ctx,
+        sandboxRefFor(args.userId),
+        args.provider,
+        undefined,
+        args.sessionId,
+      );
+      if (stopped) {
+        await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId: args.userId });
+      }
     } catch {
       await ctx.scheduler.runAfter(60_000, internal.agent.sandbox.stop, args);
     }
@@ -1176,6 +1213,7 @@ type CanvasHealthSlot = {
 
 type CanvasHealthProbe = {
   ready: boolean;
+  clients: number;
   tunnels: number[];
   slots: CanvasHealthSlot[];
   verifiedIdle: boolean;
@@ -1195,12 +1233,16 @@ async function probeCanvasHealth(
   const probe = box
     ? await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", cmd], timeoutSeconds: 10 }).catch(() => null)
     : await boat.exec(ctx, { ...ref, command: cmd, timeoutSeconds: 10 }).catch(() => null);
-  if (!probe || probe.exitCode !== 0) return { ready: false, tunnels: [], slots: [], verifiedIdle: false };
+  if (!probe || probe.exitCode !== 0) return { ready: false, clients: 0, tunnels: [], slots: [], verifiedIdle: false };
   const body = probe.stdout.trim();
-  if (body === "__NOT_RUNNING__") return { ready: false, tunnels: [], slots: [], verifiedIdle: true };
-  if (!body) return { ready: false, tunnels: [], slots: [], verifiedIdle: false };
+  if (body === "__NOT_RUNNING__") return { ready: false, clients: 0, tunnels: [], slots: [], verifiedIdle: true };
+  if (!body) return { ready: false, clients: 0, tunnels: [], slots: [], verifiedIdle: false };
   try {
-    const parsed = JSON.parse(body) as { ok?: unknown; tunnels?: unknown; items?: unknown };
+    const parsed = JSON.parse(body) as { ok?: unknown; clients?: unknown; tunnels?: unknown; items?: unknown };
+    const clients =
+      typeof parsed.clients === "number" && Number.isFinite(parsed.clients) && parsed.clients > 0
+        ? Math.floor(parsed.clients)
+        : 0;
     const tunnels = Array.isArray(parsed.tunnels)
       ? parsed.tunnels.filter((port): port is number => typeof port === "number" && Number.isInteger(port))
       : [];
@@ -1217,9 +1259,9 @@ async function probeCanvasHealth(
           }))
           .filter((slot) => Boolean(slot.id))
       : [];
-    return { ready: parsed.ok === true, tunnels, slots, verifiedIdle: tunnels.length === 0 };
+    return { ready: parsed.ok === true, clients, tunnels, slots, verifiedIdle: tunnels.length === 0 && clients === 0 };
   } catch {
-    return { ready: false, tunnels: [], slots: [], verifiedIdle: false };
+    return { ready: false, clients: 0, tunnels: [], slots: [], verifiedIdle: false };
   }
 }
 
@@ -1298,13 +1340,13 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
     ];
     const unitArgs = unitLines.map(quote).join(" ");
     const upgradeLegacyCanvas = [
-      `is_ready() { [ -f /usr/local/lib/disposabl-canvas.ts ] && curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
+      `is_ready() { [ -f /usr/local/lib/disposabl-canvas.ts ] && curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"clients":'; }`,
       `if ! is_ready; then`,
       `  exec 9>/tmp/disposabl-canvas-start.lock`,
       `  flock -w 40 9 || exit 1`,
       `  if ! is_ready; then`,
       `    UPGRADED=0`,
-      `    if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! grep -Fq 'apiSim: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; then`,
+      `    if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! grep -Fq 'clients: clients.size' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; then`,
       `      TMP_CANVAS="$(mktemp /tmp/disposabl-canvas.XXXXXX)"`,
       `      curl -fsSL --retry 2 --connect-timeout 15 '${DISPOSABL_CANVAS_URL}' -o "$TMP_CANVAS" || { rm -f "$TMP_CANVAS"; exit 1; }`,
       `      sudo install -m 0644 -o root -g root "$TMP_CANVAS" /usr/local/lib/disposabl-canvas.ts && rm -f "$TMP_CANVAS"`,
@@ -1421,7 +1463,15 @@ export async function heartbeatCanvasSandbox(ctx: ActionCtx, userId: Id<"users">
     await checkCredits(ctx, userId);
   } catch (err) {
     if (err instanceof ConvexError && err.data === OUT_OF_CREDITS_MESSAGE) {
-      await ctx.scheduler.runAfter(0, internal.agent.sandbox.stop, { userId, provider }).catch(() => {});
+      const box = provider === "cubicle" ? await getCubicle(ref).catch(() => null) : null;
+      await ctx.scheduler
+        .runAfter(0, internal.agent.sandbox.stop, {
+          userId,
+          provider,
+          ...(box?.labels.session ? { sessionId: box.labels.session } : {}),
+          reason: "out_of_credits",
+        })
+        .catch(() => {});
     }
     throw err;
   }
@@ -1545,11 +1595,34 @@ export async function stopCanvasSandbox(
     }
   }
 
-  await stopProvider(ctx, ref, provider, box);
-  const postStop = force ? null : await ctx.runQuery(components.agent.messages.getStatus, { userId }).catch(() => null);
-  if (force || !postStop?.isActive) {
-    await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId }).catch(() => {});
+  const expectedSessionId = !force && box?.labels.session ? box.labels.session : undefined;
+  const stopped = await stopProvider(ctx, ref, provider, box, expectedSessionId);
+  if (!stopped) {
+    return {
+      ok: false,
+      stopped: false,
+      reason: `Refusing to stop shared ${providerLabel} sandbox: session changed while stopping.`,
+      activeTunnels: [],
+      activeAgent: true,
+    };
   }
+  const postStop = force ? null : await ctx.runQuery(components.agent.messages.getStatus, { userId }).catch(() => null);
+  if (!force && postStop?.isActive) {
+    // A follow-up agent turn started while stopProvider was in flight; resume immediately instead of stranding it.
+    if (provider === "cubicle" && box) {
+      await getCubicleClient().startBox(box.id, { wait: true }).catch(() => {});
+    } else if (provider === "boat") {
+      await boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } }).catch(() => {});
+    }
+    return {
+      ok: false,
+      stopped: false,
+      reason: `Aborted stopping shared ${providerLabel} sandbox because a follow-up agent run started.`,
+      activeTunnels: [],
+      activeAgent: true,
+    };
+  }
+  await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId }).catch(() => {});
   return { ok: true, stopped: true };
 }
 
