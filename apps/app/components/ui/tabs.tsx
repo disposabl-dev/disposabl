@@ -2,6 +2,8 @@ import { Tabs as OneTabs } from 'one/ui'
 import { Children, Fragment, isValidElement, type ComponentProps, type ReactNode } from 'react'
 import { partClassName } from '../../lib/utils'
 
+const IS_NATIVE_TABS = process.env.ONE_PLATFORM === 'ios' || process.env.ONE_PLATFORM === 'android'
+
 function hasTabsIndicator(children: ReactNode): boolean {
   return Children.toArray(children).some((child) => {
     if (!isValidElement(child)) return false
@@ -26,17 +28,25 @@ export function Tabs({ className, ...props }: ComponentProps<typeof OneTabs.Root
 }
 
 export type TabsListProps = ComponentProps<typeof OneTabs.List> & {
-  /** Render the gliding active-tab indicator automatically (defaults to true). */
+  /** Render the gliding active-tab indicator automatically on web/desktop (defaults to true). */
   indicator?: boolean
 }
 
 export function TabsList({ className, children, indicator = true, ...props }: TabsListProps) {
+  if (IS_NATIVE_TABS) {
+    return (
+      <OneTabs.List className={partClassName('w-full', className)} {...props}>
+        {children}
+      </OneTabs.List>
+    )
+  }
+
   const hasExplicitIndicator = hasTabsIndicator(children)
 
   return (
     <OneTabs.List
       className={partClassName(
-        'relative inline-flex w-fit items-center gap-1 rounded-lg bg-muted p-1 text-muted-foreground data-[orientation=vertical]:flex-col',
+        'relative inline-flex max-w-full w-fit items-center gap-1 overflow-x-auto rounded-lg bg-muted p-1 text-muted-foreground data-[orientation=vertical]:flex-col',
         className,
       )}
       {...props}
@@ -48,6 +58,10 @@ export function TabsList({ className, children, indicator = true, ...props }: Ta
 }
 
 export function TabsTrigger({ className, ...props }: ComponentProps<typeof OneTabs.Tab>) {
+  if (IS_NATIVE_TABS) {
+    return <OneTabs.Tab className={className} {...props} />
+  }
+
   return (
     <OneTabs.Tab
       className={partClassName(
@@ -60,6 +74,10 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof OneTa
 }
 
 export function TabsIndicator({ className, ...props }: ComponentProps<typeof OneTabs.Indicator>) {
+  if (IS_NATIVE_TABS) {
+    return null
+  }
+
   return (
     <OneTabs.Indicator
       className={partClassName(

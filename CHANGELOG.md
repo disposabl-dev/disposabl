@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Native iOS and Android controls polish
+Platforms: Web, iOS, Android, Mac
+
+Switches, sliders, segmented tabs, date and time pickers, loading spinners, progress indicators, toggles, and confirmation alerts now render cleanly with native platform styling on iOS and Android.
+
+- Fixed clipped switches, ghost borders, and oversized tracks on iOS and Android so switches, sliders, segmented tabs, selects, and toggles follow each platform's native look without layout overflow.
+- Fixed native confirmation alerts on iOS, added a clean bottom-sheet date and time picker with range limits on Android, improved spinner contrast on primary buttons and dark surfaces, and added smooth indeterminate progress motion.
+
 ### Push notifications setup, Google Cloud OAuth, Apple Push, and automatic provisioning
 Platforms: Web, iOS, Android, Mac, CLI, MCP, API
 

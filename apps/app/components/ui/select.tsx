@@ -2,6 +2,8 @@ import { Select as OneSelect } from 'one/ui'
 import type { ComponentProps } from 'react'
 import { partClassName } from '../../lib/utils'
 
+const IS_IOS = process.env.ONE_PLATFORM === 'ios'
+
 export const Select = OneSelect.Root
 
 export function SelectLabel({ className, ...props }: ComponentProps<typeof OneSelect.Label>) {
@@ -18,6 +20,20 @@ export function SelectTrigger({
   children,
   ...props
 }: ComponentProps<typeof OneSelect.Trigger>) {
+  if (IS_IOS) {
+    return (
+      <OneSelect.Trigger
+        className={partClassName(
+          'inline-flex min-h-11 max-w-full cursor-pointer items-center gap-1.5 py-2 text-sm text-foreground select-none disabled:pointer-events-none disabled:opacity-50',
+          className,
+        )}
+        {...props}
+      >
+        {children}
+      </OneSelect.Trigger>
+    )
+  }
+
   return (
     <OneSelect.Trigger
       className={partClassName(

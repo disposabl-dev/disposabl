@@ -377,6 +377,7 @@ export function CredentialsForm({
           {pending && !reduced && (
             <span className="absolute right-3.5">
               <Spinner
+                className="text-current"
                 aria-label={
                   isForgot ? 'Sending reset link' : isSignUp ? 'Creating account' : 'Signing in'
                 }
@@ -805,7 +806,7 @@ export function ResetPasswordView({
           <span>Reset password</span>
           {state.pending && !reduced && (
             <span className="absolute right-3.5">
-              <Spinner aria-label="Resetting password" />
+              <Spinner className="text-current" aria-label="Resetting password" />
             </span>
           )}
         </FormSubmit>
