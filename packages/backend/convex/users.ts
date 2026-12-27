@@ -47,8 +47,7 @@ export const me = query({
     const userId = await getAuthUserId(ctx), user = userId && (await ctx.db.get("users", userId));
     if (!user) return null;
     const primaryEmail = user.provider ? null : await ctx.runQuery(components.authEmail.verifiedEmails.getPrimaryEmail, { userId });
-    const email = primaryEmail ?? user.verifiedEmail ?? null;
-    const username = !user.provider && !primaryEmail ? await ctx.runQuery(components.authUsername.public.getUsername, { userId }) : null;
+    const email = primaryEmail ?? user.verifiedEmail ?? null, username = !user.provider && !primaryEmail ? await ctx.runQuery(components.authUsername.public.getUsername, { userId }) : null;
     return { userId, email, username, provider: user.provider ?? null, label: email ?? username ?? providerLabel(user.provider) };
   },
 });
@@ -75,22 +74,14 @@ export const purgeRemainingApps = internalMutation({
 export const purgeAccount = internalMutation({
   args: { userId: v.id("users") }, returns: v.object({ deleted: v.literal(true), revokedSessions: v.number(), revokedGrants: v.number() }),
   handler: async (ctx, { userId }): Promise<{ deleted: true; revokedSessions: number; revokedGrants: number }> => {
-    const [sessions, verifiedEmail, grants] = await Promise.all([
-      ctx.runQuery(components.auth.public.listSessions, { userId }),
-      resolveVerifiedUserEmail(ctx, userId),
-      ctx.runQuery(components.mcp.grants.list, { userId }),
-    ]);
+    const [sessions, verifiedEmail, grants] = await Promise.all([ctx.runQuery(components.auth.public.listSessions, { userId }), resolveVerifiedUserEmail(ctx, userId), ctx.runQuery(components.mcp.grants.list, { userId })]);
     const [revokedSessions, revokedGrants] = await Promise.all([
       sessions.length ? ctx.runMutation(components.auth.public.revokeSessions, { sessionIds: sessions.map((s) => s.sessionId) }) : Promise.resolve([]),
       Promise.all(grants.map((g) => ctx.runMutation(components.mcp.grants.revoke, { userId, grantId: g._id }))),
-      ctx.runMutation(components.authPassword.public.deleteUser, { userId }),
-      ctx.runMutation(components.authEmail.verifiedEmails.deleteUser, { userId }),
-      ctx.runMutation(components.authGoogle.provider.deleteUser, { userId }),
-      ctx.runMutation(components.authApple.provider.deleteUser, { userId }),
-      ctx.runMutation(components.authUsername.public.deleteUsername, { userId }),
-      ctx.runMutation(components.files.lib.deleteUserFiles, { userId }),
-      ctx.runMutation(components.agent.messages.purgeUser, { userId }),
-      ctx.scheduler.runAfter(0, internal.agent.sandbox.purgeUserSandboxes, { userId }),
+      ctx.runMutation(components.authPassword.public.deleteUser, { userId }), ctx.runMutation(components.authEmail.verifiedEmails.deleteUser, { userId }),
+      ctx.runMutation(components.authGoogle.provider.deleteUser, { userId }), ctx.runMutation(components.authApple.provider.deleteUser, { userId }),
+      ctx.runMutation(components.authUsername.public.deleteUsername, { userId }), ctx.runMutation(components.files.lib.deleteUserFiles, { userId }),
+      ctx.runMutation(components.agent.messages.purgeUser, { userId }), ctx.scheduler.runAfter(0, internal.agent.sandbox.purgeUserSandboxes, { userId }),
     ]);
     const hasMore = await purgeUserTablesBatch(ctx, userId, verifiedEmail);
     await resetUserDomainSearchLimit(ctx, userId);

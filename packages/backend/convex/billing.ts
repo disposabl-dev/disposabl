@@ -6,9 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, query, type ActionCtx } from "./_generated/server";
 import { extractUsageEventMetadata, recordUsageEvent } from "./usage";
 
-export const CREDIT = 10_000_000;
-export const MAX_RETRY_DEDUCT_ATTEMPTS = 12;
-export const OUT_OF_CREDITS_MESSAGE = "Out of credits. Add credits to continue.";
+export const CREDIT = 10_000_000, MAX_RETRY_DEDUCT_ATTEMPTS = 12, OUT_OF_CREDITS_MESSAGE = "Out of credits. Add credits to continue.";
 export const budget = new AIBudget(components.aiBudget);
 export const toCredits = (nanos: number) => (nanos > 0 ? Math.max(1e-6, Math.round((nanos / CREDIT) * 1e6) / 1e6) : 0);
 
@@ -33,10 +31,7 @@ export const retryDeduct = internalAction({
   handler: async (ctx, { userId, credits, key, kind, attempt = 0 }): Promise<void> => {
     try { await ctx.runAction(internal.payments.deductCredits, { userId, credits, idempotencyKey: `v2:${userId}:${key}`, properties: { kind } }); }
     catch (err) {
-      if (attempt + 1 >= MAX_RETRY_DEDUCT_ATTEMPTS) {
-        console.error(`[billing] retryDeduct permanently failed after ${attempt + 1} attempts (userId=${userId}, key=${key}, kind=${kind}, credits=${credits}):`, err);
-        return;
-      }
+      if (attempt + 1 >= MAX_RETRY_DEDUCT_ATTEMPTS) return void console.error(`[billing] retryDeduct permanently failed after ${attempt + 1} attempts (userId=${userId}, key=${key}, kind=${kind}, credits=${credits}):`, err);
       await ctx.scheduler.runAfter(Math.min(3_600_000, 2_000 * 2 ** attempt), internal.billing.retryDeduct, { userId, credits, key, kind, attempt: attempt + 1 });
     }
   },
@@ -44,16 +39,13 @@ export const retryDeduct = internalAction({
 
 export const cancelDelivery = internalMutation({
   args: { jobId: v.id("_scheduled_functions") },
-  handler: async (ctx, { jobId }) => {
-    if ((await ctx.db.system.get("_scheduled_functions", jobId))?.state.kind === "pending") await ctx.scheduler.cancel(jobId);
-  },
+  handler: async (ctx, { jobId }) => { if ((await ctx.db.system.get("_scheduled_functions", jobId))?.state.kind === "pending") await ctx.scheduler.cancel(jobId); },
 });
 
 export const settle = internalMutation({
   args: {
-    userId: v.id("users"), requestId: v.string(), latencyMs: v.number(), costNanos: v.optional(v.number()),
-    promptTokens: v.optional(v.number()), completionTokens: v.optional(v.number()), cachedTokens: v.optional(v.number()),
-    cachedWriteTokens: v.optional(v.number()), responseText: v.optional(v.string()), error: v.optional(v.string()),
+    userId: v.id("users"), requestId: v.string(), latencyMs: v.number(), costNanos: v.optional(v.number()), promptTokens: v.optional(v.number()),
+    completionTokens: v.optional(v.number()), cachedTokens: v.optional(v.number()), cachedWriteTokens: v.optional(v.number()), responseText: v.optional(v.string()), error: v.optional(v.string()),
   },
   handler: async (ctx, { userId, ...args }): Promise<{ costNanos: number; jobId: Id<"_scheduled_functions"> | null }> => {
     const req = await ctx.runQuery(components.aiBudget.lib.getRequest, { requestId: args.requestId });
@@ -70,8 +62,7 @@ export const settle = internalMutation({
       ...(tokens > 0 ? { tokens } : {}),
       finishedAt: Date.now(),
     });
-    const jobId: Id<"_scheduled_functions"> = await ctx.scheduler.runAfter(15_000, internal.billing.retryDeduct, { userId, credits, key: args.requestId, kind: "ai" });
-    return { costNanos, jobId };
+    return { costNanos, jobId: await ctx.scheduler.runAfter(15_000, internal.billing.retryDeduct, { userId, credits, key: args.requestId, kind: "ai" }) };
   },
 });
 

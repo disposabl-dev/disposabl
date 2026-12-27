@@ -21,6 +21,9 @@ export const previewView = v.object({
 export const previewEntry = v.object({ preview: previewView, deployments: v.array(deploymentView) });
 export type PreviewEntry = Infer<typeof previewEntry>;
 
+const readClosure = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">, branch: string) =>
+  ctx.db.query("previewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", branch)).unique();
+
 export function presentPreview(p: Doc<"previews">, includeInternal = true): Infer<typeof previewView> {
   return {
     previewId: p._id, appId: p.appId, slug: p.slug, branch: p.branch, hostname: p.hostname, url: `https://${p.hostname}`,
@@ -37,9 +40,8 @@ async function resolvePreview(ctx: QueryCtx, preview: Doc<"previews">, includeIn
 
 export async function getOwnedPreview(ctx: QueryCtx, userId: Id<"users">, previewId: Id<"previews">): Promise<PreviewEntry | null> {
   const preview = await ctx.db.get("previews", previewId), app = preview ? await ctx.db.get("apps", preview.appId) : null;
-  if (!preview || !app) return null;
-  const access = await resolveAppAccess(ctx, app, userId);
-  return access.kind === "owner" || access.kind === "write" ? resolvePreview(ctx, preview, access.kind === "owner") : null;
+  const access = preview && app ? await resolveAppAccess(ctx, app, userId) : null;
+  return preview && access && (access.kind === "owner" || access.kind === "write") ? resolvePreview(ctx, preview, access.kind === "owner") : null;
 }
 
 export const getResumeContext = internalQuery({
@@ -57,15 +59,14 @@ export const getResumeContext = internalQuery({
 });
 
 export const markResumed = internalMutation({
-  args: { userId: v.id("users"), previewId: v.id("previews"), expectedSiteUrl: v.string() },
-  returns: v.union(previewEntry, v.null()),
+  args: { userId: v.id("users"), previewId: v.id("previews"), expectedSiteUrl: v.string() }, returns: v.union(previewEntry, v.null()),
   handler: async (ctx, { userId, previewId, expectedSiteUrl }) => {
     const preview = await ctx.db.get("previews", previewId), app = preview ? await ctx.db.get("apps", preview.appId) : null;
     if (!preview || !app || app.state.kind === "deleting") return null;
     const access = await resolveAppAccess(ctx, app, userId);
     if (access.kind !== "owner" && access.kind !== "write") return null;
     if ((preview.state.kind === "archived" || preview.state.kind === "archiving") && preview.state.siteUrl === expectedSiteUrl) {
-      const closure = await ctx.db.query("previewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", preview.appId).eq("branch", preview.branch)).unique();
+      const closure = await readClosure(ctx, preview.appId, preview.branch);
       if (closure) await ctx.db.patch("previewClosures", closure._id, { reopenedAt: Math.max(closure.reopenedAt ?? 0, closure.closedAt + 1, Date.now()) });
       await previewMachine.trySend(ctx, previewId, { type: "RESUME" });
     }
@@ -75,8 +76,7 @@ export const markResumed = internalMutation({
 });
 
 export const recordPauseResult = internalMutation({
-  args: { previewId: v.id("previews"), archivedAt: v.number(), attempt: v.number(), outcome: v.union(v.literal("done"), v.literal("retry")) },
-  returns: v.null(),
+  args: { previewId: v.id("previews"), archivedAt: v.number(), attempt: v.number(), outcome: v.union(v.literal("done"), v.literal("retry")) }, returns: v.null(),
   handler: async (ctx, { previewId, archivedAt, attempt, outcome }) => {
     await previewMachine.trySend(ctx, previewId, outcome === "done" ? { type: "PAUSE_SUCCEEDED", archivedAt } : { type: "PAUSE_FAILED", archivedAt, attempt });
     return null;
@@ -91,8 +91,7 @@ export async function closedPreviewBranches(ctx: QueryCtx, appId: Id<"apps">, br
 }
 
 export const enqueueBranchDeleteArchive = internalMutation({
-  args: { repositoryId: v.number(), installationId: v.string(), branchName: v.string(), repoName: v.optional(v.string()), repoOwner: v.optional(v.string()) },
-  returns: v.boolean(),
+  args: { repositoryId: v.number(), installationId: v.string(), branchName: v.string(), repoName: v.optional(v.string()), repoOwner: v.optional(v.string()) }, returns: v.boolean(),
   handler: async (ctx, { repositoryId, installationId, branchName, repoName, repoOwner }) => {
     const auth = await authorizeWebhookApp(ctx, repositoryId, installationId);
     if (auth.status !== "ok") return false;
@@ -103,8 +102,7 @@ export const enqueueBranchDeleteArchive = internalMutation({
 });
 
 export const verifyAndArchiveDeletedBranch = internalAction({
-  args: { repositoryId: v.number(), installationId: v.string(), owner: v.string(), repoName: v.string(), branchName: v.string(), attempt: v.number() },
-  returns: v.null(),
+  args: { repositoryId: v.number(), installationId: v.string(), owner: v.string(), repoName: v.string(), branchName: v.string(), attempt: v.number() }, returns: v.null(),
   handler: async (ctx, args) => {
     try {
       const verified = await verifyGithubBranchDeleted(Number(args.installationId), args.owner, args.repoName, args.branchName);
@@ -119,36 +117,30 @@ export const verifyAndArchiveDeletedBranch = internalAction({
 });
 
 export const archiveByBranch = internalMutation({
-  args: { repositoryId: v.number(), installationId: v.string(), branch: v.string(), closedAt: v.number() },
-  returns: v.number(),
+  args: { repositoryId: v.number(), installationId: v.string(), branch: v.string(), closedAt: v.number() }, returns: v.number(),
   handler: async (ctx, { repositoryId, installationId, branch, closedAt }) => {
     const auth = await authorizeWebhookApp(ctx, repositoryId, installationId);
     if (auth.status !== "ok") return 0;
-    const { app } = auth;
-    const existing = await ctx.db.query("previewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch)).unique();
+    const { app } = auth, existing = await readClosure(ctx, app._id, branch);
     if (existing) {
       const nextClosedAt = Math.max(existing.closedAt, closedAt);
-      if (existing.reopenedAt !== undefined && closedAt < existing.reopenedAt) {
-        if (nextClosedAt > existing.closedAt) await ctx.db.patch("previewClosures", existing._id, { closedAt: nextClosedAt });
-        return 0;
-      }
+      if (existing.reopenedAt !== undefined && closedAt < existing.reopenedAt) { if (nextClosedAt > existing.closedAt) await ctx.db.patch("previewClosures", existing._id, { closedAt: nextClosedAt }); return 0; }
       await ctx.db.patch("previewClosures", existing._id, { closedAt: nextClosedAt, reopenedAt: undefined });
     } else await ctx.db.insert("previewClosures", { appId: app._id, branch, closedAt });
-    const previews = await ctx.db.query("previews").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch)).collect();
     let archived = 0;
-    for (const p of previews) if ((await previewMachine.trySend(ctx, p._id, { type: "ARCHIVE" })).status === "done") archived++;
+    for (const p of await ctx.db.query("previews").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch)).collect()) {
+      if ((await previewMachine.trySend(ctx, p._id, { type: "ARCHIVE" })).status === "done") archived++;
+    }
     return archived;
   },
 });
 
 export const pauseRemote = internalAction({
-  args: { previewId: v.id("previews"), archivedAt: v.number(), attempt: v.number() },
-  returns: v.null(),
+  args: { previewId: v.id("previews"), archivedAt: v.number(), attempt: v.number() }, returns: v.null(),
   handler: async (ctx, { previewId, archivedAt, attempt }) => {
     const data = await ctx.runQuery(internal.previews.internal.getResumeContext, { previewId });
     if (!data || data.preview.state.kind !== "archiving" || data.preview.state.archivedAt !== archivedAt || data.preview.state.pauseAttempts !== attempt || data.app.state.kind === "deleting") return null;
-    const cx = appConvex(data.app);
-    const finish = (outcome: "done" | "retry") => ctx.runMutation(internal.previews.internal.recordPauseResult, { previewId, archivedAt, attempt, outcome });
+    const cx = appConvex(data.app), finish = (outcome: "done" | "retry") => ctx.runMutation(internal.previews.internal.recordPauseResult, { previewId, archivedAt, attempt, outcome });
     if (!cx || !data.account?.convex || data.account.convex.teamId !== cx.teamId) { await finish("done"); return null; }
     try { await pauseConvexDeployment(data.app.userId, data.account.convex, cx.projectId, data.preview.state.siteUrl); await finish("done"); }
     catch (err) { console.error(`[previews] pauseRemote ${err instanceof HttpError ? "transient failure" : "failed"} for ${previewId}:`, err); await finish(err instanceof HttpError ? "retry" : "done"); }
@@ -166,12 +158,9 @@ export const list = platform.internalQuery({
   platforms: true, description: "List active and archived previews for an app.",
   args: { userId: v.id("users"), appId: v.id("apps") }, returns: v.array(previewEntry),
   handler: async (ctx, { userId, appId }) => {
-    const app = await ctx.db.get("apps", appId);
-    if (!app) return [];
-    const access = await resolveAppAccess(ctx, app, userId);
-    if (access.kind !== "owner" && access.kind !== "write") return [];
-    const byState = (k: "pending" | "published" | "archiving" | "archived", n: number) =>
-      ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", k)).order("desc").take(n);
+    const app = await ctx.db.get("apps", appId), access = app ? await resolveAppAccess(ctx, app, userId) : null;
+    if (!app || !access || (access.kind !== "owner" && access.kind !== "write")) return [];
+    const byState = (k: "pending" | "published" | "archiving" | "archived", n: number) => ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", k)).order("desc").take(n);
     const [pending, published, archiving, archived] = await Promise.all([byState("pending", 25), byState("published", 50), byState("archiving", 50), byState("archived", 50)]);
     const closed = pending.length ? await closedPreviewBranches(ctx, appId, pending.map((p) => p.branch)) : null;
     const previews = [...(closed ? pending.filter((p) => !closed.has(p.branch)) : pending), ...published, ...archiving, ...archived].sort((a, b) => b._creationTime - a._creationTime).slice(0, 50);

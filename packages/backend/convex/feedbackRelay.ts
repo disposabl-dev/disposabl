@@ -24,7 +24,6 @@ const feedbackLimits = new RateLimiter(components.rateLimiter, {
   feedbackPerIssuer: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 30 },
   feedbackGlobal: { kind: "fixed window", rate: 200, period: MINUTE, shards: 4 },
 });
-
 const relayTarget = v.object({ githubOwner: v.string(), githubRepoName: v.string(), githubRepositoryId: v.number(), installationId: v.optional(v.string()), expectedAudiences: v.array(v.string()) });
 const feedbackReceiptResult = v.object({ aiProcessed: v.boolean(), issueNumber: v.number(), issueUrl: v.string(), deduplicated: v.boolean() });
 
@@ -49,33 +48,20 @@ export const resolveTarget = internalQuery({
     const app = await resolveReadyAppBySiteUrl(ctx, site);
     if (app) {
       const gh = app.state.github, selfSite = normalizeIssuerOrigin(env.CONVEX_SITE_URL)?.toLowerCase();
-      const [installationId, origins] = await Promise.all([
-        resolveInstallationId(ctx, app.userId, gh),
-        appVerifiedOrigins(ctx, app, site, selfSite && site === selfSite ? [DISPOSABL_SITE_URL] : []),
-      ]);
+      const [installationId, origins] = await Promise.all([resolveInstallationId(ctx, app.userId, gh), appVerifiedOrigins(ctx, app, site, selfSite && site === selfSite ? [DISPOSABL_SITE_URL] : [])]);
       return { githubOwner: gh.owner, githubRepoName: gh.repoName, githubRepositoryId: gh.repositoryId, installationId, expectedAudiences: origins.map((o) => `${o}${feedbackRelayPath}`) };
     }
     const matches = await ctx.db.query("previews").withIndex("by_siteUrl", (q) => q.eq("state.siteUrl", site)).take(2);
     if (matches.length !== 1 || matches[0].state.kind !== "published") return null;
     const preview = matches[0], parent = await ctx.db.get("apps", preview.appId), gh = parent ? appGithub(parent) : undefined;
     if (!parent || parent.state.kind === "deleting" || !gh) return null;
-    return {
-      githubOwner: gh.owner, githubRepoName: gh.repoName, githubRepositoryId: gh.repositoryId,
-      installationId: await resolveInstallationId(ctx, parent.userId, gh),
-      expectedAudiences: uniqueOrigins([site, `https://${preview.hostname}`]).map((o) => `${o}${feedbackRelayPath}`),
-    };
+    return { githubOwner: gh.owner, githubRepoName: gh.repoName, githubRepositoryId: gh.repositoryId, installationId: await resolveInstallationId(ctx, parent.userId, gh), expectedAudiences: uniqueOrigins([site, `https://${preview.hostname}`]).map((o) => `${o}${feedbackRelayPath}`) };
   },
 });
 
 export const reserve = internalMutation({
   args: { issuer: v.string(), key: v.string(), digest: v.string() },
-  returns: v.union(
-    v.object({ kind: v.literal("reserved"), receiptId: v.id("feedbackReceipts") }),
-    v.object({ kind: v.literal("cached"), result: feedbackReceiptResult }),
-    v.object({ kind: v.literal("conflict") }),
-    v.object({ kind: v.literal("in_flight") }),
-    v.object({ kind: v.literal("rate_limited"), retryAfterMs: v.number() }),
-  ),
+  returns: v.union(v.object({ kind: v.literal("reserved"), receiptId: v.id("feedbackReceipts") }), v.object({ kind: v.literal("cached"), result: feedbackReceiptResult }), v.object({ kind: v.literal("conflict") }), v.object({ kind: v.literal("in_flight") }), v.object({ kind: v.literal("rate_limited"), retryAfterMs: v.number() })),
   handler: async (ctx, { issuer, key, digest }) => {
     const existing = await ctx.db.query("feedbackReceipts").withIndex("by_issuer_key", (q) => q.eq("issuer", issuer).eq("key", key)).unique();
     if (existing) {
@@ -92,16 +78,8 @@ export const reserve = internalMutation({
   },
 });
 
-export const record = internalMutation({
-  args: { receiptId: v.id("feedbackReceipts"), result: feedbackReceiptResult }, returns: v.null(),
-  handler: async (ctx, { receiptId, result }) => { if (await ctx.db.get("feedbackReceipts", receiptId)) await ctx.db.patch("feedbackReceipts", receiptId, { result }); return null; },
-});
-
-export const release = internalMutation({
-  args: { receiptId: v.id("feedbackReceipts") }, returns: v.null(),
-  handler: async (ctx, { receiptId }) => { if (await ctx.db.get("feedbackReceipts", receiptId)) await ctx.db.delete("feedbackReceipts", receiptId); return null; },
-});
-
+export const record = internalMutation({ args: { receiptId: v.id("feedbackReceipts"), result: feedbackReceiptResult }, returns: v.null(), handler: async (ctx, { receiptId, result }) => { if (await ctx.db.get("feedbackReceipts", receiptId)) await ctx.db.patch("feedbackReceipts", receiptId, { result }); return null; } });
+export const release = internalMutation({ args: { receiptId: v.id("feedbackReceipts") }, returns: v.null(), handler: async (ctx, { receiptId }) => { if (await ctx.db.get("feedbackReceipts", receiptId)) await ctx.db.delete("feedbackReceipts", receiptId); return null; } });
 export const prune = internalMutation({
   args: {}, returns: v.null(),
   handler: async (ctx): Promise<null> => {
@@ -121,9 +99,7 @@ export function createFeedbackRelayHandler(opts?: FeedbackRelayHandlerOptions) {
       request, maxBodyBytes: MAX_RELAY_BODY_BYTES,
       resolveTarget: (issuer) => ctx.runQuery(internal.feedbackRelay.resolveTarget, { issuer }),
       getExpectedAudiences: (target) => target.expectedAudiences,
-      beforeBody: (target) =>
-        !target.installationId ? Response.json({ error: "not_found" }, { status: 404 })
-          : !env.GITHUB_CLIENT_ID?.trim() || !env.GITHUB_APP_PRIVATE_KEY?.trim() ? Response.json({ error: "unavailable" }, { status: 503 }) : null,
+      beforeBody: (target) => !target.installationId ? Response.json({ error: "not_found" }, { status: 404 }) : !env.GITHUB_CLIENT_ID?.trim() || !env.GITHUB_APP_PRIVATE_KEY?.trim() ? Response.json({ error: "unavailable" }, { status: 503 }) : null,
       jwks: opts?.jwks, fetchImpl,
     });
     if (!auth.ok) return auth.response;
@@ -144,19 +120,12 @@ export function createFeedbackRelayHandler(opts?: FeedbackRelayHandlerOptions) {
     if (claim.kind === "rate_limited") return Response.json({ error: "rate_limited", retryAfterMs: claim.retryAfterMs }, { status: 429 });
 
     try {
-      const report = {
-        reportId: payload.reportId, kind: payload.kind, source: payload.source, platform: payload.platform, message: validated.message,
-        ...(validated.title && { title: validated.title }), ...(payload.context && { context: payload.context }), ...(payload.fingerprint && { fingerprint: payload.fingerprint }),
-      };
-      const triage = await triageFeedbackWithDecisionModel(
-        { kind: report.kind, source: report.source, platform: report.platform, ...(report.title && { title: report.title }), message: report.message, ...(report.context && { context: report.context.slice(0, 4000) }), hasAttachments: payload.attachments.length > 0 },
-        { ...(opts?.model && { model: opts.model }), fetchImpl, ...opts?.decision },
-      );
+      const report = { reportId: payload.reportId, kind: payload.kind, source: payload.source, platform: payload.platform, message: validated.message, ...(validated.title && { title: validated.title }), ...(payload.context && { context: payload.context }), ...(payload.fingerprint && { fingerprint: payload.fingerprint }) };
+      const triage = await triageFeedbackWithDecisionModel({ kind: report.kind, source: report.source, platform: report.platform, ...(report.title && { title: report.title }), message: report.message, ...(report.context && { context: report.context.slice(0, 4000) }), hasAttachments: payload.attachments.length > 0 }, { ...(opts?.model && { model: opts.model }), fetchImpl, ...opts?.decision });
       const issue = await buildFeedbackIssue(report, triage);
       const token = await mintGitHubAppToken(env.GITHUB_CLIENT_ID!.trim(), env.GITHUB_APP_PRIVATE_KEY!.trim(), { installationId: auth.target.installationId, repositoryId: auth.target.githubRepositoryId }, payload.attachments.length > 0, fetchImpl);
       if (!token) { await ctx.runMutation(internal.feedbackRelay.release, { receiptId: claim.receiptId }); return Response.json({ error: "github_token_failed" }, { status: 502 }); }
-      const published = await publishToGitHub(token, auth.target.githubOwner, auth.target.githubRepoName, { ...issue, attachments: payload.attachments }, fetchImpl);
-      const result = { aiProcessed: Boolean(triage), ...published };
+      const result = { aiProcessed: Boolean(triage), ...(await publishToGitHub(token, auth.target.githubOwner, auth.target.githubRepoName, { ...issue, attachments: payload.attachments }, fetchImpl)) };
       await ctx.runMutation(internal.feedbackRelay.record, { receiptId: claim.receiptId, result });
       return Response.json({ status: "ok", ...result });
     } catch (err) {

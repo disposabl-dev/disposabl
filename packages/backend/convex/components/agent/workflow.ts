@@ -5,7 +5,7 @@ import { v } from "convex/values";
 import { components, internal } from "./_generated/api.js";
 import { query, type QueryCtx } from "./_generated/server.js";
 import { FAIL_TEXT, MAX_STEERING_MESSAGES, PENDING_MESSAGES_CLEANUP_LIMIT, PENDING_TEXT, QUEUED_MESSAGES_PAGE_SIZE, WORKFLOW_CLEANUP_DELAY_MS, WORKFLOW_STEP_RETRY } from "./constants.js";
-import { agentThread, internalMutation, mutation } from "./machines.js";
+import { agentThread, findThreadRow, internalMutation, mutation } from "./machines.js";
 import { vMetadata } from "./schema.js";
 
 const vFinishReason = v.union(v.literal("stop"), v.literal("length"), v.literal("content-filter"), v.literal("tool-calls"), v.literal("error"), v.literal("other"), v.literal("unknown"), v.literal("interrupted"));
@@ -13,7 +13,6 @@ const turnArgs = { userId: v.string(), threadId: v.string(), userMessageId: v.st
 type StepArgs = { userId: string; threadId: string; userMessageId: string; assistantMessageId: string; order: number; stepIndex: number; resume: boolean; outputContinuations: number };
 type StepOutcome = { kind: "done" } | { kind: "continue"; userMessageId: string; assistantMessageId: string; order: number; nextStepIndex: number; resume: boolean; outputContinuations: number };
 const vStreamHandles = v.object({ create: v.string(), heartbeat: v.string(), addDelta: v.string(), list: v.string(), finish: v.string(), fail: v.string() });
-const findRow = (ctx: Pick<QueryCtx, "db">, threadId: string) => ctx.db.query("agentThreads").withIndex("by_threadId", (q) => q.eq("threadId", threadId)).unique();
 const createPendingAssistant = (ctx: Parameters<typeof saveMessage>[0], threadId: string, userId: string, order: number) =>
   saveMessage(ctx, components.agent, { threadId, userId, order, message: { role: "assistant", content: PENDING_TEXT }, metadata: { status: "pending" } });
 const abortOrder = (ctx: Parameters<typeof abortStream>[0], threadId: string, order: number) => abortStream(ctx, components.agent, { threadId, order, reason: FAIL_TEXT }).catch(() => {});
@@ -22,20 +21,14 @@ export const commitStep = mutation({
   args: {
     userId: v.string(), threadId: v.string(), assistantMessageId: v.string(), order: v.number(),
     status: v.union(v.literal("success"), v.literal("failed")), content: v.union(v.string(), v.array(v.any())),
-    error: v.optional(v.string()), model: v.optional(v.string()), provider: v.optional(v.string()),
-    finishReason: v.optional(vFinishReason), usage: v.optional(vUsage),
+    error: v.optional(v.string()), model: v.optional(v.string()), provider: v.optional(v.string()), finishReason: v.optional(vFinishReason), usage: v.optional(vUsage),
     toolResults: v.optional(v.array(v.object({ toolCallId: v.string(), toolName: v.string(), output: v.any(), isError: v.optional(v.boolean()) }))),
     continuation: v.optional(v.object({ resume: v.boolean() })), activeOrder: v.optional(v.number()),
   },
   returns: v.object({ committed: v.boolean(), nextAssistantMessageId: v.optional(v.string()) }),
   handler: async (ctx, args) => {
-    const [[msg], threadRow] = await Promise.all([
-      ctx.runQuery(components.agent.messages.getMessagesByIds, { messageIds: [args.assistantMessageId], threadId: args.threadId }),
-      findRow(ctx, args.threadId),
-    ]);
-    if (!msg || msg.status !== "pending" || threadRow?.state.kind !== "running" || threadRow.userId !== args.userId || threadRow.state.assistantMessageId !== args.assistantMessageId || threadRow.state.stoppedThroughOrder >= args.order) {
-      return { committed: false };
-    }
+    const [[msg], threadRow] = await Promise.all([ctx.runQuery(components.agent.messages.getMessagesByIds, { messageIds: [args.assistantMessageId], threadId: args.threadId }), findThreadRow(ctx, args.threadId)]);
+    if (!msg || msg.status !== "pending" || threadRow?.state.kind !== "running" || threadRow.userId !== args.userId || threadRow.state.assistantMessageId !== args.assistantMessageId || threadRow.state.stoppedThroughOrder >= args.order) return { committed: false };
     await saveMessage(ctx, components.agent, {
       threadId: args.threadId, userId: args.userId, pendingMessageId: args.assistantMessageId, message: { role: "assistant", content: args.content },
       metadata: { status: args.status, ...(args.error !== undefined && { error: args.error }), ...(args.model !== undefined && { model: args.model }), ...(args.provider !== undefined && { provider: args.provider }), ...(args.finishReason !== undefined && { finishReason: args.finishReason }), ...(args.usage !== undefined && { usage: args.usage }) },
@@ -67,13 +60,8 @@ export const commitStep = mutation({
 async function queuedMessages(ctx: QueryCtx, threadId: string, afterOrder: number) {
   const queued: { id: string; order: number; content: unknown }[] = [];
   for (let cursor: string | null = null; ; ) {
-    const page: FunctionReturnType<typeof components.agent.messages.listMessagesByThreadId> = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
-      threadId, order: "desc", statuses: ["success"], excludeToolMessages: true, paginationOpts: { cursor, numItems: QUEUED_MESSAGES_PAGE_SIZE },
-    });
-    for (const m of page.page) {
-      if (m.order <= afterOrder) return queued.reverse();
-      if (m.message?.role === "user") queued.push({ id: m._id, order: m.order, content: m.message.content });
-    }
+    const page: FunctionReturnType<typeof components.agent.messages.listMessagesByThreadId> = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, { threadId, order: "desc", statuses: ["success"], excludeToolMessages: true, paginationOpts: { cursor, numItems: QUEUED_MESSAGES_PAGE_SIZE } });
+    for (const m of page.page) { if (m.order <= afterOrder) return queued.reverse(); if (m.message?.role === "user") queued.push({ id: m._id, order: m.order, content: m.message.content }); }
     if (page.isDone) return queued.reverse();
     cursor = page.continueCursor;
   }
@@ -89,27 +77,18 @@ export const getTurnContext = query({
   handler: async (ctx, { threadId, assistantMessageId, userMessageId, afterOrder, includeStreams }) => {
     const [[assistantMsg, promptMsg], threadRow] = await Promise.all([
       ctx.runQuery(components.agent.messages.getMessagesByIds, { messageIds: userMessageId ? [assistantMessageId, userMessageId] : [assistantMessageId], threadId }),
-      findRow(ctx, threadId),
+      findThreadRow(ctx, threadId),
     ]);
     const state = threadRow?.state, stoppedThrough = state?.stoppedThroughOrder ?? -1;
     const stopped = !assistantMsg || assistantMsg.status !== "pending" || state?.kind !== "running" || state.assistantMessageId !== assistantMessageId || stoppedThrough >= assistantMsg.order;
-    const replay = state?.kind === "running" && state.continuation?.previousAssistantMessageId === assistantMessageId
-      ? { assistantMessageId: state.assistantMessageId, order: state.activeOrder, resume: state.continuation.resume } : undefined;
+    const replay = state?.kind === "running" && state.continuation?.previousAssistantMessageId === assistantMessageId ? { assistantMessageId: state.assistantMessageId, order: state.activeOrder, resume: state.continuation.resume } : undefined;
     const queuedUserMessages = [];
     if (!stopped && afterOrder !== undefined) {
-      for (const m of await queuedMessages(ctx, threadId, Math.max(afterOrder, stoppedThrough))) {
-        if (typeof m.content !== "string") break;
-        queuedUserMessages.push({ ...m, content: m.content });
-        if (queuedUserMessages.length === MAX_STEERING_MESSAGES) break;
-      }
+      for (const m of await queuedMessages(ctx, threadId, Math.max(afterOrder, stoppedThrough))) { if (typeof m.content !== "string") break; queuedUserMessages.push({ ...m, content: m.content }); if (queuedUserMessages.length === MAX_STEERING_MESSAGES) break; }
     }
     let streams: { create: string; heartbeat: string; addDelta: string; list: string; finish: string; fail: string } | undefined;
     if (includeStreams && !stopped && !replay) {
-      const [create, heartbeat, addDelta, list, finish, fail] = await Promise.all([
-        createFunctionHandle(components.agent.streams.create), createFunctionHandle(components.agent.streams.heartbeat),
-        createFunctionHandle(components.agent.streams.addDelta), createFunctionHandle(components.agent.streams.list),
-        createFunctionHandle(components.agent.streams.finish), createFunctionHandle(components.agent.streams.fail),
-      ]);
+      const [create, heartbeat, addDelta, list, finish, fail] = await Promise.all([createFunctionHandle(components.agent.streams.create), createFunctionHandle(components.agent.streams.heartbeat), createFunctionHandle(components.agent.streams.addDelta), createFunctionHandle(components.agent.streams.list), createFunctionHandle(components.agent.streams.finish), createFunctionHandle(components.agent.streams.fail)]);
       streams = { create, heartbeat, addDelta, list, finish, fail };
     }
     return { stopped, replay, ...(promptMsg?.message?.content !== undefined && { promptContent: promptMsg.message.content }), ...(threadRow?.metadata !== undefined && { metadata: threadRow.metadata }), ...(streams !== undefined && { streams }), queuedUserMessages };
@@ -118,8 +97,7 @@ export const getTurnContext = query({
 
 export const run = defineWorkflow(components.workflow, { args: turnArgs, returns: v.null() }).handler(async (step, { runStepHandle, ...initial }) => {
   const stepFn = runStepHandle as FunctionHandle<"action", StepArgs, StepOutcome>;
-  let current: StepArgs = { ...initial, stepIndex: 0, resume: false, outputContinuations: 0 };
-  for (;;) {
+  for (let current: StepArgs = { ...initial, stepIndex: 0, resume: false, outputContinuations: 0 }; ; ) {
     const out: StepOutcome = await step.runAction(stepFn, current, { retry: WORKFLOW_STEP_RETRY });
     if (out.kind !== "continue") break;
     current = { userId: initial.userId, threadId: initial.threadId, userMessageId: out.userMessageId, assistantMessageId: out.assistantMessageId, order: out.order, stepIndex: out.nextStepIndex, resume: out.resume, outputContinuations: out.outputContinuations };
@@ -131,12 +109,11 @@ export const finished = internalMutation({
   args: { workflowId: vWorkflowId, result: vResultValidator, context: v.object(turnArgs) }, returns: v.null(),
   handler: async (ctx, { workflowId, result, context }) => {
     await ctx.scheduler.runAfter(WORKFLOW_CLEANUP_DELAY_MS, components.workflow.workflow.cleanup, { workflowId });
-    const threadRow = await findRow(ctx, context.threadId);
+    const threadRow = await findThreadRow(ctx, context.threadId);
     if (!threadRow || threadRow.state.kind === "idle" || threadRow.state.workflowId !== workflowId) return null;
     if (result.kind !== "success") {
       await abortOrder(ctx, context.threadId, context.order);
-      const pendingPage = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, { threadId: context.threadId, order: "desc", statuses: ["pending"], paginationOpts: { cursor: null, numItems: PENDING_MESSAGES_CLEANUP_LIMIT } });
-      for (const p of pendingPage.page) {
+      for (const p of (await ctx.runQuery(components.agent.messages.listMessagesByThreadId, { threadId: context.threadId, order: "desc", statuses: ["pending"], paginationOpts: { cursor: null, numItems: PENDING_MESSAGES_CLEANUP_LIMIT } })).page) {
         await abortOrder(ctx, context.threadId, p.order);
         await ctx.runMutation(components.agent.messages.finalizeMessage, { messageId: p._id, result: { status: "failed", error: FAIL_TEXT } });
       }

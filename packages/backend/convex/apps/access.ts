@@ -8,12 +8,7 @@ import type { appAccessLevel, appMemberRole, appVisibility } from "../states";
 export type AppVisibility = Infer<typeof appVisibility>;
 export type AppMemberRole = Infer<typeof appMemberRole>;
 export type AppAccessLevel = Infer<typeof appAccessLevel>;
-export type ResolvedAppAccess =
-  | { kind: "owner" }
-  | { kind: "write"; member: Doc<"appMembers"> }
-  | { kind: "read"; member?: Doc<"appMembers"> }
-  | { kind: "invite_gate" }
-  | { kind: "none" };
+export type ResolvedAppAccess = { kind: "owner" } | { kind: "write"; member: Doc<"appMembers"> } | { kind: "read"; member?: Doc<"appMembers"> } | { kind: "invite_gate" } | { kind: "none" };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -47,8 +42,6 @@ export async function resolveAppAccess(ctx: QueryCtx, app: Doc<"apps">, userId: 
     }
   }
   if ((app.visibility === "public" || app.visibility === "unlisted") && app.state.kind === "ready") return { kind: "read" };
-  if (app.visibility === "private" && !userId) {
-    if (await ctx.db.query("appMembers").withIndex("by_appId_and_email", (q) => q.eq("appId", app._id)).first()) return { kind: "invite_gate" };
-  }
+  if (app.visibility === "private" && !userId && (await ctx.db.query("appMembers").withIndex("by_appId_and_email", (q) => q.eq("appId", app._id)).first())) return { kind: "invite_gate" };
   return { kind: "none" };
 }

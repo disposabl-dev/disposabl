@@ -23,21 +23,22 @@ cleanup() { unset PEACH_KEY; rm -f "$KEY_FILE"; }; trap cleanup EXIT
 
 LOG_FILE="/tmp/disposabl-toolchain-sync.log"
 if [ "$FORCE" -ne 1 ]; then
-  mkdir -p /tmp
-  [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 262144 ] && : > "$LOG_FILE"
+  mkdir -p /tmp; [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 262144 ] && : > "$LOG_FILE"
   exec >>"$LOG_FILE" 2>&1
 fi
 log() { printf '[toolchain-sync %s] %s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+log_tail() { log "$1"; tail -n 15 "$2" | while IFS= read -r l; do log "peach: $l"; done; }
+as_sb() { sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
 link_one() {
   ln -sfn /opt/disposabl/bin/one /usr/local/bin/one
   mkdir -p "$SB_HOME/.local/bin" && ln -sfn /opt/disposabl/bin/one "$SB_HOME/.local/bin/one"
   chown -h "$SB_USER:$SB_USER" "$SB_HOME/.local/bin/one" 2>/dev/null || true
 }
 fix_peach_perms() {
-  mkdir -p "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache"
-  chown -R "peachd:$SB_USER" "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" 2>/dev/null || true
-  chmod -R ug+rwX,o+rX "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" 2>/dev/null || true
-  find "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" -type d -exec chmod g+s {} + 2>/dev/null || true
+  mkdir -p "$SB_HOME/.peach"/{runtimes,cache}
+  chown -R "peachd:$SB_USER" "$SB_HOME/.peach"/{runtimes,cache} 2>/dev/null || true
+  chmod -R ug+rwX,o+rX "$SB_HOME/.peach"/{runtimes,cache} 2>/dev/null || true
+  find "$SB_HOME/.peach"/{runtimes,cache} -type d -exec chmod g+s {} + 2>/dev/null || true
 }
 
 mkdir -p /var/lib/disposabl /var/lock /opt/disposabl/bin
@@ -66,81 +67,60 @@ sync_one() {
   [ "$current" = "$target" ] && { log "one: up-to-date (v$current)"; return 0; }
   case "$(uname -m)" in arm64|aarch64) arch="arm64" ;; x86_64|amd64) arch="x64" ;; *) log "one: unsupported arch $(uname -m)"; return 1 ;; esac
   tmp_dir="$(mktemp -d /tmp/one-sync.XXXXXX)"; url="$origin/$target/one-linux-$arch"
-  if ! curl -fsSL --retry 2 --connect-timeout 15 "$url" -o "$tmp_dir/one" || ! curl -fsSL --retry 2 --connect-timeout 15 "$url.sha256" -o "$tmp_dir/one.sha256"; then
-    rm -rf "$tmp_dir"; log "one: download failed for v$target"; return 1
-  fi
+  if ! curl -fsSL --retry 2 --connect-timeout 15 "$url" -o "$tmp_dir/one" || ! curl -fsSL --retry 2 --connect-timeout 15 "$url.sha256" -o "$tmp_dir/one.sha256"; then rm -rf "$tmp_dir"; log "one: download failed for v$target"; return 1; fi
   expected="$(tr -d '[:space:]' < "$tmp_dir/one.sha256")"; actual="$(sha256sum "$tmp_dir/one" | awk '{print $1}')"
-  if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then rm -rf "$tmp_dir"; log "one: checksum mismatch for v$target"; return 1; fi
+  [ -n "$expected" ] && [ "$actual" = "$expected" ] || { rm -rf "$tmp_dir"; log "one: checksum mismatch for v$target"; return 1; }
   chmod 0755 "$tmp_dir/one" && chown root:root "$tmp_dir/one"
   ver="$("$tmp_dir/one" --version 2>/dev/null || true)"
   [ "$ver" = "one v$target" ] || { rm -rf "$tmp_dir"; log "one: verification failed (got '$ver')"; return 1; }
-  mv -f "$tmp_dir/one" /opt/disposabl/bin/one && rm -rf "$tmp_dir" && link_one
-  log "one: upgraded \${current:-none} -> v$target"
+  mv -f "$tmp_dir/one" /opt/disposabl/bin/one && rm -rf "$tmp_dir" && link_one && log "one: upgraded \${current:-none} -> v$target"
 }
 
 sync_peach() {
   local peach_bin="$SB_HOME/.local/bin/peach" before="none" after peach_log rt_log ok=1
   id peachd >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/peachd --shell /usr/sbin/nologin peachd 2>/dev/null || true
-  if id peachd >/dev/null 2>&1; then
-    usermod -aG "$SB_USER" peachd 2>/dev/null || true
-    mkdir -p /var/lib/peachd/.peach && chown -R peachd:peachd /var/lib/peachd 2>/dev/null || true && chmod 0700 /var/lib/peachd 2>/dev/null || true
-  fi
-  mkdir -p "$SB_HOME/.local/bin" "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/compilers" "$SB_HOME/.peach/kotlin" "$SB_HOME/.peach/cache"
-  chown "$SB_USER:$SB_USER" "$SB_HOME/.local" "$SB_HOME/.local/bin" "$SB_HOME/.peach" "$SB_HOME/.peach/compilers" "$SB_HOME/.peach/kotlin" 2>/dev/null || true
-  [ -x "$peach_bin" ] && before="$(sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
+  id peachd >/dev/null 2>&1 && { usermod -aG "$SB_USER" peachd 2>/dev/null || true; mkdir -p /var/lib/peachd/.peach && chown -R peachd:peachd /var/lib/peachd 2>/dev/null || true && chmod 0700 /var/lib/peachd 2>/dev/null || true; }
+  mkdir -p "$SB_HOME/.local/bin" "$SB_HOME/.peach"/{runtimes,compilers,kotlin,cache}
+  chown "$SB_USER:$SB_USER" "$SB_HOME/.local" "$SB_HOME/.local/bin" "$SB_HOME/.peach" "$SB_HOME/.peach"/{compilers,kotlin} 2>/dev/null || true
+  [ -x "$peach_bin" ] && before="$(as_sb "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
   peach_log="$(mktemp /tmp/peach-upgrade.XXXXXX)"
   if [ ! -x "$peach_bin" ]; then
     local install_sh; install_sh="$(mktemp /tmp/peach-install.XXXXXX)"
-    if curl -fsSL --retry 2 --connect-timeout 15 https://peachsim.com/install.sh -o "$install_sh" && chmod 0644 "$install_sh" && \
-       timeout 180 sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" sh "$install_sh" >"$peach_log" 2>&1; then
-      log "peach: installed CLI into $peach_bin"
-    else
-      log "peach: CLI install failed"; tail -n 15 "$peach_log" | while IFS= read -r l; do log "peach: $l"; done; ok=0
-    fi
+    if curl -fsSL --retry 2 --connect-timeout 15 https://peachsim.com/install.sh -o "$install_sh" && chmod 0644 "$install_sh" && as_sb timeout 180 env PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 sh "$install_sh" >"$peach_log" 2>&1; then log "peach: installed CLI into $peach_bin"
+    else log_tail "peach: CLI install failed" "$peach_log"; ok=0; fi
     rm -f "$install_sh"
-  elif ! timeout 180 sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$peach_bin" upgrade >"$peach_log" 2>&1; then
-    grep -Fq "Sign-in needed" "$peach_log" 2>/dev/null || { log "peach: CLI upgrade failed"; tail -n 15 "$peach_log" | while IFS= read -r l; do log "peach: $l"; done; ok=0; }
+  elif ! as_sb timeout 180 "$peach_bin" upgrade >"$peach_log" 2>&1; then
+    grep -Fq "Sign-in needed" "$peach_log" 2>/dev/null || { log_tail "peach: CLI upgrade failed" "$peach_log"; ok=0; }
   fi
-  rm -f "$peach_log"
-  [ -x "$peach_bin" ] || return 1
+  rm -f "$peach_log"; [ -x "$peach_bin" ] || return 1
   ln -sfn "$peach_bin" /usr/local/bin/peach
   if [ -d /var/lib/peachd/.peach ]; then
-    for sub in runtimes compilers kotlin cache; do
-      [ -d "$SB_HOME/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ] && rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub" 2>/dev/null || true
-    done
+    for sub in runtimes compilers kotlin cache; do [ -d "$SB_HOME/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ] && rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub" 2>/dev/null || true; done
   fi
   id peachd >/dev/null 2>&1 && fix_peach_perms
   if [ -n "$PEACH_KEY" ] && id peachd >/dev/null 2>&1; then
     rt_log="$(mktemp /tmp/peach-runtime.XXXXXX)"
-    if ! timeout 180 sudo -u peachd -g "$SB_USER" -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1; then
-      log "peach: runtime install failed"; tail -n 15 "$rt_log" | while IFS= read -r l; do log "peach: $l"; done; ok=0
-    fi
-    rm -f "$rt_log"; fix_peach_perms
-    [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active" 2>/dev/null || true
+    timeout 180 sudo -u peachd -g "$SB_USER" -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1 || { log_tail "peach: runtime install failed" "$rt_log"; ok=0; }
+    rm -f "$rt_log"; fix_peach_perms; [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active" 2>/dev/null || true
   fi
-
-  after="$(sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
-  if [ "$before" = "$after" ]; then log "peach: up-to-date ($after)"; [ "$ok" -eq 1 ] && return 0 || return 1; fi
+  after="$(as_sb "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
+  if [ "$before" = "$after" ]; then log "peach: up-to-date ($after)"; [ "$ok" -eq 1 ]; return; fi
   log "peach: upgraded ($before) -> ($after)"
-  if [ "$NO_RESTART" -eq 1 ] || ! systemctl is-active --quiet peach-bridge.service 2>/dev/null; then [ "$ok" -eq 1 ] && return 0 || return 1; fi
+  if [ "$NO_RESTART" -eq 1 ] || ! systemctl is-active --quiet peach-bridge.service 2>/dev/null; then [ "$ok" -eq 1 ]; return; fi
   local active_tunnels="0"
   if curl -sf --max-time 2 http://127.0.0.1:7670/health >/tmp/.peach-health.json 2>/dev/null; then
-    active_tunnels="$(python3 -c 'import json; d=json.load(open("/tmp/.peach-health.json")); print(len(d.get("tunnels", [])))' 2>/dev/null || echo 1)"
-    rm -f /tmp/.peach-health.json
+    active_tunnels="$(python3 -c 'import json; d=json.load(open("/tmp/.peach-health.json")); print(len(d.get("tunnels", [])))' 2>/dev/null || echo 1)"; rm -f /tmp/.peach-health.json
   fi
-  [ "$active_tunnels" != "0" ] && { log "peach: active tunnels ($active_tunnels) present; deferring bridge reload to next restart"; [ "$ok" -eq 1 ] && return 0 || return 1; }
-  [ -z "$PEACH_KEY" ] && { log "peach: upgraded on disk; no reload key supplied, next bootstrap will pick it up"; [ "$ok" -eq 1 ] && return 0 || return 1; }
-
+  [ "$active_tunnels" != "0" ] && { log "peach: active tunnels ($active_tunnels) present; deferring bridge reload to next restart"; [ "$ok" -eq 1 ]; return; }
+  [ -z "$PEACH_KEY" ] && { log "peach: upgraded on disk; no reload key supplied, next bootstrap will pick it up"; [ "$ok" -eq 1 ]; return; }
   mkdir -p /var/lib/peachd && chown peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd
   ( umask 077; printf '%s' "$PEACH_KEY" > /var/lib/peachd/.init.key; chown peachd:peachd /var/lib/peachd/.init.key; chmod 0600 /var/lib/peachd/.init.key )
   unset PEACH_KEY
-  systemctl reset-failed peach-bridge.service >/dev/null 2>&1 || true
-  systemctl restart peach-bridge.service >/dev/null 2>&1 || true
+  systemctl reset-failed peach-bridge.service >/dev/null 2>&1 || true; systemctl restart peach-bridge.service >/dev/null 2>&1 || true
   for _ in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/7668) 2>/dev/null && [ -r /run/peachd/daemon.json ] && break; sleep 0.25; done
-  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true
-  systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true
+  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true
   log "peach: reloaded idle peach-bridge and disposabl-canvas onto latest runtime"
-  [ "$ok" -eq 1 ] && return 0 || return 1
+  [ "$ok" -eq 1 ]
 }
 
 sync_one || ALL_OK=0
@@ -152,9 +132,7 @@ const SCRIPT_B64 = encodeUtf8Base64(SANDBOX_TOOLCHAIN_SYNC_SCRIPT);
 
 export function buildBackgroundToolchainSyncCommand(peachKeyB64?: string, opts?: { keySourceFile?: string }): string {
   const lines = [
-    `if ! grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null; then`,
-    `  printf '%s' '${SCRIPT_B64}' | base64 -d | sudo tee '${TOOLCHAIN_SYNC_PATH}.tmp' >/dev/null && sudo chmod 0755 '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo chown root:root '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo mv -f '${TOOLCHAIN_SYNC_PATH}.tmp' '${TOOLCHAIN_SYNC_PATH}';`,
-    `fi`,
+    `if ! grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null; then printf '%s' '${SCRIPT_B64}' | base64 -d | sudo tee '${TOOLCHAIN_SYNC_PATH}.tmp' >/dev/null && sudo chmod 0755 '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo chown root:root '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo mv -f '${TOOLCHAIN_SYNC_PATH}.tmp' '${TOOLCHAIN_SYNC_PATH}'; fi`,
   ];
   if (opts?.keySourceFile) {
     const safeSrc = opts.keySourceFile.replace(/'/g, "'\\''");

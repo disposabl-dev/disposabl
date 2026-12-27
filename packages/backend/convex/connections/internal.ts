@@ -77,15 +77,20 @@ const apnsKeyPatchArg = v.object({ keyId: v.optional(v.string()), privateKey: v.
 const apnsPatchArg = v.object({ teamId: v.optional(v.string()), production: v.optional(apnsKeyPatchArg), sandbox: v.optional(apnsKeyPatchArg) });
 const appleAuthPatchArg = v.object({ teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()) });
 const appAppleAuthPatchArg = v.object({ servicesId: v.optional(v.string()), teamId: v.optional(v.string()), keyId: v.optional(v.string()), privateKey: v.optional(v.string()) });
+const oauthTokenPatchFields = { userId: v.id("users"), expectedAccessToken: v.string(), accessToken: v.string(), refreshToken: v.optional(v.string()), expiresAt: v.optional(v.number()) };
 
+const readAppConn = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">) => ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique();
+const readAppSecrets = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">) => ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect();
 const nullable = async <T, R>(val: T | null | undefined, fn: (v: T) => R | Promise<R>) => (val === undefined ? undefined : val === null ? null : fn(val));
-function slotPatch<K extends string>(updates: Partial<Record<K, unknown>>, keys: readonly K[]) {
-  const patch: Record<string, unknown> = {};
-  for (const k of keys) if (updates[k] !== undefined) patch[k] = updates[k] === null ? undefined : updates[k];
-  return patch;
-}
+const slotPatch = <K extends string>(updates: Partial<Record<K, unknown>>, keys: readonly K[]) =>
+  Object.fromEntries(keys.flatMap((k) => (updates[k] === undefined ? [] : [[k, updates[k] === null ? undefined : updates[k]]])));
 const providerConnKey = (a: Doc<"connections"> | null, p: OAuthProvider) =>
   p === "github" ? githubConnectionKey(a?.github) : p === "convex" ? convexConnectionKey(a?.convex) : p === "cloudflare" ? cloudflareConnectionKey(a?.cloudflare) : googleCloudConnectionKey(a?.googleCloud);
+const requireAppCtx = async (ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">): Promise<AppContext> => {
+  const appCtx: AppContext | null = await ctx.runQuery(internal.connections.internal.getAppContext, { userId, appId });
+  ensure(appCtx, "App not found.", 404);
+  return appCtx;
+};
 
 export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accountView> {
   const { github, convex, cloudflare, googleCloud, appleAuth, googleAuth, apple, apns, play } = s ?? {};
@@ -103,16 +108,27 @@ export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accou
 }
 
 async function supersedeFlows(ctx: FlowCtx, userId: Id<"users">, provider: OAuthProvider) {
-  const [pending, claimed] = await Promise.all([
-    ctx.db.query("connectionFlows").withIndex("by_userId_and_provider_and_state", (q) => q.eq("userId", userId).eq("provider", provider).eq("state.kind", "pending")).collect(),
-    ctx.db.query("connectionFlows").withIndex("by_userId_and_provider_and_state", (q) => q.eq("userId", userId).eq("provider", provider).eq("state.kind", "claimed")).collect(),
-  ]);
-  for (const flow of [...pending, ...claimed]) await connectionFlowMachine.trySend(ctx, flow._id, { type: "SUPERSEDE" });
+  const rows = (await Promise.all((["pending", "claimed"] as const).map((kind) =>
+    ctx.db.query("connectionFlows").withIndex("by_userId_and_provider_and_state", (q) => q.eq("userId", userId).eq("provider", provider).eq("state.kind", kind)).collect(),
+  ))).flat();
+  for (const flow of rows) await connectionFlowMachine.trySend(ctx, flow._id, { type: "SUPERSEDE" });
 }
 
 async function findPendingFlow(ctx: QueryCtx, stateHash: string, provider: OAuthProvider) {
   const flow = await ctx.db.query("connectionFlows").withIndex("by_stateHash", (q) => q.eq("state.stateHash", stateHash)).unique();
   return flow && flow.provider === provider && flow.state.kind === "pending" ? flow : null;
+}
+
+async function patchOAuthTokens(
+  ctx: Pick<FlowCtx, "db">, field: "cloudflare" | "googleCloud", matchKey: "accountId" | "subject", expectedId: string,
+  args: { userId: Id<"users">; expectedAccessToken: string; accessToken: string; refreshToken?: string; expiresAt?: number },
+) {
+  const saved = await readAccount(ctx, args.userId), curr = saved?.[field];
+  if (!saved || !curr || (curr as Record<string, unknown>)[matchKey] !== expectedId || curr.accessToken !== args.expectedAccessToken) return false;
+  await ctx.db.patch("connections", saved._id, {
+    [field]: { ...curr, accessToken: args.accessToken, ...(args.refreshToken !== undefined && { refreshToken: args.refreshToken }), ...(args.expiresAt !== undefined && { expiresAt: args.expiresAt }) },
+  });
+  return true;
 }
 
 function safeSyncError(target: "GitHub" | "Convex", err: unknown): string {
@@ -146,12 +162,11 @@ export async function runAppSync(
   ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">,
   opts?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean; clearRemovedKeystore?: boolean },
 ): Promise<Infer<typeof syncView>> {
-  const appCtx: AppContext | null = await ctx.runQuery(internal.connections.internal.getAppContext, { userId, appId });
-  ensure(appCtx, "App not found.", 404);
-  const { app, account, appConn, secrets } = appCtx, iap = Boolean(opts?.includeIap) || app.features.includes("payments");
+  const appCtx = await requireAppCtx(ctx, userId, appId), { app, account, appConn, secrets } = appCtx;
+  const iap = Boolean(opts?.includeIap) || app.features.includes("payments"), clearUnconfiguredAuth = Boolean(opts?.clearUnconfiguredAuth);
   const [appleSecrets, googleSecrets, unsealedCustom] = await Promise.all([
-    collectAppleSecrets(userId, app, account, appConn, { iap, clearUnconfiguredAuth: Boolean(opts?.clearUnconfiguredAuth) }),
-    collectGoogleSecrets(userId, app, account, appConn, { iap, clearUnconfiguredAuth: Boolean(opts?.clearUnconfiguredAuth), clearRemovedKeystore: Boolean(opts?.clearRemovedKeystore) }),
+    collectAppleSecrets(userId, app, account, appConn, { iap, clearUnconfiguredAuth }),
+    collectGoogleSecrets(userId, app, account, appConn, { iap, clearUnconfiguredAuth, clearRemovedKeystore: Boolean(opts?.clearRemovedKeystore) }),
     Promise.all(secrets.map(async (row) => ({ row, plain: await unsealOrThrow(userId, SCOPES.appSecret(appId, row.name), row.value, `custom app secret ${row.name}`) }))),
   ]);
   const gh = new Map<string, string | null>(), cx = new Map<string, string | null>(), derived = new Set<string>(), custom = new Set<string>();
@@ -164,7 +179,7 @@ export async function runAppSync(
   }
   const { githubSynced, convexSynced } = await pushIndependent(ctx, userId, appCtx, Array.from(gh, ([name, value]) => ({ name, value })), Array.from(cx, ([name, value]) => ({ name, value })));
   const synced = new Set([...githubSynced, ...convexSynced]);
-  return { githubSynced, convexSynced, derivedSynced: Array.from(derived).filter((n) => synced.has(n)).sort(), customSynced: Array.from(custom).filter((n) => synced.has(n)).sort() };
+  return { githubSynced, convexSynced, derivedSynced: [...derived].filter((n) => synced.has(n)).sort(), customSynced: [...custom].filter((n) => synced.has(n)).sort() };
 }
 
 export const getAccountRow = internalQuery({ args: { userId: v.id("users") }, returns: v.union(schema.doc("connections"), v.null()), handler: (ctx, { userId }) => readAccount(ctx, userId) });
@@ -175,11 +190,7 @@ export const getAppContext = internalQuery({
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return null;
-    const [account, appConn, secrets] = await Promise.all([
-      readAccount(ctx, userId),
-      ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
-      ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect(),
-    ]);
+    const [account, appConn, secrets] = await Promise.all([readAccount(ctx, userId), readAppConn(ctx, appId), readAppSecrets(ctx, appId)]);
     return { app, account, appConn, secrets };
   },
 });
@@ -218,7 +229,7 @@ export const patchApp = internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, appId, appleAuth, ...rest }) => {
     ensure(await getOwnedApp(ctx, userId, appId), "App not found.", 404);
-    const existing = await ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique();
+    const existing = await readAppConn(ctx, appId);
     const patch = slotPatch({ ...rest, ...(appleAuth !== undefined && { appleAuth: appleAuth === null ? null : mergeAppAppleAuth(existing?.appleAuth, appleAuth) }) }, APP_SLOTS);
     if (!Object.keys(patch).length) return null;
     if (existing) {
@@ -230,39 +241,22 @@ export const patchApp = internalMutation({
 });
 
 export const updateGithubTokens = internalMutation({
-  args: { userId: v.id("users"), installationId: v.string(), userToken: v.string(), refreshToken: v.optional(v.string()) },
-  returns: v.null(),
+  args: { userId: v.id("users"), installationId: v.string(), userToken: v.string(), refreshToken: v.optional(v.string()) }, returns: v.null(),
   handler: async (ctx, { userId, installationId, userToken, refreshToken }) => {
     const saved = await readAccount(ctx, userId);
-    if (saved?.github?.installationId === installationId) {
-      await ctx.db.patch("connections", saved._id, { github: { ...saved.github, userToken, ...(refreshToken !== undefined && { refreshToken }) } });
-    }
+    if (saved?.github?.installationId === installationId) await ctx.db.patch("connections", saved._id, { github: { ...saved.github, userToken, ...(refreshToken !== undefined && { refreshToken }) } });
     return null;
   },
 });
 
-const oauthTokenPatchFields = { userId: v.id("users"), expectedAccessToken: v.string(), accessToken: v.string(), refreshToken: v.optional(v.string()), expiresAt: v.optional(v.number()) };
-
 export const updateCloudflareTokens = internalMutation({
-  args: { ...oauthTokenPatchFields, accountId: v.string() },
-  returns: v.boolean(),
-  handler: async (ctx, { userId, accountId, expectedAccessToken, accessToken, refreshToken, expiresAt }) => {
-    const saved = await readAccount(ctx, userId);
-    if (saved?.cloudflare?.accountId !== accountId || saved.cloudflare.accessToken !== expectedAccessToken) return false;
-    await ctx.db.patch("connections", saved._id, { cloudflare: { ...saved.cloudflare, accessToken, ...(refreshToken !== undefined && { refreshToken }), ...(expiresAt !== undefined && { expiresAt }) } });
-    return true;
-  },
+  args: { ...oauthTokenPatchFields, accountId: v.string() }, returns: v.boolean(),
+  handler: (ctx, { accountId, ...rest }) => patchOAuthTokens(ctx, "cloudflare", "accountId", accountId, rest),
 });
 
 export const updateGoogleCloudTokens = internalMutation({
-  args: { ...oauthTokenPatchFields, subject: v.string() },
-  returns: v.boolean(),
-  handler: async (ctx, { userId, subject, expectedAccessToken, accessToken, refreshToken, expiresAt }) => {
-    const saved = await readAccount(ctx, userId);
-    if (saved?.googleCloud?.subject !== subject || saved.googleCloud.accessToken !== expectedAccessToken) return false;
-    await ctx.db.patch("connections", saved._id, { googleCloud: { ...saved.googleCloud, accessToken, ...(refreshToken !== undefined && { refreshToken }), ...(expiresAt !== undefined && { expiresAt }) } });
-    return true;
-  },
+  args: { ...oauthTokenPatchFields, subject: v.string() }, returns: v.boolean(),
+  handler: (ctx, { subject, ...rest }) => patchOAuthTokens(ctx, "googleCloud", "subject", subject, rest),
 });
 
 export const writeAppSecrets = internalMutation({
@@ -270,7 +264,7 @@ export const writeAppSecrets = internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, appId, rows }) => {
     ensure(await getOwnedApp(ctx, userId, appId), "App not found.", 404);
-    const byName = new Map((await ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect()).map((r) => [r.name, r]));
+    const byName = new Map((await readAppSecrets(ctx, appId)).map((r) => [r.name, r]));
     await Promise.all(rows.map((row) => {
       const ex = byName.get(row.name);
       if (row.value === null) return ex ? ctx.db.delete("appSecrets", ex._id) : Promise.resolve();
@@ -320,8 +314,6 @@ export const saveFlow = internalMutation({
   },
 });
 
-// --- Platform-Exposed Operations ---
-
 export const get = platform.internalQuery({
   platforms: true, description: "View your account-level GitHub, Convex, Cloudflare, Apple, Google, and Play connections.",
   args: { userId: v.id("users") }, returns: accountView,
@@ -335,13 +327,11 @@ export const getApp = platform.internalQuery({
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return null;
     const [account, appConn, secrets, domains] = await Promise.all([
-      readAccount(ctx, userId),
-      ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
-      ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect(),
+      readAccount(ctx, userId), readAppConn(ctx, appId), readAppSecrets(ctx, appId),
       ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
     ]);
-    const verifiedDomain = primaryVerifiedDomain(domains);
-    const origin = verifiedDomain ? `https://${verifiedDomain.hostname}` : (convexSiteOrigin(appConvex(app)?.siteUrl) ?? appOrigin(app.state.slug));
+    const verified = primaryVerifiedDomain(domains);
+    const origin = verified ? `https://${verified.hostname}` : (convexSiteOrigin(appConvex(app)?.siteUrl) ?? appOrigin(app.state.slug));
     const appleAuth = resolveAppleAuth(app, account, appConn), googleAuth = resolveGoogleAuth(app, account, appConn);
     return {
       appId,
@@ -404,8 +394,7 @@ export const disconnect = platform.internalMutation({
         await ctx.db.patch("connections", saved._id, { apns: clearedApns ? undefined : next });
       }
     } else { clearedApns = slot === "apns"; await ctx.db.patch("connections", saved._id, { [slot]: undefined }); }
-    if (slot === "googleCloud") await ctx.runMutation(internal.notifications.internal.pauseMissingCredentials, { userId, provider: "androidPush" });
-    else if (clearedApns) await ctx.runMutation(internal.notifications.internal.pauseMissingCredentials, { userId, provider: "applePush" });
+    if (slot === "googleCloud" || clearedApns) await ctx.runMutation(internal.notifications.internal.pauseMissingCredentials, { userId, provider: slot === "googleCloud" ? "androidPush" : "applePush" });
     return null;
   },
 });
@@ -419,7 +408,7 @@ export const setApp = platform.internalAction({
   },
   returns: v.object({ appId: v.id("apps"), synced: v.optional(syncView) }),
   handler: async (ctx, { userId, appId, appleAuth, appleAuthDisabled, googleAuth, googleAuthDisabled, androidKeystore: ksArg, sync }): Promise<{ appId: Id<"apps">; synced?: Infer<typeof syncView> }> => {
-    ensure(await ctx.runQuery(internal.connections.internal.getAppContext, { userId, appId }), "App not found.", 404);
+    await requireAppCtx(ctx, userId, appId);
     const [aAuth, gAuth, ks] = await Promise.all([
       nullable(appleAuth, (i) => sealAppAppleAuth(userId, appId, i)),
       nullable(googleAuth, (i) => sealGoogleAuth(userId, SCOPES.appGoogleAuth(appId), i)),
@@ -445,8 +434,7 @@ export const setSecret = platform.internalAction({
     const name = secretName(rawName);
     await ctx.runMutation(internal.connections.internal.writeAppSecrets, { userId, appId, rows: [{ name, value: await sealSecret(userId, SCOPES.appSecret(appId, name), value), target }] });
     if (!(sync ?? true)) return { name, target, syncedGithub: false, syncedConvex: false };
-    const appCtx: AppContext | null = await ctx.runQuery(internal.connections.internal.getAppContext, { userId, appId });
-    ensure(appCtx, "App not found.", 404);
+    const appCtx = await requireAppCtx(ctx, userId, appId);
     const { githubSynced, convexSynced } = await pushIndependent(ctx, userId, appCtx, target !== "convex" ? [{ name, value }] : [], target !== "github" ? [{ name, value }] : []);
     return { name, target, syncedGithub: githubSynced.includes(name), syncedConvex: convexSynced.includes(name) };
   },
@@ -457,10 +445,7 @@ export const removeSecret = platform.internalAction({
   args: { userId: v.id("users"), appId: v.id("apps"), name: v.string(), syncRemote: v.optional(v.boolean()) },
   returns: v.object({ removed: v.boolean() }),
   handler: async (ctx, { userId, appId, name: rawName, syncRemote }): Promise<{ removed: boolean }> => {
-    const name = secretName(rawName);
-    const appCtx: AppContext | null = await ctx.runQuery(internal.connections.internal.getAppContext, { userId, appId });
-    ensure(appCtx, "App not found.", 404);
-    const existing = appCtx.secrets.find((s) => s.name === name);
+    const name = secretName(rawName), appCtx = await requireAppCtx(ctx, userId, appId), existing = appCtx.secrets.find((s) => s.name === name);
     if (!existing) return { removed: false };
     if (syncRemote) await pushIndependent(ctx, userId, appCtx, existing.target !== "convex" ? [{ name, value: null }] : [], existing.target !== "github" && name !== "CONVEX_DEPLOY_KEY" ? [{ name, value: null }] : []);
     await ctx.runMutation(internal.connections.internal.writeAppSecrets, { userId, appId, rows: [{ name, value: null }] });
