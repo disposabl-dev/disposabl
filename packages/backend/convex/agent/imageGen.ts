@@ -129,6 +129,10 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
       for (const p of norm.referencePaths) { await checkHalt(); refImages.push((await options.files.readImage(p, signal)).bytes); }
       await checkHalt();
 
+      const [{ createOpenRouter }, { generateImage }] = await Promise.all([
+        import("@openrouter/ai-sdk-provider"),
+        import("ai"),
+      ]);
       const settleOnce = await reserveFn(options.ctx, {
         userId: options.userId,
         model: IMAGE_GEN_MODEL_ID,
@@ -162,10 +166,6 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
         return res;
       };
 
-      const [{ createOpenRouter }, { generateImage }] = await Promise.all([
-        import("@openrouter/ai-sdk-provider"),
-        import("ai"),
-      ]);
       const openrouter = createOpenRouter({ apiKey, headers: { "HTTP-Referer": referer, "X-Title": "Disposabl" }, fetch: trackedFetch });
       let bytes: Uint8Array, mimeType: string;
       try {

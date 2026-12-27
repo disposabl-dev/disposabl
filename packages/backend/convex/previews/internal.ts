@@ -154,14 +154,24 @@ export const recordPauseResult = internalMutation({
   },
 });
 
-export async function closedPreviewBranches(ctx: QueryCtx, appId: Id<"apps">): Promise<Set<string>> {
-  const closures = await ctx.db
-    .query("previewClosures")
-    .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId))
-    .collect();
+export async function closedPreviewBranches(
+  ctx: QueryCtx,
+  appId: Id<"apps">,
+  branches: readonly string[],
+): Promise<Set<string>> {
+  const unique = [...new Set(branches)];
+  if (!unique.length) return new Set();
+  const rows = await Promise.all(
+    unique.map((branch) =>
+      ctx.db
+        .query("previewClosures")
+        .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", branch))
+        .first(),
+    ),
+  );
   const closed = new Set<string>();
-  for (const c of closures) {
-    if (c.reopenedAt === undefined || c.reopenedAt <= c.closedAt) closed.add(c.branch);
+  for (const c of rows) {
+    if (c && (c.reopenedAt === undefined || c.reopenedAt <= c.closedAt)) closed.add(c.branch);
   }
   return closed;
 }
@@ -290,7 +300,7 @@ export const list = platform.internalQuery({
       ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archiving")).order("desc").take(50),
       ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archived")).order("desc").take(50),
     ]);
-    const closedBranches = pending.length ? await closedPreviewBranches(ctx, appId) : null;
+    const closedBranches = pending.length ? await closedPreviewBranches(ctx, appId, pending.map((p) => p.branch)) : null;
     const activePending = closedBranches ? pending.filter((p) => !closedBranches.has(p.branch)) : pending;
     const previews = [...activePending, ...published, ...archiving, ...archived].sort((a, b) => b._creationTime - a._creationTime).slice(0, 50);
     return Promise.all(previews.map((p) => resolvePreview(ctx, p, access.kind === "owner")));

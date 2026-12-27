@@ -277,11 +277,12 @@ describe("auth and security invariants", () => {
       '<?xml-stylesheet type="text/xsl" href="e.xsl"?><svg viewBox="0 0 10 10"></svg>',
       '<!DOCTYPE svg [<!ENTITY x "y">]><svg viewBox="0 0 10 10"></svg>',
       '<svg viewBox="0 0 10 10"><rect fill="url(https://evil.test/x)"/></svg>',
+      '<svg viewBox="0 0 10 10"><rect filter="u\\72 l(https://evil.test/x)"/></svg>',
       '<svg viewBox="0 0 10 10"><rect fill="&#x6a;avascript:alert(1)"/></svg>',
     ]) {
       expect(() => sanitizeSvgIcon(bad)).toThrow(/cannot contain scripts/i);
     }
-    const gradSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0%" stop-color="#f00"/></linearGradient></defs><rect fill="url(#g)"/></svg>';
+    const gradSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0%" stop-color="#f00"/></linearGradient></defs><rect fill="url( #g )"/></svg>';
     expect(sanitizeSvgIcon(gradSvg)).toBe(gradSvg);
     expect(parseIconDataUrl(toDataUrl("image/png", PNG_BYTES)).contentType).toBe("image/png");
     expect(parseIconDataUrl(toDataUrl("image/jpeg", JPEG_BYTES)).contentType).toBe("image/jpeg");

@@ -3,6 +3,7 @@ import { providerLabel } from "@disposabl/kit/server/auth/providers";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { resolveVerifiedUserEmail } from "./apps/access";
 import { purgeAppRecordsBatch } from "./apps/internal";
@@ -11,6 +12,44 @@ import { internalMutation, mutation, platform } from "./functions";
 import { connectionFlowMachine, desktopRequest, domainMachine, notificationProviderMachine } from "./machines";
 
 const PURGE_APP_BATCH_SIZE = 10;
+const PURGE_USER_ROW_BATCH = 200;
+
+async function purgeUserTablesBatch(ctx: Parameters<typeof purgeAppRecordsBatch>[0], userId: Id<"users">, verifiedEmail: string | null): Promise<boolean> {
+  const apps = await ctx.db.query("apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).take(PURGE_APP_BATCH_SIZE);
+  let hasMore = apps.length === PURGE_APP_BATCH_SIZE;
+  for (const app of apps) {
+    const res = await purgeAppRecordsBatch(ctx, userId, app);
+    if (!res.done) { hasMore = true; break; }
+  }
+
+  const [memberships, flows, userDesktopRequests, conns, leftoverDomains, notifProviders] = await Promise.all([
+    verifiedEmail ? ctx.db.query("appMembers").withIndex("by_email", (q) => q.eq("email", verifiedEmail)).take(PURGE_USER_ROW_BATCH) : Promise.resolve([]),
+    ctx.db.query("connectionFlows").withIndex("by_userId_and_provider_and_state", (q) => q.eq("userId", userId)).take(PURGE_USER_ROW_BATCH),
+    ctx.db.query("desktopRequests").withIndex("by_user", (q) => q.eq("state.userId", userId)).take(PURGE_USER_ROW_BATCH),
+    ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).take(50),
+    ctx.db.query("domains").withIndex("by_userId", (q) => q.eq("userId", userId)).take(100),
+    ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId)).take(100),
+  ]);
+  if (
+    memberships.length === PURGE_USER_ROW_BATCH ||
+    flows.length === PURGE_USER_ROW_BATCH ||
+    userDesktopRequests.length === PURGE_USER_ROW_BATCH ||
+    conns.length === 50 ||
+    leftoverDomains.length === 100 ||
+    notifProviders.length === 100
+  ) {
+    hasMore = true;
+  }
+  await Promise.all([
+    ...memberships.map((m) => ctx.db.delete("appMembers", m._id)),
+    ...conns.map((r) => ctx.db.delete("connections", r._id)),
+  ]);
+  for (const f of flows) await connectionFlowMachine.purge(ctx, f._id, { force: true });
+  for (const req of userDesktopRequests) await desktopRequest.purge(ctx, req._id, { force: true });
+  for (const dom of leftoverDomains) await domainMachine.purge(ctx, dom._id, { force: true });
+  for (const np of notifProviders) await notificationProviderMachine.purge(ctx, np._id, { force: true });
+  return hasMore;
+}
 
 export const me = query({
   args: {},
@@ -56,16 +95,16 @@ export const profile = platform.internalQuery({
 });
 
 export const purgeRemainingApps = internalMutation({
-  args: { userId: v.id("users") },
+  args: { userId: v.id("users"), verifiedEmail: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { userId }): Promise<null> => {
-    const apps = await ctx.db.query("apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).take(PURGE_APP_BATCH_SIZE);
-    let hasMore = apps.length === PURGE_APP_BATCH_SIZE;
-    for (const app of apps) {
-      const res = await purgeAppRecordsBatch(ctx, userId, app);
-      if (!res.done) { hasMore = true; break; }
+  handler: async (ctx, { userId, verifiedEmail }): Promise<null> => {
+    const hasMore = await purgeUserTablesBatch(ctx, userId, verifiedEmail ?? null);
+    if (hasMore) {
+      await ctx.scheduler.runAfter(0, internal.users.purgeRemainingApps, {
+        userId,
+        ...(verifiedEmail ? { verifiedEmail } : {}),
+      });
     }
-    if (hasMore) await ctx.scheduler.runAfter(0, internal.users.purgeRemainingApps, { userId });
     return null;
   },
 });
@@ -95,33 +134,14 @@ export const purgeAccount = internalMutation({
       ctx.scheduler.runAfter(0, internal.agent.sandbox.purgeUserSandboxes, { userId }),
     ]);
 
-    // Purge user-owned apps via shared bounded helper (continuing asynchronously if an account has large fan-out).
-    const apps = await ctx.db.query("apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).take(PURGE_APP_BATCH_SIZE);
-    let moreApps = apps.length === PURGE_APP_BATCH_SIZE;
-    for (const app of apps) {
-      const res = await purgeAppRecordsBatch(ctx, userId, app);
-      if (!res.done) { moreApps = true; break; }
+    const hasMore = await purgeUserTablesBatch(ctx, userId, verifiedEmail);
+    await resetUserDomainSearchLimit(ctx, userId);
+    if (hasMore) {
+      await ctx.scheduler.runAfter(0, internal.users.purgeRemainingApps, {
+        userId,
+        ...(verifiedEmail ? { verifiedEmail } : {}),
+      });
     }
-    if (moreApps) await ctx.scheduler.runAfter(0, internal.users.purgeRemainingApps, { userId });
-
-    // Purge remaining user-scoped tables in parallel (single indexed query for all connectionFlows across providers/states).
-    const [memberships, flows, userDesktopRequests, conns, leftoverDomains, notifProviders] = await Promise.all([
-      verifiedEmail ? ctx.db.query("appMembers").withIndex("by_email", (q) => q.eq("email", verifiedEmail)).take(200) : Promise.resolve([]),
-      ctx.db.query("connectionFlows").withIndex("by_userId_and_provider_and_state", (q) => q.eq("userId", userId)).take(200),
-      ctx.db.query("desktopRequests").withIndex("by_user", (q) => q.eq("state.userId", userId)).take(200),
-      ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).take(50),
-      ctx.db.query("domains").withIndex("by_userId", (q) => q.eq("userId", userId)).take(100),
-      ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId)).take(100),
-    ]);
-    await Promise.all([
-      ...memberships.map((m) => ctx.db.delete("appMembers", m._id)),
-      ...conns.map((r) => ctx.db.delete("connections", r._id)),
-      resetUserDomainSearchLimit(ctx, userId),
-    ]);
-    for (const f of flows) await connectionFlowMachine.purge(ctx, f._id, { force: true });
-    for (const req of userDesktopRequests) await desktopRequest.purge(ctx, req._id, { force: true });
-    for (const dom of leftoverDomains) await domainMachine.purge(ctx, dom._id, { force: true });
-    for (const np of notifProviders) await notificationProviderMachine.purge(ctx, np._id, { force: true });
     if (await ctx.db.get("users", userId)) await ctx.db.delete("users", userId);
 
     return {

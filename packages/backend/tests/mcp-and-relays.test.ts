@@ -43,6 +43,7 @@ async function makeEs256Signer(issuer: string, kid = "k1") {
     sign: async (audience: string, reportId: string, rawBody: string, overrideIssuer = issuer) =>
       new SignJWT({ aud: audience, reportId, bodyHash: await sha256Base64Url(rawBody) })
         .setProtectedHeader({ alg: "ES256", typ: "JWT", kid })
+        .setJti(crypto.randomUUID())
         .setIssuer(overrideIssuer)
         .setIssuedAt()
         .setExpirationTime(Math.floor(Date.now() / 1000) + 300)

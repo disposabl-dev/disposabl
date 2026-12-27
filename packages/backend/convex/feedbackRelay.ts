@@ -243,7 +243,7 @@ export function createFeedbackRelayHandler(opts?: FeedbackRelayHandlerOptions) {
 
     const claim = await ctx.runMutation(internal.feedbackRelay.reserve, {
       issuer: auth.issuer,
-      key: auth.jti ?? auth.reportId,
+      key: auth.reportId,
       digest: await sha256Base64Url(auth.rawBody),
     });
     if (claim.kind === "cached") return Response.json({ status: "ok", ...claim.result });

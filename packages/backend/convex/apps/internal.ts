@@ -239,7 +239,7 @@ export async function presentAppSummary(ctx: QueryCtx, app: Doc<"apps">, access:
       ? ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published")).order("desc").take(100)
       : Promise.resolve([]),
   ]);
-  const closedBranches = pendingPreviews.length ? await closedPreviewBranches(ctx, app._id) : null;
+  const closedBranches = pendingPreviews.length ? await closedPreviewBranches(ctx, app._id, pendingPreviews.map((p) => p.branch)) : null;
   const activePendingCount = closedBranches
     ? pendingPreviews.filter((p) => !closedBranches.has(p.branch)).length
     : pendingPreviews.length;

@@ -205,7 +205,7 @@ export function contentDispositionAttachment(filename: string): string {
 
 const SVG_REJECT_MSG = "App icon SVG cannot contain scripts, event handlers, or external links.";
 const UNSAFE_SVG_PATTERN_RE =
-  /<\s*[?!]|&#|@import\b|\bon[a-z]+\s*=|(?:javascript|vbscript|data)\s*:|expression\s*\(|url\s*\(\s*(?!#[a-zA-Z_][a-zA-Z0-9_-]*\s*\))/i;
+  /<\s*[?!]|&#|@import\b|\bon[a-z]+\s*=|(?:javascript|vbscript|data)\s*:|expression\s*\(|url\s*\((?!\s*#[a-zA-Z_][a-zA-Z0-9_-]*\s*\))/i;
 const ALLOWED_SVG_TAGS = new Set([
   "svg", "g", "defs", "lineargradient", "radialgradient", "stop", "clippath", "mask", "pattern",
   "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "title", "desc", "text", "tspan",
@@ -255,7 +255,7 @@ export function sanitizeSvgIcon(raw: string): string {
       ensure(am, SVG_REJECT_MSG, 400);
       const attr = am[1].toLowerCase();
       const val = (am[2] ?? am[3] ?? "").trim();
-      ensure(ALLOWED_SVG_ATTRS.has(attr), SVG_REJECT_MSG, 400);
+      ensure(ALLOWED_SVG_ATTRS.has(attr) && !val.includes("\\"), SVG_REJECT_MSG, 400);
       if (attr === "xmlns") ensure(val === "http://www.w3.org/2000/svg", SVG_REJECT_MSG, 400);
       rest = rest.slice(am[0].length);
     }
