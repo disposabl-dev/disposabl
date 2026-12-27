@@ -11,9 +11,11 @@ import {
   deploymentState,
   deploymentType,
   domainState,
+  notificationProviderState,
   oauthProvider,
   platform,
   previewState,
+  pushProvider,
 } from "./states";
 
 export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.literal("both"));
@@ -52,6 +54,16 @@ export const appleConnection = v.object({
   macosCert: v.optional(appleMacosCert),
 });
 export const playConnection = v.object({ clientEmail: v.string(), serviceAccount: sealed });
+export const googleCloudConnection = v.object({
+  email: v.string(), subject: v.string(), accessToken: sealed, refreshToken: v.optional(sealed),
+  expiresAt: v.optional(v.number()), scopes: v.array(v.string()), connectedAt: v.number(),
+});
+export const apnsKey = v.object({ keyId: v.string(), privateKey: sealed });
+export const apnsConnection = v.object({ teamId: v.string(), production: v.optional(apnsKey), sandbox: v.optional(apnsKey) });
+export const androidPushConnection = v.object({
+  projectId: v.string(), projectNumber: v.string(), androidAppId: v.string(), packageName: v.string(), googleServicesJson: v.optional(sealed),
+});
+export const applePushConnection = v.object({ bundleId: v.string(), teamId: v.string(), bundleResourceId: v.string() });
 export const androidKeystore = v.object({ alias: v.string(), keystore: sealed });
 
 export default defineSchema({
@@ -97,6 +109,8 @@ export default defineSchema({
     googleAuth: v.optional(googleAuthConnection),
     apple: v.optional(appleConnection),
     play: v.optional(playConnection),
+    googleCloud: v.optional(googleCloudConnection),
+    apns: v.optional(apnsConnection),
   }).index("by_userId", ["userId"]),
 
   appConnections: defineTable({
@@ -106,6 +120,9 @@ export default defineSchema({
     googleAuth: v.optional(googleAuthConnection),
     googleAuthDisabled: v.optional(v.boolean()),
     androidKeystore: v.optional(androidKeystore),
+    androidPush: v.optional(androidPushConnection),
+    applePush: v.optional(applePushConnection),
+    notificationPlatforms: v.optional(v.array(platform)),
   }).index("by_appId", ["appId"]),
 
   connectionFlows: defineTable({
@@ -173,4 +190,15 @@ export default defineSchema({
     .index("by_hostname", ["hostname"])
     .index("by_userId", ["userId"])
     .index("by_state_nextCheckAt", ["state.kind", "state.nextCheckAt"]),
+
+  notificationProviders: defineTable({
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    provider: pushProvider,
+    state: notificationProviderState,
+  })
+    .index("by_app_and_provider", ["appId", "provider"])
+    .index("by_user_and_state", ["userId", "state.kind"])
+    .index("by_state_deadlineAt", ["state.kind", "state.deadlineAt"])
+    .index("by_state_nextRetryAt", ["state.kind", "state.nextRetryAt"]),
 });

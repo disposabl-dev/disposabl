@@ -12,6 +12,7 @@ flowchart LR
   preview["preview<br/>previews.state"]
   deployment["deployment<br/>deployments.state"]
   domain["domain<br/>domains.state"]
+  notificationProvider["notificationProvider<br/>notificationProviders.state"]
 ```
 
 ## desktopRequest
@@ -93,7 +94,7 @@ From `approved`:
 
 ## connectionFlow
 
-Short-lived GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.
+Short-lived GitHub, Convex, Cloudflare, or Google Cloud OAuth handshake from link generation through one-time claim and persistence.
 
 ```mermaid
 stateDiagram-v2
@@ -564,3 +565,164 @@ From `unverified`:
 - `SYNC_UNVERIFIED (server)` stays put. Records a live verification check that is still unverified and resets the recheck schedule.
 - `MARK_VERIFIED(verifiedAt) (server)` → `verified`. Marks the domain verified once Convex confirms DNS ownership and routing.
 - `RECHECK at nextCheckAt` stays put. Advances the backoff recheck deadline and schedules a background Convex verification check.
+
+## notificationProvider
+
+Per-app push provider provisioning lifecycle (web, androidPush, applePush) with opSeq fencing, checkpointed resource reuse, and backoff retries.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "disabled" as disabled
+  disabled : opSeq, targetId?, checkpoint?
+  note right of disabled
+Push notifications are disabled for this
+platform.
+  end note
+  state "awaiting_connection" as awaiting_connection
+  awaiting_connection : opSeq, targetId?, checkpoint?, errorCode, errorMessage, updatedAt
+  note right of awaiting_connection
+Waiting for Google Cloud OAuth, APNs, or
+App Store Connect credentials.
+  end note
+  state "provisioning" as provisioning
+  provisioning : targetId, opSeq, checkpoint?, retryCount, staleWrite?, deadlineAt
+  note right of provisioning
+Provisioning remote Firebase/FCM or App
+Store Connect push resources with
+checkpointed progress.
+  end note
+  state "retry_wait" as retry_wait
+  retry_wait : targetId, opSeq, checkpoint?, retryCount, errorCode, errorMessage, nextRetryAt
+  note right of retry_wait
+Waiting on exponential backoff before
+automatically resuming provisioning from
+its saved checkpoint.
+  end note
+  state "needs_attention" as needs_attention
+  needs_attention : targetId, opSeq, checkpoint?, errorCode, errorMessage, pausedAt
+  note right of needs_attention
+Paused on an actionable provider error
+(terms, quota, bundle conflict) with
+checkpoint preserved.
+  end note
+  state "ready" as ready
+  ready : opSeq, targetId, verifiedAt
+  note right of ready
+Push notifications are provisioned and
+ready for this platform.
+  end note
+  [*] --> ready : MARK_READY(targetId) (server) / enterReady
+  [*] --> awaiting_connection : AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server) / enterAwaiting
+  [*] --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
+  [*] --> provisioning : SCHEDULE_PROVISION(targetId) (server) / enterProvisioning, starts job enqueueProvision
+  [*] --> disabled : DISABLE (server) / enterDisabled
+  disabled --> ready : MARK_READY(targetId) (server) / enterReady
+  disabled --> awaiting_connection : AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server) / enterAwaiting
+  disabled --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
+  disabled --> provisioning : SCHEDULE_PROVISION(targetId) (server) / enterProvisioning, starts job enqueueProvision
+  disabled --> disabled : DISABLE (server) / enterDisabled
+  awaiting_connection --> ready : MARK_READY(targetId) (server) / enterReady
+  awaiting_connection --> awaiting_connection : AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server) / enterAwaiting
+  awaiting_connection --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
+  awaiting_connection --> provisioning : SCHEDULE_PROVISION(targetId) (server) / enterProvisioning, starts job enqueueProvision
+  awaiting_connection --> disabled : DISABLE (server) / enterDisabled
+  provisioning --> provisioning : CHECKPOINT(opSeq, checkpoint) (server) [matchesOp] / saveCheckpoint
+  provisioning --> provisioning : MARK_STALE_WRITE (server) / markStaleWrite
+  provisioning --> provisioning : CLEAR_STALE_WRITE(opSeq) (server) [matchesOp] / clearStaleWrite
+  provisioning --> ready : SUCCEED(opSeq, targetId) (server) [matchesOp, cleanWrite] / enterReady
+  provisioning --> awaiting_connection : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, needsConnection] / failToAwaiting
+  provisioning --> retry_wait : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp, canAutoRetry] / enterRetryWait
+  provisioning --> needs_attention : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [3. matchesOp] / enterNeedsAttention
+  provisioning --> retry_wait : TIMEOUT at deadlineAt [1. hasRetriesLeft] / timeoutToRetryWait
+  provisioning --> needs_attention : TIMEOUT at deadlineAt [else] / timeoutToNeedsAttention
+  provisioning --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
+  provisioning --> awaiting_connection : AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server) / enterAwaiting
+  provisioning --> disabled : DISABLE (server) / enterDisabled
+  retry_wait --> provisioning : AUTO_RETRY at nextRetryAt / resumeAutoRetry, starts job enqueueProvision
+  retry_wait --> ready : MARK_READY(targetId) (server) / enterReady
+  retry_wait --> awaiting_connection : AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server) / enterAwaiting
+  retry_wait --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
+  retry_wait --> provisioning : SCHEDULE_PROVISION(targetId) (server) / enterProvisioning, starts job enqueueProvision
+  retry_wait --> disabled : DISABLE (server) / enterDisabled
+  needs_attention --> ready : MARK_READY(targetId) (server) / enterReady
+  needs_attention --> awaiting_connection : AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server) / enterAwaiting
+  needs_attention --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
+  needs_attention --> provisioning : SCHEDULE_PROVISION(targetId) (server) / enterProvisioning, starts job enqueueProvision
+  needs_attention --> disabled : DISABLE (server) / enterDisabled
+  ready --> ready : MARK_READY(targetId) (server) / enterReady
+  ready --> awaiting_connection : AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server) / enterAwaiting
+  ready --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
+  ready --> provisioning : SCHEDULE_PROVISION(targetId) (server) / enterProvisioning, starts job enqueueProvision
+  ready --> disabled : DISABLE (server) / enterDisabled
+  ready --> retry_wait : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, canAutoRetry] / readyFailToRetry
+  ready --> needs_attention : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp] / enterNeedsAttention
+```
+
+How a row is born:
+
+- `MARK_READY(targetId) (server)` → `ready`. Marks the push provider ready when no remote setup is needed.
+- `AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server)` → `awaiting_connection`. Waits for a missing Google Cloud, APNs, or App Store Connect connection.
+- `BEGIN_PROVISION(targetId) (server)` → `provisioning`. Starts foreground push provisioning with a fresh fenced opSeq.
+- `SCHEDULE_PROVISION(targetId) (server)` → `provisioning`. Starts background push provisioning automatically after credentials connect.
+- `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
+
+From `disabled`:
+
+- `MARK_READY(targetId) (server)` → `ready`. Marks the push provider ready when no remote setup is needed.
+- `AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server)` → `awaiting_connection`. Waits for a missing Google Cloud, APNs, or App Store Connect connection.
+- `BEGIN_PROVISION(targetId) (server)` → `provisioning`. Starts foreground push provisioning with a fresh fenced opSeq.
+- `SCHEDULE_PROVISION(targetId) (server)` → `provisioning`. Starts background push provisioning automatically after credentials connect.
+- `DISABLE (server)` stays put. Disables push notifications while keeping any saved cloud checkpoint.
+
+From `awaiting_connection`:
+
+- `MARK_READY(targetId) (server)` → `ready`. Marks the push provider ready when no remote setup is needed.
+- `AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server)` stays put. Waits for a missing Google Cloud, APNs, or App Store Connect connection.
+- `BEGIN_PROVISION(targetId) (server)` → `provisioning`. Starts foreground push provisioning with a fresh fenced opSeq.
+- `SCHEDULE_PROVISION(targetId) (server)` → `provisioning`. Starts background push provisioning automatically after credentials connect.
+- `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
+
+From `provisioning`:
+
+- The clock sends `TIMEOUT` at deadlineAt. Moves stalled provisioning into retry_wait or needs_attention after 2 minutes.
+- `CHECKPOINT(opSeq, checkpoint) (server)` [matchesOp] stays put. Persists created GCP project or Apple bundle IDs for reuse across retries.
+- `MARK_STALE_WRITE (server)` stays put. Flags an active attempt to re-sync GitHub after a superseded attempt wrote late.
+- `CLEAR_STALE_WRITE(opSeq) (server)` [matchesOp] stays put. Clears the stale-write flag right before re-syncing the authoritative config.
+- `SUCCEED(opSeq, targetId) (server)` [matchesOp, cleanWrite] → `ready`. Marks the push provider ready once resources and secrets are consistent.
+- `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, needsConnection] → `awaiting_connection`. Returns to awaiting_connection when an account prerequisite is missing.
+- `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp, canAutoRetry] → `retry_wait`. Schedules an exponential backoff retry on a transient provider error.
+- `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [3. matchesOp] → `needs_attention`. Pauses with checkpoint preserved on an actionable error or exhausted retries.
+- `TIMEOUT at deadlineAt` [1. hasRetriesLeft] → `retry_wait`. Schedules an automatic backoff retry after a provisioning timeout.
+- `TIMEOUT at deadlineAt` [else] → `needs_attention`. Pauses provisioning after repeated timeouts.
+- `BEGIN_PROVISION(targetId) (server)` stays put. Restarts provisioning with a bumped opSeq when target settings change mid-flight.
+- `AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server)` → `awaiting_connection`. Waits for a missing Google Cloud, APNs, or App Store Connect connection.
+- `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
+
+From `retry_wait`:
+
+- The clock sends `AUTO_RETRY` at nextRetryAt. Automatically resumes provisioning when the backoff delay elapses.
+- `AUTO_RETRY at nextRetryAt` → `provisioning`. Resumes push provisioning from the saved checkpoint.
+- `MARK_READY(targetId) (server)` → `ready`. Marks the push provider ready when no remote setup is needed.
+- `AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server)` → `awaiting_connection`. Waits for a missing Google Cloud, APNs, or App Store Connect connection.
+- `BEGIN_PROVISION(targetId) (server)` → `provisioning`. Starts foreground push provisioning with a fresh fenced opSeq.
+- `SCHEDULE_PROVISION(targetId) (server)` → `provisioning`. Starts background push provisioning automatically after credentials connect.
+- `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
+
+From `needs_attention`:
+
+- `MARK_READY(targetId) (server)` → `ready`. Marks the push provider ready when no remote setup is needed.
+- `AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server)` → `awaiting_connection`. Waits for a missing Google Cloud, APNs, or App Store Connect connection.
+- `BEGIN_PROVISION(targetId) (server)` → `provisioning`. Starts foreground push provisioning with a fresh fenced opSeq.
+- `SCHEDULE_PROVISION(targetId) (server)` → `provisioning`. Starts background push provisioning automatically after credentials connect.
+- `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
+
+From `ready`:
+
+- `MARK_READY(targetId) (server)` stays put. Marks the push provider ready when no remote setup is needed.
+- `AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server)` → `awaiting_connection`. Waits for a missing Google Cloud, APNs, or App Store Connect connection.
+- `BEGIN_PROVISION(targetId) (server)` → `provisioning`. Starts foreground push provisioning with a fresh fenced opSeq.
+- `SCHEDULE_PROVISION(targetId) (server)` → `provisioning`. Starts background push provisioning automatically after credentials connect.
+- `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
+- `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, canAutoRetry] → `retry_wait`. Schedules an automatic retry if post-race GitHub secret reconciliation fails transiently.
+- `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp] → `needs_attention`. Pauses with attention needed if post-race GitHub secret reconciliation fails permanently.

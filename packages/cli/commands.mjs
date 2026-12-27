@@ -4,6 +4,7 @@ import { text } from "node:stream/consumers";
 import { convexRpc, keysRpc, loginBrowser, loginPassword, logout, resolveApiKey, resolveCloudOrigin, resolveOrigin, rotateCliApiKey, sessionToken } from "./auth.mjs";
 import { runAuthSetupCommand } from "./auth-setup.mjs";
 import { runCanvasCommand } from "./canvas.mjs";
+import { runNotificationsCommand } from "./notifications.mjs";
 import { runExplicitUpdate } from "./update.mjs";
 
 const output = (result) => console.log(JSON.stringify(result, null, 2));
@@ -100,7 +101,7 @@ const schemaTypeLabel = (s) =>
     : s.type === "array" ? `${schemaTypeLabel(s.items)}[]`
     : s.type || "json";
 
-const BUILTIN_COMMANDS = new Set(["auth", "canvas", "login", "logout", "whoami", "keys", "update", "help"]);
+const BUILTIN_COMMANDS = new Set(["auth", "canvas", "notifications", "login", "logout", "whoami", "keys", "update", "help"]);
 
 function listChildren(node, pad, exclude = null) {
   return [...node.children.entries()]
@@ -116,6 +117,7 @@ function formatRootHelp(manifest, pkg, tree) {
     "Built-in commands:",
     "  auth [cmd]             Configure account-level & per-app Sign in with Apple / Google",
     "  canvas [cmd]           Manage Disposabl's 10-device cloud Canvas and drive simulators",
+    "  notifications [cmd]    Check status, connect providers, and enable app push notifications",
     "  login                  Sign in via browser or --username <name>",
     "  logout                 Revoke the saved CLI session",
     "  whoami                 Show the currently signed-in account",
@@ -307,7 +309,7 @@ export async function runCli({ manifest: rawManifest, pkg, pkgDir, entryPath, ar
       bin: manifest.bin,
       tail,
       showHelp,
-      callApi: (path, method, args) => callOperation(origin, { path, method }, args, authOpts),
+      callApi: (path, method, args, timeoutMs = 150_000) => callOperation(origin, { path, method }, args, authOpts, timeoutMs),
       output,
     });
   }
@@ -318,6 +320,16 @@ export async function runCli({ manifest: rawManifest, pkg, pkgDir, entryPath, ar
       tail,
       showHelp,
       callCanvasApi: (path, args, timeoutMs = 180_000) => callOperation(origin, { path, method: "POST" }, args, authOpts, timeoutMs),
+    });
+  }
+  if (first === "notifications") {
+    const origin = getOrigin(), authOpts = getAuthOpts(origin);
+    return runNotificationsCommand({
+      bin: manifest.bin,
+      tail,
+      showHelp,
+      callApi: (path, method, args, timeoutMs = 150_000) => callOperation(origin, { path, method }, args, authOpts, timeoutMs),
+      output,
     });
   }
   if (first === "login") {

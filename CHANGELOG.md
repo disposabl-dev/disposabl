@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Push notifications setup, Google Cloud OAuth, Apple Push, and automatic provisioning
+Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+
+Enable push notifications per app with automatic platform checks, account-level connections, and guided setup.
+
+- Connect Google Cloud once for Android push and save your Apple Push key securely for iOS push.
+- Enable notifications from App Settings or the CLI: web-only apps turn on immediately, mobile apps report every missing requirement at once with direct Google Cloud connection links and secure Apple Push setup, and connected accounts automatically provision Android and Apple push identifiers with checkpointed retry handling.
+
 ### Built-in charts, smooth expanding sections, and upgraded design docs
 Platforms: Web, iOS, Android, Mac
 

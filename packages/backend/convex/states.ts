@@ -13,7 +13,12 @@ export const platform = v.union(
   v.literal("codex-plugin"),
 );
 
-export const oauthProvider = v.union(v.literal("github"), v.literal("convex"), v.literal("cloudflare"));
+export const oauthProvider = v.union(
+  v.literal("github"),
+  v.literal("convex"),
+  v.literal("cloudflare"),
+  v.literal("googleCloud"),
+);
 export const deploymentType = v.union(v.literal("ota"), v.literal("native"));
 
 export const connectionFlowState = v.union(
@@ -241,4 +246,32 @@ export const deploymentState = v.union(
   }),
   v.object({ kind: v.literal("error"), ...runMeta, errorMessage: v.string() }),
   v.object({ kind: v.literal("skipped"), ...runMeta }),
+);
+
+// === Notifications & Push Provisioning ===
+export const pushProvider = v.union(v.literal("web"), v.literal("androidPush"), v.literal("applePush"));
+
+export const pushErrorCode = v.union(
+  v.literal("google_cloud_not_connected"), v.literal("apns_not_connected"), v.literal("apple_push_asc_required"),
+  v.literal("invalid_identifier"), v.literal("android_push_auth_revoked"), v.literal("android_push_permission_denied"),
+  v.literal("android_push_quota_exceeded"), v.literal("android_push_firebase_terms_required"), v.literal("android_push_error"),
+  v.literal("android_push_transient"), v.literal("apple_push_auth_revoked"), v.literal("apple_push_permission_denied"),
+  v.literal("apple_push_bundle_id_taken"), v.literal("apple_push_error"), v.literal("apple_push_transient"), v.literal("timeout"),
+);
+
+export const pushCheckpoint = v.object({
+  accountKey: v.optional(v.string()), projectId: v.optional(v.string()), projectNumber: v.optional(v.string()),
+  androidAppId: v.optional(v.string()), bundleResourceId: v.optional(v.string()),
+});
+
+const pushOpMeta = { targetId: v.string(), opSeq: v.number(), checkpoint: v.optional(pushCheckpoint) };
+const pushErrMeta = { errorCode: pushErrorCode, errorMessage: v.string() };
+
+export const notificationProviderState = v.union(
+  v.object({ kind: v.literal("disabled"), opSeq: v.number(), targetId: v.optional(v.string()), checkpoint: v.optional(pushCheckpoint) }),
+  v.object({ kind: v.literal("awaiting_connection"), opSeq: v.number(), targetId: v.optional(v.string()), checkpoint: v.optional(pushCheckpoint), ...pushErrMeta, updatedAt: v.number() }),
+  v.object({ kind: v.literal("provisioning"), ...pushOpMeta, retryCount: v.number(), staleWrite: v.optional(v.boolean()), deadlineAt: v.number() }),
+  v.object({ kind: v.literal("retry_wait"), ...pushOpMeta, retryCount: v.number(), ...pushErrMeta, nextRetryAt: v.number() }),
+  v.object({ kind: v.literal("needs_attention"), ...pushOpMeta, ...pushErrMeta, pausedAt: v.number() }),
+  v.object({ kind: v.literal("ready"), opSeq: v.number(), targetId: v.string(), verifiedAt: v.number() }),
 );

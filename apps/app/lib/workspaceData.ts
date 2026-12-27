@@ -196,7 +196,7 @@ export type WorkspaceBackendData = {
   connections: ConnectionsState
   connectionsLoaded: boolean
   connectProvider: (
-    provider: 'github' | 'convex',
+    provider: 'github' | 'convex' | 'googleCloud',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
   openCheckout: (productId: string) => Promise<string | null>
   refreshBalance: () => Promise<void>
@@ -299,10 +299,12 @@ export function canUseLiveConvex(): boolean {
 export const EMPTY_CONNECTIONS: ConnectionsState = {
   github: null,
   convex: null,
+  googleCloud: null,
   apple: false,
   play: false,
   appleAuth: false,
   googleAuth: false,
+  apns: false,
 }
 
 export const EMPTY_CHAT_DATA: WorkspaceChatData = {
@@ -762,24 +764,21 @@ export function useLiveWorkspaceData(
         ? {
             github: liveConnections.github,
             convex: liveConnections.convex ? { teamSlug: liveConnections.convex.teamSlug } : null,
+            googleCloud: liveConnections.googleCloud
+              ? { email: liveConnections.googleCloud.email }
+              : null,
             apple: Boolean(liveConnections.apple),
             play: Boolean(liveConnections.play),
             appleAuth: Boolean(liveConnections.appleAuth),
             googleAuth: Boolean(liveConnections.googleAuth),
+            apns: Boolean(liveConnections.apns),
           }
-        : {
-            github: null,
-            convex: null,
-            apple: false,
-            play: false,
-            appleAuth: false,
-            googleAuth: false,
-          },
+        : EMPTY_CONNECTIONS,
     [liveConnections],
   )
 
   const connectProvider = useCallback(
-    async (provider: 'github' | 'convex') => startFlow({ provider }),
+    async (provider: 'github' | 'convex' | 'googleCloud') => startFlow({ provider }),
     [startFlow],
   )
 

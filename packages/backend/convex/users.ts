@@ -5,7 +5,7 @@ import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import { query } from "./_generated/server";
 import { internalMutation, mutation, platform } from "./functions";
-import { desktopRequest, appMachine, connectionFlowMachine, deploymentMachine, domainMachine, previewMachine } from "./machines";
+import { desktopRequest, appMachine, connectionFlowMachine, deploymentMachine, domainMachine, notificationProviderMachine, previewMachine } from "./machines";
 import { resolveVerifiedUserEmail } from "./apps/access";
 import { resetUserDomainSearchLimit } from "./domains/internal";
 
@@ -138,7 +138,7 @@ export const purgeAccount = internalMutation({
     }
 
     // Purge all pending/claimed/completed OAuth connection flows so in-flight callbacks cannot recreate credentials.
-    for (const provider of ["github", "convex", "cloudflare"] as const) {
+    for (const provider of ["github", "convex", "cloudflare", "googleCloud"] as const) {
       for (const kind of ["pending", "claimed", "completed", "superseded", "expired"] as const) {
         const flows = await ctx.db
           .query("connectionFlows")
@@ -153,19 +153,23 @@ export const purgeAccount = internalMutation({
     }
 
     // Delete desktop approval links, credentials, leftover domains, rate limits, and users doc (which atomically clears storeToken).
-    const [userDesktopRequests, conns, leftoverDomains] = await Promise.all([
+    const [userDesktopRequests, conns, leftoverDomains, notifProviders] = await Promise.all([
       ctx.db
         .query("desktopRequests")
         .withIndex("by_user", (q) => q.eq("state.userId", userId))
         .collect(),
       ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("domains").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId)).collect(),
     ]);
     for (const req of userDesktopRequests) {
       await desktopRequest.purge(ctx, req._id, { force: true });
     }
     for (const dom of leftoverDomains) {
       await domainMachine.purge(ctx, dom._id, { force: true });
+    }
+    for (const np of notifProviders) {
+      await notificationProviderMachine.purge(ctx, np._id, { force: true });
     }
     await resetUserDomainSearchLimit(ctx, userId);
     await Promise.all(conns.map((r) => ctx.db.delete("connections", r._id)));

@@ -31,8 +31,9 @@ import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
+import { AppNotificationsTab } from './AppNotificationsTab'
 
-type SettingsTab = 'secrets' | 'auth' | 'general'
+type SettingsTab = 'secrets' | 'auth' | 'notifications' | 'general'
 
 function CopyRow({
   label,
@@ -318,10 +319,13 @@ function AppSettingsContent({
             label: customSecrets.length ? `Secrets (${customSecrets.length})` : 'Secrets',
           },
           { value: 'auth', label: 'Sign-In' },
+          { value: 'notifications', label: 'Notifications' },
           { value: 'general', label: 'General' },
         ]}
         onChange={setTab}
       />
+
+      {tab === 'notifications' ? <AppNotificationsTab app={app} liveMode={liveMode} /> : null}
 
       {tab === 'auth' ? (
         <div className="ds-col" style={{ gap: 16 }}>

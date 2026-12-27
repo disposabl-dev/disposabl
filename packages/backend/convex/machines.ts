@@ -7,15 +7,16 @@ import { appMachine } from "./apps/machine";
 import { connectionFlowMachine } from "./connections/machine";
 import { deploymentMachine } from "./deployments/machine";
 import { domainMachine } from "./domains/machine";
+import { notificationProviderMachine } from "./notifications/machine";
 import { previewMachine } from "./previews/machine";
 import schema from "./schema";
 
 export const desktopRequest = createDesktopRequestMachine();
-export { appMachine, connectionFlowMachine, deploymentMachine, domainMachine, previewMachine };
+export { appMachine, connectionFlowMachine, deploymentMachine, domainMachine, notificationProviderMachine, previewMachine };
 
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
-  [desktopRequest, connectionFlowMachine, appMachine, previewMachine, deploymentMachine, domainMachine],
+  [desktopRequest, connectionFlowMachine, appMachine, previewMachine, deploymentMachine, domainMachine, notificationProviderMachine],
   {
     component: components.stateMachines,
     functions: internal.machines,

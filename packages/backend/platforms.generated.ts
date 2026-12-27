@@ -6,9 +6,10 @@ import * as module3 from "./convex/connections/internal";
 import * as module4 from "./convex/deployments/internal";
 import * as module5 from "./convex/domains/internal";
 import * as module6 from "./convex/feedback";
-import * as module7 from "./convex/payments";
-import * as module8 from "./convex/previews/internal";
-import * as module9 from "./convex/users";
+import * as module7 from "./convex/notifications/internal";
+import * as module8 from "./convex/payments";
+import * as module9 from "./convex/previews/internal";
+import * as module10 from "./convex/users";
 
 export default {
   "agent/internal": module0,
@@ -18,7 +19,8 @@ export default {
   "deployments/internal": module4,
   "domains/internal": module5,
   "feedback": module6,
-  "payments": module7,
-  "previews/internal": module8,
-  "users": module9,
+  "notifications/internal": module7,
+  "payments": module8,
+  "previews/internal": module9,
+  "users": module10,
 };

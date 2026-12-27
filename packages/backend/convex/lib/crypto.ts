@@ -11,10 +11,13 @@ export const SCOPES = {
   appleApiKey: "v2:apple:apiKey",
   appleIosCert: "v2:apple:iosCert",
   appleMacosCert: "v2:apple:macosCert",
+  apnsProduction: "v2:apns:production",
+  apnsSandbox: "v2:apns:sandbox",
   play: "v2:play",
   appAppleAuth: (id: Id<"apps">) => `v2:app:${id}:appleAuth`,
   appGoogleAuth: (id: Id<"apps">) => `v2:app:${id}:googleAuth`,
   appKeystore: (id: Id<"apps">) => `v2:app:${id}:androidKeystore`,
+  appAndroidPush: (id: Id<"apps">) => `v2:app:${id}:androidPush`,
   appSecret: (id: Id<"apps">, name: string) => `v2:app:${id}:secret:${name}`,
 } as const;
 

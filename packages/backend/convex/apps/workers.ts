@@ -305,7 +305,16 @@ export const onStepComplete = internalMutation({
       return null;
     }
     if (out.kind === "secrets_synced") {
-      await appMachine.trySend(ctx, appId, { type: "SECRETS_SYNCED", opSeq });
+      const res = await appMachine.trySend(ctx, appId, { type: "SECRETS_SYNCED", opSeq });
+      if (res.status === "done") {
+        const [row, customGs] = await Promise.all([
+          ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", appId).eq("provider", "androidPush")).unique(),
+          ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId).eq("name", "GOOGLE_SERVICES_JSON")).unique(),
+        ]);
+        if (row?.state.kind === "ready" && !(customGs && customGs.target !== "convex")) {
+          await ctx.scheduler.runAfter(0, internal.notifications.internal.reconcileAndroidSecret, { providerId: row._id, opSeq: row.state.opSeq });
+        }
+      }
       return null;
     }
     await appMachine.trySend(ctx, appId, {
