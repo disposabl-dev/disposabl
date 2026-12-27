@@ -56,7 +56,7 @@ export function ProgressIndicator({
   return (
     <OneProgress.Indicator
       className={partClassName(
-        'h-full rounded-full bg-primary transition-[width] duration-200 ease-out data-[indeterminate]:w-1/3 data-[indeterminate]:animate-progress-indeterminate motion-reduce:transition-none',
+        'h-full rounded-full bg-primary transition-[width] duration-200 ease-out data-[indeterminate]:w-1/3 data-[indeterminate]:animate-progress-indeterminate motion-reduce:animate-none motion-reduce:transition-none',
         className,
       )}
       {...props}

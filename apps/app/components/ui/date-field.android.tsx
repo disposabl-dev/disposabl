@@ -193,6 +193,12 @@ function formatMonthYear(year: number, month: number): string {
   )
 }
 
+function formatFullDateLabel(year: number, month: number, day: number): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(
+    new Date(year, month, day),
+  )
+}
+
 export function DateField({
   type = 'date',
   value,
@@ -404,6 +410,7 @@ export function DateField({
                     <OneButton
                       key={day}
                       disabled={dayDisabled}
+                      aria-label={formatFullDateLabel(viewYear, viewMonth, day)}
                       aria-pressed={selected}
                       onClick={() =>
                         setDraft((prev) => {

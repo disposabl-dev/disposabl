@@ -29,6 +29,11 @@ const CollapsibleCtx = createContext<{
   toggle: () => void
 }>({ open: false, toggle: () => {} })
 
+const DialogCtx = createContext<{
+  open: boolean
+  onOpenChange?: (open: boolean) => void
+}>({ open: false })
+
 const noopComponent = () => null
 
 mock.module('one/ui', () => ({
@@ -42,16 +47,108 @@ mock.module('one/ui', () => ({
     Description: noopComponent,
     Close: noopComponent,
   },
-  Button: noopComponent,
+  Button: ({
+    className,
+    disabled,
+    children,
+    ...rest
+  }: {
+    className?: string | ((state: { disabled: boolean }) => string | undefined)
+    disabled?: boolean
+    children?: ReactNode
+    [key: string]: unknown
+  }) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        disabled: Boolean(disabled),
+        className: typeof className === 'function' ? className({ disabled: Boolean(disabled) }) : className,
+        ...rest,
+      },
+      children,
+    ),
   Dialog: {
-    Root: noopComponent,
-    Trigger: noopComponent,
-    Viewport: noopComponent,
-    Backdrop: noopComponent,
-    Popup: noopComponent,
-    Title: noopComponent,
-    Description: noopComponent,
-    Close: noopComponent,
+    Root: ({
+      open = false,
+      onOpenChange,
+      children,
+    }: {
+      open?: boolean
+      onOpenChange?: (open: boolean) => void
+      children?: ReactNode
+    }) =>
+      h(DialogCtx.Provider, { value: { open, onOpenChange } }, open ? children : null),
+    Trigger: ({ children, ...rest }: { children?: ReactNode; [key: string]: unknown }) => {
+      const { onOpenChange } = useContext(DialogCtx)
+      return h('button', { type: 'button', onClick: () => onOpenChange?.(true), ...rest }, children)
+    },
+    Viewport: ({
+      keepMounted: _keepMounted,
+      children,
+      ...rest
+    }: {
+      keepMounted?: boolean
+      children?: ReactNode
+      [key: string]: unknown
+    }) => h('div', { 'data-dialog-viewport': '', ...rest }, children),
+    Backdrop: ({ ...rest }: { [key: string]: unknown }) => h('div', rest),
+    Popup: ({
+      className,
+      children,
+      ...rest
+    }: {
+      className?: string | ((state: { open: boolean }) => string | undefined)
+      children?: ReactNode
+      [key: string]: unknown
+    }) =>
+      h(
+        'div',
+        {
+          role: 'dialog',
+          className: typeof className === 'function' ? className({ open: true }) : className,
+          ...rest,
+        },
+        children,
+      ),
+    Title: ({
+      className,
+      children,
+      ...rest
+    }: {
+      className?: string | ((state: { open: boolean }) => string | undefined)
+      children?: ReactNode
+      [key: string]: unknown
+    }) =>
+      h(
+        'h2',
+        {
+          className: typeof className === 'function' ? className({ open: true }) : className,
+          ...rest,
+        },
+        children,
+      ),
+    Description: ({
+      className,
+      children,
+      ...rest
+    }: {
+      className?: string | ((state: { open: boolean }) => string | undefined)
+      children?: ReactNode
+      [key: string]: unknown
+    }) =>
+      h(
+        'p',
+        {
+          className: typeof className === 'function' ? className({ open: true }) : className,
+          ...rest,
+        },
+        children,
+      ),
+    Close: ({ children, ...rest }: { children?: ReactNode; [key: string]: unknown }) => {
+      const { onOpenChange } = useContext(DialogCtx)
+      return h('button', { type: 'button', onClick: () => onOpenChange?.(false), ...rest }, children)
+    },
     useDialogPresentation: () => 'modal',
     useDialogScrollIntoView: () => {},
   },
@@ -260,7 +357,7 @@ const {
 const { Button } = await import('../apps/app/components/ui/button')
 const { Collapsible, CollapsibleContent, CollapsibleTrigger } =
   await import('../apps/app/components/ui/collapsible')
-const { clampDateToRange, isDateWithinRange, stepTimeField } =
+const { DateField: AndroidDateField, clampDateToRange, isDateWithinRange, stepTimeField } =
   await import('../apps/app/components/ui/date-field.android')
 
 const GLOBAL_KEYS = [
@@ -629,5 +726,164 @@ describe('Rendered UI chart & disclosure controls', () => {
     expect(stepTimeField(midnight, 'hour', -1).getSeconds()).toBe(0)
     expect(stepTimeField(midnight, 'minute', -1).getMinutes()).toBe(59)
     expect(stepTimeField(new Date(2026, 6, 15, 10, 59, 12), 'minute', 1).getMinutes()).toBe(0)
+  })
+
+  test('Android DateField opens, labels calendar days, cancels, commits, enforces bounds, and stays closed after disable/readOnly', async () => {
+    const committed: Array<Date | null> = []
+    const defaultDate = new Date(2026, 11, 15, 10, 30, 0)
+    const minDate = new Date(2026, 11, 10, 9, 30, 0)
+    const maxDate = new Date(2026, 11, 20, 17, 0, 0)
+
+    await renderNode(
+      h(AndroidDateField, {
+        'data-testid': 'android-date',
+        'aria-label': 'Event date',
+        defaultValue: defaultDate,
+        min: minDate,
+        max: maxDate,
+        onValueChange: (next: Date | null) => committed.push(next),
+      }),
+    )
+
+    const trigger = container.querySelector('[data-testid="android-date"]') as HTMLButtonElement
+    expect(trigger).not.toBeNull()
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Open picker, verify localized full-date aria-label and disabled out-of-range days, then Cancel
+    await click(trigger)
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+
+    const expectedDay18Label = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(
+      new Date(2026, 11, 18),
+    )
+    const day18 = container.querySelector(
+      `button[aria-label="${expectedDay18Label}"]`,
+    ) as HTMLButtonElement
+    expect(day18).not.toBeNull()
+    expect(day18.disabled).toBe(false)
+
+    const expectedDay5Label = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(
+      new Date(2026, 11, 5),
+    )
+    const day5 = container.querySelector(
+      `button[aria-label="${expectedDay5Label}"]`,
+    ) as HTMLButtonElement
+    expect(day5?.disabled).toBe(true)
+
+    await click(day18)
+    const cancelBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Cancel',
+    ) as HTMLButtonElement
+    await click(cancelBtn)
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(committed).toHaveLength(0)
+
+    // Re-open, select Dec 18, and commit with Done
+    await click(trigger)
+    const day18Again = container.querySelector(
+      `button[aria-label="${expectedDay18Label}"]`,
+    ) as HTMLButtonElement
+    await click(day18Again)
+    const doneBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Done',
+    ) as HTMLButtonElement
+    await click(doneBtn)
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(committed).toHaveLength(1)
+    expect(committed[0]?.getDate()).toBe(18)
+
+    // Controlled value remains driven by prop and disabled/readOnly closes without spontaneously re-opening
+    const controlled = new Date(2026, 11, 12, 9, 30, 0)
+    const controlledCalls: Array<Date | null> = []
+    await renderNode(
+      h(AndroidDateField, {
+        type: 'datetime-local',
+        'data-testid': 'controlled-dt',
+        value: controlled,
+        min: minDate,
+        max: maxDate,
+        onValueChange: (next: Date | null) => controlledCalls.push(next),
+      }),
+    )
+
+    const dtTrigger = container.querySelector('[data-testid="controlled-dt"]') as HTMLButtonElement
+    await click(dtTrigger)
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+
+    // Step below min time on min day -> Done disables
+    const expectedDay10Label = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(
+      new Date(2026, 11, 10),
+    )
+    const day10 = container.querySelector(
+      `button[aria-label="${expectedDay10Label}"]`,
+    ) as HTMLButtonElement
+    await click(day10)
+    const decMinute = container.querySelector(
+      'button[aria-label="Decrease minute"]',
+    ) as HTMLButtonElement
+    await click(decMinute)
+    const dtDone = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Done',
+    ) as HTMLButtonElement
+    expect(dtDone.disabled).toBe(true)
+
+    // Flipping disabled true hides the sheet, and flipping back to false does not re-open it
+    await renderNode(
+      h(AndroidDateField, {
+        type: 'datetime-local',
+        'data-testid': 'controlled-dt',
+        value: controlled,
+        min: minDate,
+        max: maxDate,
+        disabled: true,
+        onValueChange: (next: Date | null) => controlledCalls.push(next),
+      }),
+    )
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    await renderNode(
+      h(AndroidDateField, {
+        type: 'datetime-local',
+        'data-testid': 'controlled-dt',
+        value: controlled,
+        min: minDate,
+        max: maxDate,
+        disabled: false,
+        onValueChange: (next: Date | null) => controlledCalls.push(next),
+      }),
+    )
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    // Same for readOnly toggling while open
+    const dtTriggerAfter = container.querySelector(
+      '[data-testid="controlled-dt"]',
+    ) as HTMLButtonElement
+    await click(dtTriggerAfter)
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+    await renderNode(
+      h(AndroidDateField, {
+        type: 'datetime-local',
+        'data-testid': 'controlled-dt',
+        value: controlled,
+        min: minDate,
+        max: maxDate,
+        readOnly: true,
+        onValueChange: (next: Date | null) => controlledCalls.push(next),
+      }),
+    )
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    await renderNode(
+      h(AndroidDateField, {
+        type: 'datetime-local',
+        'data-testid': 'controlled-dt',
+        value: controlled,
+        min: minDate,
+        max: maxDate,
+        readOnly: false,
+        onValueChange: (next: Date | null) => controlledCalls.push(next),
+      }),
+    )
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(controlledCalls).toHaveLength(0)
   })
 })
