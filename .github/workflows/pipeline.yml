@@ -291,8 +291,8 @@ jobs:
           PR_NUMBER: ${{ github.event.number }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PREVIEW_BRANCH: ${{ github.head_ref || github.ref_name }}
-          CONVEX_DEPLOY_KEY_PREVIEW: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          CONVEX_DEPLOY_KEY_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.CONVEX_DEPLOY_KEY_PREVIEW || '' }}
+          CONVEX_DEPLOY_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || '' }}
         run: |
           set -euo pipefail
           deploy_log=""
@@ -667,15 +667,8 @@ jobs:
           fetch-depth: '0'
           filter: blob:none
       - uses: oven-sh/setup-bun@v2.2.0
-      - name: Cache Bun packages (Linux)
-        if: matrix.platform == 'android'
+      - name: Cache Bun packages
         uses: actions/cache@v5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-      - name: Restore Bun packages (macOS)
-        if: matrix.platform != 'android'
-        uses: actions/cache/restore@v5
         with:
           path: ~/.bun/install/cache
           key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
