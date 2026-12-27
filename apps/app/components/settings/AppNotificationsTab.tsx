@@ -1,14 +1,21 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { useState } from 'react'
+import { Badge } from '@disposabl/kit/client/ui'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
-import { copyText, hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
+import { hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
 import { settingsErrorMessage } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
 import { Glyph, PlatformIcon } from '../design/Icons'
-import { SettingGroup, SettingRow } from '../shared/SettingRow'
+import {
+  ActionBtn,
+  AlertBox,
+  SettingGroup,
+  SettingRow,
+  useBusyTask,
+  useCopyToast,
+} from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Badge, Button } from '@disposabl/kit/client/ui'
 import { ApnsCredentialsForm } from './ApnsCredentialsForm'
 
 const BADGE = {
@@ -19,89 +26,69 @@ const BADGE = {
   needs_attention: ['Needs attention', 'destructive'],
   disabled: ['Disabled', 'secondary'],
 } as const
-const BTN = 'min-h-11 sm:min-h-9'
 
 function LiveAppNotificationsTab({ app }: { app: AppItem }) {
   const { connectProvider, showToast } = useWorkspaceActions()
+  const copy = useCopyToast()
+  const { isBusy, errs, run } = useBusyTask<'req'>()
   const appId = app._id as Id<'apps'>
   const status = useQuery(api.notifications.index.status, { appId })
   const account = useQuery(api.connections.index.get, {})
-  const enableAction = useAction(api.notifications.index.enable)
-  const disableMutation = useMutation(api.notifications.index.disable)
-  const [busy, setBusy] = useState(false)
-  const [connectingGc, setConnectingGc] = useState(false)
+  const enable = useAction(api.notifications.index.enable)
+  const disable = useMutation(api.notifications.index.disable)
   const [oauth, setOauth] = useState<{ connectUrl?: string; connectUrlError?: string } | null>(null)
-  const [reqErr, setReqErr] = useState<string | null>(null)
 
-  if (!status) {
+  if (!status)
     return (
       <span className="py-3 text-xs text-muted-foreground">
         {status === undefined ? 'Loading notifications…' : 'Notification settings unavailable.'}
       </span>
     )
-  }
 
-  const copy = (value: string, label: string) => {
-    void copyText(value)
-    hapticSelection()
-    showToast(`${label} copied`, 'success')
-  }
-
-  const openGoogleCloud = async (existingUrl?: string) => {
+  const openGc = (existingUrl?: string) => {
     hapticSelection()
     if (existingUrl) return void openExternalUrl(existingUrl)
-    if (connectingGc) return
-    setConnectingGc(true)
-    try {
-      const flow = await connectProvider('googleCloud')
-      if (flow?.url) {
-        setOauth({ connectUrl: flow.url })
-        await openExternalUrl(flow.url)
+    void run('gc', async () => {
+      try {
+        const flow = await connectProvider('googleCloud')
+        if (flow?.url) {
+          setOauth({ connectUrl: flow.url })
+          await openExternalUrl(flow.url)
+        }
+      } catch (err) {
+        setOauth({ connectUrlError: settingsErrorMessage(err) })
       }
-    } catch (err) {
-      setOauth({ connectUrlError: settingsErrorMessage(err) })
-    } finally {
-      setConnectingGc(false)
-    }
+    })
   }
 
-  const run = async (mode: 'enable' | 'disable') => {
-    if (busy) return
-    setBusy(true)
-    setReqErr(null)
-    try {
-      if (mode === 'enable') {
-        const res = await enableAction({ appId })
-        const gc = res.errors.find((e) => e.code === 'google_cloud_not_connected')
-        setOauth(gc ? { connectUrl: gc.connectUrl, connectUrlError: gc.connectUrlError } : null)
-        hapticNotification(res.enabled ? 'success' : 'error')
-        if (res.enabled) showToast('Notifications enabled', 'success')
-      } else {
-        await disableMutation({ appId })
-        setOauth(null)
-        hapticSelection()
-        showToast('Notifications disabled', 'neutral')
-      }
-    } catch (err) {
-      hapticNotification('error')
-      setReqErr(settingsErrorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const toggle = (mode: 'enable' | 'disable') =>
+    void run(
+      'toggle',
+      async () => {
+        if (mode === 'enable') {
+          const res = await enable({ appId })
+          const gc = res.errors.find((e) => e.code === 'google_cloud_not_connected')
+          setOauth(gc ? { connectUrl: gc.connectUrl, connectUrlError: gc.connectUrlError } : null)
+          hapticNotification(res.enabled ? 'success' : 'error')
+          if (res.enabled) showToast('Notifications enabled', 'success')
+        } else {
+          await disable({ appId })
+          setOauth(null)
+          hapticSelection()
+          showToast('Notifications disabled', 'neutral')
+        }
+      },
+      { slot: 'req' },
+    )
 
-  const rows: Array<
-    readonly [
-      'web' | 'android' | 'ios',
-      string,
-      readonly [string, 'success' | 'warning' | 'destructive' | 'secondary'],
-    ]
-  > = [
+  const busy = isBusy('toggle')
+  const gcBusy = isBusy('gc')
+  const rows = [
     [
       'web',
       'Web',
       status.providers.web.state === 'ready' ? BADGE.ready : (['Available', 'secondary'] as const),
-    ],
+    ] as const,
     ...(status.platforms.includes('android')
       ? [
           [
@@ -126,13 +113,6 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
     : status.errors.map((e) =>
         e.code === 'google_cloud_not_connected' && !e.connectUrl && oauth ? { ...e, ...oauth } : e,
       )
-  const actionLabel = busy
-    ? status.enabled
-      ? 'Updating…'
-      : 'Enabling…'
-    : status.enabled
-      ? 'Disable'
-      : 'Enable Notifications'
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -153,23 +133,26 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
               : 'Checks disposabl.json platforms, verifies credentials, and provisions push automatically.'
           }
           trailing={
-            <Button
-              type="button"
+            <ActionBtn
               variant={status.enabled ? 'outline' : 'default'}
-              size="sm"
-              className={BTN}
               disabled={busy}
-              onClick={() => void run(status.enabled ? 'disable' : 'enable')}
+              onClick={() => toggle(status.enabled ? 'disable' : 'enable')}
             >
-              {actionLabel}
-            </Button>
+              {busy
+                ? status.enabled
+                  ? 'Updating…'
+                  : 'Enabling…'
+                : status.enabled
+                  ? 'Disable'
+                  : 'Enable Notifications'}
+            </ActionBtn>
           }
         >
           <div className="flex flex-col gap-2.5">
             {rows.map(([key, label, [text, variant]]) => (
               <div key={key} className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <PlatformIcon platform={key} size={15} monochrome />
+                  <PlatformIcon platform={key} size={15} />
                   <span className="truncate text-sm text-foreground">{label}</span>
                 </div>
                 <Badge variant={variant}>{text}</Badge>
@@ -179,24 +162,16 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
         </SettingRow>
       </SettingGroup>
 
-      {reqErr ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-transparent bg-ds-error-soft p-3"
-        >
-          <span className="text-xs text-destructive">{reqErr}</span>
-        </div>
-      ) : null}
+      {errs.req ? <AlertBox>{errs.req}</AlertBox> : null}
 
       {errors.map((err) => (
-        <div
+        <AlertBox
           key={`${err.platform}-${err.code}`}
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-transparent bg-ds-error-soft p-3"
+          className="border-transparent bg-ds-error-soft p-3 text-foreground"
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2.5">
             <div className="flex items-center gap-1.5">
-              <PlatformIcon platform={err.platform} size={14} monochrome />
+              <PlatformIcon platform={err.platform} size={14} />
               <span className="text-sm font-medium text-destructive">{err.title}</span>
             </div>
             <span className="text-xs text-muted-foreground">{err.message}</span>
@@ -207,67 +182,53 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
               <ApnsCredentialsForm
                 saved={account.apns ?? null}
                 compact
-                onSaved={() => void run('enable')}
+                onSaved={() => toggle('enable')}
               />
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
               {err.action === 'connect_google_cloud' ? (
                 <>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className={BTN}
-                    disabled={connectingGc}
-                    onClick={() => void openGoogleCloud(err.connectUrl)}
+                  <ActionBtn
+                    variant="default"
+                    endIcon="external"
+                    disabled={gcBusy}
+                    onClick={() => openGc(err.connectUrl)}
                   >
-                    {connectingGc ? 'Opening…' : 'Connect Google Cloud'}{' '}
-                    <Glyph name="external" size={13} />
-                  </Button>
+                    {gcBusy ? 'Opening…' : 'Connect Google Cloud'}
+                  </ActionBtn>
                   {err.connectUrl ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className={BTN}
-                      onClick={() => copy(err.connectUrl!, 'OAuth link')}
+                    <ActionBtn
+                      icon="copy"
+                      onClick={() => copy(err.connectUrl!, 'OAuth link copied')}
                     >
-                      <Glyph name="copy" size={13} /> Copy link
-                    </Button>
+                      Copy link
+                    </ActionBtn>
                   ) : null}
                 </>
               ) : null}
               {err.action === 'retry' ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  className={BTN}
-                  disabled={busy}
-                  onClick={() => void run('enable')}
-                >
+                <ActionBtn variant="default" disabled={busy} onClick={() => toggle('enable')}>
                   Retry
-                </Button>
+                </ActionBtn>
               ) : null}
               {err.cliCommand ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className={BTN}
-                  onClick={() => copy(err.cliCommand!, 'CLI command')}
+                <ActionBtn
+                  icon="terminal"
+                  onClick={() => copy(err.cliCommand!, 'CLI command copied')}
                 >
-                  <Glyph name="terminal" size={13} /> Copy CLI
-                </Button>
+                  Copy CLI
+                </ActionBtn>
               ) : null}
             </div>
           </div>
-        </div>
+        </AlertBox>
       ))}
     </div>
   )
 }
 
-export function AppNotificationsTab({ app, liveMode }: { app: AppItem; liveMode: boolean }) {
-  return liveMode ? (
+export const AppNotificationsTab = ({ app, liveMode }: { app: AppItem; liveMode: boolean }) =>
+  liveMode ? (
     <LiveAppNotificationsTab app={app} />
   ) : (
     <SettingGroup>
@@ -278,4 +239,3 @@ export function AppNotificationsTab({ app, liveMode }: { app: AppItem; liveMode:
       />
     </SettingGroup>
   )
-}

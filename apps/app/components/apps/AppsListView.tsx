@@ -1,7 +1,7 @@
 import { useMcpApp } from '@disposabl/kit/client/mcp'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { platform as currentPlatform } from 'one'
-import type { ReactNode } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
 import {
   formatRelativeTime,
@@ -11,10 +11,10 @@ import {
   type DeploymentType,
   type PlatformKey,
 } from '../../lib/types'
-import { cn } from '@disposabl/kit/client/ui/utils'
 import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
 import { DEV_PLATFORM_OPTIONS, PlatformFilterDropdown } from '../design/PlatformSelector'
+import { ActionBtn, AlertBox, IconBtn, MetaStack, SearchBox } from '../shared/Primitives'
 
 export type AppsListDeploymentSummary = {
   _id?: string
@@ -28,7 +28,6 @@ export type AppsListDeploymentSummary = {
   updatedAt?: number
   artifacts?: Array<{ fileId: string; name: string; url?: string }>
 }
-
 export type AppsListViewItem = {
   _id: string
   name: string
@@ -45,134 +44,74 @@ export type AppsListViewItem = {
   lastActivityAt?: number
   deployments?: AppsListDeploymentSummary[]
 }
+type McpApp = Omit<
+  AppsListViewItem,
+  '_id' | '_creationTime' | 'githubOwner' | 'githubRepoName' | 'deployments' | 'lastActivityAt'
+> & { appId: string; createdAt: number; github?: { owner: string; repoName: string } }
+type McpSummary = { app: McpApp; deployments: AppsListDeploymentSummary[]; lastActivityAt?: number }
+type Detail = { app: AppsListViewItem; deployments: AppsListDeploymentSummary[]; loaded?: boolean }
 
-type AppDetailPayload = {
-  app: AppsListViewItem
-  deployments: AppsListDeploymentSummary[]
-  deploymentsLoaded?: boolean
-}
+const ROW =
+  'relative box-border flex min-h-14 w-full flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-ds-border text-start transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none @[520px]:flex-nowrap'
+const PLAT_BTN =
+  'pointer-events-auto inline-flex h-10 w-10 min-h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent bg-transparent text-ds-ink-secondary transition-colors hover:border-ds-border hover:bg-ds-hover hover:text-ds-ink active:opacity-80 sm:h-8 sm:w-8 sm:min-h-8 sm:min-w-8'
+const ROW_HIT =
+  'absolute inset-0 h-full w-full cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+const KBD =
+  'hidden h-5 min-w-5 shrink-0 items-center justify-center rounded border border-ds-border bg-ds-surface-2 px-1 font-mono text-[11px] leading-none text-ds-ink-muted min-[720px]:inline-flex'
+const SKEL = 'animate-pulse rounded-lg bg-ds-surface-2 motion-reduce:animate-none'
 
-type McpV2App = {
-  appId: string
-  name: string
-  slug: string
-  packageName?: string
-  iconUrl?: string
-  platforms: PlatformKey[]
-  url?: string
-  github?: { owner: string; repoName: string }
-  visibility?: AppVisibility
-  access?: AppAccessLevel
-  createdAt: number
-}
-
-type McpV2Summary = {
-  app: McpV2App
-  deployments: AppsListDeploymentSummary[]
-  lastActivityAt?: number
-}
-
-const BTN_BASE =
-  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus disabled:cursor-default disabled:opacity-40 active:opacity-80'
-const GHOST_ICON = cn(
-  BTN_BASE,
-  'h-10 w-10 min-h-10 min-w-10 sm:h-8 sm:w-8 sm:min-h-8 sm:min-w-8 rounded-lg border-0 bg-transparent text-ds-ink-secondary hover:bg-ds-hover hover:text-ds-ink',
-)
-const PRIMARY_PILL = cn(
-  BTN_BASE,
-  'min-h-11 sm:min-h-9 rounded-lg border-0 bg-ds-inverse px-4 text-[13px] font-medium text-ds-inverse-ink hover:opacity-90',
-)
-const SECONDARY_PILL = cn(
-  BTN_BASE,
-  'min-h-11 sm:min-h-9 rounded-lg border border-ds-border bg-ds-surface-2 px-3 text-[13px] font-medium text-ds-ink hover:bg-ds-surface-3',
-)
-const ROW_CLASS =
-  'relative flex w-full min-h-14 flex-row flex-wrap @[520px]:flex-nowrap items-center justify-between gap-x-3 gap-y-2 border-b border-ds-border text-start box-border transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none'
-
-const isV2App = (v: unknown): v is McpV2App =>
+const isMcpApp = (v: unknown): v is McpApp =>
   typeof v === 'object' &&
   v !== null &&
-  typeof (v as { appId?: unknown }).appId === 'string' &&
-  typeof (v as { slug?: unknown }).slug === 'string' &&
-  Array.isArray((v as { platforms?: unknown }).platforms)
-
-const isV2Summary = (v: unknown): v is McpV2Summary =>
+  typeof (v as McpApp).appId === 'string' &&
+  typeof (v as McpApp).slug === 'string' &&
+  Array.isArray((v as McpApp).platforms)
+const isMcpSummary = (v: unknown): v is McpSummary =>
   typeof v === 'object' &&
   v !== null &&
   'app' in v &&
-  isV2App((v as { app?: unknown }).app) &&
-  Array.isArray((v as { deployments?: unknown }).deployments)
-
-function toViewItem(
-  app: McpV2App,
+  isMcpApp((v as McpSummary).app) &&
+  Array.isArray((v as McpSummary).deployments)
+const toViewItem = (
+  { appId, createdAt, github, ...rest }: McpApp,
   deployments?: AppsListDeploymentSummary[],
   lastActivityAt?: number,
-): AppsListViewItem {
-  return {
-    _id: app.appId,
-    name: app.name,
-    slug: app.slug,
-    ...(app.packageName ? { packageName: app.packageName } : {}),
-    ...(app.iconUrl ? { iconUrl: app.iconUrl } : {}),
-    platforms: app.platforms,
-    ...(app.url ? { url: app.url } : {}),
-    ...(app.github ? { githubOwner: app.github.owner, githubRepoName: app.github.repoName } : {}),
-    ...(app.visibility ? { visibility: app.visibility } : {}),
-    ...(app.access ? { access: app.access } : {}),
-    _creationTime: app.createdAt,
-    ...(lastActivityAt !== undefined ? { lastActivityAt } : {}),
-    ...(deployments ? { deployments } : {}),
-  }
-}
+): AppsListViewItem => ({
+  ...rest,
+  _id: appId,
+  _creationTime: createdAt,
+  ...(github && { githubOwner: github.owner, githubRepoName: github.repoName }),
+  ...(lastActivityAt !== undefined && { lastActivityAt }),
+  ...(deployments && { deployments }),
+})
 
-function itemIssue(deployments?: AppsListDeploymentSummary[]): 'building' | 'error' | null {
-  if (!deployments?.length) return null
-  if (deployments.some((d) => d.status === 'error' || d.status === 'failed')) return 'error'
-  if (deployments.some((d) => d.status === 'building' || d.status === 'pending')) return 'building'
-  return null
-}
-
-function InlineAppDetail({
-  detail,
-  busy,
-  onBack,
-  onRefresh,
-  onOpenUrl,
-}: {
-  detail: AppDetailPayload
+function InlineAppDetail(p: {
+  detail: Detail
   busy: boolean
   onBack: () => void
   onRefresh: () => void
-  onOpenUrl: (url: string) => void
+  onOpenUrl: (u: string) => void
 }) {
-  const { app, deployments } = detail
+  const { app, deployments } = p.detail
   const liveUrl =
     deployments.find((d) => d.platform === 'web' && d.status === 'success' && d.url)?.url ?? app.url
   return (
-    <main className="@container mx-auto flex w-full max-w-full flex-col gap-3 p-3 box-border">
+    <main className="@container mx-auto box-border flex w-full max-w-full flex-col gap-3 p-3">
       <div className="flex items-center justify-between gap-2.5">
-        <button type="button" className={GHOST_ICON} aria-label="Back to apps" onClick={onBack}>
-          <Glyph name="back" size={16} />
-        </button>
+        <IconBtn icon="back" size={16} label="Back to apps" onClick={p.onBack} />
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            className={GHOST_ICON}
-            aria-label="Refresh app"
-            disabled={busy}
-            onClick={onRefresh}
-          >
-            <Glyph name="refresh" size={14} />
-          </button>
+          <IconBtn icon="refresh" label="Refresh app" disabled={p.busy} onClick={p.onRefresh} />
           {liveUrl ? (
-            <button
-              type="button"
-              className={cn(PRIMARY_PILL, 'min-h-11 sm:min-h-8 px-3 text-xs')}
-              onClick={() => onOpenUrl(liveUrl)}
+            <ActionBtn
+              variant="default"
+              compact
+              endIcon="external"
+              className="px-3 text-xs"
+              onClick={() => p.onOpenUrl(liveUrl)}
             >
-              <span>Open</span>
-              <Glyph name="external" size={12.5} />
-            </button>
+              Open
+            </ActionBtn>
           ) : null}
         </div>
       </div>
@@ -181,7 +120,7 @@ function InlineAppDetail({
         <h1 className="m-0 text-lg font-semibold text-ds-ink">{app.name}</h1>
       </div>
       <div className="flex w-full flex-col border-t border-ds-border">
-        {detail.deploymentsLoaded === false ? (
+        {p.detail.loaded === false ? (
           <div className="flex items-center gap-2 px-1 py-4">
             <DisposablInlineLoader />
             <span className="text-[13px] text-ds-ink-muted">Loading builds…</span>
@@ -189,26 +128,23 @@ function InlineAppDetail({
         ) : !deployments.length ? (
           <div className="px-1 py-4 text-[13px] text-ds-ink-muted">No builds yet.</div>
         ) : (
-          deployments.map((dep, idx) => (
-            <div key={dep._id ?? `${dep.platform}-${idx}`} className={cn(ROW_CLASS, 'px-2 py-3')}>
+          deployments.map((d, i) => (
+            <div key={d._id ?? `${d.platform}-${i}`} className={cn(ROW, 'px-2 py-3')}>
               <div className="flex items-center gap-2.5">
-                <PlatformIcon platform={dep.platform} size={15} />
-                <span className="text-sm font-semibold capitalize text-ds-ink">{dep.platform}</span>
-                {dep.status === 'building' || dep.status === 'pending' ? (
+                <PlatformIcon platform={d.platform} size={15} />
+                <span className="text-sm font-semibold capitalize text-ds-ink">{d.platform}</span>
+                {d.status === 'building' || d.status === 'pending' ? (
                   <DisposablInlineLoader />
-                ) : dep.status === 'error' || dep.status === 'failed' ? (
-                  <span className="text-xs text-ds-error">{dep.errorMessage || 'Failed'}</span>
+                ) : d.status === 'error' || d.status === 'failed' ? (
+                  <span className="text-xs text-ds-error">{d.errorMessage || 'Failed'}</span>
                 ) : null}
               </div>
-              {dep.url ? (
-                <button
-                  type="button"
-                  className={GHOST_ICON}
-                  aria-label={`Open ${dep.platform}`}
-                  onClick={() => onOpenUrl(dep.url!)}
-                >
-                  <Glyph name="external" size={14} />
-                </button>
+              {d.url ? (
+                <IconBtn
+                  icon="external"
+                  label={`Open ${d.platform}`}
+                  onClick={() => p.onOpenUrl(d.url!)}
+                />
               ) : null}
             </div>
           ))
@@ -233,96 +169,76 @@ export type AppsListViewProps<T extends AppsListViewItem = AppsListViewItem> = {
   refreshing?: boolean
   onSelectionFeedback?: () => void
   renderCover?: (app: T) => ReactNode
-  renderSearchInput?: (props: { value: string; onChange: (value: string) => void }) => ReactNode
+  renderSearchInput?: (props: { value: string; onChange: (v: string) => void }) => ReactNode
   renderRowWrapper?: (app: T, row: ReactNode) => ReactNode
 }
 
-export function AppsListView<T extends AppsListViewItem>({
-  apps: appsProp,
-  loading: loadingProp = false,
-  loadingSlot,
-  compact: compactProp,
-  selectedSlug,
-  onSelectApp,
-  onPlatformClick,
-  onOpenUrl,
-  onCreateApp,
-  onBuildInChat,
-  onSelectionFeedback,
-  renderCover,
-  renderSearchInput,
-  renderRowWrapper,
-}: AppsListViewProps<T>) {
-  const mcp = useMcpApp<McpV2Summary[] | McpV2Summary | McpV2App>()
+export function AppsListView<T extends AppsListViewItem>(p: AppsListViewProps<T>) {
+  const mcp = useMcpApp<McpSummary[] | McpSummary | McpApp>()
   const [mcpApps, setMcpApps] = useState<AppsListViewItem[] | null>(null)
-  const [mcpDetail, setMcpDetail] = useState<AppDetailPayload | null>(null)
-  const hydratedSlugRef = useRef<string | null>(null)
+  const [mcpDetail, setMcpDetail] = useState<Detail | null>(null)
+  const hydratedRef = useRef<string | null>(null)
   const [query, setQuery] = useState('')
-  const [platformFilter, setPlatformFilter] = useState<PlatformKey | 'all'>('all')
+  const [platFilter, setPlatFilter] = useState<PlatformKey | 'all'>('all')
 
   useEffect(() => {
-    if (!mcp) return
-    if (Array.isArray(mcp.data) && mcp.data.every(isV2Summary)) {
-      hydratedSlugRef.current = null
-      setMcpApps(
-        mcp.data.map((entry) => toViewItem(entry.app, entry.deployments, entry.lastActivityAt)),
-      )
+    const d = mcp?.data
+    if (!d) return
+    if (Array.isArray(d) && d.every(isMcpSummary)) {
+      hydratedRef.current = null
+      setMcpApps(d.map((e) => toViewItem(e.app, e.deployments, e.lastActivityAt)))
       setMcpDetail(null)
-    } else if (isV2Summary(mcp.data)) {
-      const app = toViewItem(mcp.data.app, mcp.data.deployments, mcp.data.lastActivityAt)
-      hydratedSlugRef.current = app.slug
-      setMcpDetail({ app, deployments: mcp.data.deployments, deploymentsLoaded: true })
+    } else if (isMcpSummary(d)) {
+      const app = toViewItem(d.app, d.deployments, d.lastActivityAt)
+      hydratedRef.current = app.slug
+      setMcpDetail({ app, deployments: d.deployments, loaded: true })
       setMcpApps((prev) =>
-        prev ? prev.map((item) => (item._id === app._id ? { ...item, ...app } : item)) : prev,
+        prev ? prev.map((x) => (x._id === app._id ? { ...x, ...app } : x)) : prev,
       )
-    } else if (isV2App(mcp.data)) {
-      const app = toViewItem(mcp.data)
-      const needsHydrate = hydratedSlugRef.current !== app.slug
+    } else if (isMcpApp(d)) {
+      const app = toViewItem(d)
+      const hydrate = hydratedRef.current !== app.slug
       setMcpDetail((prev) =>
-        prev?.app._id === app._id && prev.deploymentsLoaded
-          ? { app, deployments: prev.deployments, deploymentsLoaded: true }
-          : { app, deployments: [], deploymentsLoaded: !needsHydrate },
+        prev?.app._id === app._id && prev.loaded
+          ? { app, deployments: prev.deployments, loaded: true }
+          : { app, deployments: [], loaded: !hydrate },
       )
-      if (needsHydrate) {
-        hydratedSlugRef.current = app.slug
-        const markLoaded = () =>
-          setMcpDetail((prev) =>
-            prev?.app._id === app._id ? { ...prev, deploymentsLoaded: true } : prev,
-          )
+      if (hydrate) {
+        hydratedRef.current = app.slug
+        const done = () =>
+          setMcpDetail((prev) => (prev?.app._id === app._id ? { ...prev, loaded: true } : prev))
         void mcp
           .callTool('apps_getBySlug', { slug: app.slug })
-          .then((res) => {
-            if (!isV2Summary(res)) markLoaded()
-          })
-          .catch(markLoaded)
+          .then((r) => !isMcpSummary(r) && done())
+          .catch(done)
       }
     }
   }, [mcp?.data])
 
-  const apps = (appsProp ?? mcpApps ?? []) as readonly T[]
-  const loading = appsProp !== undefined ? loadingProp : Boolean(mcp && !mcp.isConnected)
-  const compact = compactProp ?? Boolean(mcp)
-  const handleSelectApp =
-    onSelectApp ??
-    (mcp ? (app: T) => void mcp.callTool('apps_getBySlug', { slug: app.slug }) : undefined)
+  const apps = (p.apps ?? mcpApps ?? []) as readonly T[]
+  const loading = p.apps !== undefined ? Boolean(p.loading) : Boolean(mcp && !mcp.isConnected)
+  const compact = p.compact ?? Boolean(mcp)
+  const selectApp =
+    p.onSelectApp ??
+    (mcp ? (a: T) => void mcp.callTool('apps_getBySlug', { slug: a.slug }) : undefined)
+  const isStore = currentPlatform === 'ios' || currentPlatform === 'android'
 
-  const filteredApps = useMemo(() => {
+  const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return apps
       .filter(
-        (app) =>
-          (!q || app.name.toLowerCase().includes(q) || app.slug.toLowerCase().includes(q)) &&
-          (platformFilter === 'all' || app.platforms.includes(platformFilter)),
+        (a) =>
+          (!q || a.name.toLowerCase().includes(q) || a.slug.toLowerCase().includes(q)) &&
+          (platFilter === 'all' || a.platforms.includes(platFilter)),
       )
       .sort((a, b) => (b.lastActivityAt ?? b._creationTime) - (a.lastActivityAt ?? a._creationTime))
-  }, [apps, platformFilter, query])
-
-  const availableExtraFilters = useMemo(
+  }, [apps, platFilter, query])
+  const extraFilters = useMemo(
     () => DEV_PLATFORM_OPTIONS.filter((f) => apps.some((a) => a.platforms.includes(f.key))),
     [apps],
   )
 
-  if (mcp && mcpDetail) {
+  if (mcp && mcpDetail)
     return (
       <InlineAppDetail
         detail={mcpDetail}
@@ -332,84 +248,58 @@ export function AppsListView<T extends AppsListViewItem>({
         onOpenUrl={mcp.openLink}
       />
     )
-  }
 
   return (
     <main
       className={cn(
-        '@container mx-auto flex w-full flex-col box-border',
+        '@container mx-auto box-border flex w-full flex-col',
         compact
           ? 'max-w-full gap-3 p-3'
-          : currentPlatform === 'android'
-            ? 'max-w-[780px] gap-4 p-4 pb-[calc(24px+env(safe-area-inset-bottom,0px))] md:pb-10'
-            : 'max-w-[780px] gap-4 p-4 pb-[calc(96px+env(safe-area-inset-bottom,0px))] md:pb-10',
+          : cn(
+              'max-w-[780px] gap-4 p-4 md:pb-10',
+              currentPlatform === 'android'
+                ? 'pb-[calc(24px+env(safe-area-inset-bottom,0px))]'
+                : 'pb-[calc(96px+env(safe-area-inset-bottom,0px))]',
+            ),
       )}
     >
-      {mcp?.error ? (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2.5 rounded-[14px] bg-ds-error-soft px-3 py-2.5 text-[13px] text-ds-error"
-        >
-          {mcp.error}
-        </div>
-      ) : null}
+      {mcp?.error ? <AlertBox>{mcp.error}</AlertBox> : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex min-h-9 min-w-[140px] flex-[1_1_160px] items-center gap-2 rounded-lg border border-ds-border-strong bg-ds-surface px-3 box-border">
-          <Glyph name="search" size={16} color="var(--ds-ink-muted)" />
-          {renderSearchInput ? (
-            renderSearchInput({ value: query, onChange: setQuery })
-          ) : (
-            <input
-              type="text"
-              size={1}
-              aria-label="Search apps"
-              placeholder="Search apps"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="min-h-9 w-full min-w-0 flex-1 border-0 bg-transparent font-sans text-[13px] text-ds-ink caret-ds-ink focus:outline-none"
-            />
-          )}
-          {query ? (
-            <button
-              type="button"
-              className={cn(
-                BTN_BASE,
-                'h-7 w-7 rounded-md border-0 bg-transparent text-ds-ink-muted hover:text-ds-ink',
-              )}
-              aria-label="Clear search"
-              onClick={() => setQuery('')}
-            >
-              <Glyph name="close" size={14} />
-            </button>
-          ) : currentPlatform === 'macos' || currentPlatform === 'web' ? (
-            <kbd
-              className="hidden min-[720px]:inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded border border-ds-border bg-ds-surface-2 px-1 font-mono text-[11px] leading-none text-ds-ink-muted"
-              aria-hidden="true"
-            >
-              ⌘K
-            </kbd>
-          ) : null}
-        </div>
-
+        <SearchBox
+          value={query}
+          onChange={setQuery}
+          placeholder="Search apps"
+          ariaLabel="Search apps"
+          iconSize={16}
+          className="min-h-9 min-w-[140px] flex-[1_1_160px] border-ds-border-strong bg-ds-surface"
+          inputCls="text-[13px] text-ds-ink caret-ds-ink"
+          renderInput={p.renderSearchInput}
+          trailing={
+            currentPlatform === 'macos' || currentPlatform === 'web' ? (
+              <kbd className={KBD} aria-hidden="true">
+                ⌘K
+              </kbd>
+            ) : null
+          }
+        />
         <PlatformFilterDropdown
-          value={platformFilter}
-          extraOptions={availableExtraFilters}
-          onChange={(next) => {
-            onSelectionFeedback?.()
-            setPlatformFilter(next)
+          value={platFilter}
+          extraOptions={extraFilters}
+          onChange={(n) => {
+            p.onSelectionFeedback?.()
+            setPlatFilter(n)
           }}
         />
-
-        {onCreateApp ? (
-          <button
-            type="button"
-            className={cn(PRIMARY_PILL, 'gap-1.5 px-3')}
+        {p.onCreateApp ? (
+          <ActionBtn
+            variant="default"
+            icon="plus"
+            iconSize={16}
+            className="px-3"
             aria-label="Create new app"
-            onClick={onCreateApp}
-          >
-            <Glyph name="plus" size={16} />
-          </button>
+            onClick={p.onCreateApp}
+          />
         ) : null}
       </div>
 
@@ -419,23 +309,23 @@ export function AppsListView<T extends AppsListViewItem>({
           role="status"
           aria-label="Loading apps"
         >
-          {loadingSlot ? (
-            <div className="flex justify-center p-9">{loadingSlot}</div>
+          {p.loadingSlot ? (
+            <div className="flex justify-center p-9">{p.loadingSlot}</div>
           ) : (
             [0, 1, 2].map((i) => (
-              <div key={i} className={cn(ROW_CLASS, 'pointer-events-none px-2 py-3')}>
+              <div key={i} className={cn(ROW, 'pointer-events-none px-2 py-3')}>
                 <div className="flex items-center gap-3">
-                  <div className="h-[38px] w-[38px] animate-pulse rounded-[11px] bg-ds-surface-2 motion-reduce:animate-none" />
+                  <div className={cn(SKEL, 'h-[38px] w-[38px] rounded-[11px]')} />
                   <div className="flex flex-col gap-1.5">
-                    <div className="h-[13px] w-[124px] animate-pulse rounded-lg bg-ds-surface-2 motion-reduce:animate-none" />
-                    <div className="h-2.5 w-16 animate-pulse rounded-lg bg-ds-surface-2 motion-reduce:animate-none" />
+                    <div className={cn(SKEL, 'h-[13px] w-[124px]')} />
+                    <div className={cn(SKEL, 'h-2.5 w-16')} />
                   </div>
                 </div>
               </div>
             ))
           )}
         </div>
-      ) : !filteredApps.length ? (
+      ) : !filtered.length ? (
         <div
           className={cn(
             'flex flex-col items-center gap-3 rounded-xl bg-ds-surface-2 text-center',
@@ -446,129 +336,122 @@ export function AppsListView<T extends AppsListViewItem>({
           <div className="text-[15px] font-semibold text-ds-ink">
             {apps.length === 0 ? 'No apps yet' : 'No matching apps'}
           </div>
-          {onCreateApp || onBuildInChat ? (
+          {p.onCreateApp || p.onBuildInChat ? (
             <div className="flex items-center gap-2">
-              {onCreateApp ? (
-                <button type="button" className={PRIMARY_PILL} onClick={onCreateApp}>
-                  <Glyph name="plus" size={14} />
-                  <span>New app</span>
-                </button>
+              {p.onCreateApp ? (
+                <ActionBtn variant="default" icon="plus" className="px-4" onClick={p.onCreateApp}>
+                  New app
+                </ActionBtn>
               ) : null}
-              {onBuildInChat ? (
-                <button type="button" className={SECONDARY_PILL} onClick={onBuildInChat}>
-                  <Glyph name="chat" size={14} />
-                  <span>Chat</span>
-                </button>
+              {p.onBuildInChat ? (
+                <ActionBtn
+                  variant="secondary"
+                  icon="chat"
+                  className="px-3"
+                  onClick={p.onBuildInChat}
+                >
+                  Chat
+                </ActionBtn>
               ) : null}
             </div>
           ) : null}
         </div>
       ) : (
         <div className="flex w-full flex-col border-t border-ds-border">
-          {filteredApps.map((app) => {
-            const issue = itemIssue(app.deployments)
-            const selected = selectedSlug === app._id || selectedSlug === app.slug
-            const isStoreMobile = currentPlatform === 'ios' || currentPlatform === 'android'
-            const rowPlatforms = orderedAppPlatforms(app.platforms, app.deployments).filter(
-              (plat) => !(isStoreMobile && plat === 'macos'),
+          {filtered.map((app) => {
+            const building = app.deployments?.some(
+              (d) => d.status === 'building' || d.status === 'pending',
             )
-            const handlePlatPress = (plat: PlatformKey) => {
-              onSelectionFeedback?.()
-              if (onPlatformClick) return onPlatformClick(app, plat)
-              const dep = app.deployments?.find((d) => d.platform === plat)
-              const url = dep?.url ?? (plat === 'web' ? app.url : undefined)
-              if (url && (onOpenUrl || mcp?.openLink)) (onOpenUrl ?? mcp!.openLink)(url)
-              else handleSelectApp?.(app)
+            const selected = p.selectedSlug === app._id || p.selectedSlug === app.slug
+            const rowPlats = orderedAppPlatforms(app.platforms, app.deployments).filter(
+              (k) => !(isStore && k === 'macos'),
+            )
+            const onPlat = (plat: PlatformKey) => {
+              p.onSelectionFeedback?.()
+              if (p.onPlatformClick) return p.onPlatformClick(app, plat)
+              const url =
+                app.deployments?.find((d) => d.platform === plat)?.url ??
+                (plat === 'web' ? app.url : undefined)
+              if (url && (p.onOpenUrl || mcp?.openLink)) (p.onOpenUrl ?? mcp!.openLink)(url)
+              else selectApp?.(app)
             }
             const rowNode = (
               <div
                 key={app._id}
                 className={cn(
-                  ROW_CLASS,
+                  ROW,
                   selected ? 'rounded-xl bg-ds-selected px-2.5 py-3' : 'px-1.5 py-3',
                 )}
               >
                 <button
                   type="button"
-                  className={cn(
-                    'absolute inset-0 h-full w-full cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus',
-                    selected && 'rounded-xl',
-                  )}
+                  className={cn(ROW_HIT, selected && 'rounded-xl')}
                   aria-label={`Open ${app.name} details`}
                   onClick={() => {
-                    onSelectionFeedback?.()
-                    handleSelectApp?.(app)
+                    p.onSelectionFeedback?.()
+                    selectApp?.(app)
                   }}
                 />
-                <div className="pointer-events-none relative z-[1] flex min-w-0 flex-[1_1_180px] flex-row items-center justify-start gap-3 text-start">
-                  {renderCover ? (
-                    renderCover(app)
+                <div className="pointer-events-none relative z-[1] flex min-w-0 flex-[1_1_180px] items-center gap-3 text-start">
+                  {p.renderCover ? (
+                    p.renderCover(app)
                   ) : (
                     <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={40} />
                   )}
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="min-w-0 truncate text-[15px] font-medium text-ds-ink">
-                        {app.name}
-                      </span>
-                      {app.access === 'read' ? (
-                        <span className="inline-flex h-[22px] shrink-0 items-center whitespace-nowrap rounded-full border border-ds-border bg-ds-surface-2 px-2 text-[11px] font-medium text-ds-ink-secondary">
-                          Read only
+                  <MetaStack
+                    title={
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 truncate text-[15px] font-medium text-ds-ink">
+                          {app.name}
                         </span>
-                      ) : app.access === 'write' ? (
-                        <span className="inline-flex h-[22px] shrink-0 items-center whitespace-nowrap rounded-full bg-ds-blue-soft px-2 text-[11px] font-medium text-ds-blue">
-                          Collaborator
-                        </span>
-                      ) : null}
-                    </div>
-                    <span className="text-xs tabular-nums text-ds-ink-muted">
-                      {formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
-                    </span>
-                  </div>
+                        {app.access === 'read' ? (
+                          <span className="inline-flex items-center rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
+                            Read only
+                          </span>
+                        ) : app.access === 'write' ? (
+                          <span className="inline-flex items-center rounded-full bg-info/15 px-2 py-0.5 text-[11px] font-medium text-info">
+                            Collaborator
+                          </span>
+                        ) : null}
+                      </div>
+                    }
+                    sub={formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
+                    subCls="text-ds-ink-muted tabular-nums"
+                  />
                 </div>
-
-                <div className="pointer-events-none relative z-[1] flex flex-[0_0_100%] @[520px]:flex-[0_1_auto] flex-row items-center justify-start @[520px]:justify-end gap-1 ps-[52px] @[520px]:ps-0 box-border">
+                <div className="pointer-events-none relative z-[1] box-border flex flex-[0_0_100%] items-center justify-start gap-1 ps-[52px] @[520px]:flex-[0_1_auto] @[520px]:justify-end @[520px]:ps-0">
                   <div
                     role="group"
                     aria-label={`${app.name} platforms`}
-                    className="flex flex-row flex-wrap items-center justify-start @[520px]:justify-end gap-1"
+                    className="flex flex-wrap items-center justify-start gap-1 @[520px]:justify-end"
                   >
-                    {rowPlatforms.map((plat) => {
-                      const dep = app.deployments?.find((d) => d.platform === plat)
-                      const platLabel = PLATFORM_DISPLAY_NAMES[plat] ?? plat
-                      return (
-                        <button
-                          key={plat}
-                          type="button"
-                          className={cn(
-                            BTN_BASE,
-                            'pointer-events-auto h-10 w-10 min-h-10 min-w-10 sm:h-8 sm:w-8 sm:min-h-8 sm:min-w-8 rounded-lg border border-transparent bg-transparent text-ds-ink-secondary hover:border-ds-border hover:bg-ds-hover hover:text-ds-ink',
-                          )}
-                          aria-label={
-                            isStoreMobile
-                              ? `Open ${app.name} on ${platLabel}`
-                              : `Install or open ${app.name} on ${platLabel}`
-                          }
-                          onClick={() => handlePlatPress(plat)}
-                        >
-                          <PlatformStatusGlyph platform={plat} status={dep?.status} size={22} />
-                        </button>
-                      )
-                    })}
+                    {rowPlats.map((plat) => (
+                      <button
+                        key={plat}
+                        type="button"
+                        className={PLAT_BTN}
+                        aria-label={`${isStore ? 'Open' : 'Install or open'} ${app.name} on ${PLATFORM_DISPLAY_NAMES[plat] ?? plat}`}
+                        onClick={() => onPlat(plat)}
+                      >
+                        <PlatformStatusGlyph
+                          platform={plat}
+                          status={app.deployments?.find((d) => d.platform === plat)?.status}
+                          size={22}
+                        />
+                      </button>
+                    ))}
                   </div>
-                  {issue === 'building' && rowPlatforms.length === 0 ? (
-                    <DisposablInlineLoader />
-                  ) : null}
+                  {building && !rowPlats.length ? <DisposablInlineLoader /> : null}
                   <span
                     aria-hidden="true"
-                    className="hidden @[520px]:inline-flex w-5 shrink-0 items-center justify-center text-ds-ink-muted"
+                    className="hidden w-5 shrink-0 items-center justify-center text-ds-ink-muted @[520px]:inline-flex"
                   >
                     <Glyph name="chevron-right" size={14} />
                   </span>
                 </div>
               </div>
             )
-            return renderRowWrapper ? renderRowWrapper(app, rowNode) : rowNode
+            return p.renderRowWrapper ? p.renderRowWrapper(app, rowNode) : rowNode
           })}
         </div>
       )}

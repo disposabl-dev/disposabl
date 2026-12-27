@@ -8,9 +8,12 @@ import {
 } from 'one'
 import { Button, SafeArea, Scroll } from 'one/ui'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { project } from '../../lib/features'
-import { DisposablMark } from '../design/Brand'
-import { SHOWCASE_SLIDES, WelcomeShowcaseCard } from './WelcomeShowcase'
+import {
+  SHOWCASE_SLIDES,
+  WelcomeBrandHeader,
+  WelcomeHeading,
+  WelcomeShowcaseCard,
+} from './WelcomeShowcase'
 
 export function Welcome({
   onContinue,
@@ -21,13 +24,13 @@ export function Welcome({
   paused?: boolean
   haptics: boolean
 }) {
-  const { width: screenWidth, height } = useWindowSize()
+  const { width: sw, height } = useWindowSize()
   const { left, right } = useSafeAreaInsets()
-  const width = screenWidth - left - right
+  const width = sw - left - right
   const reduced = useReducedMotion()
   const { value: scheme } = useUserScheme()
   const appState = useSyncExternalStore(One.AppState.subscribe, One.AppState.current)
-  const suspended = paused || appState !== 'active'
+  const suspended = Boolean(paused) || appState !== 'active'
   const [index, setIndex] = useState(0)
   const scroll = useRef<ScrollHandle>(null)
   const selected = useRef(0)
@@ -46,16 +49,11 @@ export function Welcome({
     scroll.current?.scrollTo({ x: selected.current * stride, y: 0, animated: false })
   }, [stride, suspended, reduced])
 
-  function selectCard(next: number) {
+  const selectCard = (next: number) => {
     if (next === selected.current) return
     selected.current = next
     setIndex(next)
     if (haptics) One.Haptics.selection()
-  }
-
-  function proceed() {
-    if (haptics) One.Haptics.impact('light')
-    onContinue()
   }
 
   return (
@@ -64,18 +62,8 @@ export function Welcome({
       aria-hidden={paused}
       className={`mobile-${scheme} scheme-${scheme} flex flex-1 flex-col items-center justify-between gap-4 overflow-hidden bg-background font-sans text-foreground`}
     >
-      <header className="box-border flex w-full flex-row items-center justify-between gap-3 px-5">
-        <div className="inline-flex flex-row items-center gap-2 text-base font-semibold text-foreground">
-          <DisposablMark size={24} />
-          <strong>{project.name}</strong>
-        </div>
-      </header>
-
-      <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-5">
-        <h1 className="m-0 max-w-[18ch] px-6 text-center text-[28px] leading-[1.15] font-medium tracking-[-0.02em] text-foreground">
-          Build native apps from one prompt
-        </h1>
-
+      <WelcomeBrandHeader className="box-border flex w-full flex-row items-center justify-between gap-3 px-5" />
+      <WelcomeHeading maxW="max-w-[18ch]">
         <div style={{ height: cardHeight, width: '100%' }}>
           <Scroll
             ref={scroll}
@@ -86,9 +74,7 @@ export function Welcome({
             deceleration="fast"
             onScroll={({ offset, userInitiated, phase }) => {
               if (suspended) return
-              if (userInitiated || phase === 'drag-start') {
-                swiping.current = true
-              }
+              if (userInitiated || phase === 'drag-start') swiping.current = true
               if (!swiping.current) return
               selectCard(
                 Math.max(0, Math.min(SHOWCASE_SLIDES.length - 1, Math.round(offset.x / stride))),
@@ -118,7 +104,6 @@ export function Welcome({
             </div>
           </Scroll>
         </div>
-
         <div className="flex flex-row items-center gap-2" aria-hidden="true">
           {SHOWCASE_SLIDES.map((slide, i) => (
             <span
@@ -131,12 +116,14 @@ export function Welcome({
             />
           ))}
         </div>
-      </div>
-
+      </WelcomeHeading>
       <div className="box-border flex w-full max-w-[400px] flex-col items-center gap-2 px-5 text-center">
         <Button
           className="inline-flex min-h-12 w-full flex-row items-center justify-center gap-2 rounded-xl border-0 bg-brand text-base font-medium text-brand-foreground"
-          onClick={proceed}
+          onClick={() => {
+            if (haptics) One.Haptics.impact('light')
+            onContinue()
+          }}
         >
           Continue
         </Button>

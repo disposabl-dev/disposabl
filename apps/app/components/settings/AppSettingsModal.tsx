@@ -1,5 +1,6 @@
 import { useAction, useQuery } from 'convex/react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Badge, Switch } from '@disposabl/kit/client/ui'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
 import { hapticNotification, hapticSelection } from '../../lib/native'
@@ -14,7 +15,7 @@ import {
   emptyGoogleDraft,
   type GoogleAuthDraft,
 } from '../shared/AuthProviderEditor'
-import { ModalShell } from '../shared/ModalShell'
+import { ModalShell, type AppModalProps } from '../shared/ModalShell'
 import {
   ActionBtn,
   ChipGroup,
@@ -23,6 +24,7 @@ import {
   ErrorText,
   IconBtn,
   INPUT_CLS,
+  MetaStack,
   SettingGroup,
   SettingRow,
   TextField,
@@ -31,7 +33,6 @@ import {
   useIsLiveApp,
 } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Badge, Switch } from '@disposabl/kit/client/ui'
 import { Segmented } from '../ui/segmented'
 import { AppNotificationsTab } from './AppNotificationsTab'
 
@@ -68,12 +69,37 @@ function buildGooglePatch(
     )
   return {
     googleAuth: {
-      ...(cid ? { clientId: cid } : {}),
-      ...(sec ? { clientSecret: sec } : {}),
-      ...(js ? { clientSecretJson: js } : {}),
+      ...(cid && { clientId: cid }),
+      ...(sec && { clientSecret: sec }),
+      ...(js && { clientSecretJson: js }),
     },
   }
 }
+
+const InlinePrompt = (p: {
+  note: string
+  cta: string
+  disabled?: boolean
+  onClick: () => void
+}) => (
+  <div className="flex items-center justify-between gap-2.5">
+    <span className="text-xs text-muted-foreground">{p.note}</span>
+    <ActionBtn variant="default" disabled={p.disabled} onClick={p.onClick}>
+      {p.cta}
+    </ActionBtn>
+  </div>
+)
+
+const SecretList = <T extends { _id: string; name: string; target: string }>(p: {
+  items: readonly T[]
+  trailing: (s: T) => ReactNode
+}) => (
+  <SettingGroup>
+    {p.items.map((s) => (
+      <SettingRow key={s._id} title={s.name} subtitle={s.target} mono trailing={p.trailing(s)} />
+    ))}
+  </SettingGroup>
+)
 
 function AppSettingsContent(p: {
   app: AppItem
@@ -83,10 +109,17 @@ function AppSettingsContent(p: {
 }) {
   const { openConnectionsModal, openDomainsSheet, showToast } = useWorkspaceActions()
   const copy = useCopyToast()
-  const { isBusy, errs, setErr, run } = useBusyTask<'apple' | 'google' | 'secret'>()
+  const {
+    isBusy,
+    anyBusy: appBusy,
+    errs,
+    setErr,
+    run,
+  } = useBusyTask<'apple' | 'google' | 'secret'>()
   const { app, live } = p
   const appId = app._id as Id<'apps'>
   const liveMode = Boolean(live)
+  const cleanSlug = app.slug.replace(/[^a-z0-9]/gi, '')
 
   const origin0 = app.url ?? `https://${app.slug}.disposabl.xyz`
   const callbacks = live?.appConn.callbacks ?? {
@@ -127,29 +160,19 @@ function AppSettingsContent(p: {
   const [sVal, setSVal] = useState('')
   const [sTarget, setSTarget] = useState<SecretTarget>('convex')
   const [showSys, setShowSys] = useState(false)
-  const [activeOp, setActiveOp] = useState<'apple' | 'google' | 'secret' | 'sync' | null>(null)
-  const appBusy = isBusy('app')
 
   const runLive = (
     op: 'apple' | 'google' | 'secret' | 'sync',
     fn: () => Promise<void>,
     slot?: 'apple' | 'google' | 'secret',
-  ) =>
-    live
-      ? run(
-          'app',
-          async () => {
-            setActiveOp(op)
-            try {
-              await fn()
-            } finally {
-              setActiveOp(null)
-            }
-          },
-          { slot },
-        )
-      : Promise.resolve(false)
-
+  ) => (live && !appBusy ? run(op, fn, { slot }) : Promise.resolve(false))
+  const syncToast = (name: string, enabled: boolean, count?: number) => {
+    hapticNotification('success')
+    showToast(
+      enabled ? `${name} synced (${count ?? 0} vars)` : `${name} disabled on Convex`,
+      'success',
+    )
+  }
   const toggleApple = (enabled: boolean) =>
     void runLive(
       'apple',
@@ -160,30 +183,25 @@ function AppSettingsContent(p: {
         const res = await live!.setAppConn({
           appId,
           appleAuthDisabled: !enabled,
-          ...(enabled && sid && sid !== appleCfg?.servicesId
-            ? { appleAuth: { servicesId: sid } }
-            : {}),
+          ...(enabled && sid && sid !== appleCfg?.servicesId && { appleAuth: { servicesId: sid } }),
           sync: true,
         })
-        hapticNotification('success')
-        showToast(
-          enabled
-            ? `Apple Sign-In synced (${res.synced?.convexSynced.length ?? 0} vars)`
-            : 'Apple Sign-In disabled on Convex',
-          'success',
-        )
+        syncToast('Apple Sign-In', enabled, res.synced?.convexSynced.length)
       },
       'apple',
     )
-
   const toggleGoogle = (enabled: boolean) =>
     runLive(
       'google',
       async () => {
         setGoogleDraft((d) => (d.parseErr ? { ...d, parseErr: null } : d))
-        const activeDraft = gMode === 'custom' ? buildGooglePayload(googleDraft) : undefined
         const patch = enabled
-          ? buildGooglePatch(gMode, Boolean(googleAcct), googleCfg, activeDraft)
+          ? buildGooglePatch(
+              gMode,
+              Boolean(googleAcct),
+              googleCfg,
+              gMode === 'custom' ? buildGooglePayload(googleDraft) : undefined,
+            )
           : {}
         const res = await live!.setAppConn({
           appId,
@@ -192,17 +210,10 @@ function AppSettingsContent(p: {
           sync: true,
         })
         if (enabled) setGoogleDraft(clearGoogleSecret)
-        hapticNotification('success')
-        showToast(
-          enabled
-            ? `Google Sign-In synced (${res.synced?.convexSynced.length ?? 0} vars)`
-            : 'Google Sign-In disabled on Convex',
-          'success',
-        )
+        syncToast('Google Sign-In', enabled, res.synced?.convexSynced.length)
       },
       'google',
     )
-
   const addSecret = () => {
     const name = sName.trim().toUpperCase()
     if (!name || !sVal) return setErr('secret', 'Enter both a secret name and value.')
@@ -217,6 +228,10 @@ function AppSettingsContent(p: {
       },
       'secret',
     )
+  }
+  const navClose = (fn: () => void) => () => {
+    p.onClose()
+    fn()
   }
 
   return (
@@ -245,7 +260,7 @@ function AppSettingsContent(p: {
           </span>
           <SettingGroup>
             <SettingRow
-              icon={<PlatformIcon platform="ios" size={18} monochrome />}
+              icon={<PlatformIcon platform="ios" size={18} />}
               title="Sign in with Apple"
               subtitle={
                 appleCfg?.source === 'app'
@@ -264,21 +279,11 @@ function AppSettingsContent(p: {
               }
             >
               {!appleAcct && appleCfg?.source !== 'app' ? (
-                <div className="flex items-center justify-between gap-2.5">
-                  <span className="text-xs text-muted-foreground">
-                    Save your Team ID and .p8 key once in Account Connections to reuse across every
-                    app.
-                  </span>
-                  <ActionBtn
-                    variant="default"
-                    onClick={() => {
-                      p.onClose()
-                      openConnectionsModal('apple')
-                    }}
-                  >
-                    Connect Apple
-                  </ActionBtn>
-                </div>
+                <InlinePrompt
+                  note="Save your Team ID and .p8 key once in Account Connections to reuse across every app."
+                  cta="Connect Apple"
+                  onClick={navClose(() => openConnectionsModal('apple'))}
+                />
               ) : (
                 <>
                   <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
@@ -287,7 +292,7 @@ function AppSettingsContent(p: {
                       <input
                         type="text"
                         className={`${INPUT_CLS} flex-1`}
-                        placeholder={`dev.${app.slug.replace(/[^a-z0-9]/gi, '')}.auth`}
+                        placeholder={`dev.${cleanSlug}.auth`}
                         autoCapitalize="none"
                         value={appleSvcId}
                         onChange={(e) => setAppleSvcId(e.target.value)}
@@ -297,7 +302,7 @@ function AppSettingsContent(p: {
                         disabled={!liveMode || appBusy}
                         onClick={() => toggleApple(true)}
                       >
-                        {appBusy && activeOp === 'apple' ? 'Syncing…' : 'Sync'}
+                        {isBusy('apple') ? 'Syncing…' : 'Sync'}
                       </ActionBtn>
                     </div>
                   </div>
@@ -348,30 +353,20 @@ function AppSettingsContent(p: {
                 }}
               />
               {gMode === 'account' ? (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    {googleAcct
+                <InlinePrompt
+                  note={
+                    googleAcct
                       ? 'Reuses your saved account Google OAuth client.'
-                      : 'No account Google OAuth saved yet.'}
-                  </span>
-                  <ActionBtn
-                    variant="default"
-                    disabled={Boolean(googleAcct) && (!liveMode || appBusy)}
-                    onClick={() => {
-                      if (googleAcct) void toggleGoogle(true)
-                      else {
-                        p.onClose()
-                        openConnectionsModal('google')
-                      }
-                    }}
-                  >
-                    {googleAcct
-                      ? appBusy && activeOp === 'google'
-                        ? 'Syncing…'
-                        : 'Sync'
-                      : 'Connect Google'}
-                  </ActionBtn>
-                </div>
+                      : 'No account Google OAuth saved yet.'
+                  }
+                  cta={googleAcct ? (isBusy('google') ? 'Syncing…' : 'Sync') : 'Connect Google'}
+                  disabled={Boolean(googleAcct) && (!liveMode || appBusy)}
+                  onClick={() =>
+                    googleAcct
+                      ? void toggleGoogle(true)
+                      : navClose(() => openConnectionsModal('google'))()
+                  }
+                />
               ) : (
                 <AuthProviderEditor
                   provider="google"
@@ -383,7 +378,7 @@ function AppSettingsContent(p: {
                   saveLabel="Save & Sync Google"
                   savingLabel="Syncing…"
                   disabled={!liveMode || appBusy}
-                  busy={appBusy && activeOp === 'google'}
+                  busy={isBusy('google')}
                   error={errs.google}
                   onSave={() => toggleGoogle(true)}
                 />
@@ -406,6 +401,7 @@ function AppSettingsContent(p: {
               Encrypted at rest with per-app keys and synced automatically.
             </span>
             <ActionBtn
+              icon="refresh"
               disabled={!liveMode || appBusy}
               onClick={() =>
                 void runLive('sync', async () => {
@@ -420,8 +416,7 @@ function AppSettingsContent(p: {
                 })
               }
             >
-              <Glyph name="refresh" size={13} />
-              {appBusy && activeOp === 'sync' ? 'Syncing…' : 'Sync all'}
+              {isBusy('sync') ? 'Syncing…' : 'Sync all'}
             </ActionBtn>
           </div>
           <SettingGroup className="bg-muted p-3.5">
@@ -455,42 +450,35 @@ function AppSettingsContent(p: {
                   disabled={!liveMode || appBusy || !sName.trim() || !sVal}
                   onClick={addSecret}
                 >
-                  {appBusy && activeOp === 'secret' ? 'Saving…' : 'Save & Sync'}
+                  {isBusy('secret') ? 'Saving…' : 'Save & Sync'}
                 </ActionBtn>
               </div>
               <ErrorText error={errs.secret} />
             </div>
           </SettingGroup>
           {customSecrets.length > 0 ? (
-            <SettingGroup>
-              {customSecrets.map((s) => (
-                <SettingRow
-                  key={s._id}
-                  title={s.name}
-                  subtitle={s.target}
-                  mono
-                  trailing={
-                    <IconBtn
-                      icon="trash"
-                      danger
-                      label={`Remove ${s.name}`}
-                      disabled={!liveMode || appBusy}
-                      onClick={() =>
-                        void runLive(
-                          'secret',
-                          async () => {
-                            await live!.removeSecret({ appId, name: s.name, syncRemote: true })
-                            hapticSelection()
-                            showToast(`${s.name} removed`, 'neutral')
-                          },
-                          'secret',
-                        )
-                      }
-                    />
+            <SecretList
+              items={customSecrets}
+              trailing={(s) => (
+                <IconBtn
+                  icon="trash"
+                  danger
+                  label={`Remove ${s.name}`}
+                  disabled={!liveMode || appBusy}
+                  onClick={() =>
+                    void runLive(
+                      'secret',
+                      async () => {
+                        await live!.removeSecret({ appId, name: s.name, syncRemote: true })
+                        hapticSelection()
+                        showToast(`${s.name} removed`, 'neutral')
+                      },
+                      'secret',
+                    )
                   }
                 />
-              ))}
-            </SettingGroup>
+              )}
+            />
           ) : (
             <span className="px-1 text-xs text-muted-foreground">No custom secrets added yet.</span>
           )}
@@ -506,17 +494,10 @@ function AppSettingsContent(p: {
                 Managed deploy &amp; auth secrets ({managedSecrets.length})
               </button>
               {showSys ? (
-                <SettingGroup>
-                  {managedSecrets.map((s) => (
-                    <SettingRow
-                      key={s._id}
-                      title={s.name}
-                      subtitle={s.target}
-                      mono
-                      trailing={<Badge variant="secondary">{s.category}</Badge>}
-                    />
-                  ))}
-                </SettingGroup>
+                <SecretList
+                  items={managedSecrets}
+                  trailing={(s) => <Badge variant="secondary">{s.category}</Badge>}
+                />
               ) : null}
             </div>
           ) : null}
@@ -527,36 +508,25 @@ function AppSettingsContent(p: {
         <div className="flex flex-col gap-3.5">
           <SettingGroup className="bg-muted p-3.5">
             <div className="flex flex-col gap-2.5">
-              <CopyRow
-                label="Package name"
-                value={app.packageName ?? `com.app.${app.slug.replace(/[^a-z0-9]/gi, '')}`}
-                onCopy={copy}
-              />
-              <CopyRow
-                label="GitHub repository"
-                value={`${app.githubOwner ?? ''}/${app.githubRepoName ?? app.slug}`}
-                onCopy={copy}
-              />
-              <CopyRow label="OAuth origin" value={oauthOrigin} onCopy={copy} />
+              {(
+                [
+                  ['Package name', app.packageName ?? `com.app.${cleanSlug}`],
+                  [
+                    'GitHub repository',
+                    `${app.githubOwner ?? ''}/${app.githubRepoName ?? app.slug}`,
+                  ],
+                  ['OAuth origin', oauthOrigin],
+                ] as const
+              ).map(([l, v]) => (
+                <CopyRow key={l} label={l} value={v} onCopy={copy} />
+              ))}
             </div>
           </SettingGroup>
           <div className="flex flex-wrap items-center gap-2">
-            <ActionBtn
-              onClick={() => {
-                p.onClose()
-                openDomainsSheet({ app })
-              }}
-            >
-              <Glyph name="globe" size={14} />
+            <ActionBtn icon="globe" onClick={navClose(() => openDomainsSheet({ app }))}>
               Custom domains
             </ActionBtn>
-            <ActionBtn
-              onClick={() => {
-                p.onClose()
-                openConnectionsModal('overview')
-              }}
-            >
-              <Glyph name="plug" size={14} />
+            <ActionBtn icon="plug" onClick={navClose(() => openConnectionsModal('overview'))}>
               Account connections
             </ActionBtn>
           </div>
@@ -607,60 +577,54 @@ function LiveAppSettingsBody(p: { app: AppItem; onClose: () => void; showDangerZ
   )
 }
 
-function AppSettingsBody(p: { app: AppItem; onClose: () => void; showDangerZone?: boolean }) {
-  return useIsLiveApp(p.app) ? (
+const AppSettingsBody = (p: { app: AppItem; onClose: () => void; showDangerZone?: boolean }) =>
+  useIsLiveApp(p.app) ? (
     <LiveAppSettingsBody key={p.app._id} {...p} />
   ) : (
     <AppSettingsContent key={p.app._id} {...p} />
   )
-}
 
-export function AppSettingsWorkspace({
+export const AppSettingsWorkspace = ({
   app,
   hideHeader = false,
 }: {
   app: AppItem
   hideHeader?: boolean
-}) {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background text-foreground">
-      {!hideHeader ? (
-        <header className="flex min-h-14 shrink-0 items-center gap-2.5 border-b border-border px-4 py-3">
-          <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={32} />
-          <div className="flex min-w-0 flex-col gap-0.5">
+}) => (
+  <div className="flex min-h-0 flex-1 flex-col bg-background text-foreground">
+    {!hideHeader ? (
+      <header className="flex min-h-14 shrink-0 items-center gap-2.5 border-b border-border px-4 py-3">
+        <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={32} />
+        <MetaStack
+          title={
             <h1 className="m-0 text-base font-semibold tracking-tight text-foreground">
               Secrets &amp; Settings
             </h1>
-            <span className="truncate text-xs text-muted-foreground">{app.name}</span>
-          </div>
-        </header>
-      ) : null}
-      <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-5 pt-6 pb-12">
-        <AppSettingsBody app={app} onClose={() => {}} showDangerZone />
-      </div>
+          }
+          sub={app.name}
+          subCls="truncate"
+        />
+      </header>
+    ) : null}
+    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-5 pt-6 pb-12">
+      <AppSettingsBody app={app} onClose={() => {}} showDangerZone />
     </div>
-  )
-}
+  </div>
+)
 
-export function AppSettingsModal(p: {
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  app: AppItem
-}) {
-  return (
-    <ModalShell
-      open={p.open}
-      onOpenChange={p.onOpenChange}
-      ariaLabel={`Settings for ${p.app.name}`}
-      title="App Settings"
-      subtitle={p.app.name}
-      leading={<Glyph name="settings" size={16} color="var(--muted-foreground)" />}
-      closeLabel="Close app settings"
-      size="lg"
-      scrollable
-      tall
-    >
-      <AppSettingsBody app={p.app} onClose={() => p.onOpenChange(false)} />
-    </ModalShell>
-  )
-}
+export const AppSettingsModal = (p: AppModalProps) => (
+  <ModalShell
+    open={p.open}
+    onOpenChange={p.onOpenChange}
+    ariaLabel={`Settings for ${p.app.name}`}
+    title="App Settings"
+    subtitle={p.app.name}
+    leading={<Glyph name="settings" size={16} color="var(--muted-foreground)" />}
+    closeLabel="Close app settings"
+    size="lg"
+    scrollable
+    tall
+  >
+    <AppSettingsBody app={p.app} onClose={() => p.onOpenChange(false)} />
+  </ModalShell>
+)

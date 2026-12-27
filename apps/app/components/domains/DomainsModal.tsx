@@ -6,14 +6,41 @@ import { getDemoDomainsPayload, type AppDomainsListPayload } from '../../lib/dom
 import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
 import type { AppItem } from '../../lib/types'
 import { Glyph } from '../design/Icons'
-import { ModalShell } from '../shared/ModalShell'
+import { ModalShell, type AppModalProps } from '../shared/ModalShell'
 import { useIsLiveApp } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
 import { DomainsView } from './DomainsView'
 
-function useCommonDomainActions() {
+function LiveDomainsBody({
+  app,
+  base,
+}: {
+  app: AppItem
+  base: NonNullable<Parameters<typeof DomainsView>[0]['actions']>
+}) {
+  const appId = app._id as Id<'apps'>
+  const data = useQuery(api.domains.index.list, { appId }) as
+    AppDomainsListPayload | null | undefined
+  const search = useAction(api.domains.index.search)
+  const link = useAction(api.domains.index.link)
+  const remove = useAction(api.domains.index.remove)
+  const actions = useMemo(
+    () => ({
+      ...base,
+      search: (query: string) => search({ query }),
+      link: (domain: string) => link({ appId, domain }),
+      remove: (domainId: string, domain: string) =>
+        remove({ appId, domainId: domainId as Id<'domains'>, domain }),
+    }),
+    [appId, base, link, remove, search],
+  )
+  return <DomainsView appName={app.name} appSlug={app.slug} data={data} actions={actions} />
+}
+
+export function DomainsModal({ open, onOpenChange, app }: AppModalProps) {
+  const live = useIsLiveApp(app)
   const { showToast } = useWorkspaceActions()
-  return useMemo(
+  const base = useMemo(
     () => ({
       copyText: async (text: string) => {
         await copyText(text)
@@ -24,49 +51,14 @@ function useCommonDomainActions() {
     }),
     [showToast],
   )
-}
-
-function LiveDomainsBody({
-  app,
-  commonActions,
-}: {
-  app: AppItem
-  commonActions: ReturnType<typeof useCommonDomainActions>
-}) {
-  const appId = app._id as Id<'apps'>
-  const data = useQuery(api.domains.index.list, { appId }) as
-    AppDomainsListPayload | null | undefined
-  const search = useAction(api.domains.index.search)
-  const link = useAction(api.domains.index.link)
-  const remove = useAction(api.domains.index.remove)
-  const actions = useMemo(
-    () => ({
-      ...commonActions,
-      search: (query: string) => search({ query }),
-      link: (domain: string) => link({ appId, domain }),
-      remove: (domainId: string, domain: string) =>
-        remove({ appId, domainId: domainId as Id<'domains'>, domain }),
-    }),
-    [appId, commonActions, link, remove, search],
-  )
-  return <DomainsView appName={app.name} appSlug={app.slug} data={data} actions={actions} />
-}
-
-export function DomainsModal(p: {
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  app: AppItem
-}) {
-  const live = useIsLiveApp(p.app)
-  const commonActions = useCommonDomainActions()
-  if ((p.app.access ?? 'owner') !== 'owner') return null
+  if ((app.access ?? 'owner') !== 'owner') return null
   return (
     <ModalShell
-      open={p.open}
-      onOpenChange={p.onOpenChange}
-      ariaLabel={`Custom domains for ${p.app.name}`}
+      open={open}
+      onOpenChange={onOpenChange}
+      ariaLabel={`Custom domains for ${app.name}`}
       title="Domains"
-      subtitle={p.app.name}
+      subtitle={app.name}
       leading={<Glyph name="globe" size={16} color="var(--muted-foreground)" />}
       closeLabel="Close domains"
       size="md"
@@ -74,13 +66,13 @@ export function DomainsModal(p: {
       tall
     >
       {live ? (
-        <LiveDomainsBody app={p.app} commonActions={commonActions} />
+        <LiveDomainsBody app={app} base={base} />
       ) : (
         <DomainsView
-          appName={p.app.name}
-          appSlug={p.app.slug}
-          data={getDemoDomainsPayload(p.app._id, p.app.slug)}
-          actions={commonActions}
+          appName={app.name}
+          appSlug={app.slug}
+          data={getDemoDomainsPayload(app._id, app.slug)}
+          actions={base}
         />
       )}
     </ModalShell>

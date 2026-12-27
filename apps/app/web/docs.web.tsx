@@ -14,15 +14,10 @@ export async function loader({ path }: LoaderProps) {
   watchFile('../../docs')
   const docs = collectDocs('../..')
   const { page, prev, next } = resolveDocByPath(docs, path)
-  if (!page) {
-    throw new Response('Not Found', { status: 404 })
-  }
-  const isAgentDoc = page.relPath.startsWith('agent/')
+  if (!page) throw new Response('Not Found', { status: 404 })
   const body = rewriteAgentDocLinks(page.body, page.relPath, docs.pages, 'href')
   const markdown = rewriteAgentDocLinks(page.markdown, page.relPath, docs.pages, 'mdHref')
-  const rendered = await renderMarkdown(body, {
-    components: docsMarkdownComponents,
-  })
+  const rendered = await renderMarkdown(body, { components: docsMarkdownComponents })
   return {
     site: {
       appName: docs.appName,
@@ -36,7 +31,9 @@ export async function loader({ path }: LoaderProps) {
       mdHref: page.mdHref,
       title: page.title,
       description: page.description,
-      section: isAgentDoc ? `${page.sectionTitle} · Kit ${kitVersion}` : page.sectionTitle,
+      section: page.relPath.startsWith('agent/')
+        ? `${page.sectionTitle} · Kit ${kitVersion}`
+        : page.sectionTitle,
       badge: page.badge,
       headings:
         rendered.headings.length > 0
@@ -51,8 +48,6 @@ export async function loader({ path }: LoaderProps) {
   }
 }
 
-export default function Route() {
-  return (
-    <DocsRoute data={useLoader(loader)} appName={project.name} logo={<DisposablMark size={24} />} />
-  )
-}
+export default () => (
+  <DocsRoute data={useLoader(loader)} appName={project.name} logo={<DisposablMark size={24} />} />
+)

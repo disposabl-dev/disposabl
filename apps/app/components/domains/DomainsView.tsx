@@ -1,5 +1,6 @@
 import { useMcpApp } from '@disposabl/kit/client/mcp'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import {
   formatDomainPrice,
   type AppDomainItem,
@@ -8,8 +9,8 @@ import {
   type DomainSearchResponse,
 } from '../../lib/domainsData'
 import { settingsErrorMessage } from '../../lib/settingsData'
-import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph } from '../design/Icons'
+import { ActionBtn, AlertBox, IconBtn, MetaStack, StatusDot } from '../shared/Primitives'
 
 type Actions = {
   search?: (q: string) => Promise<DomainSearchResponse>
@@ -25,44 +26,17 @@ type McpData =
   | AppDomainItem
   | { removed: boolean; domain?: string }
 const HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
-const DOT = {
-  emerald: 'bg-success',
-  amber: 'bg-warning',
-  blue: 'bg-info',
-  error: 'bg-destructive',
-  neutral: 'bg-muted-foreground',
-} as const
-const BTN = {
-  p: 'inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-default disabled:opacity-45 sm:min-h-8',
-  s: 'inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-muted px-2.5 text-xs font-medium text-foreground hover:bg-accent disabled:cursor-default disabled:opacity-45 sm:min-h-8',
-  i: 'inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45 sm:h-7 sm:w-7',
-} as const
+const SEARCH_BOX =
+  'flex min-h-11 items-center gap-2 rounded-xl border border-border bg-muted py-1 ps-3 pe-1.5 focus-within:border-input focus-within:bg-card'
+const SEARCH_INP =
+  'min-w-0 flex-1 border-0 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none'
+const SUGGEST_BTN =
+  'inline-flex min-h-11 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent px-0.5 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-45 sm:min-h-7'
+const DOM_BTN =
+  'flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left sm:min-h-9'
+const RM_BTN =
+  'min-h-11 cursor-pointer border-0 bg-transparent px-2 text-xs font-medium text-destructive hover:underline disabled:opacity-45 sm:min-h-7 sm:px-0'
 
-const Dot = (p: { tone: keyof typeof DOT; label?: string }) => (
-  <span
-    className={`h-2 w-2 shrink-0 rounded-full ${DOT[p.tone]}`}
-    aria-label={p.label}
-    aria-hidden={!p.label || undefined}
-  />
-)
-const DomBtn = (p: {
-  k: keyof typeof BTN
-  label?: string
-  disabled?: boolean
-  cls?: string
-  onClick: () => void
-  children: ReactNode
-}) => (
-  <button
-    type="button"
-    className={cn(BTN[p.k], p.cls)}
-    aria-label={p.label}
-    disabled={p.disabled}
-    onClick={p.onClick}
-  >
-    {p.children}
-  </button>
-)
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 const isList = (v: unknown): v is AppDomainsListPayload =>
   isObj(v) && 'appId' in v && Array.isArray(v.domains)
@@ -72,30 +46,26 @@ function parseDomain(raw: string) {
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, '')
-    .split(/[/?#]/, 1)[0]
-    ?.split(':', 1)[0]
+    .split(/[/?#:]/, 1)[0]
     ?.replace(/\.+$/, '')
   if (!s || !HOST_RE.test(s)) return { hostname: null, isSub: false }
-  const labels = s.split('.'),
-    tld = labels[labels.length - 1] ?? ''
+  const labels = s.split('.')
+  const tld = labels[labels.length - 1] ?? ''
   return tld.length < 2 || /^\d+$/.test(tld)
     ? { hostname: null, isSub: false }
     : { hostname: s, isSub: labels.length >= 3 }
 }
 
-function patchRecs(
+const patchRecs = (
   prev: Record<string, DomainDnsRecord[]>,
   host: string,
   recs: DomainDnsRecord[] | null,
-) {
+) => {
   const k = host.toLowerCase()
-  if (!recs) {
-    if (!(k in prev)) return prev
-    const next = { ...prev }
-    delete next[k]
-    return next
-  }
-  return { ...prev, [k]: recs }
+  if (recs) return { ...prev, [k]: recs }
+  if (!(k in prev)) return prev
+  const { [k]: _, ...rest } = prev
+  return rest
 }
 
 export type DomainsViewProps = {
@@ -120,18 +90,16 @@ export function DomainsView(p: DomainsViewProps) {
   } | null>(null)
 
   const applyDomain = (d: AppDomainItem, clear: boolean) => {
-    setLiveRecs((prev) => patchRecs(prev, d.domain, d.status === 'verified' ? null : d.records))
+    const ok = d.status === 'verified'
+    setLiveRecs((prev) => patchRecs(prev, d.domain, ok ? null : d.records))
     if (clear) {
       setSearchRes(null)
       setInput('')
     }
-    setExpandedId(d.status === 'verified' ? null : d.domainId)
+    setExpandedId(ok ? null : d.domainId)
     setNotice({
-      tone: d.status === 'verified' ? 'emerald' : 'amber',
-      text:
-        d.status === 'verified'
-          ? `${d.domain} is verified`
-          : `${d.domain} is unverified — add DNS records below`,
+      tone: ok ? 'emerald' : 'amber',
+      text: ok ? `${d.domain} is verified` : `${d.domain} is unverified — add DNS records below`,
     })
   }
 
@@ -161,7 +129,6 @@ export function DomainsView(p: DomainsViewProps) {
       setNotice({ tone: 'amber', text: `Removed ${d.domain}` })
     }
   }, [mcp?.data])
-
   useEffect(() => {
     if (mcp?.error) setNotice({ tone: 'error', text: mcp.error })
   }, [mcp?.error])
@@ -169,23 +136,20 @@ export function DomainsView(p: DomainsViewProps) {
   const payload = mcp ? mcpList : isList(p.data) ? p.data : null
   const compact = p.compact ?? Boolean(mcp)
   const domains = payload?.domains ?? []
-  const linked = useMemo(() => new Set(domains.map((d) => d.domain.toLowerCase())), [domains])
   const appId = payload?.appId
+  const linked = useMemo(() => new Set(domains.map((d) => d.domain.toLowerCase())), [domains])
   const defaultUrl =
     payload?.defaultUrl ?? (p.appSlug ? `https://${p.appSlug}.disposabl.xyz` : undefined)
   const base = (p.appSlug ?? payload?.appSlug ?? '').replace(/-/g, '')
   const typed = useMemo(() => parseDomain(input), [input])
   const hasTyped = Boolean(typed.hostname && linked.has(typed.hostname))
   const directLink = Boolean(typed.hostname && typed.isSub && !hasTyped)
-
+  const signInMsg = () => setNotice({ tone: 'amber', text: 'Sign in to manage custom domains.' })
   const copy = (text: string, lbl = 'Copied') =>
     void Promise.resolve(p.actions?.copyText?.(text)).then(() =>
       p.actions?.notify?.(lbl, 'success'),
     )
-  const openUrl = (u: string) => {
-    if (p.actions?.openUrl) void p.actions.openUrl(u)
-    else mcp?.openLink(u)
-  }
+  const openUrl = (u: string) => (p.actions?.openUrl ? void p.actions.openUrl(u) : mcp?.openLink(u))
   const run = (key: string, fn: () => Promise<void>) => {
     if (busy) return
     setBusy(key)
@@ -204,10 +168,9 @@ export function DomainsView(p: DomainsViewProps) {
     run('search', async () => {
       if (p.actions?.search) setSearchRes(await p.actions.search(q))
       else if (mcp) await mcp.callTool('domains_search', { query: q })
-      else setNotice({ tone: 'amber', text: 'Sign in to manage custom domains.' })
+      else signInMsg()
     })
   }
-
   const link = (raw: string, check = false) => {
     const t = raw.trim()
     if (!t) return
@@ -222,10 +185,9 @@ export function DomainsView(p: DomainsViewProps) {
       } else if (mcp && appId) {
         await mcp.callTool('domains_link', { appId, domain: t })
         if (!check) setInput('')
-      } else setNotice({ tone: 'amber', text: 'Sign in to manage custom domains.' })
+      } else signInMsg()
     })
   }
-
   const remove = (id: string, host: string) =>
     run(`rm:${id}`, async () => {
       if (p.actions?.remove) {
@@ -233,9 +195,8 @@ export function DomainsView(p: DomainsViewProps) {
         setLiveRecs((prev) => patchRecs(prev, host, null))
         p.actions.notify?.(`Removed ${host}`, 'neutral')
       } else if (mcp && appId) await mcp.callTool('domains_remove', { appId, domain: host })
-      else setNotice({ tone: 'amber', text: 'Sign in to manage custom domains.' })
+      else signInMsg()
     })
-
   const submit = () => {
     if (input.trim() && !busy) {
       if (directLink && typed.hostname) link(typed.hostname)
@@ -245,7 +206,10 @@ export function DomainsView(p: DomainsViewProps) {
 
   return (
     <div
-      className={`flex flex-col gap-3.5 ${compact ? 'bg-background p-3.5 font-sans text-foreground' : ''}`}
+      className={cn(
+        'flex flex-col gap-3.5',
+        compact && 'bg-background p-3.5 font-sans text-foreground',
+      )}
     >
       {compact ? (
         <div className="pb-1 text-[15px] font-semibold text-foreground">
@@ -253,11 +217,11 @@ export function DomainsView(p: DomainsViewProps) {
         </div>
       ) : null}
 
-      <div className="flex min-h-11 items-center gap-2 rounded-xl border border-border bg-muted py-1 ps-3 pe-1.5 focus-within:border-input focus-within:bg-card">
+      <div className={SEARCH_BOX}>
         <Glyph name="search" size={15} color="var(--muted-foreground)" />
         <input
           type="text"
-          className="min-w-0 flex-1 border-0 bg-transparent py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+          className={SEARCH_INP}
           aria-label="Search or enter a domain"
           placeholder={base ? `${base}.com or your domain` : 'Search or link a domain'}
           value={input}
@@ -268,22 +232,22 @@ export function DomainsView(p: DomainsViewProps) {
           onKeyDown={(e) => e.key === 'Enter' && submit()}
         />
         {input || searchRes ? (
-          <DomBtn
-            k="i"
+          <IconBtn
+            icon="close"
+            size={13.5}
             label="Clear domain input"
+            className="sm:h-7 sm:w-7"
             onClick={() => {
               setInput('')
               setSearchRes(null)
               setNotice(null)
             }}
-          >
-            <Glyph name="close" size={13.5} />
-          </DomBtn>
+          />
         ) : null}
-        <DomBtn
-          k="p"
-          cls="min-h-11 px-3.5 sm:min-h-[34px]"
-          label={
+        <ActionBtn
+          variant="default"
+          className="min-h-11 px-3.5 text-xs sm:min-h-[34px]"
+          aria-label={
             directLink && typed.hostname ? `Link ${typed.hostname}` : 'Check domain availability'
           }
           disabled={!input.trim() || busy !== null}
@@ -296,7 +260,7 @@ export function DomainsView(p: DomainsViewProps) {
                 ? 'Linking…'
                 : 'Link'
               : 'Search'}
-        </DomBtn>
+        </ActionBtn>
       </div>
 
       {typed.hostname && !typed.isSub && !hasTyped ? (
@@ -307,19 +271,20 @@ export function DomainsView(p: DomainsViewProps) {
               {typed.hostname}
             </span>
           </div>
-          <DomBtn
-            k="s"
-            label={`Link ${typed.hostname}`}
+          <ActionBtn
+            variant="secondary"
+            compact
+            aria-label={`Link ${typed.hostname}`}
             disabled={busy !== null}
             onClick={() => link(typed.hostname!)}
           >
             {busy === `link:${typed.hostname}` ? 'Linking…' : 'Link domain'}
-          </DomBtn>
+          </ActionBtn>
         </div>
       ) : !searchRes && base && !directLink ? (
         <button
           type="button"
-          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent px-0.5 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-45 sm:min-h-7"
+          className={SUGGEST_BTN}
           disabled={busy !== null}
           onClick={() => search(base)}
         >
@@ -329,13 +294,14 @@ export function DomainsView(p: DomainsViewProps) {
       ) : null}
 
       {notice ? (
-        <div
+        <AlertBox
+          tone={notice.tone === 'error' ? 'error' : 'muted'}
           role="status"
-          className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs ${notice.tone === 'error' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-foreground'}`}
+          className="rounded-lg border-0 py-2"
         >
-          <Dot tone={notice.tone} />
+          <StatusDot tone={notice.tone} />
           <span className="min-w-0 flex-1">{notice.text}</span>
-        </div>
+        </AlertBox>
       ) : null}
 
       {searchRes ? (
@@ -345,17 +311,20 @@ export function DomainsView(p: DomainsViewProps) {
           </span>
           <div className="flex flex-col divide-y divide-border">
             {searchRes.results.map((opt) => {
-              const isLk = linked.has(opt.domain.toLowerCase()),
-                isAv = opt.available === 'available' || opt.available === 'premium'
+              const isLk = linked.has(opt.domain.toLowerCase())
+              const isAv = opt.available === 'available' || opt.available === 'premium'
               return (
                 <div
                   key={opt.domain}
                   className="flex min-h-12 items-center justify-between gap-2.5 px-0.5 py-1.5"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <Dot tone={isLk ? 'blue' : isAv ? 'emerald' : 'neutral'} />
+                    <StatusDot tone={isLk ? 'blue' : isAv ? 'emerald' : 'neutral'} />
                     <span
-                      className={`truncate font-mono text-sm ${isAv || isLk ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}
+                      className={cn(
+                        'truncate font-mono text-sm',
+                        isAv || isLk ? 'font-semibold text-foreground' : 'text-muted-foreground',
+                      )}
                     >
                       {opt.domain}
                     </span>
@@ -368,27 +337,29 @@ export function DomainsView(p: DomainsViewProps) {
                         <span className="text-xs text-muted-foreground tabular-nums">
                           {formatDomainPrice(opt.priceCents)}
                         </span>
-                        <DomBtn
-                          k="p"
-                          label={`Buy ${opt.domain} on Cloudflare`}
+                        <ActionBtn
+                          variant="default"
+                          compact
+                          aria-label={`Buy ${opt.domain} on Cloudflare`}
                           onClick={() => openUrl(opt.buyUrl)}
                         >
                           Buy on Cloudflare
-                        </DomBtn>
+                        </ActionBtn>
                       </>
                     ) : (
                       <>
                         <span className="text-xs text-muted-foreground">
                           {opt.available === 'unknown' ? 'Unknown' : 'Taken'}
                         </span>
-                        <DomBtn
-                          k="s"
-                          label={`Link ${opt.domain}`}
+                        <ActionBtn
+                          variant="secondary"
+                          compact
+                          aria-label={`Link ${opt.domain}`}
                           disabled={busy !== null}
                           onClick={() => link(opt.domain)}
                         >
                           {busy === `link:${opt.domain}` ? 'Linking…' : 'Link'}
-                        </DomBtn>
+                        </ActionBtn>
                       </>
                     )}
                   </div>
@@ -407,52 +378,50 @@ export function DomainsView(p: DomainsViewProps) {
             </span>
             <div className="flex flex-col divide-y divide-border">
               {domains.map((dom) => {
-                const unv = dom.status === 'unverified',
-                  open = expandedId === dom.domainId || unv
+                const unv = dom.status === 'unverified'
+                const open = expandedId === dom.domainId || unv
                 const recs = unv ? (liveRecs[dom.domain.toLowerCase()] ?? dom.records) : dom.records
                 return (
                   <div key={dom.domainId} className="flex flex-col">
                     <div className="flex min-h-12 items-center justify-between gap-2.5 px-0.5 py-1.5">
                       <button
                         type="button"
-                        className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left sm:min-h-9"
+                        className={DOM_BTN}
                         aria-expanded={open}
                         onClick={() =>
                           setExpandedId((c) => (c === dom.domainId ? null : dom.domainId))
                         }
                       >
-                        <Dot tone={unv ? 'amber' : 'emerald'} />
-                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="truncate font-mono text-sm font-semibold text-foreground">
-                            {dom.domain}
-                          </span>
-                          <span className="truncate text-xs text-muted-foreground">
-                            {unv ? 'Convex · Unverified' : 'Convex · Verified'}
-                          </span>
-                        </div>
+                        <StatusDot tone={unv ? 'amber' : 'emerald'} />
+                        <MetaStack
+                          title={dom.domain}
+                          sub={unv ? 'Convex · Unverified' : 'Convex · Verified'}
+                          mono
+                          titleCls="font-semibold"
+                          subCls="font-sans truncate"
+                        />
                       </button>
                       {unv ? (
-                        <DomBtn
-                          k="s"
-                          label={`Verify ${dom.domain}`}
+                        <ActionBtn
+                          variant="secondary"
+                          compact
+                          aria-label={`Verify ${dom.domain}`}
                           disabled={busy !== null}
                           onClick={() => link(dom.domain, true)}
                         >
                           {busy === `check:${dom.domain}` ? 'Checking…' : 'Check status'}
-                        </DomBtn>
+                        </ActionBtn>
                       ) : (
-                        <DomBtn
-                          k="i"
-                          cls="sm:h-8 sm:w-8"
+                        <IconBtn
+                          icon="external"
+                          size={13.5}
                           label={`Open ${dom.domain}`}
                           onClick={() => openUrl(dom.url)}
-                        >
-                          <Glyph name="external" size={13.5} />
-                        </DomBtn>
+                        />
                       )}
                     </div>
                     {open ? (
-                      <div className="flex flex-col gap-2 pb-3 ps-4">
+                      <div className="flex flex-col gap-2 ps-4 pb-3">
                         {recs.length > 0 ? (
                           <div className="flex flex-col divide-y divide-border rounded-xl bg-muted px-2.5 py-0.5">
                             {recs.map((r, i) => (
@@ -469,17 +438,17 @@ export function DomainsView(p: DomainsViewProps) {
                                 <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
                                   {r.value}
                                 </span>
-                                <Dot
+                                <StatusDot
                                   tone={r.verified ? 'emerald' : 'amber'}
                                   label={r.verified ? 'Verified' : 'Unverified'}
                                 />
-                                <DomBtn
-                                  k="i"
+                                <IconBtn
+                                  icon="copy"
+                                  size={12}
                                   label={`Copy ${r.type} value`}
+                                  className="sm:h-7 sm:w-7"
                                   onClick={() => copy(r.value, `${r.type} copied`)}
-                                >
-                                  <Glyph name="copy" size={12} />
-                                </DomBtn>
+                                />
                               </div>
                             ))}
                           </div>
@@ -491,7 +460,7 @@ export function DomainsView(p: DomainsViewProps) {
                             </span>
                             <button
                               type="button"
-                              className="min-h-11 cursor-pointer border-0 bg-transparent px-2 text-xs font-medium text-destructive hover:underline disabled:opacity-45 sm:min-h-7 sm:px-0"
+                              className={RM_BTN}
                               aria-label={`Remove ${dom.domain}`}
                               disabled={busy !== null}
                               onClick={() => remove(dom.domainId, dom.domain)}
@@ -515,13 +484,13 @@ export function DomainsView(p: DomainsViewProps) {
             <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
               {defaultUrl.replace(/^https?:\/\//, '')}
             </span>
-            <DomBtn
-              k="i"
+            <IconBtn
+              icon="copy"
+              size={12.5}
               label="Copy default address"
+              className="sm:h-7 sm:w-7"
               onClick={() => copy(defaultUrl, 'Address copied')}
-            >
-              <Glyph name="copy" size={12.5} />
-            </DomBtn>
+            />
           </div>
         ) : null}
       </section>

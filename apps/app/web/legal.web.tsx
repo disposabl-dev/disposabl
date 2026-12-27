@@ -20,6 +20,7 @@ export default function LegalRoute() {
   }
   const dataRequest = pathname.includes('privacy-request') || pathname.includes('data-deletion')
   const title = page.id === 'delete-account' && dataRequest ? 'Data & Account Deletion' : page.title
+  const props = { appName: project.name, developerName, supportEmail, embedded: true }
 
   return (
     <>
@@ -29,34 +30,13 @@ export default function LegalRoute() {
       </Head>
       <PublicPageShell activePage="legal">
         {page.id === 'terms' ? (
-          <TermsOfUse
-            appName={project.name}
-            developerName={developerName}
-            supportEmail={supportEmail}
-            embedded
-          />
+          <TermsOfUse {...props} />
         ) : page.id === 'delete-account' ? (
-          <DeleteAccountPage
-            appName={project.name}
-            developerName={developerName}
-            supportEmail={supportEmail}
-            embedded
-            dataRequest={dataRequest}
-          />
+          <DeleteAccountPage {...props} dataRequest={dataRequest} />
         ) : page.id === 'support' ? (
-          <SupportPage
-            appName={project.name}
-            developerName={developerName}
-            supportEmail={supportEmail}
-            embedded
-          />
+          <SupportPage {...props} />
         ) : (
-          <PrivacyPolicy
-            appName={project.name}
-            developerName={developerName}
-            supportEmail={supportEmail}
-            embedded
-          />
+          <PrivacyPolicy {...props} />
         )}
       </PublicPageShell>
     </>

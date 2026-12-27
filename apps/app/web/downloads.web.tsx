@@ -2,12 +2,13 @@ import { Head } from 'one'
 import { PlatformIcon } from '../components/design/Icons'
 import {
   PUB_ACCENT_CTA_CLASS,
-  PUB_H1_CLASS,
-  PUB_HERO_CLASS,
-  PUB_SUBTITLE_CLASS,
+  PublicHero,
   PublicPageShell,
 } from '../components/home/PublicPageShell'
 import { STORE_DOWNLOADS } from '../lib/storeDownloads'
+
+const ROW =
+  'flex flex-row flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-ds-border px-2 py-5 text-inherit no-underline transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 
 export default function DownloadsPage() {
   return (
@@ -20,20 +21,18 @@ export default function DownloadsPage() {
         />
       </Head>
       <PublicPageShell activePage="downloads">
-        <section className={PUB_HERO_CLASS}>
-          <h1 className={PUB_H1_CLASS}>Disposabl on every device</h1>
-          <p className={PUB_SUBTITLE_CLASS}>
-            Install on iPhone, Android, or Mac, or open the studio in your browser
-          </p>
+        <PublicHero
+          title="Disposabl on every device"
+          subtitle="Install on iPhone, Android, or Mac, or open the studio in your browser"
+        >
           <div className="pt-2">
             <a href="/login" className={PUB_ACCENT_CTA_CLASS}>
               Sign in on web
             </a>
           </div>
-        </section>
-
+        </PublicHero>
         <section
-          className="w-full max-w-[640px] mx-auto border-t border-ds-border flex flex-col"
+          className="mx-auto flex w-full max-w-[640px] flex-col border-t border-ds-border"
           aria-label="Native apps"
         >
           {STORE_DOWNLOADS.map((item) => (
@@ -42,16 +41,16 @@ export default function DownloadsPage() {
               href={item.href}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex flex-row flex-wrap items-center justify-between gap-x-4 gap-y-3 py-5 px-2 border-b border-ds-border no-underline text-inherit transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
+              className={ROW}
             >
-              <div className="flex flex-row items-center gap-4 min-w-0">
-                <PlatformIcon platform={item.key} size={24} monochrome />
+              <div className="flex min-w-0 flex-row items-center gap-4">
+                <PlatformIcon platform={item.key} size={24} />
                 <div className="flex flex-col gap-1">
                   <span className="text-base font-medium text-ds-ink">{item.name}</span>
                   <span className="text-sm text-ds-ink-muted">{item.subtitle}</span>
                 </div>
               </div>
-              <span className="inline-flex items-center min-h-9 px-4 rounded-lg bg-ds-surface-2 border border-ds-border text-ds-ink text-sm font-medium">
+              <span className="inline-flex min-h-9 items-center rounded-lg border border-ds-border bg-ds-surface-2 px-4 text-sm font-medium text-ds-ink">
                 Get
               </span>
             </a>
