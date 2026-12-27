@@ -1,5 +1,5 @@
 import { platform } from 'one'
-import { AlertDialog, MediaViewer, Menu } from 'one/ui'
+import { MediaViewer, Menu } from 'one/ui'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import {
   devSurfaceCommand,
@@ -23,6 +23,16 @@ import { LivePreview } from './LivePreview'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
 import { DomainsSummaryRow } from '../domains/DomainsSummaryRow'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../ui/alert-dialog'
+import { Button } from '../ui/button'
 
 const QrShareModal = lazy(() =>
   import('./InstallModals').then((m) => ({ default: m.QrShareModal })),
@@ -1025,41 +1035,27 @@ export function AppDetailView({
         </Suspense>
       ) : null}
 
-      <AlertDialog.Root
+      <AlertDialog
         open={deleteOpen}
         onOpenChange={(next) => {
           if (!deleting) setDeleteOpen(next)
         }}
       >
-        <AlertDialog.Viewport className="ds-dialog-viewport">
-          <AlertDialog.Backdrop forceRender className="ds-dialog-backdrop" />
-          <AlertDialog.Popup className="ds-dialog-popup" aria-label={`Confirm delete ${app.name}`}>
-            <AlertDialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
-              Delete {app.name}?
-            </AlertDialog.Title>
-            <AlertDialog.Description className="ds-modal-lead">
+        <AlertDialogContent aria-label={`Confirm delete ${app.name}`}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {app.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
               This permanently removes {app.name} and its deployments.
-            </AlertDialog.Description>
-            <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-              <AlertDialog.Close cancel className="ds-btn ds-secondary-pill" disabled={deleting}>
-                Cancel
-              </AlertDialog.Close>
-              <button
-                type="button"
-                className="ds-btn ds-primary-pill"
-                disabled={deleting}
-                onClick={() => void handleDelete()}
-                style={{
-                  backgroundColor: 'var(--ds-error)',
-                  color: 'light-dark(#ffffff, #190709)',
-                }}
-              >
-                <span>{deleting ? 'Deleting…' : 'Delete'}</span>
-              </button>
-            </div>
-          </AlertDialog.Popup>
-        </AlertDialog.Viewport>
-      </AlertDialog.Root>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <Button variant="destructive" disabled={deleting} onClick={() => void handleDelete()}>
+              {deleting ? 'Deleting…' : 'Delete'}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

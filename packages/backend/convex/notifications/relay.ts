@@ -24,6 +24,7 @@ import { decodeJwt } from "jose";
 import { internal, components } from "../_generated/api";
 import { httpAction } from "../_generated/server";
 import { internalMutation, internalQuery } from "../functions";
+import { appOrigin } from "../lib/core";
 
 const limits = new RateLimiter(components.rateLimiter, {
   pushes: { kind: "token bucket", rate: 600, period: MINUTE, capacity: 120 },
@@ -34,7 +35,10 @@ const binding = { appId: v.id("apps"), userId: v.id("users") };
 // preview can execute arbitrary branch code and is never a production sender.
 export const lookup = internalQuery({
   args: { issuer: v.string() },
-  returns: v.union(v.null(), v.object(binding)),
+  returns: v.union(
+    v.null(),
+    v.object({ ...binding, receiptUrls: v.array(v.string()) }),
+  ),
   handler: async (ctx, { issuer }) => {
     if (!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud$/.test(issuer))
       return null;
@@ -44,9 +48,26 @@ export const lookup = internalQuery({
       .withIndex("by_convexSiteUrl", (q) => q.eq("state.convex.siteUrl", site))
       .take(2);
     const app = apps[0];
-    return apps.length === 1 && app.state.kind === "ready"
-      ? { appId: app._id, userId: app.userId }
-      : null;
+    if (apps.length !== 1 || app.state.kind !== "ready") return null;
+    const domains = await ctx.db
+      .query("domains")
+      .withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id))
+      .collect();
+    const origins = [
+      site,
+      appOrigin(app.state.slug),
+      ...domains
+        .filter((d) => d.state.kind === "verified")
+        .flatMap((d) => [
+          `https://${d.hostname}`,
+          ...(d.isApex ? [`https://www.${d.hostname}`] : []),
+        ]),
+    ];
+    return {
+      appId: app._id,
+      userId: app.userId,
+      receiptUrls: [...new Set(origins)].map((o) => o + notificationReceiptPath),
+    };
   },
 });
 
@@ -221,11 +242,10 @@ export const relay = httpAction(async (ctx, request): Promise<Response> => {
       message.receiptUrl !== undefined ||
       message.receiptToken !== undefined
     ) {
-      const expectedReceiptUrl =
-        issuer.replace(/\.cloud$/, ".site") + notificationReceiptPath;
       if (
         !message.receiptToken ||
-        message.receiptUrl !== expectedReceiptUrl ||
+        !message.receiptUrl ||
+        !target.receiptUrls.includes(message.receiptUrl) ||
         message.endpoint.platform !== "ios"
       )
         return error(400);
@@ -244,7 +264,8 @@ export const relay = httpAction(async (ctx, request): Promise<Response> => {
   let outcome: Result;
   try {
     outcome = await ctx.runAction(internal.notifications.sender.send, {
-      ...target,
+      appId: target.appId,
+      userId: target.userId,
       issuer,
       message,
     });

@@ -2,6 +2,8 @@ import { Toggle as OneToggle } from 'one/ui'
 import type { ComponentProps } from 'react'
 import { cn, partClassName } from '../../lib/utils'
 
+const IS_IOS = process.env.ONE_PLATFORM === 'ios'
+
 const VARIANT_CLASSES = {
   default:
     'border-transparent bg-transparent text-foreground hover:bg-muted data-[pressed]:bg-accent data-[pressed]:text-accent-foreground',
@@ -10,9 +12,9 @@ const VARIANT_CLASSES = {
 } as const
 
 const SIZE_CLASSES = {
-  default: 'min-h-10 px-3 text-sm',
-  sm: 'min-h-9 px-2.5 text-xs',
-  lg: 'min-h-11 px-4 text-base',
+  default: 'min-h-11 px-3 text-sm sm:min-h-10',
+  sm: 'min-h-11 px-2.5 text-xs sm:min-h-9',
+  lg: 'min-h-12 px-4 text-base sm:min-h-11',
 } as const
 
 export type ToggleVariant = keyof typeof VARIANT_CLASSES
@@ -28,7 +30,7 @@ export function toggleVariants({
   className?: string
 } = {}) {
   return cn(
-    'inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border font-medium transition-colors select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+    'inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border font-medium transition-colors select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none',
     VARIANT_CLASSES[variant],
     SIZE_CLASSES[size],
     className,
@@ -46,6 +48,10 @@ export function Toggle({
   className,
   ...props
 }: ToggleProps) {
+  if (IS_IOS) {
+    return <OneToggle className={className} {...props} />
+  }
+
   return (
     <OneToggle className={partClassName(toggleVariants({ variant, size }), className)} {...props} />
   )

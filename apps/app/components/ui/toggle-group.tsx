@@ -3,6 +3,8 @@ import { createContext, useContext, type ComponentProps } from 'react'
 import { partClassName } from '../../lib/utils'
 import { toggleVariants, type ToggleSize, type ToggleVariant } from './toggle'
 
+const IS_IOS = process.env.ONE_PLATFORM === 'ios'
+
 const ToggleGroupContext = createContext<{
   variant: ToggleVariant
   size: ToggleSize
@@ -27,7 +29,9 @@ export function ToggleGroup({
     <ToggleGroupContext.Provider value={{ variant, size }}>
       <OneToggleGroup
         className={partClassName(
-          'inline-flex items-center gap-1 rounded-lg bg-muted p-1 data-[orientation=vertical]:flex-col',
+          IS_IOS
+            ? 'inline-flex flex-wrap items-center gap-1.5 data-[orientation=vertical]:flex-col'
+            : 'inline-flex items-center gap-1 rounded-lg bg-muted p-1 data-[orientation=vertical]:flex-col',
           className,
         )}
         {...props}
@@ -45,6 +49,10 @@ export type ToggleGroupItemProps = Omit<ComponentProps<typeof OneToggle>, 'size'
 
 export function ToggleGroupItem({ variant, size, className, ...props }: ToggleGroupItemProps) {
   const ctx = useContext(ToggleGroupContext)
+  if (IS_IOS) {
+    return <OneToggle className={className} {...props} />
+  }
+
   return (
     <OneToggle
       className={partClassName(

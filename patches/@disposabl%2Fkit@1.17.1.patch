@@ -1,15 +1,17 @@
 diff --git a/package.json b/package.json
-index 0c0e6b3e2c2fb4f72f6259fdc1ce6bc35188811e..3d8c502dc64d5ddf43240c1ffe017bf1bb650e1c 100644
+index eb583f3fe1b6679a7264fada8693661379d543f5..57af2398fdd75159d5f832abddf8c3e7a437f928 100644
 --- a/package.json
 +++ b/package.json
-@@ -69,6 +69,7 @@
-     "./client/shell": "./client/shell.tsx",
-     "./server/auth/*": "./server/auth/*.ts",
-     "./server/payments/*": "./server/payments/*.ts",
-+    "./server/notifications/*": "./server/notifications/*.ts",
-     "./server/feedback": "./server/feedback.ts",
-     "./server/files/_generated/component.js": "./server/files/_generated/component.ts",
-     "./server/files/convex.config.js": "./server/files/convex.config.ts",
+@@ -81,7 +81,8 @@
+     "./server/lib/install": "./server/lib/install.ts",
+     "./server/lib/mcpApps": "./server/lib/mcpApps.ts",
+     "./server/lib/mcpApps.js": "./server/lib/mcpApps.ts",
+-    "./server/lib/platforms.js": "./server/lib/platforms.ts"
++    "./server/lib/platforms.js": "./server/lib/platforms.ts",
++    "./server/notifications/*": "./server/notifications/*.ts"
+   },
+   "dependencies": {
+     "@convex-dev/eslint-plugin": "^6.0.1",
 diff --git a/server/notifications/message.ts b/server/notifications/message.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..b96ee49a9e31b6ca0cc9170326a840cb54f09a54

@@ -252,6 +252,59 @@ test("TestFlight requires production APNs even if sandbox is configured", async 
     status: "failed",
     code: "check_apns_production",
   });
+  // Verified custom domains on the app are also valid receiptUrl origins; unverified/foreign domains are rejected.
+  await t.run(async (ctx) => {
+    const now = Date.now();
+    await ctx.db.insert("domains", {
+      userId,
+      appId,
+      hostname: "pulse.example.com",
+      apexDomain: "example.com",
+      isApex: false,
+      deploymentName: "pulse-prod",
+      state: {
+        kind: "verified",
+        verifiedAt: now,
+        lastCheckedAt: now,
+      },
+    });
+    await ctx.db.insert("domains", {
+      userId,
+      appId,
+      hostname: "pending.example.com",
+      apexDomain: "example.com",
+      isApex: false,
+      deploymentName: "pulse-prod",
+      state: {
+        kind: "unverified",
+        lastCheckedAt: now,
+        nextCheckAt: now + 60000,
+        checkCount: 1,
+      },
+    });
+  });
+  const customDomainIos = JSON.stringify({
+    ...JSON.parse(ios),
+    deliveryId: "delivery-custom",
+    receiptUrl: "https://pulse.example.com/notifications/receipt",
+  });
+  const signCustom = (raw: string, reportId = "delivery-custom") =>
+    t.run(() =>
+      signFeedbackToken({ audience: relayUrl, reportId, body: raw }),
+    );
+  expect(
+    await (await send(await signCustom(customDomainIos), customDomainIos)).json(),
+  ).toEqual({
+    status: "failed",
+    code: "check_apns_production",
+  });
+  const pendingDomainIos = JSON.stringify({
+    ...JSON.parse(ios),
+    receiptUrl: "https://pending.example.com/notifications/receipt",
+  });
+  expect(
+    (await send(await sign(pendingDomainIos), pendingDomainIos)).status,
+  ).toBe(400);
   // Cross-origin or spoofed receiptUrl must be rejected with 400 before dispatching.
   const spoofedReceipt = JSON.stringify({
     ...JSON.parse(ios),

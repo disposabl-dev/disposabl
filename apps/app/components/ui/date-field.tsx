@@ -2,9 +2,23 @@ import { DateField as OneDateField } from 'one/ui'
 import type { ComponentProps } from 'react'
 import { partClassName } from '../../lib/utils'
 
+const IS_IOS = process.env.ONE_PLATFORM === 'ios'
+
 export type DateFieldProps = ComponentProps<typeof OneDateField>
 
 export function DateField({ className, ...props }: DateFieldProps) {
+  if (IS_IOS) {
+    return (
+      <OneDateField
+        className={partClassName(
+          'inline-flex min-h-11 items-center tabular-nums disabled:pointer-events-none disabled:opacity-50',
+          className,
+        )}
+        {...props}
+      />
+    )
+  }
+
   return (
     <OneDateField
       className={partClassName(

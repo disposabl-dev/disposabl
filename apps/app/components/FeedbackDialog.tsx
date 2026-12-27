@@ -5,6 +5,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Textarea } from './ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group'
 
+const IS_IOS = process.env.ONE_PLATFORM === 'ios'
+const REPORT_TYPE_ITEM_CLASS = IS_IOS
+  ? 'flex-1'
+  : 'flex-1 data-[pressed]:bg-card data-[pressed]:text-foreground data-[pressed]:shadow-xs'
+
 export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () => void }) {
   const feedback = useFeedbackForm(api)
 
@@ -43,18 +48,10 @@ export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () =
         className="w-full"
         aria-label="Report type"
       >
-        <ToggleGroupItem
-          value="bug"
-          size="sm"
-          className="flex-1 data-[pressed]:bg-card data-[pressed]:text-foreground data-[pressed]:shadow-xs"
-        >
+        <ToggleGroupItem value="bug" size="sm" className={REPORT_TYPE_ITEM_CLASS}>
           Bug
         </ToggleGroupItem>
-        <ToggleGroupItem
-          value="feedback"
-          size="sm"
-          className="flex-1 data-[pressed]:bg-card data-[pressed]:text-foreground data-[pressed]:shadow-xs"
-        >
+        <ToggleGroupItem value="feedback" size="sm" className={REPORT_TYPE_ITEM_CLASS}>
           Feedback
         </ToggleGroupItem>
       </ToggleGroup>
