@@ -303,19 +303,24 @@ jobs:
 
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             changed_files=$(git diff --name-only --no-renames "origin/${GITHUB_BASE_REF}" HEAD)
-            app_changed=false
-            if printf '%s\n' "$changed_files" | grep -q '^apps/app/'; then
-              app_changed=true
+            needs_preview=false
+            needs_app_build=false
+            if printf '%s\n' "$changed_files" | grep -qE '^(apps/app/|packages/backend/convex/)'; then
+              needs_preview=true
+              needs_app_build=true
+            fi
+            if printf '%s\n' "$changed_files" | grep -qE '^(apps/app/|patches/|docs/|blog/|packages/backend/|packages/cli/package\.json$|disposabl\.json$|payments\.ts$|package\.json$|bun\.lock$|turbo\.json$|CHANGELOG\.md$)'; then
+              needs_app_build=true
             fi
             has_preview_label=$(printf '%s' "${PR_LABELS:-[]}" | jq -r '(if type == "array" then . else [] end) | any(.[]; tostring | ascii_downcase == "preview")')
 
-            if [[ "$app_changed" != "true" && "$has_preview_label" != "true" ]]; then
-              echo "::notice::Skipping web preview deploy and app build (no apps/app/ changes and no 'preview' label)."
+            if [[ "$needs_app_build" != "true" && "$has_preview_label" != "true" ]]; then
+              echo "::notice::Skipping web preview deploy and app build (no app build inputs changed and no 'preview' label)."
               exit 0
             fi
 
             rm -rf apps/app/dist
-            if [[ "$IS_SAME_REPO_PR" == "true" && -n "$CONVEX_DEPLOY_KEY_PREVIEW" ]]; then
+            if [[ ("$needs_preview" == "true" || "$has_preview_label" == "true") && "$IS_SAME_REPO_PR" == "true" && -n "$CONVEX_DEPLOY_KEY_PREVIEW" ]]; then
               [[ "$CONVEX_DEPLOY_KEY_PREVIEW" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
               branch=$(printf '%s' "${PREVIEW_BRANCH:-$GITHUB_HEAD_REF}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
               export CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY_PREVIEW"
@@ -331,8 +336,10 @@ jobs:
               echo "preview_url=$site" >> "$GITHUB_OUTPUT"
               echo "deployed=true" >> "$GITHUB_OUTPUT"
             else
-              if [[ "$IS_SAME_REPO_PR" == "true" ]]; then
+              if [[ "$needs_preview" == "true" && "$IS_SAME_REPO_PR" == "true" ]]; then
                 echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
+              elif [[ "$needs_preview" != "true" && "$has_preview_label" != "true" ]]; then
+                echo "::notice::App build inputs changed without UI/backend edits; verifying local app build without Convex preview deploy."
               fi
               env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
             fi

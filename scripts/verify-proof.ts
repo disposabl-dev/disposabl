@@ -496,6 +496,34 @@ async function captureWebStage(opts: { repoRoot: string; outDir: string; stage: 
         stepErrors = []
       }
 
+      const scrollPage = async (targetY: number, smooth = false): Promise<{ scrolled: boolean; effectDetected: boolean }> => {
+        const y = Math.max(0, Math.round(targetY))
+        const res = await cdp.eval<{ scrolled: boolean; effectDetected: boolean }>(`(() => {
+          const y = ${y}, behavior = ${smooth ? "'smooth'" : "'instant'"};
+          const docEl = document.scrollingElement || document.documentElement;
+          let target = docEl && docEl.scrollHeight > docEl.clientHeight + 4 ? docEl : null;
+          if (!target) {
+            let best = null, bestSpan = 0;
+            for (const el of document.querySelectorAll('*')) {
+              const cs = getComputedStyle(el);
+              if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+              if (cs.overflowY !== 'auto' && cs.overflowY !== 'scroll' && cs.overflowY !== 'overlay') continue;
+              const span = el.scrollHeight - el.clientHeight;
+              if (span > 4 && span > bestSpan && el.clientHeight > 80 && el.clientWidth > 80) { best = el; bestSpan = span; }
+            }
+            target = best;
+          }
+          if (!target) return { scrolled: false, effectDetected: false };
+          const before = target.scrollTop, maxTop = Math.max(0, target.scrollHeight - target.clientHeight);
+          const next = Math.min(y, maxTop);
+          if (target === docEl) window.scrollTo({ top: next, behavior });
+          else target.scrollTo({ top: next, behavior });
+          const effectDetected = behavior === 'smooth' ? next !== before : Math.abs(target.scrollTop - before) > 0;
+          return { scrolled: true, effectDetected };
+        })()`).catch(() => null)
+        return res ?? { scrolled: false, effectDetected: false }
+      }
+
       await setTheme('dark')
       await cdp.send('Page.navigate', { url: `${baseUrl}${currentRoute}` })
       await waitForAppReady(cdp)
@@ -541,9 +569,9 @@ async function captureWebStage(opts: { repoRoot: string; outDir: string; stage: 
               stepTrace.push({ index: idx, action: 'type', target: step.selector, ok: stage !== 'after', effectDetected: false, detail: `Not found: ${step.selector}`, tsOffsetMs })
             }
           } else if (step.action === 'scroll') {
-            await cdp.eval(`window.scrollTo(0, ${typeof step.y === 'number' ? Math.max(0, Math.round(step.y)) : 480})`).catch(() => null)
+            const res = await scrollPage(typeof step.y === 'number' ? step.y : 480)
             if (shouldRecord) await Bun.sleep(300)
-            stepTrace.push({ index: idx, action: 'scroll', ok: true, tsOffsetMs })
+            stepTrace.push({ index: idx, action: 'scroll', ok: stage !== 'after' || res.scrolled, effectDetected: res.effectDetected, ...(res.scrolled ? {} : { detail: 'No scrollable container found' }), tsOffsetMs })
           } else if (step.action === 'theme') {
             await setTheme(step.value); await Bun.sleep(shouldRecord ? 400 : 150); stepTrace.push({ index: idx, action: 'theme', target: step.value, ok: true, tsOffsetMs })
           } else if (step.action === 'wait') {
@@ -569,7 +597,7 @@ async function captureWebStage(opts: { repoRoot: string; outDir: string; stage: 
       } else {
         if (shouldRecord) {
           await Bun.sleep(500)
-          await cdp.eval(`window.scrollTo({ top: Math.min(480, Math.max(0, document.body.scrollHeight - window.innerHeight)), behavior: 'smooth' })`).catch(() => null)
+          await scrollPage(480, true)
           await Bun.sleep(400)
         }
         for (const r of (routes ?? []).slice(1, 4)) {
