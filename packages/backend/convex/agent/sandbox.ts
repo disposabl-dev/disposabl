@@ -249,6 +249,15 @@ export const tick = internalAction({
         if (!admission.allowed) outOfCredits = true;
         else {
           await budget.settle(ctx, { requestId: admission.requestId, costNanos });
+          await ctx.runMutation(internal.usage.recordEvent, {
+            userId,
+            requestId: admission.requestId,
+            kind: "compute",
+            costNanos,
+            model: `${provider}/sandbox-compute`,
+            actionName: "agent.v2.sandbox",
+            finishedAt: Date.now(),
+          }).catch((err) => { console.error("[usage] Failed to record sandbox compute event:", err); });
           const deducted = await ctx.runAction(internal.payments.deductCredits, { userId, credits: toCredits(costNanos), idempotencyKey: `v2:${userId}:${key}`, properties: { kind: "compute" } });
           if (deducted.enabled && deducted.balance !== null) { checkedBalance = true; if (deducted.balance <= 0) outOfCredits = true; }
         }

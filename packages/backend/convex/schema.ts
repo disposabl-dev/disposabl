@@ -119,4 +119,21 @@ export default defineSchema({
     .index("by_user_and_state", ["userId", "state.kind"])
     .index("by_state_deadlineAt", ["state.kind", "state.deadlineAt"])
     .index("by_state_nextRetryAt", ["state.kind", "state.nextRetryAt"]),
+
+  usageEvents: defineTable({
+    userId: v.id("users"),
+    requestId: v.string(),
+    kind: v.union(v.literal("ai"), v.literal("compute")),
+    costNanos: v.number(),
+    model: v.string(),
+    actionName: v.optional(v.string()),
+    purpose: v.optional(v.string()),
+    threadId: v.optional(v.string()),
+    appId: v.optional(v.string()),
+    tokens: v.optional(v.number()),
+    finishedAt: v.number(),
+  })
+    .index("by_userId_and_finishedAt", ["userId", "finishedAt"])
+    .index("by_requestId", ["requestId"])
+    .index("by_finishedAt", ["finishedAt"]),
 });

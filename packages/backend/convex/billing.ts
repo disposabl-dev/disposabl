@@ -4,6 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, query, type ActionCtx } from "./_generated/server";
+import { extractUsageEventMetadata, recordUsageEvent } from "./usage";
 
 export const CREDIT = 10_000_000;
 export const MAX_RETRY_DEDUCT_ATTEMPTS = 12;
@@ -60,6 +61,15 @@ export const settle = internalMutation({
     if (req.status !== "pending" && !req.reservationExpired) return { costNanos: 0, jobId: null };
     const { costNanos } = await budget.settle(ctx, args), credits = toCredits(costNanos);
     if (!credits) return { costNanos, jobId: null };
+    const tokens = (args.promptTokens ?? 0) + (args.completionTokens ?? 0);
+    await recordUsageEvent(ctx, {
+      userId,
+      requestId: args.requestId,
+      ...extractUsageEventMetadata(req),
+      costNanos,
+      ...(tokens > 0 ? { tokens } : {}),
+      finishedAt: Date.now(),
+    });
     const jobId: Id<"_scheduled_functions"> = await ctx.scheduler.runAfter(15_000, internal.billing.retryDeduct, { userId, credits, key: args.requestId, kind: "ai" });
     return { costNanos, jobId };
   },

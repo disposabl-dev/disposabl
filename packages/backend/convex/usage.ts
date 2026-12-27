@@ -1,6 +1,8 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { internalMutation, query, type MutationCtx } from "./_generated/server";
 import { budget, toCredits } from "./billing";
 
 export type UsageKind = "ai" | "compute";
@@ -20,8 +22,23 @@ export type UsageRequestRecord = {
   promptTokens?: number;
   completionTokens?: number;
   cachedTokens?: number;
+  tokens?: number;
   finishedAt?: number;
   status?: string;
+};
+
+export type UsageEventInput = {
+  userId: Id<"users">;
+  requestId: string;
+  kind: UsageKind;
+  costNanos: number;
+  model: string;
+  actionName?: string;
+  purpose?: string;
+  threadId?: string;
+  appId?: string;
+  tokens?: number;
+  finishedAt: number;
 };
 
 export type UsageEntry = {
@@ -61,6 +78,8 @@ export type UsageBreakdown = {
   byThread: ThreadUsageSummary[];
 };
 
+export const USAGE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const PRUNE_BATCH_SIZE = 200;
 const DEFAULT_LIMIT = 60;
 const MIN_LIMIT = 1;
 const MAX_LIMIT = 100;
@@ -146,6 +165,24 @@ export function classifyUsageKind(req: Pick<UsageRequestRecord, "model" | "tags"
   return "ai";
 }
 
+export function extractUsageEventMetadata(
+  req: Pick<UsageRequestRecord, "model" | "actionName" | "tags">,
+): Pick<UsageEventInput, "kind" | "model" | "actionName" | "purpose" | "threadId" | "appId"> {
+  const kind = classifyUsageKind(req);
+  const actionName = req.actionName?.trim() || undefined;
+  const purpose = findTagValue(req.tags, "purpose");
+  const threadId = findTagValue(req.tags, "thread");
+  const appId = findTagValue(req.tags, "app");
+  return {
+    kind,
+    model: req.model,
+    ...(actionName ? { actionName } : {}),
+    ...(purpose ? { purpose } : {}),
+    ...(threadId ? { threadId } : {}),
+    ...(appId ? { appId } : {}),
+  };
+}
+
 function humanizePurpose(raw: string): string {
   const key = raw.trim().toLowerCase();
   const mapped = PURPOSE_LABELS[key];
@@ -181,6 +218,70 @@ export function formatUsageLabel(
 
 function safeTokenCount(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function persistedEventToRecord(doc: Pick<Doc<"usageEvents">, "_creationTime" | "requestId" | "kind" | "costNanos" | "model" | "actionName" | "purpose" | "threadId" | "appId" | "tokens" | "finishedAt">): UsageRequestRecord {
+  const tags: UsageTag[] = [{ dimension: "kind", value: doc.kind }];
+  if (doc.purpose) tags.push({ dimension: "purpose", value: doc.purpose });
+  if (doc.threadId) tags.push({ dimension: "thread", value: doc.threadId });
+  if (doc.appId) tags.push({ dimension: "app", value: doc.appId });
+  return {
+    _id: doc.requestId,
+    _creationTime: doc._creationTime,
+    model: doc.model,
+    ...(doc.actionName ? { actionName: doc.actionName } : {}),
+    tags,
+    costNanos: doc.costNanos,
+    ...(doc.tokens !== undefined && doc.tokens > 0 ? { tokens: doc.tokens } : {}),
+    finishedAt: doc.finishedAt,
+  };
+}
+
+export function mergeUsageRecords(
+  persisted: ReadonlyArray<
+    Pick<
+      Doc<"usageEvents">,
+      "_creationTime" | "requestId" | "kind" | "costNanos" | "model" | "actionName" | "purpose" | "threadId" | "appId" | "tokens" | "finishedAt"
+    >
+  >,
+  live: readonly UsageRequestRecord[],
+  limit: number,
+): UsageRequestRecord[] {
+  const seen = new Set<string>();
+  const merged: UsageRequestRecord[] = [];
+
+  for (const doc of persisted) {
+    if (seen.has(doc.requestId)) continue;
+    seen.add(doc.requestId);
+    merged.push(persistedEventToRecord(doc));
+  }
+
+  for (const req of live) {
+    if (seen.has(req._id)) continue;
+    if (
+      typeof req.finishedAt !== "number" ||
+      !Number.isFinite(req.finishedAt) ||
+      typeof req.costNanos !== "number" ||
+      !Number.isFinite(req.costNanos) ||
+      req.costNanos <= 0
+    ) {
+      continue;
+    }
+    seen.add(req._id);
+    merged.push(req);
+  }
+
+  return merged
+    .sort((a, b) => {
+      const aFinished = a.finishedAt ?? 0;
+      const bFinished = b.finishedAt ?? 0;
+      if (bFinished !== aFinished) return bFinished - aFinished;
+      const aCreated = a._creationTime ?? 0;
+      const bCreated = b._creationTime ?? 0;
+      if (bCreated !== aCreated) return bCreated - aCreated;
+      return b._id.localeCompare(a._id);
+    })
+    .slice(0, clampUsageLimit(limit));
 }
 
 export function aggregateUsageBreakdown(
@@ -229,7 +330,10 @@ export function aggregateUsageBreakdown(
 
   for (const req of billed) {
     const kind = classifyUsageKind(req);
-    const tokens = safeTokenCount(req.promptTokens) + safeTokenCount(req.completionTokens);
+    const tokens =
+      req.tokens !== undefined
+        ? safeTokenCount(req.tokens)
+        : safeTokenCount(req.promptTokens) + safeTokenCount(req.completionTokens);
     const threadId = findTagValue(req.tags, "thread");
     const appId = findTagValue(req.tags, "app");
 
@@ -329,6 +433,74 @@ export function aggregateUsageBreakdown(
   };
 }
 
+export async function recordUsageEvent(ctx: MutationCtx, event: UsageEventInput): Promise<boolean> {
+  const requestId = event.requestId.trim();
+  if (!requestId || !Number.isFinite(event.costNanos) || event.costNanos <= 0 || !Number.isFinite(event.finishedAt)) {
+    return false;
+  }
+  const existing = await ctx.db
+    .query("usageEvents")
+    .withIndex("by_requestId", (q) => q.eq("requestId", requestId))
+    .first();
+  if (existing) return false;
+
+  const actionName = event.actionName?.trim() || undefined;
+  const purpose = event.purpose?.trim() || undefined;
+  const threadId = event.threadId?.trim() || undefined;
+  const appId = event.appId?.trim() || undefined;
+  const tokens = safeTokenCount(event.tokens);
+
+  await ctx.db.insert("usageEvents", {
+    userId: event.userId,
+    requestId,
+    kind: event.kind,
+    costNanos: event.costNanos,
+    model: event.model,
+    ...(actionName ? { actionName } : {}),
+    ...(purpose ? { purpose } : {}),
+    ...(threadId ? { threadId } : {}),
+    ...(appId ? { appId } : {}),
+    ...(tokens > 0 ? { tokens } : {}),
+    finishedAt: event.finishedAt,
+  });
+  return true;
+}
+
+export const recordEvent = internalMutation({
+  args: {
+    userId: v.id("users"),
+    requestId: v.string(),
+    kind: usageKindValidator,
+    costNanos: v.number(),
+    model: v.string(),
+    actionName: v.optional(v.string()),
+    purpose: v.optional(v.string()),
+    threadId: v.optional(v.string()),
+    appId: v.optional(v.string()),
+    tokens: v.optional(v.number()),
+    finishedAt: v.number(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args): Promise<boolean> => recordUsageEvent(ctx, args),
+});
+
+export const pruneOldEvents = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx): Promise<number> => {
+    const cutoff = Date.now() - USAGE_RETENTION_MS;
+    const rows = await ctx.db
+      .query("usageEvents")
+      .withIndex("by_finishedAt", (q) => q.lt("finishedAt", cutoff))
+      .take(PRUNE_BATCH_SIZE);
+    await Promise.all(rows.map((r) => ctx.db.delete("usageEvents", r._id)));
+    if (rows.length === PRUNE_BATCH_SIZE) {
+      await ctx.scheduler.runAfter(0, internal.usage.pruneOldEvents, {});
+    }
+    return rows.length;
+  },
+});
+
 export const breakdown = query({
   args: {
     limit: v.optional(v.number()),
@@ -338,7 +510,14 @@ export const breakdown = query({
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
     const limit = clampUsageLimit(args.limit);
-    const recent = await budget.requests.list(ctx, { userId, limit });
-    return aggregateUsageBreakdown(recent);
+    const [persisted, live] = await Promise.all([
+      ctx.db
+        .query("usageEvents")
+        .withIndex("by_userId_and_finishedAt", (q) => q.eq("userId", userId))
+        .order("desc")
+        .take(limit),
+      budget.requests.list(ctx, { userId, limit }),
+    ]);
+    return aggregateUsageBreakdown(mergeUsageRecords(persisted, live, limit));
   },
 });
