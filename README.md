@@ -20,10 +20,11 @@ bun create disposabl-app my-app
 
 ## Development
 
-Requires [Bun](https://bun.com) (`1.5.0+`). `bun install` installs workspace dependencies and provisions the `one` CLI automatically via `scripts/install-one.ts`.
+Requires [Bun](https://bun.com) (`1.5.0+`). `bun install` installs workspace dependencies and provisions the `one` CLI into `~/.local/bin` via `scripts/install-one.ts` (ensure `~/.local/bin` is on your `PATH` on fresh setups).
 
 ```sh
 bun install
+export PATH="$HOME/.local/bin:$PATH"
 cp .env.example .env.local # set CONVEX_DEPLOYMENT and VITE_CONVEX_URL
 ```
 
@@ -93,7 +94,7 @@ To attach screenshots or logs (up to 5 files, 10 MB each), request a one-time up
 ## Documentation
 
 - [Documentation index](docs/index.md) — Versioned guides served at `https://www.disposabl.dev/docs`.
-- [Agent task router](node_modules/@disposabl/kit/docs/what-to-use-when.md) — Single source of truth for design craft, native/3D, Convex state machines, payments, notifications, verification, workflow, and code review (installed via `@disposabl/kit`).
+- [Agent task router](https://www.disposabl.dev/docs/agent/what-to-use-when) — Single source of truth for design craft, native/3D, Convex state machines, payments, notifications, verification, workflow, and code review (local copy: `node_modules/@disposabl/kit/docs/what-to-use-when.md`).
 - [Backend guide](packages/backend/README.md) — Convex setup, OAuth connections, GitHub Actions deployment tracking, HTTP API, and MCP.
 - [CLI reference](packages/cli/README.md) — Installation, authentication, and `disposabl feedback report`.
 - [`create-disposabl-app`](https://github.com/disposabl-dev/create-disposabl-app) — Starter template and `@disposabl/kit` source repository.
