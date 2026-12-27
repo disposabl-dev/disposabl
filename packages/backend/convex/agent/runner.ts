@@ -13,7 +13,7 @@ import {
 import { components, internal } from "../_generated/api";
 import { internalAction, type ActionCtx } from "../_generated/server";
 import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
-import { detectImageMime } from "../lib/core";
+import { convexErrorMessage, detectImageMime } from "../lib/core";
 import { createImageGenerationTool } from "./imageGen";
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
 import { createSandboxRuntime, prepareTurn } from "./sandbox";
@@ -341,11 +341,7 @@ export const runStep = internalAction({
     try {
       login = await prepareTurn(ctx, userId);
     } catch (err) {
-      return fail(
-        err instanceof ConvexError && typeof err.data === "string"
-          ? err.data
-          : "Could not verify your account. Please retry.",
-      );
+      return fail(convexErrorMessage(err) ?? "Could not verify your account. Please retry.");
     }
 
     let promptBlocks: FxPromptBlock[] =
@@ -611,9 +607,10 @@ export const runStep = internalAction({
         () => err,
         (failure: unknown) => failure,
       );
-      if (cause instanceof ConvexError && typeof cause.data === "string") {
-        await streamer.fail(cause.data).catch(() => {});
-        return fail(cause.data);
+      const safeMsg = convexErrorMessage(cause);
+      if (safeMsg !== null) {
+        await streamer.fail(safeMsg).catch(() => {});
+        return fail(safeMsg);
       }
       await streamer.fail(FAIL_TEXT).catch(() => {});
       throw cause;

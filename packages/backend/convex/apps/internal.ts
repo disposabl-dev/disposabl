@@ -20,7 +20,8 @@ import {
   brandDeployment,
   defaultPackageName,
   ensure,
-  HttpError,
+  errorMessage,
+  isTransientHttpError,
   MAX_APP_ICON_BYTES,
   MAX_APP_ICON_SVG_BYTES,
   MAX_DNS_LABEL,
@@ -59,9 +60,13 @@ import {
 } from "../states";
 import {
   getOwnedApp,
+  loadAppBundle,
   normalizeInviteEmail,
+  readAppConn,
+  readAppSecrets,
   resolveAppAccess,
   resolveVerifiedUserEmail,
+  upsertAppConn,
   type AppAccessLevel,
 } from "./access";
 
@@ -212,16 +217,6 @@ export type PublicAppResult = Infer<typeof publicAppResult>;
 type InlineIcon = { bytes: Uint8Array<ArrayBuffer>; contentType: string };
 type PurgeCtx = JobCtx<DataModel> & InternalCtx;
 
-const readAppConn = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">) =>
-  ctx.db
-    .query("appConnections")
-    .withIndex("by_appId", (q) => q.eq("appId", appId))
-    .unique();
-const readAppSecrets = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">) =>
-  ctx.db
-    .query("appSecrets")
-    .withIndex("by_appId_and_name", (q) => q.eq("appId", appId))
-    .collect();
 const validateAppName = (raw: string) => {
   const n = raw.trim(),
     len = [...n].length;
@@ -237,12 +232,6 @@ const normalizeFeatures = (raw?: Infer<typeof appFeature>[]) => {
   if (s.has("payments")) s.add("authentication");
   return [...s];
 };
-const extractErrMsg = (err: unknown, fb: string) =>
-  (err instanceof ConvexError && typeof err.data === "string" && err.data.trim()) ||
-  (err instanceof Error && err.message.trim()) ||
-  fb;
-const isTransient = (err: unknown) =>
-  err instanceof HttpError && (err.status === 429 || err.status >= 500);
 const requireConnectedAccount = async (ctx: Pick<QueryCtx, "db">, userId: Id<"users">) => {
   const account = await readAccount(ctx, userId);
   ensure(
@@ -492,11 +481,8 @@ export async function purgeAppRecordsBatch(ctx: PurgeCtx, userId: Id<"users">, a
   if (closures.length === 50 || secrets.length === 50 || members.length === 50)
     return { done: false, ...counts };
 
-  const [appConns, notifProviders, domains] = await Promise.all([
-    ctx.db
-      .query("appConnections")
-      .withIndex("by_appId", (q) => q.eq("appId", appId))
-      .take(25),
+  const [appConn, notifProviders, domains] = await Promise.all([
+    readAppConn(ctx, appId),
     ctx.db
       .query("notificationProviders")
       .withIndex("by_app_and_provider", (q) => q.eq("appId", appId))
@@ -507,14 +493,13 @@ export async function purgeAppRecordsBatch(ctx: PurgeCtx, userId: Id<"users">, a
       .take(25),
   ]);
   await Promise.all([
-    ...appConns.map((c) => ctx.db.delete("appConnections", c._id)),
+    ...(appConn ? [ctx.db.delete("appConnections", appConn._id)] : []),
     ctx.runMutation(internal.notifications.relay.purgeAppReceipts, { appId }),
   ]);
   for (const np of notifProviders)
     await notificationProviderMachine.purge(ctx, np._id, { force: true });
   for (const dom of domains) await domainMachine.purge(ctx, dom._id, { force: true });
-  if (appConns.length === 25 || notifProviders.length === 25 || domains.length === 25)
-    return { done: false, ...counts };
+  if (notifProviders.length === 25 || domains.length === 25) return { done: false, ...counts };
 
   if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId)))
     await ctx.storage.delete(app.iconStorageId);
@@ -564,12 +549,7 @@ export const getWorkerContext = internalQuery({
   handler: async (ctx, { appId }) => {
     const app = await ctx.db.get("apps", appId);
     if (!app) return null;
-    const [account, appConn, secrets] = await Promise.all([
-      readAccount(ctx, app.userId),
-      readAppConn(ctx, appId),
-      readAppSecrets(ctx, appId),
-    ]);
-    return { app, account, appConn, secrets };
+    return { app, ...(await loadAppBundle(ctx, app)) };
   },
 });
 
@@ -640,14 +620,8 @@ export const saveGeneratedKeys = internalMutation({
         .map((r) =>
           ctx.db.insert("appSecrets", { appId, name: r.name, value: r.value, target: r.target }),
         ),
-      ...(ks
-        ? [
-            existingConn
-              ? !existingConn.androidKeystore
-                ? ctx.db.patch("appConnections", existingConn._id, { androidKeystore: ks })
-                : Promise.resolve()
-              : ctx.db.insert("appConnections", { appId, androidKeystore: ks }),
-          ]
+      ...(ks && !existingConn?.androidKeystore
+        ? [upsertAppConn(ctx, appId, { androidKeystore: ks }, existingConn)]
         : []),
     ]);
     return true;
@@ -808,15 +782,9 @@ export const ensureAndroidKeystore = internalMutation({
     const app = await ctx.db.get("apps", appId);
     if (!app || app.userId !== userId) return false;
     const existing = await readAppConn(ctx, appId);
-    if (!existing) {
-      await ctx.db.insert("appConnections", { appId, androidKeystore: ks });
-      return true;
-    }
-    if (!existing.androidKeystore) {
-      await ctx.db.patch("appConnections", existing._id, { androidKeystore: ks });
-      return true;
-    }
-    return false;
+    if (existing?.androidKeystore) return false;
+    await upsertAppConn(ctx, appId, { androidKeystore: ks }, existing);
+    return true;
   },
 });
 
@@ -1259,7 +1227,7 @@ export const getPreflightContext = internalQuery({
       } catch (err) {
         inputIssues.push({
           errorCode: "invalid_input",
-          message: extractErrMsg(err, "Invalid app name."),
+          message: errorMessage(err, "Invalid app name."),
         });
       }
       if (cleanName) {
@@ -1331,7 +1299,7 @@ async function runPreflight(
     } catch (err) {
       inputIssues.push({
         errorCode: "invalid_input",
-        message: extractErrMsg(err, "Invalid app icon."),
+        message: errorMessage(err, "Invalid app icon."),
       });
     }
   } else if (
@@ -1343,7 +1311,7 @@ async function runPreflight(
     } catch (err) {
       inputIssues.push({
         errorCode: "invalid_input",
-        message: extractErrMsg(err, "Invalid app icon."),
+        message: errorMessage(err, "Invalid app icon."),
       });
     }
   }
@@ -1390,13 +1358,13 @@ async function runPreflight(
               : undefined,
         };
       } catch (err) {
-        const transient = isTransient(err);
+        const transient = isTransientHttpError(err);
         return {
           ok: false,
           transient,
           owner: gh.owner,
           errorCode: transient ? "github_unavailable" : "github_error",
-          message: extractErrMsg(err, "GitHub verification failed."),
+          message: errorMessage(err, "GitHub verification failed."),
         };
       }
     })(),
@@ -1430,14 +1398,14 @@ async function runPreflight(
           ...(counts && { projectCount: counts.count, projectCountHasMore: counts.hasMore }),
         };
       } catch (err) {
-        const transient = isTransient(err);
+        const transient = isTransientHttpError(err);
         return {
           ok: false as const,
           transient,
           teamId: cx.teamId,
           teamSlug: cx.teamSlug,
           errorCode: transient ? "convex_unavailable" : "convex_error",
-          message: extractErrMsg(err, "Convex verification failed."),
+          message: errorMessage(err, "Convex verification failed."),
         };
       }
     })(),

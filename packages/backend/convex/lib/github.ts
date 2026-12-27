@@ -69,6 +69,24 @@ export const appGithub = (app: Doc<"apps">) =>
   "github" in app.state ? app.state.github : undefined;
 export const appGithubOwner = (app: Pick<Doc<"apps">, "state">) =>
   "githubOwner" in app.state ? app.state.githubOwner : app.state.github.owner;
+export function resolveGithubInstallationId(
+  gh: { owner: string; installationId: string },
+  account: Pick<Doc<"connections">, "github"> | null | undefined,
+): string;
+export function resolveGithubInstallationId(
+  gh: { owner: string; installationId?: string } | null | undefined,
+  account: Pick<Doc<"connections">, "github"> | null | undefined,
+): string | undefined;
+export function resolveGithubInstallationId(
+  gh: { owner: string; installationId?: string } | null | undefined,
+  account: Pick<Doc<"connections">, "github"> | null | undefined,
+): string | undefined {
+  return (
+    (gh && account?.github?.owner.toLowerCase() === gh.owner.toLowerCase()
+      ? account.github.installationId
+      : undefined) || gh?.installationId
+  );
+}
 export const githubRepoMarker = (appId: Id<"apps">) => `Managed by Disposabl [app:${appId}]`;
 
 const isRateLimited = (err: RequestError) =>
@@ -790,10 +808,7 @@ export async function syncGithubSecrets(
   if (!changes.length) return [];
   const ghInfo = appGithub(app);
   ensure(ghInfo, "App GitHub repository is not provisioned yet.", 400);
-  const installationId =
-    (account?.github?.owner.toLowerCase() === ghInfo.owner.toLowerCase()
-      ? account.github.installationId
-      : undefined) || ghInfo.installationId;
+  const installationId = resolveGithubInstallationId(ghInfo, account);
   ensure(installationId, `Connect GitHub for ${ghInfo.owner} to sync GitHub secrets.`, 400);
   const gh = await githubRepoSecretsClient(ghInfo.owner, installationId);
   const puts = changes.flatMap((c) => (c.value === null ? [] : [{ name: c.name, value: c.value }])),

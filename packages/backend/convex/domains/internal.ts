@@ -31,7 +31,7 @@ import {
   verifyConvexToken,
   type ConvexCustomDomain,
 } from "../lib/convex";
-import { appOrigin, ensure } from "../lib/core";
+import { appOrigin, ensure, errorMessage } from "../lib/core";
 import {
   buildConvexDnsRecords,
   buildSearchCandidates,
@@ -846,10 +846,7 @@ export async function buyDomainImpl(
       domain: await linkDomainImpl(ctx, userId, appId, hostname),
     };
   } catch (err) {
-    const reason =
-      (err instanceof ConvexError && typeof err.data === "string" && err.data.trim()) ||
-      (err instanceof Error && err.message.trim()) ||
-      "automatic setup did not finish";
+    const reason = errorMessage(err, "automatic setup did not finish");
     return {
       purchased: true,
       domainName: reg.domainName,

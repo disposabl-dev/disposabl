@@ -229,35 +229,6 @@ export function parseStepsInput(raw: string | undefined, cwd: string): ScriptSte
   }
 }
 
-export function parseSceneScores(log: string): Array<readonly [number, number]> {
-  const scores: Array<readonly [number, number]> = [];
-  let sec = 0;
-  for (const line of log.split("\n")) {
-    const t = /pts_time:([\d.]+)/.exec(line);
-    if (t) sec = Number(t[1]);
-    const s = /lavfi\.scene_score=([\d.]+)/.exec(line);
-    if (s) scores.push([sec, Number(s[1])]);
-  }
-  return scores;
-}
-
-export function keptDeadAirSegments(
-  scores: ReadonlyArray<readonly [number, number]>,
-  opts: { threshold?: number; leadSec?: number; holdSec?: number } = {},
-): Array<readonly [number, number]> {
-  const { threshold = 0.0003, leadSec = 0.35, holdSec = 0.45 } = opts,
-    kept: Array<[number, number]> = [];
-  for (const [sec, score] of scores) {
-    if (score < threshold) continue;
-    const start = Math.max(0, Number((sec - leadSec).toFixed(3))),
-      end = Number((sec + holdSec).toFixed(3)),
-      last = kept.at(-1);
-    if (last && start <= last[1] + 0.08) last[1] = Math.max(last[1], end);
-    else kept.push([start, end]);
-  }
-  return kept;
-}
-
 export function summarizeDesignAudit(tiles: TileAudit[]): DesignAuditSummary {
   const issues = tiles.flatMap((t) => t.issues),
     p0 = issues.filter((i) => i.severity === "P0").length,

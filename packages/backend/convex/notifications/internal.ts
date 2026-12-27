@@ -3,15 +3,24 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import { internalAction, type ActionCtx, type QueryCtx } from "../_generated/server";
+import { hasCustomGoogleServices, readAppConn, upsertAppConn } from "../apps/access";
 import { androidPushView, presentAndroidPush } from "../connections/internal";
 import { internalMutation, internalQuery, platform } from "../functions";
 import { readAccount } from "../lib/account";
-import { defaultPackageName, ensure, HttpError, unsealSecret } from "../lib/core";
+import {
+  convexErrorMessage,
+  defaultPackageName,
+  ensure,
+  errorMessage,
+  isTransientHttpError,
+  unsealSecret,
+} from "../lib/core";
 import { SCOPES } from "../lib/crypto";
 import {
   appGithub,
   appGithubOwner,
   readGithubDisposablManifest,
+  resolveGithubInstallationId,
   syncGithubSecrets,
 } from "../lib/github";
 import {
@@ -131,14 +140,6 @@ const readProviders = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">) =>
     .query("notificationProviders")
     .withIndex("by_app_and_provider", (q) => q.eq("appId", appId))
     .collect();
-const isRetryableHttp = (err: unknown) =>
-  err instanceof HttpError && (err.status === 429 || err.status >= 500);
-const errText = (err: unknown, fallback: string) =>
-  err instanceof ConvexError && typeof err.data === "string"
-    ? err.data
-    : err instanceof Error
-      ? err.message
-      : fallback;
 const mobileProvidersFor = (platforms: readonly AppPlatform[]): MobileProvider[] => [
   ...(platforms.includes("android") ? (["androidPush"] as const) : []),
   ...(platforms.includes("ios") ? (["applePush"] as const) : []),
@@ -151,26 +152,18 @@ async function loadBundle(
 ): Promise<NotificationBundle | null> {
   const app = await ctx.db.get("apps", appId);
   if (app?.userId !== userId) return null;
-  const [account, appConn, rows, customGs] = await Promise.all([
+  const [account, appConn, rows, hasCustomGs] = await Promise.all([
     readAccount(ctx, userId),
-    ctx.db
-      .query("appConnections")
-      .withIndex("by_appId", (q) => q.eq("appId", appId))
-      .unique(),
+    readAppConn(ctx, appId),
     readProviders(ctx, appId),
-    ctx.db
-      .query("appSecrets")
-      .withIndex("by_appId_and_name", (q) =>
-        q.eq("appId", appId).eq("name", "GOOGLE_SERVICES_JSON"),
-      )
-      .unique(),
+    hasCustomGoogleServices(ctx, appId),
   ]);
   return {
     app,
     account,
     appConn,
     rows,
-    hasCustomGoogleServices: Boolean(customGs && customGs.target !== "convex"),
+    hasCustomGoogleServices: hasCustomGs,
   };
 }
 
@@ -439,10 +432,7 @@ export const prepareEnable = internalMutation({
     ensure(app?.userId === userId && app.state.kind !== "deleting", "App not found.", 404);
     const [account, appConn, existing] = await Promise.all([
       readAccount(ctx, userId),
-      ctx.db
-        .query("appConnections")
-        .withIndex("by_appId", (q) => q.eq("appId", appId))
-        .unique(),
+      readAppConn(ctx, appId),
       readProviders(ctx, appId),
     ]);
     if (automatic) {
@@ -463,9 +453,7 @@ export const prepareEnable = internalMutation({
       ...(!automatic && { notificationConfigSeq: (app.notificationConfigSeq ?? 0) + 1 }),
     };
     if (Object.keys(appPatch).length) await ctx.db.patch("apps", appId, appPatch);
-    await (appConn
-      ? ctx.db.patch("appConnections", appConn._id, { notificationPlatforms: platforms })
-      : ctx.db.insert("appConnections", { appId, notificationPlatforms: platforms }));
+    await upsertAppConn(ctx, appId, { notificationPlatforms: platforms }, appConn);
     for (const r of existing)
       if (
         (r.provider === "androidPush" && !platforms.includes("android")) ||
@@ -600,20 +588,14 @@ export const finishProvision = internalMutation({
     if (result.ok) {
       const [app, appConn, siblings] = await Promise.all([
         ctx.db.get("apps", row.appId),
-        ctx.db
-          .query("appConnections")
-          .withIndex("by_appId", (q) => q.eq("appId", row.appId))
-          .unique(),
+        readAppConn(ctx, row.appId),
         readProviders(ctx, row.appId),
       ]);
       const connPatch = {
         ...(result.androidPush && { androidPush: result.androidPush }),
         ...(result.applePush && { applePush: result.applePush }),
       };
-      if (Object.keys(connPatch).length)
-        await (appConn
-          ? ctx.db.patch("appConnections", appConn._id, connPatch)
-          : ctx.db.insert("appConnections", { appId: row.appId, ...connPatch }));
+      if (Object.keys(connPatch).length) await upsertAppConn(ctx, row.appId, connPatch, appConn);
       if (row.provider === "androidPush" && !result.syncedGithub && app?.state.kind === "ready")
         await ctx.scheduler.runAfter(0, internal.notifications.internal.reconcileAndroidSecret, {
           providerId,
@@ -844,7 +826,7 @@ async function executeProvision(
       }));
     await finish({ ok: true, targetId: res.applePush.bundleId, applePush: res.applePush });
   } catch (err) {
-    const retryable = isRetryableHttp(err);
+    const retryable = isTransientHttpError(err);
     const errorCode: PushErrorCode =
       j.provider === "androidPush"
         ? retryable
@@ -857,7 +839,7 @@ async function executeProvision(
       ok: false,
       retryable,
       errorCode,
-      errorMessage: errText(err, "Push provisioning failed unexpectedly."),
+      errorMessage: errorMessage(err, "Push provisioning failed unexpectedly."),
     });
   }
 }
@@ -885,7 +867,7 @@ export const reconcileAndroidSecret = internalAction({
         { name: "GOOGLE_SERVICES_JSON", value: plain },
       ]);
     } catch (err) {
-      const retryable = isRetryableHttp(err);
+      const retryable = isTransientHttpError(err);
       if (!(err instanceof ConvexError))
         console.error(`[notifications] reconcileAndroidSecret failed for ${providerId}:`, err);
       await ctx.runMutation(internal.notifications.internal.finishProvision, {
@@ -896,9 +878,7 @@ export const reconcileAndroidSecret = internalAction({
           retryable,
           errorCode: retryable ? "android_push_transient" : "android_push_error",
           errorMessage:
-            err instanceof ConvexError && typeof err.data === "string"
-              ? err.data
-              : "Could not reconcile GOOGLE_SERVICES_JSON in GitHub.",
+            convexErrorMessage(err) ?? "Could not reconcile GOOGLE_SERVICES_JSON in GitHub.",
         },
       });
     }
@@ -1011,10 +991,7 @@ async function enableProviders(
 
   const localPlatforms = normalizePlatforms(manifestPlatforms),
     gh = !localPlatforms ? appGithub(data.app) : null;
-  const installId =
-    (gh && data.account?.github?.owner.toLowerCase() === gh.owner.toLowerCase()
-      ? data.account.github.installationId
-      : undefined) || gh?.installationId;
+  const installId = resolveGithubInstallationId(gh, data.account);
   const fetched =
     gh && installId ? await readGithubDisposablManifest(installId, gh.owner, gh.repoName) : null;
   const ghManifest = fetched ? parseDisposablManifest(fetched.raw) : null;
@@ -1050,9 +1027,7 @@ async function enableProviders(
           ).url;
         } catch (err) {
           connectUrlError =
-            err instanceof ConvexError && typeof err.data === "string"
-              ? err.data
-              : "Google Cloud OAuth connection link could not be generated.";
+            convexErrorMessage(err) ?? "Google Cloud OAuth connection link could not be generated.";
         }
       waiting.push({
         provider: "androidPush",

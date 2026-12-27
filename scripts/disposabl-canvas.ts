@@ -93,6 +93,17 @@ const MUTATING_VERBS = new Set([
   "storage",
 ]);
 const FORBIDDEN_FLAGS = new Set(["--sim", "--port", "--bridge-port"]);
+const SERVER_VALUE_FLAGS = new Set([
+  "--port",
+  "--bridge-port",
+  "--max-active",
+  "--host",
+  "--app-port",
+  "--app-name",
+  "--resolution",
+  "--project-root",
+]);
+const SERVER_FLAGS = new Set([...SERVER_VALUE_FLAGS, "--no-open", "--open"]);
 
 export function resolveSlotSelection<T extends { id: string; platform: Platform }>(
   items: readonly T[],
@@ -160,8 +171,12 @@ const ENV_WITH_PATH = {
   PATH: `${path.join(HOME, ".bun/bin")}:${path.join(HOME, ".local/bin")}:/usr/local/bin:${process.env.PATH ?? ""}`,
 };
 const getFlag = (argv: string[], name: string) => {
-  const i = argv.indexOf(name);
-  return i >= 0 && argv[i + 1] && !argv[i + 1]!.startsWith("--") ? argv[i + 1] : undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a.startsWith(`${name}=`)) return a.slice(name.length + 1) || undefined;
+    if (a === name) return argv[i + 1] && !argv[i + 1]!.startsWith("--") ? argv[i + 1] : undefined;
+  }
+  return undefined;
 };
 const readFirstJson = <T>(paths: string[]): { data: T; file: string } | null => {
   for (const file of paths)
@@ -291,38 +306,21 @@ async function runLocalCli(rawArgv: string[]) {
       await api("/api/stop", {}).catch(() => {});
       console.log(`Stopped Disposabl Canvas on :${port}.`);
     } else {
-      let id: string | undefined, slots: string | undefined;
-      const simArgs: string[] = [];
-      for (let i = 0; i < rawArgv.length; i++) {
+      let id: string | undefined,
+        slots: string | undefined,
+        i = 0;
+      for (; i < rawArgv.length; i++) {
         const a = rawArgv[i]!;
-        if (!simArgs.length) {
-          if (a === "--port" && rawArgv[i + 1]) {
-            i++;
-            continue;
-          }
-          if (a === "--slot" && rawArgv[i + 1]) {
-            id = rawArgv[++i];
-            continue;
-          }
-          if (a.startsWith("--slot=")) {
-            id = a.slice(7);
-            continue;
-          }
-          if (a === "--slots" && rawArgv[i + 1]) {
-            slots = rawArgv[++i];
-            continue;
-          }
-          if (a.startsWith("--slots=")) {
-            slots = a.slice(8);
-            continue;
-          }
-          if (!id && !slots && SLOT_IDS.has(a)) {
-            id = a;
-            continue;
-          }
-        }
-        simArgs.push(a);
+        const opt = /^--(port|slot|slots)(?:=(.*))?$/.exec(a);
+        if (opt && (opt[2] !== undefined || rawArgv[i + 1])) {
+          const val = opt[2] ?? rawArgv[++i]!;
+          if (opt[1] === "slot") id = val;
+          else if (opt[1] === "slots") slots = val;
+        } else if (!id && !slots && SLOT_IDS.has(a)) {
+          id = a;
+        } else break;
       }
+      const simArgs = rawArgv.slice(i);
       if (!simArgs.length) throw new Error(HELP);
       const res = await api<{ ok: boolean; results: Array<{ id: string; output: string }> }>(
         "/api/sim",
@@ -347,19 +345,9 @@ async function runLocalCli(rawArgv: string[]) {
 
 function startCanvasServer(rawArgv: string[]) {
   const args = rawArgv[0] === "serve" ? rawArgv.slice(1) : rawArgv;
-  const VALUE_FLAGS = new Set([
-    "--port",
-    "--bridge-port",
-    "--max-active",
-    "--host",
-    "--app-port",
-    "--app-name",
-    "--resolution",
-    "--project-root",
-  ]);
   const appTarget: string | null =
     getFlag(args, "--app-port") ??
-    args.find((a, i) => /^\d+$/.test(a) && !VALUE_FLAGS.has(args[i - 1] ?? "")) ??
+    args.find((a, i) => /^\d+$/.test(a) && !SERVER_VALUE_FLAGS.has(args[i - 1] ?? "")) ??
     null;
   const appName = getFlag(args, "--app-name") ?? null,
     canvasPort = Number(getFlag(args, "--port") ?? 7670),
@@ -1381,18 +1369,6 @@ if (import.meta.main) {
     "help",
     "-h",
     "--help",
-  ]);
-  const SERVER_FLAGS = new Set([
-    "--port",
-    "--host",
-    "--app-port",
-    "--app-name",
-    "--bridge-port",
-    "--resolution",
-    "--max-active",
-    "--no-open",
-    "--open",
-    "--project-root",
   ]);
   const isCli = Boolean(
     first &&

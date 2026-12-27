@@ -2,6 +2,7 @@ import type { Infer } from "convex/values";
 import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { readAccount } from "../lib/account";
 import { ensure } from "../lib/core";
 import type { appAccessLevel, appMemberRole, appVisibility } from "../states";
 
@@ -34,6 +35,67 @@ export async function getOwnedApp(
 ): Promise<Doc<"apps"> | null> {
   const app = await ctx.db.get("apps", appId);
   return app && app.userId === userId && app.state.kind !== "deleting" ? app : null;
+}
+
+export const readAppConn = (ctx: { db: Pick<QueryCtx["db"], "query"> }, appId: Id<"apps">) =>
+  ctx.db
+    .query("appConnections")
+    .withIndex("by_appId", (q) => q.eq("appId", appId))
+    .unique();
+
+export const readAppSecrets = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">) =>
+  ctx.db
+    .query("appSecrets")
+    .withIndex("by_appId_and_name", (q) => q.eq("appId", appId))
+    .collect();
+
+export const readAppSecret = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">, name: string) =>
+  ctx.db
+    .query("appSecrets")
+    .withIndex("by_appId_and_name", (q) => q.eq("appId", appId).eq("name", name))
+    .unique();
+
+export async function hasCustomGoogleServices(
+  ctx: Pick<QueryCtx, "db">,
+  appId: Id<"apps">,
+): Promise<boolean> {
+  const secret = await readAppSecret(ctx, appId, "GOOGLE_SERVICES_JSON");
+  return Boolean(secret && secret.target !== "convex");
+}
+
+export async function upsertAppConn(
+  ctx: {
+    db: Pick<QueryCtx["db"], "query"> & {
+      patch: (
+        table: "appConnections",
+        id: Id<"appConnections">,
+        value: Partial<Doc<"appConnections">>,
+      ) => Promise<void>;
+      insert: (
+        table: "appConnections",
+        value: Omit<Doc<"appConnections">, "_id" | "_creationTime">,
+      ) => Promise<Id<"appConnections">>;
+    };
+  },
+  appId: Id<"apps">,
+  patch: Partial<Omit<Doc<"appConnections">, "_id" | "_creationTime" | "appId">>,
+  existing?: Doc<"appConnections"> | null,
+) {
+  const current = existing === undefined ? await readAppConn(ctx, appId) : existing;
+  if (current) await ctx.db.patch("appConnections", current._id, patch);
+  else await ctx.db.insert("appConnections", { appId, ...patch });
+}
+
+export async function loadAppBundle(
+  ctx: Pick<QueryCtx, "db">,
+  app: Pick<Doc<"apps">, "_id" | "userId">,
+) {
+  const [account, appConn, secrets] = await Promise.all([
+    readAccount(ctx, app.userId),
+    readAppConn(ctx, app._id),
+    readAppSecrets(ctx, app._id),
+  ]);
+  return { account, appConn, secrets };
 }
 
 export async function resolveVerifiedUserEmail(

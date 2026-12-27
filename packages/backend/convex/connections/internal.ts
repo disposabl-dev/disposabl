@@ -3,7 +3,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "../_generated/server";
-import { getOwnedApp } from "../apps/access";
+import { getOwnedApp, loadAppBundle, readAppConn, readAppSecrets } from "../apps/access";
 import { internalMutation, internalQuery, platform } from "../functions";
 import { readAccount } from "../lib/account";
 import {
@@ -21,7 +21,15 @@ import {
 } from "../lib/apple";
 import { cloudflareConnectionKey, cloudflareFlowUrl } from "../lib/cloudflare";
 import { appConvex, convexConnectionKey, convexFlowUrl, syncConvexEnvVars } from "../lib/convex";
-import { appOrigin, convexSiteOrigin, ensure, hashState, HttpError, sealSecret } from "../lib/core";
+import {
+  appOrigin,
+  convexErrorMessage,
+  convexSiteOrigin,
+  ensure,
+  hashState,
+  HttpError,
+  sealSecret,
+} from "../lib/core";
 import { defined, SCOPES, secretName, unsealOrThrow } from "../lib/crypto";
 import { primaryVerifiedDomain } from "../lib/domains";
 import {
@@ -266,16 +274,6 @@ const oauthTokenPatchFields = {
   expiresAt: v.optional(v.number()),
 };
 
-const readAppConn = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">) =>
-  ctx.db
-    .query("appConnections")
-    .withIndex("by_appId", (q) => q.eq("appId", appId))
-    .unique();
-const readAppSecrets = (ctx: Pick<QueryCtx, "db">, appId: Id<"apps">) =>
-  ctx.db
-    .query("appSecrets")
-    .withIndex("by_appId_and_name", (q) => q.eq("appId", appId))
-    .collect();
 const nullable = async <T, R>(val: T | null | undefined, fn: (v: T) => R | Promise<R>) =>
   val === undefined ? undefined : val === null ? null : fn(val);
 const slotPatch = <K extends string>(updates: Partial<Record<K, unknown>>, keys: readonly K[]) =>
@@ -407,8 +405,8 @@ async function patchOAuthTokens(
 }
 
 function safeSyncError(target: "GitHub" | "Convex", err: unknown): string {
-  if (err instanceof ConvexError && typeof err.data === "string")
-    return `${target} sync failed: ${err.data}`;
+  const msg = convexErrorMessage(err);
+  if (msg !== null) return `${target} sync failed: ${msg}`;
   console.error(`[connections] ${target} sync failed:`, err);
   return `${target} sync failed. Please try again.`;
 }
@@ -536,12 +534,7 @@ export const getAppContext = internalQuery({
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return null;
-    const [account, appConn, secrets] = await Promise.all([
-      readAccount(ctx, userId),
-      readAppConn(ctx, appId),
-      readAppSecrets(ctx, appId),
-    ]);
-    return { app, account, appConn, secrets };
+    return { app, ...(await loadAppBundle(ctx, app)) };
   },
 });
 
@@ -780,10 +773,8 @@ export const getApp = platform.internalQuery({
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return null;
-    const [account, appConn, secrets, domains] = await Promise.all([
-      readAccount(ctx, userId),
-      readAppConn(ctx, appId),
-      readAppSecrets(ctx, appId),
+    const [{ account, appConn, secrets }, domains] = await Promise.all([
+      loadAppBundle(ctx, app),
       ctx.db
         .query("domains")
         .withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId))

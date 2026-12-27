@@ -18,17 +18,16 @@ import {
 import { v } from "convex/values";
 import type { JSONWebKeySet } from "jose";
 import { components, internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
 import {
   env,
   httpAction,
   internalMutation,
   internalQuery,
   type ActionCtx,
-  type QueryCtx,
 } from "./_generated/server";
 import { readAccount } from "./lib/account";
-import { appGithub } from "./lib/github";
+import { deleteBatch } from "./lib/core";
+import { appGithub, resolveGithubInstallationId } from "./lib/github";
 import {
   appVerifiedOrigins,
   resolveReadyAppBySiteUrl,
@@ -63,17 +62,6 @@ const feedbackReceiptResult = v.object({
   issueUrl: v.string(),
   deduplicated: v.boolean(),
 });
-
-async function resolveInstallationId(
-  ctx: QueryCtx,
-  userId: Doc<"apps">["userId"],
-  gh: { owner: string; installationId: string },
-) {
-  const accountGh = (await readAccount(ctx, userId))?.github;
-  return accountGh && accountGh.owner.toLowerCase() === gh.owner.toLowerCase()
-    ? accountGh.installationId
-    : gh.installationId;
-}
 
 function validateRelayPayload(p: FeedbackRelayPayload): { message: string; title?: string } | null {
   if (!REPORT_ID_RE.test(p.reportId)) return null;
@@ -111,8 +99,8 @@ export const resolveTarget = internalQuery({
     if (app) {
       const gh = app.state.github,
         selfSite = normalizeIssuerOrigin(env.CONVEX_SITE_URL)?.toLowerCase();
-      const [installationId, origins] = await Promise.all([
-        resolveInstallationId(ctx, app.userId, gh),
+      const [account, origins] = await Promise.all([
+        readAccount(ctx, app.userId),
         appVerifiedOrigins(
           ctx,
           app,
@@ -124,7 +112,7 @@ export const resolveTarget = internalQuery({
         githubOwner: gh.owner,
         githubRepoName: gh.repoName,
         githubRepositoryId: gh.repositoryId,
-        installationId,
+        installationId: resolveGithubInstallationId(gh, account),
         expectedAudiences: origins.map((o) => `${o}${feedbackRelayPath}`),
       };
     }
@@ -141,7 +129,7 @@ export const resolveTarget = internalQuery({
       githubOwner: gh.owner,
       githubRepoName: gh.repoName,
       githubRepositoryId: gh.repositoryId,
-      installationId: await resolveInstallationId(ctx, parent.userId, gh),
+      installationId: resolveGithubInstallationId(gh, await readAccount(ctx, parent.userId)),
       expectedAudiences: uniqueOrigins([site, `https://${preview.hostname}`]).map(
         (o) => `${o}${feedbackRelayPath}`,
       ),
@@ -205,14 +193,19 @@ export const prune = internalMutation({
   args: {},
   returns: v.null(),
   handler: async (ctx): Promise<null> => {
-    const rows = await ctx.db
-      .query("feedbackReceipts")
-      .withIndex("by_creation_time", (q) =>
-        q.lt("_creationTime", Date.now() - RECEIPT_RETENTION_MS),
-      )
-      .take(500);
-    await Promise.all(rows.map((r) => ctx.db.delete("feedbackReceipts", r._id)));
-    if (rows.length === 500) await ctx.scheduler.runAfter(0, internal.feedbackRelay.prune, {});
+    await deleteBatch(
+      ctx,
+      "feedbackReceipts",
+      await ctx.db
+        .query("feedbackReceipts")
+        .withIndex("by_creation_time", (q) =>
+          q.lt("_creationTime", Date.now() - RECEIPT_RETENTION_MS),
+        )
+        .take(500),
+      500,
+      internal.feedbackRelay.prune,
+      {},
+    );
     return null;
   },
 });
