@@ -20,8 +20,8 @@ export const usageVersion = query({
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
     const recent = await budget.requests.list(ctx, { userId, limit: 5 });
-    const billed = recent.find((r) => r.finishedAt !== undefined && (r.costNanos ?? 0) > 0);
-    return billed ? `${billed._id}:${billed.costNanos}` : null;
+    const billed = recent.filter((r) => r.finishedAt !== undefined && (r.costNanos ?? 0) > 0);
+    return billed.length ? billed.map((r) => `${r._id}:${r.costNanos}`).join(",") : null;
   },
 });
 

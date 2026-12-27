@@ -1178,6 +1178,7 @@ type CanvasHealthProbe = {
   ready: boolean;
   tunnels: number[];
   slots: CanvasHealthSlot[];
+  verifiedIdle: boolean;
 };
 
 const clampCanvasTtl = (rawTtl?: number) =>
@@ -1188,13 +1189,18 @@ async function probeCanvasHealth(
   ref: SandboxRef,
   box: CubicleBox | null,
 ): Promise<CanvasHealthProbe> {
-  const cmd = "curl -sf --max-time 3 http://127.0.0.1:7670/health 2>/dev/null || true";
+  // Distinguish "Canvas daemon not listening (curl exit 7)" from timeouts, exec failures, or bad JSON.
+  const cmd =
+    "out=$(curl -sS --max-time 3 http://127.0.0.1:7670/health 2>/dev/null); rc=$?; if [ $rc -eq 0 ]; then printf '%s' \"$out\"; elif [ $rc -eq 7 ]; then printf '__NOT_RUNNING__'; else exit $rc; fi";
   const probe = box
     ? await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", cmd], timeoutSeconds: 10 }).catch(() => null)
     : await boat.exec(ctx, { ...ref, command: cmd, timeoutSeconds: 10 }).catch(() => null);
-  if (probe?.exitCode !== 0 || !probe.stdout.trim()) return { ready: false, tunnels: [], slots: [] };
+  if (!probe || probe.exitCode !== 0) return { ready: false, tunnels: [], slots: [], verifiedIdle: false };
+  const body = probe.stdout.trim();
+  if (body === "__NOT_RUNNING__") return { ready: false, tunnels: [], slots: [], verifiedIdle: true };
+  if (!body) return { ready: false, tunnels: [], slots: [], verifiedIdle: false };
   try {
-    const parsed = JSON.parse(probe.stdout) as { ok?: unknown; tunnels?: unknown; items?: unknown };
+    const parsed = JSON.parse(body) as { ok?: unknown; tunnels?: unknown; items?: unknown };
     const tunnels = Array.isArray(parsed.tunnels)
       ? parsed.tunnels.filter((port): port is number => typeof port === "number" && Number.isInteger(port))
       : [];
@@ -1211,9 +1217,9 @@ async function probeCanvasHealth(
           }))
           .filter((slot) => Boolean(slot.id))
       : [];
-    return { ready: parsed.ok === true, tunnels, slots };
+    return { ready: parsed.ok === true, tunnels, slots, verifiedIdle: tunnels.length === 0 };
   } catch {
-    return { ready: false, tunnels: [], slots: [] };
+    return { ready: false, tunnels: [], slots: [], verifiedIdle: false };
   }
 }
 
@@ -1434,9 +1440,9 @@ export async function heartbeatCanvasSandbox(ctx: ActionCtx, userId: Id<"users">
 export async function stopCanvasSandbox(
   ctx: ActionCtx,
   userId: Id<"users">,
-  opts?: { force?: boolean; port?: number; keepSlots?: boolean },
+  opts?: { force?: boolean; port?: number; keepSlots?: boolean; auto?: boolean },
 ) {
-  const { force, port, keepSlots } = opts ?? {};
+  const { force, port, keepSlots, auto } = opts ?? {};
   const provider = getSandboxProvider();
   const providerLabel = formatProviderLabel(provider);
   const ref = sandboxRefFor(userId);
@@ -1487,9 +1493,40 @@ export async function stopCanvasSandbox(
   }
 
   if (!force) {
-    const status = await ctx.runQuery(components.agent.messages.getStatus, { userId });
-    const activeAgent = Boolean(status.isActive);
-    const activeTunnels = READY_STATES.has(state) ? (await probeCanvasHealth(ctx, ref, box)).tunnels : [];
+    if (!READY_STATES.has(state)) {
+      return {
+        ok: false,
+        stopped: false,
+        reason: `Refusing to stop ${providerLabel} sandbox while it is ${state}. Pass \`--force\` to stop it anyway.`,
+      };
+    }
+
+    const before = await ctx.runQuery(components.agent.messages.getStatus, { userId });
+    if (before.isActive) {
+      return {
+        ok: false,
+        stopped: false,
+        reason: `Refusing to stop shared ${providerLabel} sandbox: a Disposabl cloud agent run is currently using it. Pass \`--force\` to stop it anyway.`,
+        activeTunnels: [],
+        activeAgent: true,
+      };
+    }
+
+    const health = await probeCanvasHealth(ctx, ref, box);
+    if (auto && !health.verifiedIdle) {
+      return {
+        ok: false,
+        stopped: false,
+        reason: `Skipping automatic stop of shared ${providerLabel} sandbox: could not confirm Canvas is idle.`,
+        activeTunnels: health.tunnels,
+        activeAgent: false,
+      };
+    }
+
+    const activeTunnels = health.tunnels;
+    // Re-check agent status after the remote probe so a follow-up turn starting mid-probe isn't paused.
+    const after = await ctx.runQuery(components.agent.messages.getStatus, { userId });
+    const activeAgent = Boolean(after.isActive);
 
     if (activeTunnels.length > 0 || activeAgent) {
       const tunnelSummary =
@@ -1509,14 +1546,17 @@ export async function stopCanvasSandbox(
   }
 
   await stopProvider(ctx, ref, provider, box);
-  await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId }).catch(() => {});
+  const postStop = force ? null : await ctx.runQuery(components.agent.messages.getStatus, { userId }).catch(() => null);
+  if (force || !postStop?.isActive) {
+    await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId }).catch(() => {});
+  }
   return { ok: true, stopped: true };
 }
 
 export const stopIfIdle = internalAction({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }): Promise<void> => {
-    await stopCanvasSandbox(ctx, userId).catch(() => {});
+    await stopCanvasSandbox(ctx, userId, { auto: true }).catch(() => {});
   },
 });
 

@@ -12,6 +12,11 @@ Credits now update live while your app is building without refreshing the page, 
 - Fixed longer multi-stage builds so step counts and elapsed timers stay continuous instead of resetting mid-build, and fixed long builds stopping prematurely after repeated time-slice handoffs.
 - Enforced credit checks when extending active cloud Canvas sessions so compute pauses automatically once credits reach zero.
 
+### Managed push delivery for connected apps
+Platforms: iOS, Android, API
+
+Connected apps can send alerts with images and links through Disposabl. The service verifies each request, reports provider errors and reuses receipts for repeated requests.
+
 ### Native iOS and Android controls polish
 Platforms: Web, iOS, Android, Mac
 

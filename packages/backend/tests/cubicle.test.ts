@@ -444,8 +444,11 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
     process.env.CUBICLE_API_URL = "https://api.cubicle.test";
 
     let paused = false;
+    let boxState: "running" | "starting" = "running";
+    let probeMode: "json" | "not_running" | "error" = "json";
     let activeTunnels: number[] = [];
     let activeAgent = false;
+    let activateAgentDuringProbe = false;
     let revokedKey = false;
 
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -462,18 +465,25 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
           environment: null,
           labels: { app: "disposabl", owner: "user_idle_1", session: "s1" },
           pauseOnIdleSeconds: 600,
-          state: "running",
+          state: boxState,
           ssh: { host: null, port: null, user: "cubicle", hostKey: null },
           createdAt: "2026-12-27T00:00:00Z",
           updatedAt: "2026-12-27T00:00:00Z",
         });
       }
       if (method === "POST" && url.endsWith("/commands")) {
+        if (activateAgentDuringProbe) activeAgent = true;
+        if (probeMode === "error") {
+          return jsonResponse({ id: "cmd-health-err", state: "complete", exitCode: 28, stdout: "", stderr: "timeout" });
+        }
         return jsonResponse({
           id: "cmd-health-1",
           state: "complete",
           exitCode: 0,
-          stdout: JSON.stringify({ ready: true, tunnels: activeTunnels, slots: [] }),
+          stdout:
+            probeMode === "not_running"
+              ? "__NOT_RUNNING__"
+              : JSON.stringify({ ready: true, tunnels: activeTunnels, slots: [] }),
           stderr: "",
         });
       }
@@ -488,7 +498,7 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
           environment: null,
           labels: { app: "disposabl", owner: "user_idle_1" },
           pauseOnIdleSeconds: 600,
-          state: "running",
+          state: boxState,
           ssh: { host: null, port: null, user: "cubicle", hostKey: null },
           createdAt: "2026-12-27T00:00:00Z",
           updatedAt: "2026-12-27T00:00:00Z",
@@ -512,24 +522,49 @@ describe("sandbox idle auto-stop and 10-minute default TTL", () => {
     try {
       const userId = "user_idle_1" as Id<"users">;
 
+      // Non-ready booting state -> refuses to stop
+      boxState = "starting";
+      const whenStarting = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
+      expect(whenStarting.stopped).toBe(false);
+      expect(paused).toBe(false);
+      boxState = "running";
+
       // Active agent -> refuses to stop
       activeAgent = true;
       activeTunnels = [];
-      const whenAgentBusy = await stopCanvasSandbox(fakeCtx, userId);
+      const whenAgentBusy = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
       expect(whenAgentBusy.stopped).toBe(false);
       expect(paused).toBe(false);
 
       // Active Canvas tunnel -> refuses to stop
       activeAgent = false;
       activeTunnels = [3100];
-      const whenCanvasBusy = await stopCanvasSandbox(fakeCtx, userId);
+      const whenCanvasBusy = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
       expect(whenCanvasBusy.stopped).toBe(false);
       expect(paused).toBe(false);
 
-      // Both idle -> pauses Cubicle box and revokes sandbox key
+      // Failed / timed-out Canvas probe -> auto-stop skips pausing active Canvas
       activeAgent = false;
       activeTunnels = [];
-      const whenIdle = await stopCanvasSandbox(fakeCtx, userId);
+      probeMode = "error";
+      const whenProbeFailed = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
+      expect(whenProbeFailed.stopped).toBe(false);
+      expect(paused).toBe(false);
+
+      // Follow-up turn starts mid-probe -> re-check after probe aborts pause and key revocation
+      probeMode = "not_running";
+      activateAgentDuringProbe = true;
+      const whenRaceTurnStarted = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
+      expect(whenRaceTurnStarted.stopped).toBe(false);
+      expect(paused).toBe(false);
+      expect(revokedKey).toBe(false);
+      activateAgentDuringProbe = false;
+
+      // Both idle and Canvas confirmed not running (curl exit 7) -> pauses Cubicle and revokes key
+      activeAgent = false;
+      activeTunnels = [];
+      probeMode = "not_running";
+      const whenIdle = await stopCanvasSandbox(fakeCtx, userId, { auto: true });
       expect(whenIdle).toEqual({ ok: true, stopped: true });
       expect(paused).toBe(true);
       expect(revokedKey).toBe(true);

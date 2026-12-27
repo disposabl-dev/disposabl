@@ -268,9 +268,10 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
       if (cleaned) return;
       cleaned = true;
       clearInterval(hb);
-      if (!tunnel.wasStoppedRemotely()) await canvasFetch(session, "/api/tunnel/stop", { port: sandboxPort, tunnelId: tunnel.tunnelId, clearSlots: true }, 10_000).catch(() => {});
+      const wasStoppedRemotely = tunnel.wasStoppedRemotely();
+      if (!wasStoppedRemotely) await canvasFetch(session, "/api/tunnel/stop", { port: sandboxPort, tunnelId: tunnel.tunnelId, clearSlots: true }, 10_000).catch(() => {});
       tunnel.close();
-      await callCanvasApi("canvas/stop", {}, 15_000).catch(() => {});
+      if (!wasStoppedRemotely) await callCanvasApi("canvas/stop", {}, 15_000).catch(() => {});
     };
     process.on("SIGINT", () => { cleanup().finally(() => process.exit(0)); });
     process.on("SIGTERM", () => { cleanup().finally(() => process.exit(0)); });

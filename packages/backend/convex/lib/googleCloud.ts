@@ -29,6 +29,7 @@ async function postGoogleToken(params: Record<string, string>) {
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams({ client_id, client_secret, ...params }),
     redirect: "error",
+    signal: AbortSignal.timeout(10_000),
   }).catch(() => null);
   if (!res || (!res.ok && res.status !== 400 && res.status !== 401 && res.status !== 403)) {
     throw new HttpError("Google Cloud OAuth unavailable. Retry later.", 502);

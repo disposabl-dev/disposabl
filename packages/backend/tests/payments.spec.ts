@@ -681,30 +681,42 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
       expect(await t.query(api.billing.usageVersion, {})).toBeNull();
       expect(await authed.query(api.billing.usageVersion, {})).toBeNull();
 
-      // Pending (unsettled) request does not advance usageVersion
-      const admission = await t.run((ctx) =>
+      // Pending (unsettled) requests do not advance usageVersion; out-of-order settlement still advances it
+      const older = await t.run((ctx) =>
+        budget.begin(ctx, {
+          userId,
+          model: "subquadratic/subq-savant-1.5",
+          action: "agent.v2.agent",
+          estimatedCostNanos: 5_000_000,
+          idempotencyKey: "usage-version-test-older",
+        }),
+      );
+      const newer = await t.run((ctx) =>
         budget.begin(ctx, {
           userId,
           model: "cubicle/sandbox-compute",
           action: "agent.v2.sandbox",
           estimatedCostNanos: 10_000_000,
-          idempotencyKey: "usage-version-test-1",
+          idempotencyKey: "usage-version-test-newer",
         }),
       );
-      expect(admission.allowed).toBe(true);
+      expect(older.allowed && newer.allowed).toBe(true);
       expect(await authed.query(api.billing.usageVersion, {})).toBeNull();
 
-      // Settling usage advances usageVersion immediately
-      if (admission.allowed) {
+      if (older.allowed && newer.allowed) {
         await t.run((ctx) =>
-          budget.settle(ctx, {
-            requestId: admission.requestId,
-            costNanos: 10_000_000,
-          }),
+          budget.settle(ctx, { requestId: newer.requestId, costNanos: 10_000_000 }),
         );
-        expect(await authed.query(api.billing.usageVersion, {})).toBe(
-          `${admission.requestId}:10000000`,
+        const v1 = await authed.query(api.billing.usageVersion, {});
+        expect(v1).toBe(`${newer.requestId}:10000000`);
+
+        // Older request settles after newer one -> usageVersion still changes
+        await t.run((ctx) =>
+          budget.settle(ctx, { requestId: older.requestId, costNanos: 5_000_000 }),
         );
+        const v2 = await authed.query(api.billing.usageVersion, {});
+        expect(v2).toBe(`${newer.requestId}:10000000,${older.requestId}:5000000`);
+        expect(v2).not.toBe(v1);
       }
 
       // Canvas heartbeat rejects fail-closed when credits reach 0
