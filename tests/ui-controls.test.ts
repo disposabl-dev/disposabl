@@ -29,7 +29,32 @@ const CollapsibleCtx = createContext<{
   toggle: () => void
 }>({ open: false, toggle: () => {} })
 
+const noopComponent = () => null
+
 mock.module('one/ui', () => ({
+  AlertDialog: {
+    Root: noopComponent,
+    Trigger: noopComponent,
+    Viewport: noopComponent,
+    Backdrop: noopComponent,
+    Popup: noopComponent,
+    Title: noopComponent,
+    Description: noopComponent,
+    Close: noopComponent,
+  },
+  Button: noopComponent,
+  Dialog: {
+    Root: noopComponent,
+    Trigger: noopComponent,
+    Viewport: noopComponent,
+    Backdrop: noopComponent,
+    Popup: noopComponent,
+    Title: noopComponent,
+    Description: noopComponent,
+    Close: noopComponent,
+    useDialogPresentation: () => 'modal',
+    useDialogScrollIntoView: () => {},
+  },
   Accordion: {
     Root: ({
       defaultValue,
@@ -223,8 +248,20 @@ mock.module('one/ui', () => ({
 
 const { Accordion, AccordionContent, AccordionItem, AccordionTrigger } =
   await import('../apps/app/components/ui/accordion')
+const {
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  extractNativeAlertParts,
+} = await import('../apps/app/components/ui/alert-dialog')
+const { Button } = await import('../apps/app/components/ui/button')
 const { Collapsible, CollapsibleContent, CollapsibleTrigger } =
   await import('../apps/app/components/ui/collapsible')
+const { clampDateToRange, isDateWithinRange, stepTimeField } =
+  await import('../apps/app/components/ui/date-field.android')
 
 const GLOBAL_KEYS = [
   'window',
@@ -532,5 +569,65 @@ describe('Rendered UI chart & disclosure controls', () => {
     await click(trigger)
     expect(panel.hidden).toBe(true)
     expect(panel.hasAttribute('data-closed')).toBe(true)
+  })
+
+  test('extractNativeAlertParts flattens wrapped titles, descriptions, alerts, and Button actions', () => {
+    const onCancel = () => {}
+    const onDelete = () => {}
+    const extracted = extractNativeAlertParts([
+      h(
+        AlertDialogHeader,
+        { key: 'h' },
+        h(AlertDialogTitle, null, 'Delete account?'),
+        h(AlertDialogDescription, null, 'This cannot be undone.'),
+      ),
+      h('p', { key: 'e', role: 'alert' }, 'Request failed'),
+      h(
+        AlertDialogFooter,
+        { key: 'f' },
+        h(AlertDialogCancel, { onClick: onCancel }, 'Cancel'),
+        h(AlertDialogAction, { destructive: true, onClick: onDelete }, 'Delete'),
+        h(Button, { variant: 'destructive', onClick: onDelete }, 'Confirm'),
+      ),
+    ])
+    expect(extracted.title).toBe('Delete account?')
+    expect(extracted.description).toBe('This cannot be undone.\n\nRequest failed')
+    expect(extracted.actions).toHaveLength(3)
+    expect(extracted.actions[0]).toMatchObject({ cancel: true, onClick: onCancel })
+    expect(extracted.actions[1]).toMatchObject({ destructive: true, onClick: onDelete })
+    expect(extracted.actions[2]).toMatchObject({ destructive: true, onClick: onDelete })
+  })
+
+  test('Android DateField range, clamping, and time-stepping helpers honor bounds and wrap cleanly', () => {
+    const minDate = new Date(2026, 11, 10, 9, 30, 0)
+    const maxDate = new Date(2026, 11, 20, 17, 0, 0)
+    expect(isDateWithinRange(new Date(2026, 11, 9, 23, 59), 'date', minDate, maxDate)).toBe(false)
+    expect(isDateWithinRange(new Date(2026, 11, 10, 0, 0), 'date', minDate, maxDate)).toBe(true)
+    expect(isDateWithinRange(new Date(2026, 11, 20, 23, 59), 'date', minDate, maxDate)).toBe(true)
+    expect(isDateWithinRange(new Date('invalid'), 'date', minDate, maxDate)).toBe(false)
+    expect(isDateWithinRange(new Date(2026, 11, 15), 'date', maxDate, minDate)).toBe(false)
+    expect(clampDateToRange(new Date(2026, 11, 1, 12, 0), 'date', minDate, maxDate).getDate()).toBe(
+      10,
+    )
+    expect(
+      clampDateToRange(new Date(2026, 11, 28, 12, 0), 'date', minDate, maxDate).getDate(),
+    ).toBe(20)
+    expect(
+      clampDateToRange(new Date(2026, 11, 10, 8, 0), 'datetime-local', minDate, maxDate).getTime(),
+    ).toBe(minDate.getTime())
+
+    const minTime = new Date(2000, 0, 1, 9, 30, 0)
+    const maxTime = new Date(2000, 0, 1, 17, 0, 0)
+    expect(isDateWithinRange(new Date(2026, 11, 27, 9, 29), 'time', minTime, maxTime)).toBe(false)
+    expect(isDateWithinRange(new Date(2026, 11, 27, 14, 15), 'time', minTime, maxTime)).toBe(true)
+    const clampedTime = clampDateToRange(new Date(2026, 11, 27, 7, 10), 'time', minTime, maxTime)
+    expect(clampedTime.getHours()).toBe(9)
+    expect(clampedTime.getMinutes()).toBe(30)
+
+    const midnight = new Date(2026, 6, 15, 0, 0, 42)
+    expect(stepTimeField(midnight, 'hour', -1).getHours()).toBe(23)
+    expect(stepTimeField(midnight, 'hour', -1).getSeconds()).toBe(0)
+    expect(stepTimeField(midnight, 'minute', -1).getMinutes()).toBe(59)
+    expect(stepTimeField(new Date(2026, 6, 15, 10, 59, 12), 'minute', 1).getMinutes()).toBe(0)
   })
 })

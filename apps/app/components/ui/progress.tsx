@@ -2,6 +2,8 @@ import { Progress as OneProgress } from 'one/ui'
 import type { ComponentProps } from 'react'
 import { partClassName } from '../../lib/utils'
 
+const IS_IOS = process.env.ONE_PLATFORM === 'ios'
+
 export type ProgressProps = ComponentProps<typeof OneProgress.Root>
 
 export function Progress({ className, children, ...props }: ProgressProps) {
@@ -11,15 +13,27 @@ export function Progress({ className, children, ...props }: ProgressProps) {
       {...props}
     >
       {children ?? (
-        <OneProgress.Track className="relative h-2 w-full overflow-hidden rounded-full bg-muted">
-          <OneProgress.Indicator className="h-full rounded-full bg-primary transition-all" />
-        </OneProgress.Track>
+        <ProgressTrack>
+          <ProgressIndicator />
+        </ProgressTrack>
       )}
     </OneProgress.Root>
   )
 }
 
 export function ProgressTrack({ className, ...props }: ComponentProps<typeof OneProgress.Track>) {
+  if (IS_IOS) {
+    return (
+      <OneProgress.Track
+        className={partClassName(
+          'relative flex w-full items-center data-[indeterminate]:min-h-5',
+          className,
+        )}
+        {...props}
+      />
+    )
+  }
+
   return (
     <OneProgress.Track
       className={partClassName(
@@ -35,9 +49,16 @@ export function ProgressIndicator({
   className,
   ...props
 }: ComponentProps<typeof OneProgress.Indicator>) {
+  if (IS_IOS) {
+    return <OneProgress.Indicator className={className} {...props} />
+  }
+
   return (
     <OneProgress.Indicator
-      className={partClassName('h-full rounded-full bg-primary transition-all', className)}
+      className={partClassName(
+        'h-full rounded-full bg-primary transition-[width] duration-200 ease-out data-[indeterminate]:w-1/3 data-[indeterminate]:animate-progress-indeterminate motion-reduce:transition-none',
+        className,
+      )}
       {...props}
     />
   )

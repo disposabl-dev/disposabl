@@ -176,4 +176,59 @@ describe('Disposabl UI primitives & theme contract', () => {
       0.01 * 2 * Math.PI * 66,
     )
   })
+
+  test('adapts native-backed one/ui controls for iOS and Android cleanly', () => {
+    const switchSrc = readFileSync(resolve(UI_DIR, 'switch.tsx'), 'utf8')
+    expect(switchSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+    expect(switchSrc).toContain("process.env.ONE_PLATFORM === 'android'")
+    expect(switchSrc).not.toContain('border-2 border-transparent')
+
+    const sliderSrc = readFileSync(resolve(UI_DIR, 'slider.tsx'), 'utf8')
+    expect(sliderSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+    expect(sliderSrc).toContain("process.env.ONE_PLATFORM === 'android'")
+
+    const progressSrc = readFileSync(resolve(UI_DIR, 'progress.tsx'), 'utf8')
+    expect(progressSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+    expect(progressSrc).toContain('data-[indeterminate]:animate-progress-indeterminate')
+
+    const globalsCss = readFileSync(resolve(ROOT, 'apps/app/styles/globals.css'), 'utf8')
+    expect(globalsCss).toContain('@keyframes progress-indeterminate')
+    expect(globalsCss).toContain('.animate-progress-indeterminate')
+
+    const spinnerSrc = readFileSync(resolve(UI_DIR, 'spinner.tsx'), 'utf8')
+    expect(spinnerSrc).toContain("color ?? 'currentColor'")
+    expect(spinnerSrc).toContain("process.env.ONE_PLATFORM === 'android'")
+
+    const tabsSrc = readFileSync(resolve(UI_DIR, 'tabs.tsx'), 'utf8')
+    expect(tabsSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+    expect(tabsSrc).toContain("process.env.ONE_PLATFORM === 'android'")
+
+    const toggleSrc = readFileSync(resolve(UI_DIR, 'toggle.tsx'), 'utf8')
+    expect(toggleSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+    const toggleGroupSrc = readFileSync(resolve(UI_DIR, 'toggle-group.tsx'), 'utf8')
+    expect(toggleGroupSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+
+    const selectSrc = readFileSync(resolve(UI_DIR, 'select.tsx'), 'utf8')
+    expect(selectSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+
+    const dateFieldSrc = readFileSync(resolve(UI_DIR, 'date-field.tsx'), 'utf8')
+    expect(dateFieldSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+    const dateFieldAndroidSrc = readFileSync(resolve(UI_DIR, 'date-field.android.tsx'), 'utf8')
+    expect(dateFieldAndroidSrc).toContain('Intl.DateTimeFormat')
+    expect(dateFieldAndroidSrc).toContain("adjustTime('minute', 1)")
+    expect(dateFieldAndroidSrc).toContain('dir="ltr" className="flex items-center justify-center')
+    expect(dateFieldAndroidSrc).toContain('if (disabled || readOnly) setOpen(false)')
+
+    const feedbackDialogSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/FeedbackDialog.tsx'),
+      'utf8',
+    )
+    expect(feedbackDialogSrc).toContain("process.env.ONE_PLATFORM === 'ios'")
+
+    const authFormSrc = readFileSync(
+      resolve(ROOT, 'apps/app/components/auth/AuthForm.tsx'),
+      'utf8',
+    )
+    expect(authFormSrc).toContain('className="text-current"')
+  })
 })

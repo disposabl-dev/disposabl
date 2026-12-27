@@ -214,6 +214,15 @@ html.t_dark,
   }
 }
 
+@keyframes progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
 @layer utilities {
   .animate-error-shake {
     animation: error-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
@@ -245,6 +254,10 @@ html.t_dark,
   .animate-text-swap {
     animation: text-swap 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
+
+  .animate-progress-indeterminate {
+    animation: progress-indeterminate 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -254,7 +267,8 @@ html.t_dark,
   .animate-digit-roll-up,
   .animate-digit-roll-down,
   .animate-row-collapse,
-  .animate-text-swap {
+  .animate-text-swap,
+  .animate-progress-indeterminate {
     animation: none;
   }
 }
