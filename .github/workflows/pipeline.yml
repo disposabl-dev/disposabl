@@ -2,13 +2,21 @@ name: Pipeline
 
 on:
   pull_request:
-  push: { branches: [main] }
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      force_native: { description: 'Force native mobile builds instead of OTA-only', type: boolean, default: true }
+      force_native:
+        description: 'Force native mobile builds instead of OTA-only'
+        type: boolean
+        default: true
 
-permissions: { contents: read }
-concurrency: { group: 'pipeline-${{ github.event.pull_request.number || github.ref_name }}', cancel-in-progress: '${{ github.ref != ''refs/heads/main'' }}' }
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   plan:
@@ -16,47 +24,93 @@ jobs:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs: { has_prod: '${{ steps.plan.outputs.has_prod }}', convex_url: '${{ steps.plan.outputs.convex_url }}', site_url: '${{ steps.plan.outputs.site_url }}', native: '${{ steps.plan.outputs.native }}', mobile: '${{ steps.plan.outputs.mobile }}', runtime: '${{ steps.plan.outputs.runtime }}', public_key: '${{ steps.plan.outputs.public_key }}', native_required: '${{ steps.plan.outputs.native_required }}', native_fallback: '${{ steps.plan.outputs.native_fallback }}', ota_platforms: '${{ steps.plan.outputs.ota_platforms }}', android_native_deps_hash: '${{ steps.plan.outputs.android_native_deps_hash }}', ios_native_deps_hash: '${{ steps.plan.outputs.ios_native_deps_hash }}', macos_native_deps_hash: '${{ steps.plan.outputs.macos_native_deps_hash }}' }
+    outputs:
+      has_prod: ${{ steps.plan.outputs.has_prod }}
+      convex_url: ${{ steps.plan.outputs.convex_url }}
+      site_url: ${{ steps.plan.outputs.site_url }}
+      native: ${{ steps.plan.outputs.native }}
+      mobile: ${{ steps.plan.outputs.mobile }}
+      runtime: ${{ steps.plan.outputs.runtime }}
+      public_key: ${{ steps.plan.outputs.public_key }}
+      native_required: ${{ steps.plan.outputs.native_required }}
+      native_fallback: ${{ steps.plan.outputs.native_fallback }}
+      ota_platforms: ${{ steps.plan.outputs.ota_platforms }}
+      android_native_deps_hash: ${{ steps.plan.outputs.android_native_deps_hash }}
+      ios_native_deps_hash: ${{ steps.plan.outputs.ios_native_deps_hash }}
+      macos_native_deps_hash: ${{ steps.plan.outputs.macos_native_deps_hash }}
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { persist-credentials: false, fetch-depth: '0' }
+        with:
+          persist-credentials: false
+          fetch-depth: '0'
       - name: Fetch per-platform native baseline refs
-        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" fetch --no-tags origin 'refs/notes/disposabl-native-baseline-*:refs/notes/disposabl-native-baseline-*' 2>/dev/null || true
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags origin 'refs/notes/disposabl-native-baseline-*:refs/notes/disposabl-native-baseline-*' 2>/dev/null || true
       - uses: oven-sh/setup-bun@v2.2.0
       - &cache-bun
         name: Cache Bun packages
         uses: actions/cache@v5
-        with: { path: ~/.bun/install/cache, key: "bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}" }
-      - run: bun install --frozen-lockfile --ignore-scripts
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Plan surface-aware OTA and native delivery
         id: plan
-        env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}', OTA_SIGNING_KEY_PEM: '${{ secrets.OTA_SIGNING_KEY_PEM }}', SIGN_ANDROID: "${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}", FORCE_NATIVE: "${{ github.event_name == 'workflow_dispatch' && inputs.force_native != false }}", FORCE_MACOS_FRONTEND: "${{ github.event_name == 'workflow_dispatch' }}" }
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+          SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          FORCE_NATIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_native != false }}
+          FORCE_MACOS_FRONTEND: ${{ github.event_name == 'workflow_dispatch' }}
         run: ./node_modules/.bin/disposabl-kit plan-release
 
   web:
     name: ${{ github.event_name == 'pull_request' && format('web (PR {0})', github.event.number) || 'web' }}
     if: github.event_name == 'pull_request' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main')
-    permissions: { contents: write, issues: read, pull-requests: write }
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    outputs: { deployed: '${{ steps.run_web.outputs.deployed }}', convex_url: '${{ steps.run_web.outputs.convex_url }}', site_url: '${{ steps.run_web.outputs.site_url }}', preview_url: '${{ steps.run_web.outputs.preview_url }}', tests_passed: '${{ steps.checks.outputs.tests_passed }}', needs_fallback: '${{ steps.gate.outputs.needs_fallback }}', required_routes: '${{ steps.gate.outputs.required_routes }}' }
+    outputs:
+      deployed: ${{ steps.run_web.outputs.deployed }}
+      convex_url: ${{ steps.run_web.outputs.convex_url }}
+      site_url: ${{ steps.run_web.outputs.site_url }}
+      preview_url: ${{ steps.run_web.outputs.preview_url }}
+      tests_passed: ${{ steps.checks.outputs.tests_passed }}
+      needs_fallback: ${{ steps.gate.outputs.needs_fallback }}
+      required_routes: ${{ steps.gate.outputs.required_routes }}
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { persist-credentials: false, fetch-depth: 1 }
+        with:
+          persist-credentials: false
+          fetch-depth: 1
       - name: Fetch PR base ref for diff, changelog, and proof contract
         id: pr_base
         if: github.event_name == 'pull_request'
         shell: bash
-        env: { BASE_REF_NAME: '${{ github.base_ref }}', PR_NUMBER: '${{ github.event.number }}', GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        env:
+          BASE_REF_NAME: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)" 2>/dev/null \
-            || git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" fetch --no-tags --depth=2 origin "+refs/pull/${PR_NUMBER}/merge" 2>/dev/null || true
-          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then git update-ref "refs/remotes/origin/${BASE_REF_NAME}" HEAD^1
-          else git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" fetch --no-tags --depth=1 origin "${BASE_REF_NAME}:refs/remotes/origin/${BASE_REF_NAME}"; fi
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)" 2>/dev/null \
+            || git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+                 fetch --no-tags --depth=2 origin "+refs/pull/${PR_NUMBER}/merge" 2>/dev/null || true
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            git update-ref "refs/remotes/origin/${BASE_REF_NAME}" HEAD^1
+          else
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+              fetch --no-tags --depth=1 origin "${BASE_REF_NAME}:refs/remotes/origin/${BASE_REF_NAME}"
+          fi
           echo "base_sha=$(git rev-parse "refs/remotes/origin/${BASE_REF_NAME}")" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2.2.0
       - *cache-bun
@@ -64,237 +118,536 @@ jobs:
         name: Resolve One CLI version
         id: one-version
         shell: bash
-        env: { PINNED_ONE_VERSION: '${{ vars.ONE_VERSION }}' }
+        env:
+          PINNED_ONE_VERSION: ${{ vars.ONE_VERSION }}
         run: |
-          ver="${PINNED_ONE_VERSION:-$(curl -fsSL --max-time 5 https://r2.rnxsim.com/one-cli/channels/latest | tr -d '[:space:]' || true)}"
+          ver="${PINNED_ONE_VERSION:-}"
+          if [[ -z "$ver" ]]; then
+            ver=$(curl -fsSL --max-time 5 https://r2.rnxsim.com/one-cli/channels/latest | tr -d '[:space:]' || true)
+          fi
           echo "version=${ver:-latest}" >> "$GITHUB_OUTPUT"
       - &cache-one-cli
         name: Cache One CLI
         uses: actions/cache@v5
-        with: { path: ~/.local/bin/one, key: 'one-cli-${{ runner.os }}-${{ steps.one-version.outputs.version }}', restore-keys: 'one-cli-${{ runner.os }}-' }
+        with:
+          path: ~/.local/bin/one
+          key: one-cli-${{ runner.os }}-${{ steps.one-version.outputs.version }}
+          restore-keys: |
+            one-cli-${{ runner.os }}-
       - name: Cache Turborepo
         uses: actions/cache@v5
-        with: { path: .turbo, key: "turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}", restore-keys: "turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-" }
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock') }}-
       - run: bun install --frozen-lockfile --ignore-scripts
       - &install-one
         name: Ensure One CLI
         shell: bash
-        env: { ONE_VERSION: "${{ steps.one-version.outputs.version != 'latest' && steps.one-version.outputs.version || '' }}" }
-        run: ./node_modules/.bin/disposabl-kit install-one --strict && echo "$HOME/.local/bin" >> "$GITHUB_PATH" && "$HOME/.local/bin/one" version
+        env:
+          ONE_VERSION: ${{ steps.one-version.outputs.version != 'latest' && steps.one-version.outputs.version || '' }}
+        run: |
+          ./node_modules/.bin/disposabl-kit install-one --strict
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/one" version
       - name: Generate platform contract once
         run: bun run --cwd packages/backend generate:platforms
+
       - name: Run static checks, lint, tests, and formatting in parallel
         id: checks
         shell: bash
-        env: { EVENT_NAME: '${{ github.event_name }}', GITHUB_BASE_REF: '${{ github.base_ref }}', PR_TITLE: '${{ github.event.pull_request.title }}', PR_LABELS: '${{ toJSON(github.event.pull_request.labels.*.name) }}' }
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           set -uo pipefail
-          log_dir=$(mktemp -d "$RUNNER_TEMP/web-checks.XXXXXX"); trap 'rm -rf "$log_dir"' EXIT
-          bun run check >"$log_dir/check.log" 2>&1 & p_check=$!
-          (cd packages/backend && bun lint --no-script -c "$(../../node_modules/.bin/disposabl-kit eslint-config)" convex --report-unused-disable-directives --max-warnings 0) >"$log_dir/lint.log" 2>&1 & p_lint=$!
-          bun test ./tests >"$log_dir/tests.log" 2>&1 & p_tests=$!
-          bun run --cwd apps/app format --check >"$log_dir/format.log" 2>&1 & p_format=$!
-          p_changelog=""
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then ./node_modules/.bin/disposabl-kit check-changelog >"$log_dir/changelog.log" 2>&1 & p_changelog=$!; fi
-          wait_log() {
-            local rc=0; wait "$2" || rc=$?
-            if (( rc == 0 )); then echo "::group::$1 (passed)"; cat "$3"; echo "::endgroup::"
-            else echo "::error::$1 failed (exit $rc)"; cat "$3"; fi
+          log_dir=$(mktemp -d "$RUNNER_TEMP/web-checks.XXXXXX")
+          cleanup() {
+            rm -rf "$log_dir"
+          }
+          trap cleanup EXIT
+
+          # Static checks, backend eslint (without duplicate generate:platforms), unit tests, format, and PR changelog.
+          bun run check >"$log_dir/check.log" 2>&1 &
+          pid_check=$!
+
+          (
+            cd packages/backend
+            bun lint --no-script -c "$(../../node_modules/.bin/disposabl-kit eslint-config)" convex \
+              --report-unused-disable-directives --max-warnings 0
+          ) >"$log_dir/lint.log" 2>&1 &
+          pid_lint=$!
+
+          bun test ./tests >"$log_dir/tests.log" 2>&1 &
+          pid_tests=$!
+
+          bun run --cwd apps/app format --check >"$log_dir/format.log" 2>&1 &
+          pid_format=$!
+
+          pid_changelog=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            ./node_modules/.bin/disposabl-kit check-changelog >"$log_dir/changelog.log" 2>&1 &
+            pid_changelog=$!
+          fi
+
+          wait_and_print() {
+            local label="$1" pid="$2" logfile="$3"
+            local rc=0
+            wait "$pid" || rc=$?
+            if (( rc == 0 )); then
+              echo "::group::${label} (passed)"
+              cat "$logfile"
+              echo "::endgroup::"
+            else
+              echo "::error::${label} failed (exit ${rc})"
+              cat "$logfile"
+            fi
             return "$rc"
           }
-          failed=0
-          wait_log "bun run check" "$p_check" "$log_dir/check.log" || failed=1
-          wait_log "backend lint" "$p_lint" "$log_dir/lint.log" || failed=1
-          wait_log "unit tests (./tests)" "$p_tests" "$log_dir/tests.log" || failed=1
-          wait_log "apps/app format --check" "$p_format" "$log_dir/format.log" || failed=1
-          if [[ -n "$p_changelog" ]]; then wait_log "check-changelog" "$p_changelog" "$log_dir/changelog.log" || failed=1; fi
+
+          check_failed=0
+          wait_and_print "bun run check" "$pid_check" "$log_dir/check.log" || check_failed=1
+          wait_and_print "backend lint" "$pid_lint" "$log_dir/lint.log" || check_failed=1
+          wait_and_print "unit tests (./tests)" "$pid_tests" "$log_dir/tests.log" || check_failed=1
+          wait_and_print "apps/app format --check" "$pid_format" "$log_dir/format.log" || check_failed=1
+          if [[ -n "$pid_changelog" ]]; then
+            wait_and_print "check-changelog" "$pid_changelog" "$log_dir/changelog.log" || check_failed=1
+          fi
+
           passed=$({ grep -Eo '[0-9]+ pass' "$log_dir/tests.log" || true; } | awk '{s+=$1} END {print s+0}')
           echo "tests_passed=${passed:-0}" >> "$GITHUB_OUTPUT"
-          exit "$failed"
+          exit "$check_failed"
+
       - name: Deploy web preview or production
         id: run_web
         shell: bash
-        env: { EVENT_NAME: '${{ github.event_name }}', IS_MAIN: "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}", IS_SAME_REPO_PR: "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}", GITHUB_BASE_REF: '${{ github.base_ref }}', PR_NUMBER: '${{ github.event.number }}', PR_LABELS: '${{ toJSON(github.event.pull_request.labels.*.name) }}', PREVIEW_BRANCH: '${{ github.head_ref || github.ref_name }}', GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}', CONVEX_DEPLOY_KEY_PREVIEW: "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.CONVEX_DEPLOY_KEY_PREVIEW || '' }}", CONVEX_DEPLOY_KEY: "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || '' }}" }
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IS_MAIN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+          IS_SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PREVIEW_BRANCH: ${{ github.head_ref || github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONVEX_DEPLOY_KEY_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.CONVEX_DEPLOY_KEY_PREVIEW || '' }}
+          CONVEX_DEPLOY_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || '' }}
         run: |
           set -euo pipefail
-          deploy_log=""; trap '[[ -n "$deploy_log" ]] && rm -f "$deploy_log"' EXIT
-          build_local() { env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app; }
+          deploy_log=""
+          cleanup() {
+            if [[ -n "$deploy_log" ]]; then rm -f "$deploy_log"; fi
+          }
+          trap cleanup EXIT
+
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            changed=$(git diff --name-only --no-renames "origin/${GITHUB_BASE_REF}" HEAD)
-            needs_preview=false; needs_app_build=false
-            printf '%s\n' "$changed" | grep -qE '^(apps/app/|packages/backend/convex/)' && { needs_preview=true; needs_app_build=true; }
-            printf '%s\n' "$changed" | grep -qE '^(apps/app/|patches/|docs/|blog/|packages/backend/|packages/cli/package\.json$|disposabl\.json$|payments\.ts$|package\.json$|bun\.lock$|turbo\.json$|CHANGELOG\.md$)' && needs_app_build=true
-            has_label=$(printf '%s' "${PR_LABELS:-[]}" | jq -r '(if type == "array" then . else [] end) | any(.[]; tostring | ascii_downcase == "preview")')
-            [[ "$needs_app_build" == "true" || "$has_label" == "true" ]] || { echo "::notice::Skipping web preview deploy and app build (no app build inputs changed and no 'preview' label)."; exit 0; }
+            changed_files=$(git diff --name-only --no-renames "origin/${GITHUB_BASE_REF}" HEAD)
+            needs_preview=false
+            needs_app_build=false
+            if printf '%s\n' "$changed_files" | grep -qE '^(apps/app/|packages/backend/convex/)'; then
+              needs_preview=true
+              needs_app_build=true
+            fi
+            if printf '%s\n' "$changed_files" | grep -qE '^(apps/app/|patches/|docs/|blog/|packages/backend/|packages/cli/package\.json$|disposabl\.json$|payments\.ts$|package\.json$|bun\.lock$|turbo\.json$|CHANGELOG\.md$)'; then
+              needs_app_build=true
+            fi
+            has_preview_label=$(printf '%s' "${PR_LABELS:-[]}" | jq -r '(if type == "array" then . else [] end) | any(.[]; tostring | ascii_downcase == "preview")')
+
+            if [[ "$needs_app_build" != "true" && "$has_preview_label" != "true" ]]; then
+              echo "::notice::Skipping web preview deploy and app build (no app build inputs changed and no 'preview' label)."
+              exit 0
+            fi
+
             rm -rf apps/app/dist
-            if [[ ("$needs_preview" == "true" || "$has_label" == "true") && "$IS_SAME_REPO_PR" == "true" && -n "$CONVEX_DEPLOY_KEY_PREVIEW" ]]; then
+            if [[ ("$needs_preview" == "true" || "$has_preview_label" == "true") && "$IS_SAME_REPO_PR" == "true" && -n "$CONVEX_DEPLOY_KEY_PREVIEW" ]]; then
               pr_state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .state 2>/dev/null || echo open)
-              [[ "${pr_state:-open}" == "open" ]] || { echo "::notice::PR #$PR_NUMBER is closed; skipping Convex preview deployment."; exit 0; }
+              pr_state="${pr_state:-open}"
+              if [[ "$pr_state" != "open" ]]; then
+                echo "::notice::PR #$PR_NUMBER is closed; skipping Convex preview deployment."
+                exit 0
+              fi
               [[ "$CONVEX_DEPLOY_KEY_PREVIEW" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
               branch=$(printf '%s' "${PREVIEW_BRANCH:-$GITHUB_HEAD_REF}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
-              export CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY_PREVIEW" CONVEX_PREVIEW_NAME="${branch:-preview}${PR_NUMBER:+-$PR_NUMBER}"
-              unset CONVEX_DEPLOY_KEY_PREVIEW; deploy_log=$(mktemp "$RUNNER_TEMP/deploy-preview.log.XXXXXX")
-              cd packages/backend && bun run deploy | tee "$deploy_log"
+              export CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY_PREVIEW"
+              export CONVEX_PREVIEW_NAME="${branch:-preview}${PR_NUMBER:+-$PR_NUMBER}"
+              unset CONVEX_DEPLOY_KEY_PREVIEW
+              deploy_log=$(mktemp "$RUNNER_TEMP/deploy-preview.log.XXXXXX")
+              cd packages/backend
+              bun run deploy | tee "$deploy_log"
               site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-              site="${site:-$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)}"
-              printf 'preview_url=%s\ndeployed=true\n' "$site" >> "$GITHUB_OUTPUT"
+              if [[ -z "$site" ]]; then
+                site=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)
+              fi
+              echo "preview_url=$site" >> "$GITHUB_OUTPUT"
+              echo "deployed=true" >> "$GITHUB_OUTPUT"
             else
-              if [[ "$needs_preview" == "true" && "$IS_SAME_REPO_PR" == "true" ]]; then echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
-              elif [[ "$needs_preview" != "true" && "$has_label" != "true" ]]; then echo "::notice::App build inputs changed without UI/backend edits; verifying local app build without Convex preview deploy."; fi
-              build_local
+              if [[ "$needs_preview" == "true" && "$IS_SAME_REPO_PR" == "true" ]]; then
+                echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
+              elif [[ "$needs_preview" != "true" && "$has_preview_label" != "true" ]]; then
+                echo "::notice::App build inputs changed without UI/backend edits; verifying local app build without Convex preview deploy."
+              fi
+              env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
             fi
-          elif [[ "$IS_MAIN" == "true" && -n "$CONVEX_DEPLOY_KEY" ]]; then
+          elif [[ "$IS_MAIN" == "true" ]]; then
             rm -rf apps/app/dist
-            [[ "$CONVEX_DEPLOY_KEY" =~ ^prod:([a-z0-9-]+)\|[^[:space:]\|]+$ ]] || { echo "::error::Expected a Convex production key"; exit 1; }
-            dep="${BASH_REMATCH[1]}"
-            if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then [[ "$dep" == patient-giraffe-483 ]] || { echo "::error::Expected the Disposabl production key"; exit 1; }
-            elif [[ "$dep" == patient-giraffe-483 ]]; then echo "::error::Use this app's own production key"; exit 1; fi
-            unset CONVEX_DEPLOY_KEY_PREVIEW; deploy_log=$(mktemp "$RUNNER_TEMP/deploy-prod.log.XXXXXX")
-            cd packages/backend && bun run deploy | tee "$deploy_log"
-            site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-            cloud=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^[[:space:]]*VITE_CONVEX_URL=(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-            if [[ -z "$site" || -z "$cloud" ]]; then urls=$(bunx convex run --component staticHosting lib:getUrls '{}'); cloud="${cloud:-$(jq -er .cloudUrl <<< "$urls")}"; site="${site:-$(jq -er .siteUrl <<< "$urls")}"; fi
-            printf 'convex_url=%s\nsite_url=%s\ndeployed=true\n' "$cloud" "$site" >> "$GITHUB_OUTPUT"
+            if [[ -n "$CONVEX_DEPLOY_KEY" ]]; then
+              if [[ ! "$CONVEX_DEPLOY_KEY" =~ ^prod:([a-z0-9-]+)\|[^[:space:]\|]+$ ]]; then
+                echo "::error::Expected a Convex production key"
+                exit 1
+              fi
+              # Copies deploy their own projects. Only Disposabl may deploy the controller.
+              deployment=${BASH_REMATCH[1]}
+              if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then
+                [[ "$deployment" == patient-giraffe-483 ]] || { echo "::error::Expected the Disposabl production key"; exit 1; }
+              elif [[ "$deployment" == patient-giraffe-483 ]]; then
+                echo "::error::Use this app's own production key"
+                exit 1
+              fi
+              unset CONVEX_DEPLOY_KEY_PREVIEW
+              deploy_log=$(mktemp "$RUNNER_TEMP/deploy-prod.log.XXXXXX")
+              cd packages/backend
+              bun run deploy | tee "$deploy_log"
+              site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
+              cloud=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^[[:space:]]*VITE_CONVEX_URL=(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
+              if [[ -z "$site" || -z "$cloud" ]]; then
+                urls=$(bunx convex run --component staticHosting lib:getUrls '{}')
+                cloud="${cloud:-$(jq -er .cloudUrl <<< "$urls")}"
+                site="${site:-$(jq -er .siteUrl <<< "$urls")}"
+              fi
+              echo "convex_url=$cloud" >> "$GITHUB_OUTPUT"
+              echo "site_url=$site" >> "$GITHUB_OUTPUT"
+              echo "deployed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice::Set CONVEX_DEPLOY_KEY to enable production web deployment."
+              env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
+            fi
           else
-            [[ "$IS_MAIN" == "true" ]] && echo "::notice::Set CONVEX_DEPLOY_KEY to enable production web deployment."
-            rm -rf apps/app/dist; build_local
+            rm -rf apps/app/dist
+            env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
           fi
+
       - name: Published web at ${{ steps.run_web.outputs.preview_url || steps.run_web.outputs.site_url }}
         if: steps.run_web.outputs.deployed == 'true'
-        env: { SITE_URL: '${{ steps.run_web.outputs.preview_url || steps.run_web.outputs.site_url }}' }
+        env:
+          SITE_URL: ${{ steps.run_web.outputs.preview_url || steps.run_web.outputs.site_url }}
         run: echo "[Open deployed site]($SITE_URL)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Verify Layer-1 proof manifest & Proof Contract (fast gate)
         id: gate
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         shell: bash
-        env: { GH_TOKEN: '${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}', PR_NUMBER: '${{ github.event.number }}', PR_TITLE: '${{ github.event.pull_request.title }}', PR_BODY: '${{ github.event.pull_request.body }}', PR_LABELS: '${{ toJSON(github.event.pull_request.labels.*.name) }}', HEAD_SHA: '${{ github.event.pull_request.head.sha }}', BASE_REF: 'origin/${{ github.base_ref }}', TESTS_PASSED: "${{ steps.checks.outputs.tests_passed || '0' }}" }
+        env:
+          GH_TOKEN: ${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: origin/${{ github.base_ref }}
+          TESTS_PASSED: ${{ steps.checks.outputs.tests_passed || '0' }}
         run: |
-          printf '{"checkErrors":0,"verifyPassed":0,"verifyFailed":0,"overflows":0,"propertyTestsPassed":%s,"propertyTestsFailed":0}\n' "$TESTS_PASSED" > "$RUNNER_TEMP/web-checks.json"
-          bun scripts/verify-proof.ts --mode verify-manifest --base "$BASE_REF" --head-sha "$HEAD_SHA" --pr "$PR_NUMBER" --checks-from "$RUNNER_TEMP/web-checks.json" --red-on-base --allow-fallback
+          cat > "$RUNNER_TEMP/web-checks.json" <<EOF
+          {"checkErrors":0,"verifyPassed":0,"verifyFailed":0,"overflows":0,"propertyTestsPassed":${TESTS_PASSED},"propertyTestsFailed":0}
+          EOF
+          bun scripts/verify-proof.ts \
+            --mode verify-manifest \
+            --base "$BASE_REF" \
+            --head-sha "$HEAD_SHA" \
+            --pr "$PR_NUMBER" \
+            --checks-from "$RUNNER_TEMP/web-checks.json" \
+            --red-on-base \
+            --allow-fallback
+
+      # Folded CI smoke proof: runs ONLY on UI/public-surface PRs without a fresh Layer-1 manifest.
+      # Skipped entirely on docs, backend, CI, CLI, and tests-only PRs.
       - name: Cache pr-proof tools (gh, ffmpeg, Chromium)
         if: steps.gate.outputs.needs_fallback == 'true'
         uses: actions/cache@v5
-        with: { path: "~/.local/bin/gh\n~/.local/bin/ffmpeg\n~/.local/bin/ffprobe\n~/.cache/ms-playwright", key: 'pr-proof-tools-${{ runner.os }}-v1', restore-keys: 'pr-proof-tools-${{ runner.os }}-' }
+        with:
+          path: |
+            ~/.local/bin/gh
+            ~/.local/bin/ffmpeg
+            ~/.local/bin/ffprobe
+            ~/.cache/ms-playwright
+          key: pr-proof-tools-${{ runner.os }}-v1
+          restore-keys: |
+            pr-proof-tools-${{ runner.os }}-
+
       - name: Cache before proof captures (origin/main SHA)
         if: steps.gate.outputs.needs_fallback == 'true'
         uses: actions/cache@v5
-        with: { path: ~/.cache/disposabl-proof-before, key: 'pr-proof-before-${{ runner.os }}-${{ steps.pr_base.outputs.base_sha }}-${{ steps.gate.outputs.routes_hash }}', restore-keys: 'pr-proof-before-${{ runner.os }}-${{ steps.pr_base.outputs.base_sha }}-' }
+        with:
+          path: ~/.cache/disposabl-proof-before
+          key: pr-proof-before-${{ runner.os }}-${{ steps.pr_base.outputs.base_sha }}-${{ steps.gate.outputs.routes_hash }}
+          restore-keys: |
+            pr-proof-before-${{ runner.os }}-${{ steps.pr_base.outputs.base_sha }}-
+
       - name: Ensure gh CLI (--attach), ffmpeg, and Chromium are available
         if: steps.gate.outputs.needs_fallback == 'true'
         shell: bash
-        env: { GH_TOKEN: '${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}' }
+        env:
+          GH_TOKEN: ${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
-          export PATH="$HOME/.local/bin:$PATH"; mkdir -p "$HOME/.local/bin"
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$HOME/.local/bin"
           if ! gh pr comment --help 2>/dev/null | grep -q -- '--attach'; then
             ver=$(gh api repos/cli/cli/releases/latest --jq '.tag_name | ltrimstr("v")')
             curl -fsSL "https://github.com/cli/cli/releases/download/v${ver}/gh_${ver}_linux_amd64.tar.gz" | tar -xz -C /tmp
             install -m 755 "/tmp/gh_${ver}_linux_amd64/bin/gh" "$HOME/.local/bin/gh"
           fi
           if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-            (curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz" | tar -xJ -C "$HOME/.local/bin" --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' 2>/dev/null && chmod +x "$HOME/.local/bin/ffmpeg" "$HOME/.local/bin/ffprobe") \
-              || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+            if curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz" \
+              | tar -xJ -C "$HOME/.local/bin" --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' 2>/dev/null; then
+              chmod +x "$HOME/.local/bin/ffmpeg" "$HOME/.local/bin/ffprobe"
+            else
+              sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+            fi
           fi
-          command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1 || find "$HOME/.cache/ms-playwright" -maxdepth 4 -type f \( -name chrome -o -name headless_shell \) 2>/dev/null | grep -q . || bunx playwright install chromium
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; gh --version; ffmpeg -version | head -n 1
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            if ! find "$HOME/.cache/ms-playwright" -maxdepth 4 -type f \( -name chrome -o -name headless_shell \) 2>/dev/null | grep -q .; then
+              bunx playwright install chromium
+            fi
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          gh --version
+          ffmpeg -version | head -n 1
+
       - name: Record lean Before/After CI smoke proof (fallback)
         if: steps.gate.outputs.needs_fallback == 'true'
         shell: bash
-        env: { GH_TOKEN: '${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}', PR_NUMBER: '${{ github.event.number }}', PR_TITLE: '${{ github.event.pull_request.title }}', PR_BODY: '${{ github.event.pull_request.body }}', PR_LABELS: '${{ toJSON(github.event.pull_request.labels.*.name) }}', HEAD_SHA: '${{ github.event.pull_request.head.sha }}', BASE_REF: 'origin/${{ github.base_ref }}', PREVIEW_URL: '${{ steps.run_web.outputs.preview_url }}', REQUIRED_ROUTES: '${{ steps.gate.outputs.required_routes }}' }
+        env:
+          GH_TOKEN: ${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: origin/${{ github.base_ref }}
+          PREVIEW_URL: ${{ steps.run_web.outputs.preview_url }}
+          REQUIRED_ROUTES: ${{ steps.gate.outputs.required_routes }}
         run: |
-          args=(scripts/verify-proof.ts --mode ci-smoke --base "$BASE_REF" --head-sha "$HEAD_SHA" --checks-from "$RUNNER_TEMP/web-checks.json" --before-cache-dir "$HOME/.cache/disposabl-proof-before" --pr "$PR_NUMBER" --post-pr)
-          [[ -n "$PREVIEW_URL" ]] && args+=(--preview-url "$PREVIEW_URL")
-          [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]] && args+=(--before-url "https://www.disposabl.dev")
-          [[ -n "$REQUIRED_ROUTES" ]] && args+=(--routes "$REQUIRED_ROUTES")
+          args=(
+            scripts/verify-proof.ts
+            --mode ci-smoke
+            --base "$BASE_REF"
+            --head-sha "$HEAD_SHA"
+            --checks-from "$RUNNER_TEMP/web-checks.json"
+            --before-cache-dir "$HOME/.cache/disposabl-proof-before"
+            --pr "$PR_NUMBER"
+            --post-pr
+          )
+          if [[ -n "$PREVIEW_URL" ]]; then
+            args+=(--preview-url "$PREVIEW_URL")
+          fi
+          if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then
+            args+=(--before-url "https://www.disposabl.dev")
+          fi
+          if [[ -n "$REQUIRED_ROUTES" ]]; then
+            args+=(--routes "$REQUIRED_ROUTES")
+          fi
           bun "${args[@]}"
 
   # Standalone mobile OTA job so deployment webhooks track `ota (<platforms>)` independently from `web`.
   ota:
     name: ${{ needs.plan.outputs.ota_platforms != '' && format('ota ({0})', needs.plan.outputs.ota_platforms) || 'ota' }}
     needs: [plan, web]
-    if: "!cancelled() && needs.web.result == 'success' && needs.web.outputs.deployed == 'true' && needs.plan.outputs.public_key != '' && needs.plan.outputs.ota_platforms != ''"
+    if: >-
+      !cancelled() &&
+      needs.web.result == 'success' &&
+      needs.web.outputs.deployed == 'true' &&
+      needs.plan.outputs.public_key != '' &&
+      needs.plan.outputs.ota_platforms != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { persist-credentials: false, fetch-depth: 1 }
+        with:
+          persist-credentials: false
+          fetch-depth: 1
       - uses: oven-sh/setup-bun@v2.2.0
       - *cache-bun
       - *resolve-one-version
       - *cache-one-cli
       - name: Cache One OTA runtime support
         uses: actions/cache@v5
-        with: { path: ~/.one/native, key: 'one-ota-${{ runner.os }}-${{ steps.one-version.outputs.version }}-v1', restore-keys: 'one-ota-${{ runner.os }}-' }
+        with:
+          path: ~/.one/native
+          key: one-ota-${{ runner.os }}-${{ steps.one-version.outputs.version }}-v1
+          restore-keys: |
+            one-ota-${{ runner.os }}-
       - run: bun install --frozen-lockfile --ignore-scripts
       - *install-one
-      - name: Sign and publish mobile updates (with 1 retry)
+      - name: Sign mobile updates
+        env:
+          PLATFORMS: ${{ needs.plan.outputs.ota_platforms }}
+          RUNTIME: ${{ needs.plan.outputs.runtime }}
+          VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url || needs.plan.outputs.convex_url }}
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url || needs.plan.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+          ANDROID_DEPS_HASH: ${{ needs.plan.outputs.android_native_deps_hash }}
+          IOS_DEPS_HASH: ${{ needs.plan.outputs.ios_native_deps_hash }}
         shell: bash
-        env: { PLATFORMS: '${{ needs.plan.outputs.ota_platforms }}', RUNTIME: '${{ needs.plan.outputs.runtime }}', VITE_CONVEX_URL: '${{ needs.web.outputs.convex_url || needs.plan.outputs.convex_url }}', CONVEX_SITE_URL: '${{ needs.web.outputs.site_url || needs.plan.outputs.site_url }}', CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}', ONE_UPDATES_PUBLIC_KEY: '${{ needs.plan.outputs.public_key }}', OTA_SIGNING_KEY_PEM: '${{ secrets.OTA_SIGNING_KEY_PEM }}', ANDROID_DEPS_HASH: '${{ needs.plan.outputs.android_native_deps_hash }}', IOS_DEPS_HASH: '${{ needs.plan.outputs.ios_native_deps_hash }}' }
         run: |
           set -euo pipefail
-          [[ -n "$OTA_SIGNING_KEY_PEM" && -n "$RUNTIME" ]] || { echo "::error::Missing OTA signing key or runtime version"; exit 1; }
-          key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX"); trap 'rm -f "$key"' EXIT
-          chmod 600 "$key"; printf '%s' "$OTA_SIGNING_KEY_PEM" > "$key"; unset OTA_SIGNING_KEY_PEM
-          publish_once() {
-            rm -rf "$RUNNER_TEMP/ota"; mkdir -p "$RUNNER_TEMP/ota"
-            echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
-            pids=()
-            for p in $PLATFORMS; do
-              dep_hash=""; [[ "$p" == android ]] && dep_hash="$ANDROID_DEPS_HASH"; [[ "$p" == ios ]] && dep_hash="$IOS_DEPS_HASH"
-              extra=(); [[ -n "$dep_hash" ]] && extra=(--metadata "nativeDepsHash=$dep_hash")
-              (cd apps/app && env -u CONVEX_DEPLOY_KEY one updates publish --target "$p" --out "$RUNNER_TEMP/ota/$p/$RUNTIME" --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA" "${extra[@]}") &
-              pids+=("$!")
-            done
-            failed=0; for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-            (( failed == 0 )) && (cd packages/backend && ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota")
+          key=""
+          cleanup() {
+            if [[ -n "$key" ]]; then rm -f "$key"; fi
           }
-          publish_once || { echo "::warning::OTA attempt 1 failed; retrying once in 5s..."; sleep 5; publish_once; }
+          trap cleanup EXIT
+          if [[ -z "$OTA_SIGNING_KEY_PEM" || -z "$RUNTIME" ]]; then
+            echo "::error::Missing OTA signing key or runtime version"
+            exit 1
+          fi
+          key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
+          chmod 600 "$key"
+          printf '%s' "$OTA_SIGNING_KEY_PEM" > "$key"
+          unset OTA_SIGNING_KEY_PEM
+          rm -rf "$RUNNER_TEMP/ota"
+          mkdir -p "$RUNNER_TEMP/ota"
+          echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
+          pids=()
+          for platform in $PLATFORMS; do
+            dep_hash=""
+            if [[ "$platform" == android ]]; then
+              dep_hash="$ANDROID_DEPS_HASH"
+            elif [[ "$platform" == ios ]]; then
+              dep_hash="$IOS_DEPS_HASH"
+            fi
+            args=(
+              --target "$platform"
+              --out "$RUNNER_TEMP/ota/$platform/$RUNTIME"
+              --signing-key "$key"
+              --metadata "gitCommit=$GITHUB_SHA"
+            )
+            if [[ -n "$dep_hash" ]]; then
+              args+=(--metadata "nativeDepsHash=$dep_hash")
+            fi
+            (
+              cd apps/app
+              one updates publish "${args[@]}"
+            ) &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              failed=1
+            fi
+          done
+          if (( failed != 0 )); then
+            exit 1
+          fi
+      - name: Publish updates to Convex
+        working-directory: packages/backend
+        shell: bash
+        env:
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url || needs.plan.outputs.site_url }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
+        run: |
+          if ! ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"; then
+            echo "::warning::publish-ota failed on attempt 1; retrying once after 5s..."
+            sleep 5
+            ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"
+          fi
 
   native:
     name: native-${{ matrix.platform }}
     needs: [plan]
-    if: "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_prod == 'true' && needs.plan.outputs.native_required != '' && needs.plan.outputs.native_required != '[]'"
-    permissions: { contents: write, id-token: write }
-    strategy: { fail-fast: false, matrix: { platform: '${{ fromJSON(needs.plan.outputs.native_required || ''[]'') }}' } }
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.has_prod == 'true' &&
+      needs.plan.outputs.native_required != '' &&
+      needs.plan.outputs.native_required != '[]'
+    permissions:
+      contents: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.native_required || '[]') }}
+    # Set repository variable APPLE_RUNNER (e.g. macos-26, macos-15, or a self-hosted Apple Silicon label)
+    # to override the default 'xcode-27' runner for iOS and macOS builds if runner capacity/queueing degrades.
     runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || (vars.APPLE_RUNNER || 'xcode-27') }}
     timeout-minutes: 25
     steps: &native-steps
       - uses: actions/checkout@v7.0.1
-        with: { persist-credentials: false, fetch-depth: '0', filter: 'blob:none' }
+        with:
+          persist-credentials: false
+          fetch-depth: '0'
+          filter: blob:none
       - uses: oven-sh/setup-bun@v2.2.0
-      - *cache-bun
+      - name: Cache Bun packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - *resolve-one-version
       - *cache-one-cli
       - name: Cache One native runtime and dex cache
         uses: actions/cache@v5
-        with: { path: "~/.one/native\n~/.one/cache", key: 'one-native-${{ runner.os }}-${{ matrix.platform }}-${{ steps.one-version.outputs.version }}-v1', restore-keys: 'one-native-${{ runner.os }}-${{ matrix.platform }}-' }
+        with:
+          path: |
+            ~/.one/native
+            ~/.one/cache
+          key: one-native-${{ runner.os }}-${{ matrix.platform }}-${{ steps.one-version.outputs.version }}-v1
       - name: Cache macOS Sparkle toolchain
         if: matrix.platform == 'macos'
         uses: actions/cache@v5
-        with: { path: apps/app/.one/sparkle, key: 'sparkle-${{ runner.os }}-2.10.1-v1' }
+        with:
+          path: apps/app/.one/sparkle
+          key: sparkle-${{ runner.os }}-2.10.1-v1
       - name: Cache Android SDK
         if: matrix.platform == 'android'
         uses: actions/cache@v5
-        with: { path: ~/android-sdk, key: 'android-sdk-home-${{ runner.os }}-api37-ndk27-v2' }
+        with:
+          path: ~/android-sdk
+          key: android-sdk-home-${{ runner.os }}-api37-ndk27-v2
       - name: Cache Android Gradle build cache
         if: matrix.platform == 'android'
         uses: actions/cache@v5
-        with: { path: "~/.gradle/caches\n~/.gradle/wrapper\n~/.android/build-cache", key: "android-gradle-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock', 'apps/app/one.config.ts') }}", restore-keys: "android-gradle-${{ runner.os }}-${{ steps.one-version.outputs.version }}-\nandroid-gradle-${{ runner.os }}-" }
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.android/build-cache
+          key: android-gradle-${{ runner.os }}-${{ steps.one-version.outputs.version }}-${{ hashFiles('bun.lock', 'apps/app/one.config.ts') }}
+          restore-keys: |
+            android-gradle-${{ runner.os }}-${{ steps.one-version.outputs.version }}-
+            android-gradle-${{ runner.os }}-
       - run: bun install --frozen-lockfile --ignore-scripts
       - *install-one
       - name: Install Android build tools
         if: matrix.platform == 'android'
         run: |
-          command -v java >/dev/null 2>&1 && command -v zip >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq openjdk-21-jdk-headless zip unzip >/dev/null; }
+          if ! command -v java >/dev/null 2>&1 || ! command -v zip >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq openjdk-21-jdk-headless zip unzip >/dev/null
+          fi
+          # Always install SDK components into user-writable ~/android-sdk so actions/cache restores cleanly.
           export ANDROID_HOME="$HOME/android-sdk"
-          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\nANDROID_NDK_ROOT=%s/ndk/27.1.12297006\n' "$ANDROID_HOME" "$ANDROID_HOME" "$ANDROID_HOME" >> "$GITHUB_ENV"
+          export ANDROID_SDK_ROOT="$HOME/android-sdk"
+          export ANDROID_NDK_ROOT="$HOME/android-sdk/ndk/27.1.12297006"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT" >> "$GITHUB_ENV"
           mkdir -p "$ANDROID_HOME"
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [[ ! -x "$sdkmanager" ]]; then
-            if [[ -x "/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager" ]]; then sdkmanager="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [[ -x "/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              sdkmanager="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
             else
-              mkdir -p "$ANDROID_HOME/cmdline-tools"; tmpzip=$(mktemp)
+              mkdir -p "$ANDROID_HOME/cmdline-tools"
+              tmpzip=$(mktemp)
               curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$tmpzip"
-              unzip -q -o "$tmpzip" -d "$ANDROID_HOME/cmdline-tools"; rm -rf "$tmpzip" "$ANDROID_HOME/cmdline-tools/latest"
+              unzip -q -o "$tmpzip" -d "$ANDROID_HOME/cmdline-tools"
+              rm -f "$tmpzip"
+              rm -rf "$ANDROID_HOME/cmdline-tools/latest"
               mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
             fi
           fi
@@ -302,92 +655,226 @@ jobs:
           [[ -f "$ANDROID_HOME/cmdline-tools/22.0/lib/build-system/manifest-merger/tools.manifest-merger.jar" ]] || missing+=("cmdline-tools;22.0")
           [[ -d "$ANDROID_HOME/platforms/android-37.0" ]] || missing+=("platforms;android-37.0")
           [[ -d "$ANDROID_HOME/build-tools/37.0.0" ]] || missing+=("build-tools;37.0.0")
-          [[ -x "$ANDROID_HOME/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]] || missing+=("ndk;27.1.12297006")
-          if (( ${#missing[@]} > 0 )); then { yes || true; } | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true; "$sdkmanager" --sdk_root="$ANDROID_HOME" "${missing[@]}"; fi
+          [[ -x "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]] || missing+=("ndk;27.1.12297006")
+          if (( ${#missing[@]} )); then
+            yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" "${missing[@]}"
+          fi
       - name: Select Xcode
         if: runner.os == 'macOS'
         run: |
-          for c in /Applications/Xcode_27.3.app /Applications/Xcode_27.2.app /Applications/Xcode_27.2.0.app $(ls -d /Applications/Xcode_27*.app /Applications/Xcode.app 2>/dev/null | sort -Vr); do
-            [[ -d "$c/Contents/Developer" ]] && { export DEVELOPER_DIR="$c/Contents/Developer"; echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"; break; }
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          selected=""
+          for candidate in /Applications/Xcode_27.3.app /Applications/Xcode_27.2.app /Applications/Xcode_27.2.0.app; do
+            if [[ -d "$candidate/Contents/Developer" ]]; then
+              selected="$candidate/Contents/Developer"
+              break
+            fi
           done
+          if [[ -z "$selected" ]]; then
+            latest=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [[ -n "$latest" && -d "$latest/Contents/Developer" ]]; then
+              selected="$latest/Contents/Developer"
+            fi
+          fi
+          if [[ -n "$selected" ]]; then
+            export DEVELOPER_DIR="$selected"
+            echo "DEVELOPER_DIR=$selected" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
-      - name: Check, build, and package native app
+      - name: Check native app
+        working-directory: apps/app
+        run: one check --target "${{ matrix.platform }}"
+      - name: Build and package
         id: build
         working-directory: apps/app
         shell: bash
-        env: { PLATFORM: '${{ matrix.platform }}', MACOS_DEPS_HASH: "${{ matrix.platform == 'macos' && needs.plan.outputs.macos_native_deps_hash || '' }}", GRADLE_OPTS: '-Dorg.gradle.caching=true -Dorg.gradle.parallel=true -Dorg.gradle.workers.max=8 -Xmx4g', OTA_SIGNING_KEY_PEM: "${{ matrix.platform == 'macos' && needs.plan.outputs.site_url != '' && secrets.OTA_SIGNING_KEY_PEM || '' }}", VITE_CONVEX_URL: '${{ needs.plan.outputs.convex_url }}', CONVEX_SITE_URL: '${{ needs.plan.outputs.site_url }}', ONE_UPDATES_PUBLIC_KEY: "${{ contains(needs.plan.outputs.mobile, matrix.platform) && needs.plan.outputs.public_key || '' }}", ANDROID_KEYSTORE_BASE64: "${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}", ONE_ANDROID_KEY_ALIAS: "${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}", ONE_ANDROID_KEYSTORE_PASSWORD: "${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}", APP_STORE_CONNECT_ISSUER_ID: "${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}", APP_STORE_CONNECT_KEY_ID: "${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}", APP_STORE_CONNECT_PRIVATE_KEY: "${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_PRIVATE_KEY || '' }}", GOOGLE_PLAY_SERVICE_ACCOUNT: "${{ github.ref == 'refs/heads/main' && matrix.platform == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT || '' }}" }
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          MACOS_DEPS_HASH: ${{ matrix.platform == 'macos' && needs.plan.outputs.macos_native_deps_hash || '' }}
+          GRADLE_OPTS: -Dorg.gradle.caching=true -Dorg.gradle.parallel=true -Dorg.gradle.workers.max=8 -Xmx4g
+          OTA_SIGNING_KEY_PEM: ${{ matrix.platform == 'macos' && needs.plan.outputs.site_url != '' && secrets.OTA_SIGNING_KEY_PEM || '' }}
+          VITE_CONVEX_URL: ${{ needs.plan.outputs.convex_url }}
+          CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ contains(needs.plan.outputs.mobile, matrix.platform) && needs.plan.outputs.public_key || '' }}
+          ANDROID_KEYSTORE_BASE64: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+          APP_STORE_CONNECT_KEY_ID: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_PRIVATE_KEY || '' }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT || '' }}
         run: |
-          one check --target "$PLATFORM"; export PEACH_MODULE_STORE="$HOME/.one/cache"
-          mkdir -p artifacts; floor=$(jq -r '.version // "1.2.0"' ../../disposabl.json); app_ver="$floor"; build_num=$((30000 + ${GITHUB_RUN_NUMBER:-1}))
+          export PEACH_MODULE_STORE="$HOME/.one/cache"
           if [[ "$PLATFORM" == macos ]]; then
-            ../../node_modules/.bin/disposabl-kit macos-build; unset OTA_SIGNING_KEY_PEM
-            if [[ -f .one/native/macos/updates/appcast.xml ]]; then echo "sparkle=true" >> "$GITHUB_OUTPUT"; fi
-            mv .one/native/macos/release.dmg artifacts/app.dmg
-          elif [[ "$PLATFORM" == android ]]; then
-            if [[ "$GITHUB_REF" == refs/heads/main && -n "$GOOGLE_PLAY_SERVICE_ACCOUNT" ]]; then
-              res=$(../../node_modules/.bin/disposabl-kit store-version --platform android --project ../../disposabl.json --floor "$floor" --build-number "$build_num" --json)
-              app_ver=$(jq -r '.effectiveVersion' <<< "$res"); build_num=$(jq -r --arg d "$build_num" '.effectiveBuildNumber // $d' <<< "$res")
-              echo "::notice::$(jq -r '"Android version \(.effectiveVersion) (\(.effectiveBuildNumber // "")) [\(.source)]: \(.reason)"' <<< "$res")"
+            ../../node_modules/.bin/disposabl-kit macos-build
+            unset OTA_SIGNING_KEY_PEM
+            if [[ -f .one/native/macos/updates/appcast.xml ]]; then
+              echo "sparkle=true" >> "$GITHUB_OUTPUT"
             fi
-            printf 'version=%s\nbuild_number=%s\n' "$app_ver" "$build_num" >> "$GITHUB_OUTPUT"
+          elif [[ "$PLATFORM" == android ]]; then
+            floor_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
+            base_build_number=$((30000 + GITHUB_RUN_NUMBER))
+            app_version="$floor_version"
+            build_number="$base_build_number"
+            if [[ "$GITHUB_REF" == refs/heads/main && -n "$GOOGLE_PLAY_SERVICE_ACCOUNT" ]]; then
+              resolved=$(../../node_modules/.bin/disposabl-kit store-version \
+                --platform android \
+                --project ../../disposabl.json \
+                --floor "$floor_version" \
+                --build-number "$base_build_number" \
+                --json)
+              app_version=$(printf '%s' "$resolved" | jq -r '.effectiveVersion')
+              build_number=$(printf '%s' "$resolved" | jq -r '.effectiveBuildNumber // empty')
+              build_number="${build_number:-$base_build_number}"
+              echo "::notice::$(printf '%s' "$resolved" | jq -r '"Android version \(.effectiveVersion) (\(.effectiveBuildNumber // "")) [\(.source)]: \(.reason)"')"
+            fi
+            echo "version=$app_version" >> "$GITHUB_OUTPUT"
+            echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
             if [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
-              [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]] || { echo "::error::Set both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."; exit 1; }
-              store=$(mktemp "$RUNNER_TEMP/release.keystore.XXXXXX"); trap 'rm -f "$store"' EXIT
-              printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"; unset ANDROID_KEYSTORE_BASE64
-              alias="${ONE_ANDROID_KEY_ALIAS:-$(keytool -J-Duser.language=en -list -v -keystore "$store" -storepass:env ONE_ANDROID_KEYSTORE_PASSWORD | awk '/^Alias name: /{a=substr($0,13)} /^Entry type: PrivateKeyEntry$/{print a}')}"
-              [[ $(printf '%s\n' "$alias" | grep -c .) -eq 1 ]] || { echo "::error::Set ANDROID_KEY_ALIAS to choose a key from the keystore."; exit 1; }
+              if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
+                echo "::error::Set both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."
+                exit 1
+              fi
+              store=$(mktemp "$RUNNER_TEMP/release.keystore.XXXXXX")
+              trap 'rm -f "$store"' EXIT
+              printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
+              unset ANDROID_KEYSTORE_BASE64
+              alias="${ONE_ANDROID_KEY_ALIAS:-}"
+              if [[ -z "$alias" ]]; then
+                alias=$(keytool -J-Duser.language=en -list -v -keystore "$store" -storepass:env ONE_ANDROID_KEYSTORE_PASSWORD \
+                  | awk '/^Alias name: /{a=substr($0,13)} /^Entry type: PrivateKeyEntry$/{print a}')
+                [[ $(printf '%s\n' "$alias" | grep -c .) -eq 1 ]] || {
+                  echo "::error::Set ANDROID_KEY_ALIAS to choose a key from the keystore."
+                  exit 1
+                }
+              fi
               export ONE_ANDROID_KEY_ALIAS="$alias"
-              one build --target android --signing-key "$store" --version "$app_ver" --build-number "$build_num"; unset ONE_ANDROID_KEYSTORE_PASSWORD
+              one build --target android --signing-key "$store" --version "$app_version" --build-number "$build_number"
+              unset ONE_ANDROID_KEYSTORE_PASSWORD
             else
               echo "::notice::Building a debug APK. Configure Android signing to enable Android OTA and Google Play Testing."
-              one build --target android --version "$app_ver" --build-number "$build_num"
+              one build --target android --version "$app_version" --build-number "$build_number"
             fi
-            mv .one/native/android/app.apk artifacts/app.apk
-            if [[ -f .one/native/android/app.aab ]]; then mv .one/native/android/app.aab artifacts/app.aab; fi
           else
+            floor_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
+            build_number=$((30000 + GITHUB_RUN_NUMBER))
+            app_version="$floor_version"
             if [[ "$GITHUB_REF" == refs/heads/main && -n "$APP_STORE_CONNECT_ISSUER_ID" && -n "$APP_STORE_CONNECT_KEY_ID" && -n "$APP_STORE_CONNECT_PRIVATE_KEY" ]]; then
-              res=$(../../node_modules/.bin/disposabl-kit store-version --platform ios --project ../../disposabl.json --floor "$floor" --build-number "$build_num" --json)
-              app_ver=$(jq -r '.effectiveVersion' <<< "$res")
-              echo "::notice::$(jq -r '"iOS version \(.effectiveVersion) (\(.effectiveBuildNumber // "")) [\(.source)]: \(.reason)"' <<< "$res")"
+              resolved=$(../../node_modules/.bin/disposabl-kit store-version \
+                --platform ios \
+                --project ../../disposabl.json \
+                --floor "$floor_version" \
+                --build-number "$build_number" \
+                --json)
+              app_version=$(printf '%s' "$resolved" | jq -r '.effectiveVersion')
+              echo "::notice::$(printf '%s' "$resolved" | jq -r '"iOS version \(.effectiveVersion) (\(.effectiveBuildNumber // "")) [\(.source)]: \(.reason)"')"
             fi
-            printf 'version=%s\nbuild_number=%s\n' "$app_ver" "$build_num" >> "$GITHUB_OUTPUT"
-            one build --target "$PLATFORM"; mkdir -p Payload; mv .one/native/ios/*.app Payload/
-            for app in Payload/*.app; do
-              [[ -f "$app/Info.plist" ]] || continue
-              plutil -replace CFBundleShortVersionString -string "$app_ver" "$app/Info.plist" && plutil -replace CFBundleVersion -string "$build_num" "$app/Info.plist" && plutil -replace ITSAppUsesNonExemptEncryption -bool false "$app/Info.plist"
+            echo "version=$app_version" >> "$GITHUB_OUTPUT"
+            echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+            one build --target "$PLATFORM"
+            for app_bundle in .one/native/ios/*.app; do
+              if [[ -f "$app_bundle/Info.plist" ]]; then
+                plutil -replace CFBundleShortVersionString -string "$app_version" "$app_bundle/Info.plist"
+                plutil -replace CFBundleVersion -string "$build_number" "$app_bundle/Info.plist"
+                plutil -replace ITSAppUsesNonExemptEncryption -bool false "$app_bundle/Info.plist"
+              fi
             done
-            zip -qry artifacts/app.ipa Payload
           fi
+          mkdir -p artifacts
+          artifact="artifacts/app"
+          case "$PLATFORM" in
+            ios)
+              mkdir -p Payload
+              mv .one/native/ios/*.app Payload/
+              zip -qry "$artifact.ipa" Payload
+              ;;
+            macos) mv .one/native/macos/release.dmg "$artifact.dmg" ;;
+            android)
+              mv .one/native/android/app.apk "$artifact.apk"
+              if [[ -f .one/native/android/app.aab ]]; then
+                mv .one/native/android/app.aab "$artifact.aab"
+              fi
+              ;;
+          esac
       - name: Upload native builds and deliver store/Sparkle updates in parallel
         shell: bash
-        env: { PLATFORM: '${{ matrix.platform }}', SPARKLE: '${{ steps.build.outputs.sparkle }}', CONVEX_SITE_URL: '${{ needs.plan.outputs.site_url }}', CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}', APP_VERSION: '${{ steps.build.outputs.version }}', APP_BUILD_NUMBER: '${{ steps.build.outputs.build_number }}', APP_STORE_CONNECT_ISSUER_ID: '${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}', APP_STORE_CONNECT_KEY_ID: '${{ secrets.APP_STORE_CONNECT_KEY_ID }}', APP_STORE_CONNECT_PRIVATE_KEY: '${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}', IOS_DISTRIBUTION_P12_BASE64: '${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}', IOS_DISTRIBUTION_P12_PASSWORD: '${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}', IOS_APP_STORE_PROFILE_BASE64: '${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}', GOOGLE_PLAY_SERVICE_ACCOUNT: '${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}' }
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          SPARKLE: ${{ steps.build.outputs.sparkle }}
+          CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          APP_VERSION: ${{ steps.build.outputs.version }}
+          APP_BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_STORE_PROFILE_BASE64: ${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
         run: |
-          ./node_modules/.bin/disposabl-kit upload-native "$PLATFORM" & pid_b2=$!; pid_store=""
+          ./node_modules/.bin/disposabl-kit upload-native "$PLATFORM" &
+          pid_b2=$!
+          pid_store=""
           if [[ "$PLATFORM" == ios && "$GITHUB_REF" == refs/heads/main ]]; then
             ios_input=$(find apps/app/Payload -maxdepth 1 -name '*.app' -print -quit)
-            ./node_modules/.bin/disposabl-kit deliver-ios "${ios_input:-apps/app/artifacts/app.ipa}" & pid_store=$!
+            ./node_modules/.bin/disposabl-kit deliver-ios "${ios_input:-apps/app/artifacts/app.ipa}" &
+            pid_store=$!
           elif [[ "$PLATFORM" == android && "$GITHUB_REF" == refs/heads/main ]]; then
-            if [[ -f apps/app/artifacts/app.aab ]]; then ./node_modules/.bin/disposabl-kit deliver-android apps/app/artifacts/app.aab & pid_store=$!
-            else echo "::notice::No signed .aab produced; skipping Google Play Internal Testing delivery."; fi
+            if [[ -f apps/app/artifacts/app.aab ]]; then
+              ./node_modules/.bin/disposabl-kit deliver-android apps/app/artifacts/app.aab &
+              pid_store=$!
+            else
+              echo "::notice::No signed .aab produced; skipping Google Play Internal Testing delivery."
+            fi
           elif [[ "$PLATFORM" == macos && "$SPARKLE" == true ]]; then
-            (cd packages/backend; site="${CONVEX_SITE_URL%/}/updates/macos"; dist=../../apps/app/.one/native/macos/updates
+            (
+              cd packages/backend
+              site="${CONVEX_SITE_URL%/}/updates/macos"
+              dist=../../apps/app/.one/native/macos/updates
               bun run static-hosting upload --component macosHosting --dist "$dist" --no-spa
-              for p in "$dist"/appcast.xml "$dist"/release-meta.json "$dist"/*.zip; do [[ -f "$p" ]] && curl -fsSL --retry 3 "${site}/${p##*/}" | cmp - "$p"; done) & pid_store=$!
+              for path in "$dist"/appcast.xml "$dist"/release-meta.json "$dist"/*.zip; do
+                if [[ ! -f "$path" ]]; then continue; fi
+                curl -fsSL --retry 3 "${site}/${path##*/}" | cmp - "$path"
+              done
+            ) &
+            pid_store=$!
           fi
-          rc=0; wait "$pid_b2" || rc=$?; if [[ -n "$pid_store" ]]; then wait "$pid_store" || rc=$?; fi; exit "$rc"
+          rc=0
+          wait "$pid_b2" || rc=$?
+          if [[ -n "$pid_store" ]]; then
+            wait "$pid_store" || rc=$?
+          fi
+          exit "$rc"
       - name: Record per-platform native baseline
         if: github.ref == 'refs/heads/main'
-        env: { PLATFORM: '${{ matrix.platform }}', GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push --force origin "${GITHUB_SHA}:refs/notes/disposabl-native-baseline-${PLATFORM}" || echo "::warning::Could not update native baseline ref for ${PLATFORM}; will fall back to live manifest."
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            push --force origin "${GITHUB_SHA}:refs/notes/disposabl-native-baseline-${PLATFORM}" \
+            || echo "::warning::Could not update native baseline ref for ${PLATFORM}; will fall back to live manifest."
 
   native_fallback:
     name: native-${{ matrix.platform }}
     needs: [plan, web, ota]
-    if: "!cancelled() && needs.web.result == 'success' && needs.web.outputs.deployed == 'true' && needs.ota.result == 'failure' && needs.plan.outputs.native_fallback != '' && needs.plan.outputs.native_fallback != '[]'"
-    permissions: { contents: write, id-token: write }
-    strategy: { fail-fast: false, matrix: { platform: '${{ fromJSON(needs.plan.outputs.native_fallback || ''[]'') }}' } }
+    if: >-
+      !cancelled() &&
+      needs.web.result == 'success' &&
+      needs.web.outputs.deployed == 'true' &&
+      needs.ota.result == 'failure' &&
+      needs.plan.outputs.native_fallback != '' &&
+      needs.plan.outputs.native_fallback != '[]'
+    permissions:
+      contents: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.native_fallback || '[]') }}
     runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || (vars.APPLE_RUNNER || 'xcode-27') }}
     timeout-minutes: 25
     steps: *native-steps

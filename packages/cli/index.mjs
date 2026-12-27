@@ -17,7 +17,14 @@ try {
   const argv = process.argv.slice(2);
   const flags = extractGlobalFlags(argv);
   if (!flags.version && !flags.help && flags.rest[0] !== "update" && flags.rest[0] !== "help") {
-    const update = await maybeSelfUpdate({ pkg, pkgDir, entryPath, bin: manifest.bin, argv, flags });
+    const update = await maybeSelfUpdate({
+      pkg,
+      pkgDir,
+      entryPath,
+      bin: manifest.bin,
+      argv,
+      flags,
+    });
     if (update.updated) process.exit(update.exitCode ?? 0);
   }
   await runCli({
@@ -28,14 +35,28 @@ try {
     argv,
     passwordAuth: "email",
     commands: {
-      auth: { usage: "auth [cmd]", summary: "Configure account-level & per-app Sign in with Apple / Google", run: runAuthSetupCommand },
+      auth: {
+        usage: "auth [cmd]",
+        summary: "Configure account-level & per-app Sign in with Apple / Google",
+        run: runAuthSetupCommand,
+      },
       canvas: {
         usage: "canvas [cmd]",
         summary: "Manage Disposabl's 10-device cloud Canvas and drive simulators",
         run: ({ bin, tail, showHelp, callApi }) =>
-          runCanvasCommand({ bin, tail, showHelp, callCanvasApi: (path, args, timeoutMs = 180_000) => callApi(path, "POST", args, timeoutMs) }),
+          runCanvasCommand({
+            bin,
+            tail,
+            showHelp,
+            callCanvasApi: (path, args, timeoutMs = 180_000) =>
+              callApi(path, "POST", args, timeoutMs),
+          }),
       },
-      notifications: { usage: "notifications [cmd]", summary: "Check status, connect providers, and enable app push notifications", run: runNotificationsCommand },
+      notifications: {
+        usage: "notifications [cmd]",
+        summary: "Check status, connect providers, and enable app push notifications",
+        run: runNotificationsCommand,
+      },
     },
   });
 } catch (err) {

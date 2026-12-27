@@ -1,33 +1,51 @@
 name: Publish cli
 
 on:
-  push: { branches: [main], paths: ['packages/cli/**', 'packages/backend/platforms.generated.json', '.github/workflows/publish-cli.yml'] }
+  push:
+    branches: [main]
+    paths:
+      - 'packages/cli/**'
+      - 'packages/backend/platforms.generated.json'
+      - '.github/workflows/publish-cli.yml'
   workflow_dispatch:
 
-permissions: { contents: read }
+permissions:
+  contents: read
+
 concurrency: publish-cli-${{ github.ref }}
 
 jobs:
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    defaults: { run: { working-directory: packages/cli } }
-    outputs: { version: '${{ steps.release.outputs.version }}', digest: '${{ steps.pack.outputs.digest }}' }
+    defaults:
+      run:
+        working-directory: packages/cli
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      digest: ${{ steps.pack.outputs.digest }}
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { fetch-depth: 0, persist-credentials: false }
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v6
-        with: { node-version: '24', package-manager-cache: false }
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - uses: oven-sh/setup-bun@v2.2.0
-      - &cache-bun
-        name: Cache Bun packages
+      - name: Cache Bun packages
         uses: actions/cache@v5
-        with: { path: ~/.bun/install/cache, key: "bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}" }
-      - working-directory: .
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - name: Install workspace dependencies
+        working-directory: .
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Verify generated platform spec is up to date
         working-directory: .
         run: |
+          rm -f packages/backend/platforms.generated.json
           bun run --cwd packages/backend generate:platforms
           test -f packages/backend/platforms.generated.json
           git diff --exit-code -- packages/backend/platforms.generated.json packages/backend/platforms.generated.ts
@@ -56,7 +74,11 @@ jobs:
           rm -rf "$RUNNER_TEMP/cli-smoke" "$RUNNER_TEMP/cli-smoke-cwd"
           mkdir -p "$RUNNER_TEMP/cli-smoke" "$RUNNER_TEMP/cli-smoke-cwd"
           tar -xzf "$RUNNER_TEMP"/disposabl-cli-*.tgz -C "$RUNNER_TEMP/cli-smoke"
-          (cd "$RUNNER_TEMP/cli-smoke-cwd" && node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --version </dev/null && node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --help </dev/null)
+          (
+            cd "$RUNNER_TEMP/cli-smoke-cwd"
+            node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --version </dev/null
+            node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --help </dev/null
+          )
           test -z "$(ls -A "$RUNNER_TEMP/cli-smoke-cwd")"
 
   publish:
@@ -64,23 +86,44 @@ jobs:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'disposabl-dev/disposabl' && needs.package.outputs.version != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: { contents: read, id-token: write }
-    defaults: { run: { working-directory: packages/cli } }
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: packages/cli
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { persist-credentials: false }
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
-        with: { node-version: '24', package-manager-cache: false }
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - uses: oven-sh/setup-bun@v2.2.0
-      - *cache-bun
-      - working-directory: .
+      - name: Cache Bun packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - name: Install workspace dependencies
+        working-directory: .
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Reproduce the tested CLI before publishing
         shell: bash
-        env: { VERSION: '${{ needs.package.outputs.version }}', DIGEST: '${{ needs.package.outputs.digest }}' }
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          DIGEST: ${{ needs.package.outputs.digest }}
         run: |
           set -euo pipefail
-          node -e 'const fs=require("node:fs"),p=JSON.parse(fs.readFileSync("package.json","utf8"));p.version=process.env.VERSION.replace(/^v/,"");p.gitHead=process.env.GITHUB_SHA;fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
-          bun run build && npm pack
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = process.env.VERSION.replace(/^v/, "");
+            pkg.gitHead = process.env.GITHUB_SHA;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
+          bun run build
+          npm pack
           echo "$DIGEST  disposabl-cli-${VERSION#v}.tgz" | sha256sum -c -
       - run: npm publish ./disposabl-cli-*.tgz --provenance --access public
