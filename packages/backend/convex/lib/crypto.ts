@@ -4,16 +4,11 @@ import { ensure, SECRET_NAME_RE, unsealSecret } from "./core";
 
 const BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
 
-// Stable HKDF/AES-GCM key-derivation domain separators for sealed credentials in storage — do not rename.
+// Stable HKDF/AES-GCM key-derivation domain separators for sealed credentials — do not rename.
 export const SCOPES = {
-  appleAuth: "v2:appleAuth",
-  googleAuth: "v2:googleAuth",
-  appleApiKey: "v2:apple:apiKey",
-  appleIosCert: "v2:apple:iosCert",
-  appleMacosCert: "v2:apple:macosCert",
-  apnsProduction: "v2:apns:production",
-  apnsSandbox: "v2:apns:sandbox",
-  play: "v2:play",
+  appleAuth: "v2:appleAuth", googleAuth: "v2:googleAuth", appleApiKey: "v2:apple:apiKey",
+  appleIosCert: "v2:apple:iosCert", appleMacosCert: "v2:apple:macosCert",
+  apnsProduction: "v2:apns:production", apnsSandbox: "v2:apns:sandbox", play: "v2:play",
   appAppleAuth: (id: Id<"apps">) => `v2:app:${id}:appleAuth`,
   appGoogleAuth: (id: Id<"apps">) => `v2:app:${id}:googleAuth`,
   appKeystore: (id: Id<"apps">) => `v2:app:${id}:androidKeystore`,
@@ -21,25 +16,14 @@ export const SCOPES = {
   appSecret: (id: Id<"apps">, name: string) => `v2:app:${id}:secret:${name}`,
 } as const;
 
-export const defined = (obj: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined));
-
-export function parseJson<T>(raw: string, message: string): T {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    throw new ConvexError(message);
-  }
-}
-
+export const defined = (obj: Record<string, unknown>) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
+export function parseJson<T>(raw: string, message: string): T { try { return JSON.parse(raw) as T; } catch { throw new ConvexError(message); } }
 export function matchId(raw: string, re: RegExp, message: string, upper = false) {
   const value = upper ? raw.trim().toUpperCase() : raw.trim();
   ensure(re.test(value), message, 400);
   return value;
 }
-
-export const secretName = (raw: string) =>
-  matchId(raw, SECRET_NAME_RE, "Secret name must match ^[A-Z][A-Z0-9_]{1,127}$.");
+export const secretName = (raw: string) => matchId(raw, SECRET_NAME_RE, "Secret name must match ^[A-Z][A-Z0-9_]{1,127}$.");
 
 export function pemKey(raw: string, label: string) {
   const text = raw.trim().replace(/\\n/g, "\n");

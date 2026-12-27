@@ -1,4 +1,4 @@
-import { type Infer } from "convex/values";
+import type { Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { platform as platformValidator, pushCheckpoint, pushErrorCode } from "../states";
 import { ascRequest, signAscJwt } from "./apple";
@@ -13,17 +13,14 @@ export type ProvisionFailure = { ok: false; code: PushErrorCode; retryable: bool
 export type AndroidPushResult = { ok: true; androidPush: NonNullable<Doc<"appConnections">["androidPush"]>; plainGoogleServicesJson: string } | ProvisionFailure;
 export type ApplePushResult = { ok: true; applePush: NonNullable<Doc<"appConnections">["applePush"]> } | ProvisionFailure;
 
-const CRM = "https://cloudresourcemanager.googleapis.com/v3";
-const SU = "https://serviceusage.googleapis.com/v1";
-const FB = "https://firebase.googleapis.com/v1beta1";
-const ANDROID_PKG_RE = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/i;
-const BUNDLE_ID_RE = /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+const CRM = "https://cloudresourcemanager.googleapis.com/v3", SU = "https://serviceusage.googleapis.com/v1", FB = "https://firebase.googleapis.com/v1beta1";
+const ANDROID_PKG_RE = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/i, BUNDLE_ID_RE = /^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
 const VALID_PLATFORMS = new Set<AppPlatform>(["web", "android", "ios", "macos", "api", "mcp", "cli", "sdk", "claude-plugin", "codex-plugin"]);
 
 const fail = (code: PushErrorCode, message: string, retryable = false): ProvisionFailure => ({ ok: false, code, retryable, message });
 const projectNumber = (name?: string) => /^projects\/(\d+)$/.exec(name?.trim() ?? "")?.[1];
 const gcpProjectId = (slug: string) => `disposabl-${slug.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 12) || "app"}-${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`.replace(/-+/g, "-").slice(0, 30);
-const gcpDisplay = (name: string) => { const clean = name.replace(/[^a-zA-Z0-9 '"!-]+/g, " ").trim().slice(0, 30); return clean.length >= 4 ? clean : "Disposabl App"; };
+const gcpDisplay = (name: string) => { const c = name.replace(/[^a-zA-Z0-9 '"!-]+/g, " ").trim().slice(0, 30); return c.length >= 4 ? c : "Disposabl App"; };
 export const hasApnsCredentials = (apns: Doc<"connections">["apns"]) => Boolean(apns?.teamId && (apns.production || apns.sandbox));
 
 export function normalizePlatforms(raw: unknown): AppPlatform[] | undefined {
@@ -46,8 +43,7 @@ function mapGoogleError(res: { status: number; code?: string; message: string },
   if (ctx === "firebase" && (res.status === 400 || res.status === 403) && /terms|tos|service/i.test(res.message)) return fail("android_push_firebase_terms_required", "Accept the Firebase Terms of Service once at https://console.firebase.google.com/ and retry.");
   if (res.status === 429 || res.code === "RESOURCE_EXHAUSTED" || /quota|limit/i.test(res.message)) return fail("android_push_quota_exceeded", `Google Cloud project quota exceeded (${res.message}). Free up projects or request more quota, then retry.`);
   if (res.status === 403) return fail("android_push_permission_denied", `Google Cloud denied provisioning (${res.message}). Verify project creation and Firebase permissions.`);
-  if (res.status >= 500 || res.status === 408) return fail("android_push_transient", res.message, true);
-  return fail("android_push_error", res.message);
+  return res.status >= 500 || res.status === 408 ? fail("android_push_transient", res.message, true) : fail("android_push_error", res.message);
 }
 
 export async function provisionAndroidPush(input: {
@@ -61,7 +57,6 @@ export async function provisionAndroidPush(input: {
     const plain = await unsealSecret(input.userId, SCOPES.appAndroidPush(input.appId), input.existing.googleServicesJson);
     if (plain) return { ok: true, androidPush: input.existing, plainGoogleServicesJson: plain };
   }
-
   let token = await resolveGoogleCloudAccessToken(input.userId, input.googleCloud, input.onRefreshTokens);
   if (!token) return fail("android_push_auth_revoked", "Google Cloud authorization expired. Reconnect Google Cloud and retry.");
 
@@ -81,7 +76,6 @@ export async function provisionAndroidPush(input: {
   const validCp = input.checkpoint && (!input.checkpoint.accountKey || input.checkpoint.accountKey === input.googleCloud.subject) ? input.checkpoint : undefined;
   const cp: PushCheckpoint = { accountKey: input.googleCloud.subject, projectId: validCp?.projectId ?? reuse?.projectId, projectNumber: validCp?.projectNumber ?? reuse?.projectNumber, androidAppId: validCp?.androidAppId ?? reuse?.androidAppId };
 
-  // 1. Recover or create GCP project (checkpointed before downstream APIs so retries never create duplicates).
   const ensureProject = async (): Promise<{ ok: true; projectId: string; projectNumber: string } | ProvisionFailure> => {
     if (cp.projectId && !cp.projectNumber) {
       const found = await call<{ name?: string }>(`${CRM}/projects/${encodeURIComponent(cp.projectId)}`);
@@ -108,11 +102,11 @@ export async function provisionAndroidPush(input: {
     }
     return { ok: true, projectId: cp.projectId, projectNumber: cp.projectNumber };
   };
+
   const reusedProject = Boolean(cp.projectId && cp.projectNumber);
   let proj = await ensureProject();
   if (!proj.ok) return proj;
 
-  // 2. Enable Firebase & FCM APIs using documented numeric parent projects/{projectNumber}.
   const enableApis = (num: string) => runLro(SU, `${SU}/projects/${num}/services:batchEnable`, { serviceIds: ["firebase.googleapis.com", "fcm.googleapis.com"] });
   let su = await enableApis(proj.projectNumber);
   if (!su.ok && reusedProject && (su.status === 404 || su.status === 403)) {
@@ -126,25 +120,23 @@ export async function provisionAndroidPush(input: {
   }
   if (!su.ok) return mapGoogleError(su, "gcp");
 
-  // 3. Add Firebase to the GCP project (idempotent on 409).
-  const projectId = proj.projectId;
+  const projectId = proj.projectId, encProj = encodeURIComponent(projectId);
   let projNum = proj.projectNumber;
-  const fb = await runLro<{ projectNumber?: string }>(FB, `${FB}/projects/${encodeURIComponent(projectId)}:addFirebase`, {});
+  const fb = await runLro<{ projectNumber?: string }>(FB, `${FB}/projects/${encProj}:addFirebase`, {});
   if (!fb.ok) {
     if (fb.status !== 409) return mapGoogleError(fb, "firebase");
-    const existingFb = await call<{ projectNumber?: string }>(`${FB}/projects/${encodeURIComponent(projectId)}`);
-    if (!existingFb.ok) return mapGoogleError(existingFb, "firebase");
-    if (existingFb.data.projectNumber) projNum = String(existingFb.data.projectNumber);
+    const exFb = await call<{ projectNumber?: string }>(`${FB}/projects/${encProj}`);
+    if (!exFb.ok) return mapGoogleError(exFb, "firebase");
+    if (exFb.data.projectNumber) projNum = String(exFb.data.projectNumber);
   } else if (fb.data.projectNumber) projNum = String(fb.data.projectNumber);
   cp.projectNumber = projNum;
 
-  // 4. Register Android app (idempotent on 409).
   if (!cp.androidAppId) {
-    const reg = await runLro<{ appId?: string }>(FB, `${FB}/projects/${encodeURIComponent(projectId)}/androidApps`, { displayName: input.appName.trim().slice(0, 64) || packageName, packageName });
+    const reg = await runLro<{ appId?: string }>(FB, `${FB}/projects/${encProj}/androidApps`, { displayName: input.appName.trim().slice(0, 64) || packageName, packageName });
     if (reg.ok && reg.data.appId) cp.androidAppId = reg.data.appId;
     else if (!reg.ok && reg.status !== 409) return mapGoogleError(reg, "firebase");
     if (!cp.androidAppId) {
-      const listed = await call<{ apps?: Array<{ appId?: string; packageName?: string }> }>(`${FB}/projects/${encodeURIComponent(projectId)}/androidApps`);
+      const listed = await call<{ apps?: Array<{ appId?: string; packageName?: string }> }>(`${FB}/projects/${encProj}/androidApps`);
       if (!listed.ok) return mapGoogleError(listed, "firebase");
       cp.androidAppId = listed.data.apps?.find((a) => a.packageName === packageName)?.appId;
     }
@@ -152,8 +144,7 @@ export async function provisionAndroidPush(input: {
     await input.onCheckpoint(cp);
   }
 
-  // 5. Fetch & seal google-services.json (strict failure — never mark ready without build config).
-  const cfg = await call<{ configFileContents?: string }>(`${FB}/projects/${encodeURIComponent(projectId)}/androidApps/${encodeURIComponent(cp.androidAppId)}/config`);
+  const cfg = await call<{ configFileContents?: string }>(`${FB}/projects/${encProj}/androidApps/${encodeURIComponent(cp.androidAppId)}/config`);
   if (!cfg.ok) return mapGoogleError(cfg, "firebase");
   if (typeof cfg.data.configFileContents !== "string" || !cfg.data.configFileContents.trim()) return fail("android_push_error", "Firebase returned an empty google-services.json config.");
   let decoded: string;
@@ -166,8 +157,7 @@ function mapAppleError(res: { status: number; message: string }, bundleId: strin
   if (res.status === 401) return fail("apple_push_auth_revoked", `App Store Connect API key is invalid or expired (${res.message}).`);
   if (res.status === 403) return fail("apple_push_permission_denied", `App Store Connect denied provisioning (${res.message}). Use a Team API key with Admin or App Manager role.`);
   if (res.status === 409) return fail("apple_push_bundle_id_taken", `Bundle ID "${bundleId}" is unavailable in App Store Connect (${res.message}). Update "id" in disposabl.json and retry.`);
-  if (res.status === 429 || res.status >= 500) return fail("apple_push_transient", res.message, true);
-  return fail("apple_push_error", res.message);
+  return res.status === 429 || res.status >= 500 ? fail("apple_push_transient", res.message, true) : fail("apple_push_error", res.message);
 }
 
 export async function provisionApplePush(input: {
@@ -178,11 +168,8 @@ export async function provisionApplePush(input: {
   if (!BUNDLE_ID_RE.test(bundleId)) return fail("invalid_identifier", `Invalid iOS Bundle ID "${bundleId}". Set id in disposabl.json.`);
   if (input.existing?.bundleId === bundleId && input.existing.teamId === input.apns.teamId) return { ok: true, applePush: input.existing };
   if (!input.apple) return fail("apple_push_asc_required", "Connect an App Store Connect Team API key in Connections so Disposabl can register your iOS Bundle ID and enable Push Notifications.");
-
   let token: string;
-  try { token = await signAscJwt(input.userId, input.apple); } catch (err) {
-    return fail("apple_push_auth_revoked", err instanceof Error ? err.message : "Could not sign App Store Connect JWT.");
-  }
+  try { token = await signAscJwt(input.userId, input.apple); } catch (err) { return fail("apple_push_auth_revoked", err instanceof Error ? err.message : "Could not sign App Store Connect JWT."); }
 
   const validCp = input.checkpoint && (!input.checkpoint.accountKey || input.checkpoint.accountKey === input.apple.issuerId) ? input.checkpoint : undefined;
   const resolveBundle = async () => {
@@ -201,23 +188,13 @@ export async function provisionApplePush(input: {
 
   let bundleResourceId = validCp?.bundleResourceId;
   const reusedBundle = Boolean(bundleResourceId);
-  if (!bundleResourceId) {
-    const resolved = await resolveBundle();
-    if (!resolved.ok) return resolved.err;
-    bundleResourceId = resolved.id;
-  }
-
+  if (!bundleResourceId) { const r = await resolveBundle(); if (!r.ok) return r.err; bundleResourceId = r.id; }
   const hasPushCap = async (id: string) => {
     const caps = await ascRequest<{ data?: Array<{ attributes?: { capabilityType?: string } }> }>(token, `/v1/bundleIds/${encodeURIComponent(id)}/bundleIdCapabilities?limit=50`);
     return caps.ok ? { ok: true as const, enabled: Boolean(caps.data.data?.some((c) => c.attributes?.capabilityType === "PUSH_NOTIFICATIONS")) } : { ok: false as const, res: caps };
   };
   let pre = await hasPushCap(bundleResourceId);
-  if (!pre.ok && reusedBundle && pre.res.status === 404) {
-    const resolved = await resolveBundle();
-    if (!resolved.ok) return resolved.err;
-    bundleResourceId = resolved.id;
-    pre = await hasPushCap(bundleResourceId);
-  }
+  if (!pre.ok && reusedBundle && pre.res.status === 404) { const r = await resolveBundle(); if (!r.ok) return r.err; bundleResourceId = r.id; pre = await hasPushCap(bundleResourceId); }
   if (!pre.ok) return mapAppleError(pre.res, bundleId);
   if (!pre.enabled) {
     const created = await ascRequest<unknown>(token, "/v1/bundleIdCapabilities", { data: { type: "bundleIdCapabilities", attributes: { capabilityType: "PUSH_NOTIFICATIONS" }, relationships: { bundleId: { data: { type: "bundleIds", id: bundleResourceId } } } } });

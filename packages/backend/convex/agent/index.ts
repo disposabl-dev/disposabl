@@ -3,9 +3,9 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { paginationOptsValidator } from "convex/server";
 import { v, type Infer } from "convex/values";
-import { internal } from "../_generated/api";
+import { components, internal } from "../_generated/api";
 import { mutation, query } from "../_generated/server";
-import { attachmentArg, messagesReturn, metadataArg, sendMessageReturn, statusReturn } from "./internal";
+import { attachmentArg, messagesReturn, metadataArg, sendMessageReturn, statusReturn, streamsReturn } from "./internal";
 
 const EMPTY_STREAMS = {
   list: { kind: "list" as const, messages: [] },
@@ -25,10 +25,27 @@ export const getStatus = query({
   },
 });
 
+export const getActiveStreams = query({
+  args: { threadId: v.string(), streamArgs: vStreamArgs },
+  returns: streamsReturn,
+  handler: async (ctx, { threadId, streamArgs }): Promise<Infer<typeof streamsReturn>> => {
+    if (!streamArgs || (streamArgs.kind === "deltas" && streamArgs.cursors.length === 0)) return EMPTY_STREAMS.deltas;
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return EMPTY_STREAMS[streamArgs.kind];
+    return await ctx.runQuery(components.agent.messages.getActiveStreams, { userId, threadId, streamArgs });
+  },
+});
+
 export const getMessages = query({
-  args: { threadId: v.optional(v.string()), paginationOpts: paginationOptsValidator, streamArgs: vStreamArgs },
+  args: {
+    threadId: v.optional(v.string()),
+    paginationOpts: paginationOptsValidator,
+    streamArgs: vStreamArgs,
+    includeStreams: v.optional(v.boolean()),
+  },
   returns: messagesReturn,
-  handler: async (ctx, { threadId, paginationOpts, streamArgs }): Promise<Infer<typeof messagesReturn>> => {
+  handler: async (ctx, { threadId, paginationOpts, streamArgs, includeStreams }): Promise<Infer<typeof messagesReturn>> => {
+    const effectiveStreamArgs = includeStreams === false ? { kind: "deltas" as const, cursors: [] } : streamArgs;
     const userId = await getAuthUserId(ctx);
     if (!userId) {
       return {
@@ -36,14 +53,14 @@ export const getMessages = query({
         page: [],
         isDone: true,
         continueCursor: "",
-        streams: streamArgs ? EMPTY_STREAMS[streamArgs.kind] : EMPTY_STREAMS.deltas,
+        streams: effectiveStreamArgs ? EMPTY_STREAMS[effectiveStreamArgs.kind] : EMPTY_STREAMS.deltas,
       };
     }
     return await ctx.runQuery(internal.agent.internal.getMessages, {
       userId,
       ...(threadId !== undefined && { threadId }),
       paginationOpts,
-      ...(streamArgs !== undefined && { streamArgs }),
+      ...(effectiveStreamArgs !== undefined && { streamArgs: effectiveStreamArgs }),
     });
   },
 });

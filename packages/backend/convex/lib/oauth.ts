@@ -1,0 +1,67 @@
+import type { Id } from "../_generated/dataModel";
+import { HttpError, sealSecret, unsealSecret } from "./core";
+
+const TOKEN_REFRESH_SKEW_MS = 60_000;
+export type OAuthTokensUpdate = { accessToken: string; refreshToken?: string; expiresAt?: number };
+export type OAuthTokenResponse = OAuthTokensUpdate & { scopes: string[] };
+
+export async function postOAuthToken(opts: {
+  url: string;
+  body: URLSearchParams;
+  providerLabel: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+}): Promise<OAuthTokenResponse | null> {
+  const res = await fetch(opts.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", ...opts.headers },
+    body: opts.body,
+    redirect: "error",
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+  }).catch(() => null);
+  if (!res || (!res.ok && res.status !== 400 && res.status !== 401 && res.status !== 403)) {
+    throw new HttpError(`${opts.providerLabel} OAuth unavailable. Retry later.`, 502);
+  }
+  if (!res.ok) return null;
+  const data = (await res.json().catch(() => null)) as {
+    access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown;
+  } | null;
+  if (typeof data?.access_token !== "string" || !data.access_token) return null;
+  const ttl = typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in > 0 ? data.expires_in : undefined;
+  return {
+    accessToken: data.access_token,
+    refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : undefined,
+    expiresAt: ttl ? Date.now() + ttl * 1000 : undefined,
+    scopes: typeof data.scope === "string" ? data.scope.split(/\s+/).filter(Boolean) : [],
+  };
+}
+
+export async function resolveOAuthAccessToken(opts: {
+  userId: Id<"users">;
+  scope: string;
+  conn: { accessToken: string; refreshToken?: string; expiresAt?: number };
+  refresh: (refreshToken: string) => Promise<OAuthTokensUpdate | null>;
+  onRefresh: (update: OAuthTokensUpdate) => Promise<void>;
+  forceRefresh?: boolean;
+}): Promise<string | null> {
+  const { userId, scope, conn } = opts;
+  const needsRefresh = Boolean(opts.forceRefresh) || (conn.expiresAt !== undefined && conn.expiresAt <= Date.now() + TOKEN_REFRESH_SKEW_MS);
+  if (!needsRefresh) {
+    const plain = await unsealSecret(userId, scope, conn.accessToken);
+    if (plain) return plain;
+  }
+  const plainRefresh = conn.refreshToken ? await unsealSecret(userId, scope, conn.refreshToken) : null;
+  if (!plainRefresh) return needsRefresh ? null : unsealSecret(userId, scope, conn.accessToken);
+  const refreshed = await opts.refresh(plainRefresh);
+  if (!refreshed) return null;
+  const [accessToken, refreshToken] = await Promise.all([
+    sealSecret(userId, scope, refreshed.accessToken),
+    refreshed.refreshToken ? sealSecret(userId, scope, refreshed.refreshToken) : Promise.resolve(conn.refreshToken),
+  ]);
+  await opts.onRefresh({
+    accessToken,
+    ...(refreshToken ? { refreshToken } : {}),
+    ...(refreshed.expiresAt !== undefined ? { expiresAt: refreshed.expiresAt } : {}),
+  });
+  return refreshed.accessToken;
+}

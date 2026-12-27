@@ -33,6 +33,47 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       >;
     };
     messages: {
+      getActiveStreams: FunctionReference<
+        "query",
+        "internal",
+        {
+          streamArgs?:
+            | { kind: "list"; startOrder?: number }
+            | {
+                cursors: Array<{ cursor: number; streamId: string }>;
+                kind: "deltas";
+              };
+          threadId: string;
+          userId: string;
+        },
+        | {
+            kind: "list";
+            messages: Array<{
+              abortReason?: string;
+              agentName?: string;
+              format?: "UIMessageChunk" | "TextStreamPart";
+              model?: string;
+              order: number;
+              provider?: string;
+              providerOptions?: Record<string, Record<string, any>>;
+              saved?: { status: "success" | "failed" };
+              status: "streaming" | "finished" | "aborted";
+              stepOrder: number;
+              streamId: string;
+              userId?: string;
+            }>;
+          }
+        | {
+            deltas: Array<{
+              end: number;
+              parts: Array<any>;
+              start: number;
+              streamId: string;
+            }>;
+            kind: "deltas";
+          },
+        Name
+      >;
       getMessages: FunctionReference<
         "query",
         "internal",

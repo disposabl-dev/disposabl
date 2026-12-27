@@ -12,6 +12,7 @@ type Stage = Infer<typeof appStage>;
 type AppState = Infer<typeof appState>;
 type ActiveState = Extract<AppState, { kind: Stage }>;
 type ErrorCode = Infer<typeof appErrorCode>;
+type RestoreState = Extract<AppState, { kind: "ready" | "retry_wait" | "needs_attention" }>;
 
 const deadline = () => Date.now() + APP_STEP_TIMEOUT_MS;
 const retryDelay = (count: number) => APP_RETRY_DELAYS_MS[count] ?? APP_RETRY_DELAYS_MS[APP_RETRY_DELAYS_MS.length - 1];
@@ -21,52 +22,42 @@ function snapshot(s: ActiveState, keepConvexAttempt = true) {
     ? { slugAttempt: s.slugAttempt, githubOwner: s.githubOwner, githubInstallationId: s.githubInstallationId, convexTeamId: s.convexTeamId }
     : { slugAttempt: 1, githubOwner: s.github.owner, githubInstallationId: s.github.installationId, convexTeamId: s.kind === "creating_convex" ? s.convexTeamId : s.convex.teamId };
   return {
-    slug: s.slug,
-    ...base,
-    resumeStage: s.kind,
-    ...(s.kind !== "creating_github" ? { github: s.github } : {}),
-    ...(s.kind === "syncing_secrets" ? { convex: s.convex } : {}),
-    ...(s.kind === "creating_convex" && keepConvexAttempt && s.convexAttemptedAt !== undefined ? { convexAttemptedAt: s.convexAttemptedAt } : {}),
-    ...(s.kind === "creating_convex" && s.convexPendingProjectId !== undefined ? { convexPendingProjectId: s.convexPendingProjectId } : {}),
-    opSeq: s.opSeq,
+    slug: s.slug, ...base, resumeStage: s.kind, opSeq: s.opSeq,
+    ...(s.kind !== "creating_github" && { github: s.github }),
+    ...(s.kind === "syncing_secrets" && { convex: s.convex }),
+    ...(s.kind === "creating_convex" && keepConvexAttempt && s.convexAttemptedAt !== undefined && { convexAttemptedAt: s.convexAttemptedAt }),
+    ...(s.kind === "creating_convex" && s.convexPendingProjectId !== undefined && { convexPendingProjectId: s.convexPendingProjectId }),
   };
 }
 
 const toRetryWait = (s: ActiveState, errorCode: ErrorCode, errorMessage: string) => ({
-  kind: "retry_wait" as const,
-  ...snapshot(s, true),
-  retryCount: s.retryCount + 1,
-  errorCode,
-  errorMessage,
-  nextRetryAt: Date.now() + retryDelay(s.retryCount),
+  kind: "retry_wait" as const, ...snapshot(s, true), retryCount: s.retryCount + 1, errorCode, errorMessage, nextRetryAt: Date.now() + retryDelay(s.retryCount),
 });
-
 const toNeedsAttention = (s: ActiveState, errorCode: ErrorCode, errorMessage: string, keepConvexAttempt: boolean) => ({
-  kind: "needs_attention" as const,
-  ...snapshot(s, keepConvexAttempt),
-  errorCode,
-  errorMessage,
-  pausedAt: Date.now(),
+  kind: "needs_attention" as const, ...snapshot(s, keepConvexAttempt), errorCode, errorMessage, pausedAt: Date.now(),
 });
+const nextRetryCount = (state: { kind: string; retryCount?: number }, manual: boolean) =>
+  manual ? 0 : state.kind === "retry_wait" ? (state.retryCount ?? 0) : 0;
+const restoreKind = <K extends RestoreState["kind"]>(kind: K) => async (_ctx: unknown, { state }: { state: { restore?: RestoreState } }) => {
+  if (state.restore?.kind !== kind) throw new Error(`Missing ${kind} restore checkpoint.`);
+  return state.restore as Extract<RestoreState, { kind: K }>;
+};
 
-const resumeTransitions = (label: string) =>
-  [
-    { to: "creating_github" as const, guard: "resumeGithub" as const, effect: "resumeGithub" as const, job: "enqueueStep" as const, description: `${label} from GitHub repository provisioning.` },
-    { to: "creating_convex" as const, guard: "resumeConvex" as const, effect: "resumeConvex" as const, job: "enqueueStep" as const, description: `${label} from Convex project provisioning using the saved GitHub repo.` },
-    { to: "syncing_secrets" as const, guard: "resumeSecrets" as const, effect: "resumeSecrets" as const, job: "enqueueStep" as const, description: `${label} from key generation and secret sync using saved resources.` },
-  ] as const;
+const resumeTransitions = (label: string) => [
+  { to: "creating_github" as const, guard: "resumeGithub" as const, effect: "resumeGithub" as const, job: "enqueueStep" as const, description: `${label} from GitHub repository provisioning.` },
+  { to: "creating_convex" as const, guard: "resumeConvex" as const, effect: "resumeConvex" as const, job: "enqueueStep" as const, description: `${label} from Convex project provisioning using the saved GitHub repo.` },
+  { to: "syncing_secrets" as const, guard: "resumeSecrets" as const, effect: "resumeSecrets" as const, job: "enqueueStep" as const, description: `${label} from key generation and secret sync using saved resources.` },
+] as const;
 
-const failTransitions = (stage: string) =>
-  [
-    { to: "retry_wait" as const, guard: ["matchesOp", "canAutoRetry"] as const, effect: "enterRetryWait" as const, description: `Schedules an automatic backoff retry after a transient failure during ${stage}.` },
-    { to: "needs_attention" as const, guard: "matchesOp" as const, effect: "enterNeedsAttention" as const, description: `Pauses with checkpoint intact when ${stage} hits an actionable error or exhausts retries.` },
-  ] as const;
+const failTransitions = (stage: string) => [
+  { to: "retry_wait" as const, guard: ["matchesOp", "canAutoRetry"] as const, effect: "enterRetryWait" as const, description: `Schedules an automatic backoff retry after a transient failure during ${stage}.` },
+  { to: "needs_attention" as const, guard: "matchesOp" as const, effect: "enterNeedsAttention" as const, description: `Pauses with checkpoint intact when ${stage} hits an actionable error or exhausts retries.` },
+] as const;
 
-const timeoutTransitions = (stage: string) =>
-  [
-    { to: "retry_wait" as const, guard: "hasRetriesLeft" as const, effect: "timeoutToRetryWait" as const, description: `Schedules an automatic backoff retry after ${stage} timed out.` },
-    { to: "needs_attention" as const, effect: "timeoutToNeedsAttention" as const, description: `Pauses provisioning after ${stage} timed out and exhausted auto-retries.` },
-  ] as const;
+const timeoutTransitions = (stage: string) => [
+  { to: "retry_wait" as const, guard: "hasRetriesLeft" as const, effect: "timeoutToRetryWait" as const, description: `Schedules an automatic backoff retry after ${stage} timed out.` },
+  { to: "needs_attention" as const, effect: "timeoutToNeedsAttention" as const, description: `Pauses provisioning after ${stage} timed out and exhausted auto-retries.` },
+] as const;
 
 export const appMachine = defineMachine(
   schema,
@@ -79,12 +70,7 @@ export const appMachine = defineMachine(
         START: { slug: v.string(), githubOwner: v.string(), githubInstallationId: v.string(), convexTeamId: v.number() },
         GITHUB_SLUG_TAKEN: { opSeq: v.number(), nextSlug: v.string(), nextAttempt: v.number() },
         GITHUB_CREATED: { opSeq: v.number(), repositoryId: v.number() },
-        MARK_CONVEX_PROGRESS: {
-          opSeq: v.number(),
-          attemptedAt: v.optional(v.number()),
-          pendingProjectId: v.optional(v.number()),
-          clearPendingProject: v.optional(v.boolean()),
-        },
+        MARK_CONVEX_PROGRESS: { opSeq: v.number(), attemptedAt: v.optional(v.number()), pendingProjectId: v.optional(v.number()), clearPendingProject: v.optional(v.boolean()) },
         CONVEX_CREATED: { opSeq: v.number(), convex: appConvexInfo },
         SECRETS_SYNCED: { opSeq: v.number() },
         STEP_FAILED: { opSeq: v.number(), retryable: v.boolean(), errorCode: appErrorCode, errorMessage: v.string() },
@@ -110,9 +96,7 @@ export const appMachine = defineMachine(
     },
     states: {
       start: {
-        on: {
-          START: { to: "creating_github", effect: "start", job: "enqueueStep", description: "Reserves a unique slug and starts GitHub repository provisioning." },
-        },
+        on: { START: { to: "creating_github", effect: "start", job: "enqueueStep", description: "Reserves a unique slug and starts GitHub repository provisioning." } },
       },
       creating_github: {
         description: "Slug is reserved; verifying GitHub and Convex access and creating the private GitHub repository.",
@@ -147,10 +131,7 @@ export const appMachine = defineMachine(
         description: "Waiting on an automatic exponential backoff timer before resuming the exact failed provisioning step.",
         timers: { AUTO_RETRY: { at: "nextRetryAt", description: "Automatically resumes provisioning from the saved checkpoint when the backoff window elapses." } },
         on: {
-          AUTO_RETRY: [
-            ...resumeTransitions("Automatically resumes"),
-            { to: "needs_attention", effect: "fallbackToNeedsAttention", description: "Falls back to needs_attention if the saved checkpoint cannot be resumed automatically." },
-          ],
+          AUTO_RETRY: [...resumeTransitions("Automatically resumes"), { to: "needs_attention", effect: "fallbackToNeedsAttention", description: "Falls back to needs_attention if the saved checkpoint cannot be resumed automatically." }],
           RETRY: resumeTransitions("Resumes immediately"),
           START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion and freezes automatic retry timers." },
         },
@@ -164,26 +145,14 @@ export const appMachine = defineMachine(
       },
       ready: {
         description: "App is fully provisioned with its GitHub repository, Convex project, and synced secrets.",
-        on: {
-          START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion of a ready app." },
-        },
+        on: { START_DELETE: { to: "deleting", effect: "enterDeleting", description: "Starts resumable deletion of a ready app." } },
       },
       deleting: {
         description: "App deletion is in progress; holds the deletion lock, restores pre-delete checkpoints on pre-delete rejection, and checkpoints confirmed GitHub deletion before Convex cleanup.",
         on: {
-          CLAIM_DELETE: {
-            effect: "claimDelete",
-            description: "Claims an in-progress deletion for retry with a fresh sequence token and clears rollback state.",
-          },
-          COMMIT_DELETE: {
-            guard: "matchesDeleteSeq",
-            effect: "commitDelete",
-            description: "Marks deletion irreversible immediately before issuing a remote provider delete.",
-          },
-          MARK_GITHUB_DELETED: {
-            effect: "markGithubDeleted",
-            description: "Records confirmed GitHub repository deletion so retries skip GitHub and finish Convex and local cleanup.",
-          },
+          CLAIM_DELETE: { effect: "claimDelete", description: "Claims an in-progress deletion for retry with a fresh sequence token and clears rollback state." },
+          COMMIT_DELETE: { guard: "matchesDeleteSeq", effect: "commitDelete", description: "Marks deletion irreversible immediately before issuing a remote provider delete." },
+          MARK_GITHUB_DELETED: { effect: "markGithubDeleted", description: "Records confirmed GitHub repository deletion so retries skip GitHub and finish Convex and local cleanup." },
           ABORT_DELETE: [
             { to: "ready", guard: ["matchesDeleteSeq", "restoreReady"], effect: "restoreReady", description: "Restores ready state when deletion fails before any remote delete is sent." },
             { to: "retry_wait", guard: ["matchesDeleteSeq", "restoreRetryWait"], effect: "restoreRetryWait", description: "Restores retry_wait checkpoint when deletion fails before any remote delete is sent." },
@@ -207,165 +176,63 @@ export const appMachine = defineMachine(
       restoreNeedsAttention: (_ctx, { state }) => state.restore?.kind === "needs_attention",
     },
     effects: {
-      start: async (_ctx, { event }) => ({
-        kind: "creating_github",
-        slug: event.slug,
-        slugAttempt: 1,
-        githubOwner: event.githubOwner,
-        githubInstallationId: event.githubInstallationId,
-        convexTeamId: event.convexTeamId,
-        retryCount: 0,
-        opSeq: 1,
-        deadlineAt: deadline(),
-      }),
-      bumpSlug: async (_ctx, { state, event }) => ({
-        ...state,
-        slug: event.nextSlug,
-        slugAttempt: event.nextAttempt,
-        opSeq: state.opSeq + 1,
-        deadlineAt: deadline(),
-      }),
+      start: async (_ctx, { event }) => ({ kind: "creating_github", slug: event.slug, slugAttempt: 1, githubOwner: event.githubOwner, githubInstallationId: event.githubInstallationId, convexTeamId: event.convexTeamId, retryCount: 0, opSeq: 1, deadlineAt: deadline() }),
+      bumpSlug: async (_ctx, { state, event }) => ({ ...state, slug: event.nextSlug, slugAttempt: event.nextAttempt, opSeq: state.opSeq + 1, deadlineAt: deadline() }),
       enterConvex: async (_ctx, { state, event }) => ({
-        kind: "creating_convex",
-        slug: state.slug,
+        kind: "creating_convex", slug: state.slug, convexTeamId: state.convexTeamId, retryCount: 0, opSeq: state.opSeq + 1, deadlineAt: deadline(),
         github: { owner: state.githubOwner, installationId: state.githubInstallationId, repoName: state.slug, repositoryId: event.repositoryId },
-        convexTeamId: state.convexTeamId,
-        retryCount: 0,
-        opSeq: state.opSeq + 1,
-        deadlineAt: deadline(),
       }),
       markConvexProgress: async (_ctx, { state, event }) => ({
         ...state,
-        ...(event.clearPendingProject
-          ? { convexPendingProjectId: undefined, convexAttemptedAt: event.attemptedAt }
-          : event.attemptedAt !== undefined
-            ? { convexAttemptedAt: state.convexAttemptedAt ?? event.attemptedAt }
-            : {}),
-        ...(event.pendingProjectId !== undefined ? { convexPendingProjectId: event.pendingProjectId } : {}),
+        ...(event.clearPendingProject ? { convexPendingProjectId: undefined, convexAttemptedAt: event.attemptedAt } : event.attemptedAt !== undefined ? { convexAttemptedAt: state.convexAttemptedAt ?? event.attemptedAt } : {}),
+        ...(event.pendingProjectId !== undefined && { convexPendingProjectId: event.pendingProjectId }),
       }),
-      enterSecrets: async (_ctx, { state, event }) => ({
-        kind: "syncing_secrets",
-        slug: state.slug,
-        github: state.github,
-        convex: event.convex,
-        retryCount: 0,
-        opSeq: state.opSeq + 1,
-        deadlineAt: deadline(),
-      }),
-      enterReady: async (_ctx, { state }) => ({
-        kind: "ready",
-        slug: state.slug,
-        github: state.github,
-        convex: state.convex,
-        readyAt: Date.now(),
-      }),
+      enterSecrets: async (_ctx, { state, event }) => ({ kind: "syncing_secrets", slug: state.slug, github: state.github, convex: event.convex, retryCount: 0, opSeq: state.opSeq + 1, deadlineAt: deadline() }),
+      enterReady: async (_ctx, { state }) => ({ kind: "ready", slug: state.slug, github: state.github, convex: state.convex, readyAt: Date.now() }),
       enterRetryWait: async (_ctx, { state, event }) => toRetryWait(state, event.errorCode, event.errorMessage),
       enterNeedsAttention: async (_ctx, { state, event }) => toNeedsAttention(state, event.errorCode, event.errorMessage, event.retryable),
-      timeoutToRetryWait: async (_ctx, { state }) =>
-        toRetryWait(state, "timeout", `Provisioning step "${state.kind}" timed out waiting for provider response. Retrying automatically.`),
-      timeoutToNeedsAttention: async (_ctx, { state }) =>
-        toNeedsAttention(state, "timeout", `Provisioning step "${state.kind}" timed out repeatedly. Call retryCreate to resume from this checkpoint.`, true),
-      fallbackToNeedsAttention: async (_ctx, { state }) => {
-        const { kind: _k, retryCount: _r, nextRetryAt: _n, ...rest } = state;
-        return { kind: "needs_attention", ...rest, pausedAt: Date.now() };
-      },
+      timeoutToRetryWait: async (_ctx, { state }) => toRetryWait(state, "timeout", `Provisioning step "${state.kind}" timed out waiting for provider response. Retrying automatically.`),
+      timeoutToNeedsAttention: async (_ctx, { state }) => toNeedsAttention(state, "timeout", `Provisioning step "${state.kind}" timed out repeatedly. Call retryCreate to resume from this checkpoint.`, true),
+      fallbackToNeedsAttention: async (_ctx, { state }) => { const { kind: _k, retryCount: _r, nextRetryAt: _n, ...rest } = state; return { kind: "needs_attention", ...rest, pausedAt: Date.now() }; },
       resumeGithub: async (_ctx, { state, event }) => {
         const manual = event.type === "RETRY";
-        const githubOwner = (manual && event.githubOwner) || state.githubOwner;
-        const githubInstallationId = (manual && event.githubInstallationId) || state.githubInstallationId;
-        const convexTeamId = (manual && event.convexTeamId) || state.convexTeamId;
         return {
-          kind: "creating_github",
-          slug: state.slug,
-          slugAttempt: state.slugAttempt,
-          githubOwner,
-          githubInstallationId,
-          convexTeamId,
-          retryCount: manual ? 0 : state.kind === "retry_wait" ? state.retryCount : 0,
-          opSeq: state.opSeq + 1,
-          deadlineAt: deadline(),
+          kind: "creating_github", slug: state.slug, slugAttempt: state.slugAttempt,
+          githubOwner: (manual && event.githubOwner) || state.githubOwner,
+          githubInstallationId: (manual && event.githubInstallationId) || state.githubInstallationId,
+          convexTeamId: (manual && event.convexTeamId) || state.convexTeamId,
+          retryCount: nextRetryCount(state, manual), opSeq: state.opSeq + 1, deadlineAt: deadline(),
         };
       },
       resumeConvex: async (_ctx, { state, event }) => {
-        const nextTeamId = (event.type === "RETRY" && event.convexTeamId) || state.convexTeamId;
-        const sameTeam = nextTeamId === state.convexTeamId;
+        const manual = event.type === "RETRY", nextTeamId = (manual && event.convexTeamId) || state.convexTeamId, sameTeam = nextTeamId === state.convexTeamId;
         return {
-          kind: "creating_convex",
-          slug: state.slug,
-          github: state.github!,
-          convexTeamId: nextTeamId,
-          ...(sameTeam && state.convexAttemptedAt !== undefined ? { convexAttemptedAt: state.convexAttemptedAt } : {}),
-          ...(sameTeam && state.convexPendingProjectId !== undefined ? { convexPendingProjectId: state.convexPendingProjectId } : {}),
-          retryCount: event.type === "RETRY" ? 0 : state.kind === "retry_wait" ? state.retryCount : 0,
-          opSeq: state.opSeq + 1,
-          deadlineAt: deadline(),
+          kind: "creating_convex", slug: state.slug, github: state.github!, convexTeamId: nextTeamId,
+          ...(sameTeam && state.convexAttemptedAt !== undefined && { convexAttemptedAt: state.convexAttemptedAt }),
+          ...(sameTeam && state.convexPendingProjectId !== undefined && { convexPendingProjectId: state.convexPendingProjectId }),
+          retryCount: nextRetryCount(state, manual), opSeq: state.opSeq + 1, deadlineAt: deadline(),
         };
       },
       resumeSecrets: async (_ctx, { state, event }) => ({
-        kind: "syncing_secrets",
-        slug: state.slug,
-        github: state.github!,
-        convex: state.convex!,
-        retryCount: event.type === "RETRY" ? 0 : state.kind === "retry_wait" ? state.retryCount : 0,
-        opSeq: state.opSeq + 1,
-        deadlineAt: deadline(),
+        kind: "syncing_secrets", slug: state.slug, github: state.github!, convex: state.convex!,
+        retryCount: nextRetryCount(state, event.type === "RETRY"), opSeq: state.opSeq + 1, deadlineAt: deadline(),
       }),
       enterDeleting: async (_ctx, { state }) => {
         const github = "github" in state ? state.github : undefined;
-        const githubOwner = appGithubOwner({ state });
-        const convexProjectId =
-          "convex" in state && state.convex
-            ? state.convex.projectId
-            : "convexPendingProjectId" in state
-              ? state.convexPendingProjectId
-              : undefined;
-        const convexTeamId =
-          "convex" in state && state.convex
-            ? state.convex.teamId
-            : "convexTeamId" in state
-              ? state.convexTeamId
-              : undefined;
+        const convexProjectId = "convex" in state && state.convex ? state.convex.projectId : "convexPendingProjectId" in state ? state.convexPendingProjectId : undefined;
+        const convexTeamId = "convex" in state && state.convex ? state.convex.teamId : "convexTeamId" in state ? state.convexTeamId : undefined;
         return {
-          kind: "deleting",
-          slug: state.slug,
-          githubOwner,
-          githubDeleted: github === undefined,
-          ...(github ? { github } : {}),
-          ...(convexProjectId !== undefined ? { convexProjectId } : {}),
-          ...(convexTeamId !== undefined ? { convexTeamId } : {}),
-          deleteSeq: 1,
-          restore: state,
-          deletingAt: Date.now(),
+          kind: "deleting", slug: state.slug, githubOwner: appGithubOwner({ state }), githubDeleted: github === undefined,
+          ...(github && { github }), ...(convexProjectId !== undefined && { convexProjectId }), ...(convexTeamId !== undefined && { convexTeamId }),
+          deleteSeq: 1, restore: state, deletingAt: Date.now(),
         };
       },
-      claimDelete: async (_ctx, { state }) => ({
-        ...state,
-        deleteSeq: state.deleteSeq + 1,
-        restore: undefined,
-        deletingAt: Date.now(),
-      }),
-      commitDelete: async (_ctx, { state }) => ({
-        ...state,
-        restore: undefined,
-      }),
-      markGithubDeleted: async (_ctx, { state }) => ({
-        ...state,
-        githubDeleted: true,
-        github: undefined,
-        restore: undefined,
-      }),
-      restoreReady: async (_ctx, { state }) => {
-        if (state.restore?.kind !== "ready") throw new Error("Missing ready restore checkpoint.");
-        return state.restore;
-      },
-      restoreRetryWait: async (_ctx, { state }) => {
-        if (state.restore?.kind !== "retry_wait") throw new Error("Missing retry_wait restore checkpoint.");
-        return state.restore;
-      },
-      restoreNeedsAttention: async (_ctx, { state }) => {
-        if (state.restore?.kind !== "needs_attention") throw new Error("Missing needs_attention restore checkpoint.");
-        return state.restore;
-      },
+      claimDelete: async (_ctx, { state }) => ({ ...state, deleteSeq: state.deleteSeq + 1, restore: undefined, deletingAt: Date.now() }),
+      commitDelete: async (_ctx, { state }) => ({ ...state, restore: undefined }),
+      markGithubDeleted: async (_ctx, { state }) => ({ ...state, githubDeleted: true, github: undefined, restore: undefined }),
+      restoreReady: restoreKind("ready"),
+      restoreRetryWait: restoreKind("retry_wait"),
+      restoreNeedsAttention: restoreKind("needs_attention"),
     },
     jobs: {
       enqueueStep: async (ctx, { id, next }) => {

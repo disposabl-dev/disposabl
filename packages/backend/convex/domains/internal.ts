@@ -17,19 +17,14 @@ import {
 import { appOrigin, ensure } from "../lib/core";
 import {
   buildConvexDnsRecords, buildSearchCandidates, checkAvailabilityViaDnsThenRdap, DEFAULT_TLD_PRICES_CENTS,
-  normalizeDomain, parseDomainParts, primaryVerifiedDomain, verifyConvexDnsRecords,
-  type DnsRecord, type DomainAvailability,
+  normalizeDomain, parseDomainParts, primaryVerifiedDomain, verifyConvexDnsRecords, type DnsRecord, type DomainAvailability,
 } from "../lib/domains";
 import { domainMachine } from "../machines";
 import schema from "../schema";
 import { domainDnsRecord } from "../states";
 
-export const SEARCH_USER_LIMIT = 30;
-export const SEARCH_USER_PERIOD_MS = 10 * MINUTE;
-export const SEARCH_GLOBAL_LIMIT = 1000;
-export const SEARCH_GLOBAL_PERIOD_MS = 5 * MINUTE;
-export const DEFAULT_MAX_BUY_PRICE_CENTS = 2500;
-export const VALIDATE_COOLDOWN_MS = MINUTE;
+export const SEARCH_USER_LIMIT = 30, SEARCH_USER_PERIOD_MS = 10 * MINUTE, SEARCH_GLOBAL_LIMIT = 1000, SEARCH_GLOBAL_PERIOD_MS = 5 * MINUTE;
+export const DEFAULT_MAX_BUY_PRICE_CENTS = 2500, VALIDATE_COOLDOWN_MS = MINUTE;
 
 export const domainRateLimiter = new RateLimiter(components.rateLimiter, {
   domainSearchUser: { kind: "token bucket", rate: SEARCH_USER_LIMIT, period: SEARCH_USER_PERIOD_MS, capacity: SEARCH_USER_LIMIT },
@@ -41,34 +36,18 @@ export async function resetUserDomainSearchLimit(ctx: Pick<MutationCtx, "runQuer
 }
 
 export const domainSearchOptionValidator = v.object({
-  domain: v.string(), tld: v.string(),
-  available: v.union(v.literal("available"), v.literal("taken"), v.literal("premium"), v.literal("unknown")),
-  priceCents: v.union(v.number(), v.null()), renewalPriceCents: v.union(v.number(), v.null()),
-  currency: v.literal("USD"), premium: v.boolean(), purchasable: v.boolean(), buyUrl: v.string(),
+  domain: v.string(), tld: v.string(), available: v.union(v.literal("available"), v.literal("taken"), v.literal("premium"), v.literal("unknown")),
+  priceCents: v.union(v.number(), v.null()), renewalPriceCents: v.union(v.number(), v.null()), currency: v.literal("USD"),
+  premium: v.boolean(), purchasable: v.boolean(), buyUrl: v.string(),
 });
-
-export const searchResultValidator = v.object({
-  query: v.string(), provider: v.union(v.literal("cloudflare"), v.literal("rdap")),
-  buyUrl: v.string(), cloudflareConnected: v.boolean(), results: v.array(domainSearchOptionValidator),
-});
-
+export const searchResultValidator = v.object({ query: v.string(), provider: v.union(v.literal("cloudflare"), v.literal("rdap")), buyUrl: v.string(), cloudflareConnected: v.boolean(), results: v.array(domainSearchOptionValidator) });
 export const presentedDomainValidator = v.object({
-  domainId: v.id("domains"), appId: v.id("apps"), domain: v.string(), apexDomain: v.string(), isApex: v.boolean(),
-  url: v.string(), status: v.union(v.literal("unverified"), v.literal("verified")),
-  records: v.array(domainDnsRecord), dnsAutoConfigured: v.optional(v.boolean()),
+  domainId: v.id("domains"), appId: v.id("apps"), domain: v.string(), apexDomain: v.string(), isApex: v.boolean(), url: v.string(),
+  status: v.union(v.literal("unverified"), v.literal("verified")), records: v.array(domainDnsRecord), dnsAutoConfigured: v.optional(v.boolean()),
   verifiedAt: v.optional(v.number()), lastCheckedAt: v.number(), createdAt: v.number(),
 });
-
-export const listResultValidator = v.object({
-  appId: v.id("apps"), appSlug: v.string(), defaultUrl: v.string(),
-  convexConnected: v.boolean(), cloudflareConnected: v.boolean(), domains: v.array(presentedDomainValidator),
-});
-
-export const buyResultValidator = v.object({
-  purchased: v.literal(true), domainName: v.string(), priceCents: v.number(), registrationState: v.string(),
-  completed: v.boolean(), setupPending: v.boolean(), setupError: v.optional(v.string()), domain: presentedDomainValidator,
-});
-
+export const listResultValidator = v.object({ appId: v.id("apps"), appSlug: v.string(), defaultUrl: v.string(), convexConnected: v.boolean(), cloudflareConnected: v.boolean(), domains: v.array(presentedDomainValidator) });
+export const buyResultValidator = v.object({ purchased: v.literal(true), domainName: v.string(), priceCents: v.number(), registrationState: v.string(), completed: v.boolean(), setupPending: v.boolean(), setupError: v.optional(v.string()), domain: presentedDomainValidator });
 export const removeResultValidator = v.object({ removed: v.boolean(), domain: v.optional(v.string()) });
 
 export type PresentedDomain = Infer<typeof presentedDomainValidator>;
@@ -78,106 +57,60 @@ export type BuyDomainResult = Infer<typeof buyResultValidator>;
 
 type PrimaryVerifiedRef = { hostname: string; verifiedAt: number } | null;
 type DomainErr = { proPlanRequired: boolean; authRevoked: boolean; reason: string };
-
 const primaryVerifiedRefValidator = v.union(v.object({ hostname: v.string(), verifiedAt: v.number() }), v.null());
 
 export function presentDomain(doc: Doc<"domains">, liveRecords?: DnsRecord[], dnsAutoConfigured?: boolean): PresentedDomain {
   const records = liveRecords ?? buildConvexDnsRecords(doc.hostname, doc.deploymentName, doc.state.kind === "verified");
   return {
-    domainId: doc._id, appId: doc.appId, domain: doc.hostname, apexDomain: doc.apexDomain, isApex: doc.isApex,
-    url: `https://${doc.hostname}`, status: doc.state.kind, records,
-    ...(dnsAutoConfigured !== undefined ? { dnsAutoConfigured } : {}),
-    ...(doc.state.kind === "verified" ? { verifiedAt: doc.state.verifiedAt } : {}),
+    domainId: doc._id, appId: doc.appId, domain: doc.hostname, apexDomain: doc.apexDomain, isApex: doc.isApex, url: `https://${doc.hostname}`, status: doc.state.kind, records,
+    ...(dnsAutoConfigured !== undefined && { dnsAutoConfigured }), ...(doc.state.kind === "verified" && { verifiedAt: doc.state.verifiedAt }),
     lastCheckedAt: doc.state.lastCheckedAt, createdAt: doc._creationTime,
   };
 }
 
-const formatRetryWait = (retryAfterMs?: number) => {
-  const sec = Math.max(1, Math.ceil((retryAfterMs ?? 60_000) / 1000));
-  return sec >= 60 ? `${Math.ceil(sec / 60)} min` : `${sec}s`;
-};
-
-function formatConvexDomainError(op: DomainErr): ConvexError<string> {
-  if (op.proPlanRequired) {
-    return new ConvexError("Custom domains require a Convex Pro plan. Upgrade your Convex team at https://dashboard.convex.dev/team/settings/billing and try again.");
-  }
-  if (op.authRevoked) {
-    return new ConvexError("Convex authorization expired. Reconnect Convex via connections/startFlow and try again.");
-  }
-  return new ConvexError(`Convex custom domain error: ${op.reason}`);
-}
-
-const findConvexSiteDomain = (domains: readonly ConvexCustomDomain[], hostname: string) =>
-  domains.find((d) => d.domain.toLowerCase() === hostname && d.requestDestination === "convexSite");
-
-const requireAppDeploymentName = (app: Doc<"apps">): string => {
-  const cx = appConvex(app);
-  if (!cx) throw new ConvexError("App is still provisioning its Convex deployment. Wait until the app is ready before linking a domain.");
-  return cx.deploymentName;
-};
-
-const hasOtherAppConflict = (rows: readonly Doc<"domains">[], appId: Id<"apps">, userId: Id<"users">) =>
-  rows.some((row) => (row.appId !== appId || row.userId !== userId) && (row.state.kind === "verified" || row.userId === userId));
+const formatRetryWait = (ms?: number) => { const s = Math.max(1, Math.ceil((ms ?? 60_000) / 1000)); return s >= 60 ? `${Math.ceil(s / 60)} min` : `${s}s`; };
+const formatConvexDomainError = (op: DomainErr) => new ConvexError(
+  op.proPlanRequired ? "Custom domains require a Convex Pro plan. Upgrade your Convex team at https://dashboard.convex.dev/team/settings/billing and try again."
+    : op.authRevoked ? "Convex authorization expired. Reconnect Convex via connections/startFlow and try again."
+      : `Convex custom domain error: ${op.reason}`,
+);
+const findConvexSiteDomain = (domains: readonly ConvexCustomDomain[], hostname: string) => domains.find((d) => d.domain.toLowerCase() === hostname && d.requestDestination === "convexSite");
+const requireAppDeploymentName = (app: Doc<"apps">) => { const cx = appConvex(app); ensure(cx, "App is still provisioning its Convex deployment. Wait until the app is ready before linking a domain."); return cx.deploymentName; };
+const hasOtherAppConflict = (rows: readonly Doc<"domains">[], appId: Id<"apps">, userId: Id<"users">) => rows.some((r) => (r.appId !== appId || r.userId !== userId) && (r.state.kind === "verified" || r.userId === userId));
 
 async function findOtherPrimaryVerified(ctx: QueryCtx, appId: Id<"apps">, excludeHostname: string): Promise<PrimaryVerifiedRef> {
-  const rows = await ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect();
-  const best = primaryVerifiedDomain(rows.filter((r) => r.hostname !== excludeHostname));
+  const best = primaryVerifiedDomain((await ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect()).filter((r) => r.hostname !== excludeHostname));
   return best ? { hostname: best.hostname, verifiedAt: best.state.verifiedAt } : null;
 }
 
-async function purgeOtherUnverifiedForHost(
-  ctx: Parameters<typeof domainMachine.purge>[0] & QueryCtx,
-  hostname: string,
-  keepId: Id<"domains">,
-  prefetched?: readonly Doc<"domains">[],
-) {
+async function purgeOtherUnverifiedForHost(ctx: Parameters<typeof domainMachine.purge>[0] & QueryCtx, hostname: string, keepId: Id<"domains">, prefetched?: readonly Doc<"domains">[]) {
   const rows = prefetched ?? (await ctx.db.query("domains").withIndex("by_hostname", (q) => q.eq("hostname", hostname)).collect());
-  for (const row of rows) {
-    if (row._id !== keepId && row.state.kind === "unverified") {
-      await domainMachine.purge(ctx, row._id, { force: true });
-    }
-  }
+  for (const row of rows) if (row._id !== keepId && row.state.kind === "unverified") await domainMachine.purge(ctx, row._id, { force: true });
 }
 
-async function syncCanonicalDomain(
-  token: string,
-  deploymentName: string,
-  hostname: string,
-  verificationTime: number,
-  otherPrimary: PrimaryVerifiedRef,
-): Promise<{ ok: true; verifiedAt: number } | { ok: false; error: DomainErr }> {
+async function syncCanonicalDomain(token: string, deploymentName: string, hostname: string, verificationTime: number, otherPrimary: PrimaryVerifiedRef): Promise<{ ok: true; verifiedAt: number } | { ok: false; error: DomainErr }> {
   if (!otherPrimary || verificationTime >= otherPrimary.verifiedAt) {
-    const effectiveVerifiedAt = otherPrimary ? Math.max(verificationTime, otherPrimary.verifiedAt + 1) : verificationTime;
-    const canonRes = await updateConvexCanonicalUrl(token, deploymentName, `https://${hostname}`, "convexSite");
-    return canonRes.ok ? { ok: true, verifiedAt: effectiveVerifiedAt } : { ok: false, error: canonRes };
+    const effective = otherPrimary ? Math.max(verificationTime, otherPrimary.verifiedAt + 1) : verificationTime;
+    const res = await updateConvexCanonicalUrl(token, deploymentName, `https://${hostname}`, "convexSite");
+    return res.ok ? { ok: true, verifiedAt: effective } : { ok: false, error: res };
   }
   return { ok: true, verifiedAt: verificationTime };
 }
 
-// --- Internal DB & Rate-Limit Primitives ---
-
 export const consumeSearchQuota = internalMutation({
-  args: { userId: v.id("users") },
-  returns: v.null(),
+  args: { userId: v.id("users") }, returns: v.null(),
   handler: async (ctx, { userId }) => {
-    const userStatus = await domainRateLimiter.limit(ctx, "domainSearchUser", { key: userId });
-    if (!userStatus.ok) throw new ConvexError(`Domain search rate limit reached. Try again in ${formatRetryWait(userStatus.retryAfter)}.`);
-    const globalStatus = await domainRateLimiter.limit(ctx, "domainSearchGlobal");
-    if (!globalStatus.ok) throw new ConvexError(`Domain search is temporarily busy. Try again in ${formatRetryWait(globalStatus.retryAfter)}.`);
+    const u = await domainRateLimiter.limit(ctx, "domainSearchUser", { key: userId });
+    if (!u.ok) throw new ConvexError(`Domain search rate limit reached. Try again in ${formatRetryWait(u.retryAfter)}.`);
+    const g = await domainRateLimiter.limit(ctx, "domainSearchGlobal");
+    if (!g.ok) throw new ConvexError(`Domain search is temporarily busy. Try again in ${formatRetryWait(g.retryAfter)}.`);
     return null;
   },
 });
 
 export const getLinkContext = internalQuery({
   args: { userId: v.id("users"), appId: v.id("apps"), hostname: v.string() },
-  returns: v.union(
-    v.object({
-      app: schema.doc("apps"), account: v.union(schema.doc("connections"), v.null()),
-      existing: v.union(schema.doc("domains"), v.null()), conflictOtherApp: v.boolean(),
-      otherPrimaryVerified: primaryVerifiedRefValidator,
-    }),
-    v.null(),
-  ),
+  returns: v.union(v.object({ app: schema.doc("apps"), account: v.union(schema.doc("connections"), v.null()), existing: v.union(schema.doc("domains"), v.null()), conflictOtherApp: v.boolean(), otherPrimaryVerified: primaryVerifiedRefValidator }), v.null()),
   handler: async (ctx, { userId, appId, hostname }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return null;
@@ -196,14 +129,9 @@ export const getRemoveContext = internalQuery({
   returns: v.union(v.object({ domain: schema.doc("domains"), account: v.union(schema.doc("connections"), v.null()), otherPrimaryVerified: primaryVerifiedRefValidator }), v.null()),
   handler: async (ctx, { userId, appId, hostname, domainId }) => {
     if (!(await getOwnedApp(ctx, userId, appId))) return null;
-    let doc: Doc<"domains"> | null = null;
-    if (domainId) {
-      const byId = await ctx.db.get("domains", domainId);
-      if (byId && byId.userId === userId && byId.appId === appId) doc = byId;
-    } else if (hostname) {
-      const byHost = await ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId).eq("hostname", hostname)).first();
-      if (byHost && byHost.userId === userId) doc = byHost;
-    }
+    const doc = domainId
+      ? await ctx.db.get("domains", domainId).then((d) => (d && d.userId === userId && d.appId === appId ? d : null))
+      : hostname ? await ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId).eq("hostname", hostname)).first().then((d) => (d?.userId === userId ? d : null)) : null;
     if (!doc) return null;
     const [account, otherPrimaryVerified] = await Promise.all([readAccount(ctx, userId), findOtherPrimaryVerified(ctx, appId, doc.hostname)]);
     return { domain: doc, account, otherPrimaryVerified };
@@ -222,10 +150,7 @@ export const getScheduledContext = internalQuery({
 });
 
 export const upsertLinkState = internalMutation({
-  args: {
-    userId: v.id("users"), appId: v.id("apps"), hostname: v.string(), apexDomain: v.string(),
-    isApex: v.boolean(), deploymentName: v.string(), verifiedAt: v.optional(v.number()),
-  },
+  args: { userId: v.id("users"), appId: v.id("apps"), hostname: v.string(), apexDomain: v.string(), isApex: v.boolean(), deploymentName: v.string(), verifiedAt: v.optional(v.number()) },
   returns: schema.doc("domains"),
   handler: async (ctx, args) => {
     ensure(await getOwnedApp(ctx, args.userId, args.appId), "App not found.", 404);
@@ -233,47 +158,35 @@ export const upsertLinkState = internalMutation({
       ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", args.appId).eq("hostname", args.hostname)).first(),
       ctx.db.query("domains").withIndex("by_hostname", (q) => q.eq("hostname", args.hostname)).collect(),
     ]);
-    if (hasOtherAppConflict(byHostRows, args.appId, args.userId)) {
-      throw new ConvexError(`"${args.hostname}" is already linked to another app.`);
-    }
+    if (hasOtherAppConflict(byHostRows, args.appId, args.userId)) throw new ConvexError(`"${args.hostname}" is already linked to another app.`);
+    let id: Id<"domains">;
     if (existing) {
       if (existing.state.kind === "verified") return existing;
-      if (args.verifiedAt !== undefined) {
-        await domainMachine.send(ctx, existing._id, { type: "MARK_VERIFIED", verifiedAt: args.verifiedAt });
-        await purgeOtherUnverifiedForHost(ctx, args.hostname, existing._id, byHostRows);
-      } else {
-        await domainMachine.send(ctx, existing._id, { type: "SYNC_UNVERIFIED" });
-      }
-      const updated = await ctx.db.get("domains", existing._id);
-      ensure(updated, "Domain not found after update.", 500);
-      return updated;
+      await domainMachine.send(ctx, existing._id, args.verifiedAt !== undefined ? { type: "MARK_VERIFIED", verifiedAt: args.verifiedAt } : { type: "SYNC_UNVERIFIED" });
+      id = existing._id;
+    } else {
+      const base = { userId: args.userId, appId: args.appId, hostname: args.hostname, apexDomain: args.apexDomain, isApex: args.isApex, deploymentName: args.deploymentName };
+      id = (await domainMachine.create(ctx, base, args.verifiedAt !== undefined ? { type: "LINK_VERIFIED", verifiedAt: args.verifiedAt } : { type: "LINK" })).id;
     }
-    const base = { userId: args.userId, appId: args.appId, hostname: args.hostname, apexDomain: args.apexDomain, isApex: args.isApex, deploymentName: args.deploymentName };
-    const created = args.verifiedAt !== undefined
-      ? await domainMachine.create(ctx, base, { type: "LINK_VERIFIED", verifiedAt: args.verifiedAt })
-      : await domainMachine.create(ctx, base, { type: "LINK" });
-    if (args.verifiedAt !== undefined) await purgeOtherUnverifiedForHost(ctx, args.hostname, created.id, byHostRows);
-    const row = await ctx.db.get("domains", created.id);
-    ensure(row, "Failed to load newly linked domain.", 500);
+    if (args.verifiedAt !== undefined) await purgeOtherUnverifiedForHost(ctx, args.hostname, id, byHostRows);
+    const row = await ctx.db.get("domains", id);
+    ensure(row, "Failed to load domain.", 500);
     return row;
   },
 });
 
 export const markVerifiedIfUnverified = internalMutation({
-  args: { domainId: v.id("domains"), verifiedAt: v.number() },
-  returns: v.boolean(),
+  args: { domainId: v.id("domains"), verifiedAt: v.number() }, returns: v.boolean(),
   handler: async (ctx, { domainId, verifiedAt }) => {
     const doc = await ctx.db.get("domains", domainId);
-    if (!doc) return false;
-    if ((await domainMachine.trySend(ctx, domainId, { type: "MARK_VERIFIED", verifiedAt })).status !== "done") return false;
+    if (!doc || (await domainMachine.trySend(ctx, domainId, { type: "MARK_VERIFIED", verifiedAt })).status !== "done") return false;
     await purgeOtherUnverifiedForHost(ctx, doc.hostname, domainId);
     return true;
   },
 });
 
 export const purgeUnverifiedDomain = internalMutation({
-  args: { userId: v.id("users"), appId: v.id("apps"), domainId: v.id("domains") },
-  returns: v.boolean(),
+  args: { userId: v.id("users"), appId: v.id("apps"), domainId: v.id("domains") }, returns: v.boolean(),
   handler: async (ctx, { userId, appId, domainId }) => {
     const doc = await ctx.db.get("domains", domainId);
     if (!doc || doc.userId !== userId || doc.appId !== appId) return false;
@@ -283,21 +196,16 @@ export const purgeUnverifiedDomain = internalMutation({
   },
 });
 
-// --- Background Timer Verification ---
-
 export const verifyScheduled = internalAction({
-  args: { domainId: v.id("domains") },
-  returns: v.null(),
+  args: { domainId: v.id("domains") }, returns: v.null(),
   handler: async (ctx, { domainId }) => {
     const data = await ctx.runQuery(internal.domains.internal.getScheduledContext, { domainId });
     if (!data?.account?.convex) return null;
     const tokenRes = await verifyConvexToken(data.domain.userId, data.account.convex).catch(() => null);
     if (!tokenRes?.ok) return null;
-
-    // Check read-only custom domains first to skip Convex's rate-limited validate endpoint when already verified.
-    const initialList = await listConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(() => null);
-    if (!initialList?.ok) return null;
-    let match = findConvexSiteDomain(initialList.data, data.domain.hostname);
+    const initial = await listConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(() => null);
+    if (!initial?.ok) return null;
+    let match = findConvexSiteDomain(initial.data, data.domain.hostname);
     if (!match) return null;
     if (match.verificationTime == null) {
       await validateConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(() => null);
@@ -307,71 +215,44 @@ export const verifyScheduled = internalAction({
     }
     if (match?.verificationTime != null) {
       const synced = await syncCanonicalDomain(tokenRes.data, data.domain.deploymentName, data.domain.hostname, match.verificationTime, data.otherPrimaryVerified);
-      if (!synced.ok) return null;
-      await ctx.runMutation(internal.domains.internal.markVerifiedIfUnverified, { domainId, verifiedAt: synced.verifiedAt });
+      if (synced.ok) await ctx.runMutation(internal.domains.internal.markVerifiedIfUnverified, { domainId, verifiedAt: synced.verifiedAt });
     }
     return null;
   },
 });
 
-// --- Cloudflare Session Helper ---
-
 type CloudflareSession = { accountId: string; accessToken: string; source: "user" | "api_token"; refresh?: () => Promise<string | null> };
 
-async function resolveCloudflareSession(
-  ctx: ActionCtx, userId: Id<"users">, account: Doc<"connections"> | null, opts: { allowApiTokenFallback: boolean },
-): Promise<CloudflareSession | null> {
+async function resolveCloudflareSession(ctx: ActionCtx, userId: Id<"users">, account: Doc<"connections"> | null, allowFallback: boolean): Promise<CloudflareSession | null> {
   if (account?.cloudflare) {
-    let currentConn = account.cloudflare;
+    let conn = account.cloudflare;
     const onRefresh = async (update: { accessToken: string; refreshToken?: string; expiresAt?: number }) => {
-      const updated = await ctx.runMutation(internal.connections.internal.updateCloudflareTokens, {
-        userId, accountId: currentConn.accountId, expectedAccessToken: currentConn.accessToken, ...update,
-      });
-      if (updated) {
-        currentConn = {
-          ...currentConn, accessToken: update.accessToken,
-          ...(update.refreshToken !== undefined ? { refreshToken: update.refreshToken } : {}),
-          ...(update.expiresAt !== undefined ? { expiresAt: update.expiresAt } : {}),
-        };
+      if (await ctx.runMutation(internal.connections.internal.updateCloudflareTokens, { userId, accountId: conn.accountId, expectedAccessToken: conn.accessToken, ...update })) {
+        conn = { ...conn, accessToken: update.accessToken, ...(update.refreshToken !== undefined && { refreshToken: update.refreshToken }), ...(update.expiresAt !== undefined && { expiresAt: update.expiresAt }) };
       }
     };
-    const initial = await resolveCloudflareAccessToken(userId, currentConn, onRefresh).catch(() => null);
+    const initial = await resolveCloudflareAccessToken(userId, conn, onRefresh).catch(() => null);
     if (initial) {
       let currentToken = initial;
       return {
-        accountId: currentConn.accountId,
-        get accessToken() { return currentToken; },
-        source: "user",
-        refresh: async () => {
-          const next = await resolveCloudflareAccessToken(userId, currentConn, onRefresh, { forceRefresh: true });
-          if (next) currentToken = next;
-          return next;
-        },
+        accountId: conn.accountId, get accessToken() { return currentToken; }, source: "user",
+        refresh: async () => { const next = await resolveCloudflareAccessToken(userId, conn, onRefresh, { forceRefresh: true }); if (next) currentToken = next; return next; },
       };
     }
   }
-  if (!opts.allowApiTokenFallback) return null;
-  const apiToken = env.CLOUDFLARE_API_TOKEN?.trim();
-  const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  if (!allowFallback) return null;
+  const apiToken = env.CLOUDFLARE_API_TOKEN?.trim(), accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
   return apiToken && accountId ? { accountId, accessToken: apiToken, source: "api_token" } : null;
 }
-
-// --- Core Implementations ---
 
 export async function listAppDomainsView(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">): Promise<DomainsListResult | null> {
   const app = await getOwnedApp(ctx, userId, appId);
   if (!app) return null;
-  const [rows, account] = await Promise.all([
-    ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
-    readAccount(ctx, userId),
-  ]);
-  const appSlug = app.state.slug;
+  const [rows, account] = await Promise.all([ctx.db.query("domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(), readAccount(ctx, userId)]);
   return {
-    appId, appSlug, defaultUrl: appOrigin(appSlug),
+    appId, appSlug: app.state.slug, defaultUrl: appOrigin(app.state.slug),
     convexConnected: Boolean(account?.convex), cloudflareConnected: Boolean(account?.cloudflare),
-    domains: rows
-      .map((row) => presentDomain(row))
-      .sort((a, b) => Number(b.status === "verified") - Number(a.status === "verified") || (b.verifiedAt ?? 0) - (a.verifiedAt ?? 0) || b.createdAt - a.createdAt || b.domain.localeCompare(a.domain)),
+    domains: rows.map((r) => presentDomain(r)).sort((a, b) => Number(b.status === "verified") - Number(a.status === "verified") || (b.verifiedAt ?? 0) - (a.verifiedAt ?? 0) || b.createdAt - a.createdAt || b.domain.localeCompare(a.domain)),
   };
 }
 
@@ -379,76 +260,53 @@ export async function searchDomainsImpl(ctx: ActionCtx, userId: Id<"users">, que
   const candidates = buildSearchCandidates(queryText, tlds);
   await ctx.runMutation(internal.domains.internal.consumeSearchQuota, { userId });
   const account = await ctx.runQuery(internal.connections.internal.getAccountRow, { userId });
-  const cfSession = await resolveCloudflareSession(ctx, userId, account, { allowApiTokenFallback: true });
-  let cfMap = cfSession ? await checkCloudflareDomains(cfSession.accountId, cfSession.accessToken, candidates.map((c) => c.domain), cfSession.refresh) : null;
-  if (!cfMap && cfSession) {
-    cfMap = await searchCloudflareDomains(cfSession.accountId, cfSession.accessToken, queryText.trim(), candidates.map((c) => c.tld), candidates.length, cfSession.refresh);
-  }
+  const cf = await resolveCloudflareSession(ctx, userId, account, true);
+  let cfMap = cf ? await checkCloudflareDomains(cf.accountId, cf.accessToken, candidates.map((c) => c.domain), cf.refresh) : null;
+  if (!cfMap && cf) cfMap = await searchCloudflareDomains(cf.accountId, cf.accessToken, queryText.trim(), candidates.map((c) => c.tld), candidates.length, cf.refresh);
   let usedCloudflare = false;
-  const results = await Promise.all(
-    candidates.map(async ({ domain, tld }) => {
-      const fb = DEFAULT_TLD_PRICES_CENTS[tld] ?? null;
-      const cf = cfMap?.get(domain.toLowerCase());
-      if (cf?.supported) {
-        usedCloudflare = true;
-        return {
-          domain, tld, available: cf.available,
-          priceCents: cf.priceCents ?? fb?.regCents ?? null,
-          renewalPriceCents: cf.renewalPriceCents ?? fb?.renewCents ?? null,
-          currency: "USD" as const, premium: cf.premium, purchasable: cf.available === "available", buyUrl: CLOUDFLARE_REGISTER_URL,
-        };
-      }
-      const available: DomainAvailability = (await checkAvailabilityViaDnsThenRdap(domain, tld)).available;
-      return {
-        domain, tld, available, priceCents: fb?.regCents ?? null, renewalPriceCents: fb?.renewCents ?? null,
-        currency: "USD" as const, premium: false, purchasable: available === "available", buyUrl: CLOUDFLARE_REGISTER_URL,
-      };
-    }),
-  );
+  const results = await Promise.all(candidates.map(async ({ domain, tld }) => {
+    const fb = DEFAULT_TLD_PRICES_CENTS[tld] ?? null, entry = cfMap?.get(domain.toLowerCase());
+    if (entry?.supported) {
+      usedCloudflare = true;
+      return { domain, tld, available: entry.available, priceCents: entry.priceCents ?? fb?.regCents ?? null, renewalPriceCents: entry.renewalPriceCents ?? fb?.renewCents ?? null, currency: "USD" as const, premium: entry.premium, purchasable: entry.available === "available", buyUrl: CLOUDFLARE_REGISTER_URL };
+    }
+    const available: DomainAvailability = (await checkAvailabilityViaDnsThenRdap(domain, tld)).available;
+    return { domain, tld, available, priceCents: fb?.regCents ?? null, renewalPriceCents: fb?.renewCents ?? null, currency: "USD" as const, premium: false, purchasable: available === "available", buyUrl: CLOUDFLARE_REGISTER_URL };
+  }));
   return { query: queryText.trim(), provider: usedCloudflare ? "cloudflare" : "rdap", buyUrl: CLOUDFLARE_REGISTER_URL, cloudflareConnected: Boolean(account?.cloudflare), results };
 }
 
 export async function linkDomainImpl(ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">, rawDomain: string): Promise<PresentedDomain> {
-  const hostname = normalizeDomain(rawDomain);
-  const parts = parseDomainParts(hostname);
+  const hostname = normalizeDomain(rawDomain), parts = parseDomainParts(hostname);
   const linkCtx = await ctx.runQuery(internal.domains.internal.getLinkContext, { userId, appId, hostname });
   ensure(linkCtx, "App not found.", 404);
   if (linkCtx.conflictOtherApp) throw new ConvexError(`"${hostname}" is already linked to another app.`);
   if (linkCtx.existing?.state.kind === "verified") return presentDomain(linkCtx.existing);
-
   ensure(linkCtx.account?.convex, 'Convex is not connected. Call connections/startFlow with provider="convex" first.', 400);
   const tokenRes = await verifyConvexToken(userId, linkCtx.account.convex);
   if (!tokenRes.ok) throw new ConvexError(tokenRes.message);
-  const token = tokenRes.data;
-  const deploymentName = requireAppDeploymentName(linkCtx.app);
+  const token = tokenRes.data, deploymentName = requireAppDeploymentName(linkCtx.app);
 
   const preList = await listConvexCustomDomains(token, deploymentName);
   if (!preList.ok) throw formatConvexDomainError(preList);
-  const preMatch = findConvexSiteDomain(preList.data, hostname);
-  const alreadyOnConvex = Boolean(preMatch);
-  const alreadyVerifiedOnConvex = preMatch?.verificationTime != null;
-
+  const preMatch = findConvexSiteDomain(preList.data, hostname), alreadyOnConvex = Boolean(preMatch), alreadyVerified = preMatch?.verificationTime != null;
   if (!alreadyOnConvex) {
     const created = await createConvexCustomDomain(token, deploymentName, hostname, "convexSite");
     if (!created.ok) throw formatConvexDomainError(created);
   }
 
-  let dnsAutoConfigured: boolean | undefined;
-  let dnsChanged = false;
-  if (!alreadyVerifiedOnConvex && linkCtx.account?.cloudflare) {
-    const cfSession = await resolveCloudflareSession(ctx, userId, linkCtx.account, { allowApiTokenFallback: false });
-    if (cfSession) {
-      const upserted = await upsertCloudflareDnsRecords(
-        cfSession.accountId, cfSession.accessToken, parts.apexDomain, buildConvexDnsRecords(hostname, deploymentName, false), cfSession.refresh,
-      ).catch(() => ({ configured: false, changed: false }));
-      if (upserted.configured) dnsAutoConfigured = true;
-      if (upserted.changed) dnsChanged = true;
+  let dnsAutoConfigured: boolean | undefined, dnsChanged = false;
+  if (!alreadyVerified && linkCtx.account?.cloudflare) {
+    const cf = await resolveCloudflareSession(ctx, userId, linkCtx.account, false);
+    if (cf) {
+      const up = await upsertCloudflareDnsRecords(cf.accountId, cf.accessToken, parts.apexDomain, buildConvexDnsRecords(hostname, deploymentName, false), cf.refresh).catch(() => ({ configured: false, changed: false }));
+      if (up.configured) dnsAutoConfigured = true;
+      if (up.changed) dnsChanged = true;
     }
   }
 
-  let match = preMatch;
-  let ranValidate = false;
-  if (!alreadyVerifiedOnConvex) {
+  let match = preMatch, ranValidate = false;
+  if (!alreadyVerified) {
     const withinCooldown = alreadyOnConvex && !dnsChanged && linkCtx.existing?.state.kind === "unverified" && Date.now() - linkCtx.existing.state.lastCheckedAt < VALIDATE_COOLDOWN_MS;
     if (!withinCooldown) {
       ranValidate = true;
@@ -464,49 +322,34 @@ export async function linkDomainImpl(ctx: ActionCtx, userId: Id<"users">, appId:
   if (rawVerifiedAt === undefined && !ranValidate && linkCtx.existing?.state.kind === "unverified") {
     return presentDomain(linkCtx.existing, await verifyConvexDnsRecords(buildConvexDnsRecords(hostname, deploymentName, false)), dnsAutoConfigured);
   }
-
-  let verifiedAt: number | undefined;
-  let canonicalFailure: DomainErr | null = null;
+  let verifiedAt: number | undefined, canonicalFailure: DomainErr | null = null;
   if (rawVerifiedAt !== undefined) {
     const synced = await syncCanonicalDomain(token, deploymentName, hostname, rawVerifiedAt, linkCtx.otherPrimaryVerified);
-    if (synced.ok) verifiedAt = synced.verifiedAt;
-    else canonicalFailure = synced.error;
+    if (synced.ok) verifiedAt = synced.verifiedAt; else canonicalFailure = synced.error;
   }
-
   const saved: Doc<"domains"> = await ctx.runMutation(internal.domains.internal.upsertLinkState, {
-    userId, appId, hostname, apexDomain: parts.apexDomain, isApex: parts.isApex, deploymentName,
-    ...(verifiedAt !== undefined ? { verifiedAt } : {}),
+    userId, appId, hostname, apexDomain: parts.apexDomain, isApex: parts.isApex, deploymentName, ...(verifiedAt !== undefined && { verifiedAt }),
   });
   if (canonicalFailure) throw formatConvexDomainError(canonicalFailure);
-  if (saved.state.kind === "verified") return presentDomain(saved, undefined, dnsAutoConfigured);
-  return presentDomain(saved, await verifyConvexDnsRecords(buildConvexDnsRecords(hostname, deploymentName, false)), dnsAutoConfigured);
+  return saved.state.kind === "verified" ? presentDomain(saved, undefined, dnsAutoConfigured) : presentDomain(saved, await verifyConvexDnsRecords(buildConvexDnsRecords(hostname, deploymentName, false)), dnsAutoConfigured);
 }
 
-export async function buyDomainImpl(
-  ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">, rawDomain: string, opts?: { maxPriceCents?: number; autoRenew?: boolean },
-): Promise<BuyDomainResult> {
-  const hostname = normalizeDomain(rawDomain);
-  const parts = parseDomainParts(hostname);
-  const maxPriceCents = opts?.maxPriceCents ?? DEFAULT_MAX_BUY_PRICE_CENTS;
+export async function buyDomainImpl(ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">, rawDomain: string, opts?: { maxPriceCents?: number; autoRenew?: boolean }): Promise<BuyDomainResult> {
+  const hostname = normalizeDomain(rawDomain), parts = parseDomainParts(hostname), maxPriceCents = opts?.maxPriceCents ?? DEFAULT_MAX_BUY_PRICE_CENTS;
   ensure(Number.isFinite(maxPriceCents) && maxPriceCents > 0, "maxPriceCents must be a positive number.", 400);
-
   const linkCtx = await ctx.runQuery(internal.domains.internal.getLinkContext, { userId, appId, hostname });
   ensure(linkCtx, "App not found.", 404);
   if (linkCtx.conflictOtherApp) throw new ConvexError(`"${hostname}" is already linked to another app.`);
   if (linkCtx.existing?.state.kind === "verified") throw new ConvexError(`"${hostname}" is already verified on this app.`);
   ensure(linkCtx.account?.cloudflare, 'Cloudflare is not connected. Call connections/startFlow with provider="cloudflare" first.', 400);
-  const cfSession = await resolveCloudflareSession(ctx, userId, linkCtx.account, { allowApiTokenFallback: false });
-  ensure(cfSession, 'Cloudflare authorization expired. Reconnect Cloudflare via connections/startFlow with provider="cloudflare".', 400);
+  const cf = await resolveCloudflareSession(ctx, userId, linkCtx.account, false);
+  ensure(cf, 'Cloudflare authorization expired. Reconnect Cloudflare via connections/startFlow with provider="cloudflare".', 400);
   ensure(linkCtx.account?.convex, 'Convex is not connected. Call connections/startFlow with provider="convex" first.', 400);
   const tokenRes = await verifyConvexToken(userId, linkCtx.account.convex);
   if (!tokenRes.ok) throw new ConvexError(tokenRes.message);
-  const convexToken = tokenRes.data;
-  const deploymentName = requireAppDeploymentName(linkCtx.app);
+  const convexToken = tokenRes.data, deploymentName = requireAppDeploymentName(linkCtx.app);
 
-  // 1. Check Cloudflare price & eligibility, then confirm Convex Pro custom-domain eligibility BEFORE charging.
-  const { priceCents, accessToken: freshCfToken } = await checkCloudflareBuyEligibility(
-    cfSession.accountId, cfSession.accessToken, parts.apexDomain, maxPriceCents, cfSession.refresh,
-  );
+  const { priceCents, accessToken: freshCfToken } = await checkCloudflareBuyEligibility(cf.accountId, cf.accessToken, parts.apexDomain, maxPriceCents, cf.refresh);
   const preList = await listConvexCustomDomains(convexToken, deploymentName);
   if (!preList.ok) throw formatConvexDomainError(preList);
   let createdOnConvex = false;
@@ -516,20 +359,14 @@ export async function buyDomainImpl(
     createdOnConvex = !created.data.alreadyExists;
   }
 
-  // 2. Register on Cloudflare; roll back Convex only on definitive pre-registration failures.
-  const reg = await registerCloudflareDomain(cfSession.accountId, freshCfToken, parts.apexDomain, opts?.autoRenew ?? false);
+  const reg = await registerCloudflareDomain(cf.accountId, freshCfToken, parts.apexDomain, opts?.autoRenew ?? false);
   if (!reg.ok) {
     if (createdOnConvex && reg.definitive) await deleteConvexCustomDomain(convexToken, deploymentName, hostname, "convexSite").catch(() => null);
     throw new ConvexError(reg.message);
   }
-
-  // 3. Persist purchased domain immediately, then finish DNS + verification.
-  const savedRow: Doc<"domains"> = await ctx.runMutation(internal.domains.internal.upsertLinkState, {
-    userId, appId, hostname, apexDomain: parts.apexDomain, isApex: parts.isApex, deploymentName,
-  });
+  const savedRow: Doc<"domains"> = await ctx.runMutation(internal.domains.internal.upsertLinkState, { userId, appId, hostname, apexDomain: parts.apexDomain, isApex: parts.isApex, deploymentName });
   try {
-    const domain = await linkDomainImpl(ctx, userId, appId, hostname);
-    return { purchased: true, domainName: reg.domainName, priceCents, registrationState: reg.registrationState, completed: reg.completed, setupPending: false, domain };
+    return { purchased: true, domainName: reg.domainName, priceCents, registrationState: reg.registrationState, completed: reg.completed, setupPending: false, domain: await linkDomainImpl(ctx, userId, appId, hostname) };
   } catch (err) {
     const reason = (err instanceof ConvexError && typeof err.data === "string" && err.data.trim()) || (err instanceof Error && err.message.trim()) || "automatic setup did not finish";
     return {
@@ -540,18 +377,13 @@ export async function buyDomainImpl(
   }
 }
 
-export async function removeDomainImpl(
-  ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">, opts: { domain?: string; domainId?: Id<"domains"> },
-): Promise<Infer<typeof removeResultValidator>> {
+export async function removeDomainImpl(ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">, opts: { domain?: string; domainId?: Id<"domains"> }): Promise<Infer<typeof removeResultValidator>> {
   const hostname = opts.domain !== undefined ? normalizeDomain(opts.domain) : undefined;
   ensure(hostname || opts.domainId, "Provide domain or domainId to remove.", 400);
-  const removeCtx = await ctx.runQuery(internal.domains.internal.getRemoveContext, {
-    userId, appId, ...(hostname ? { hostname } : {}), ...(opts.domainId ? { domainId: opts.domainId } : {}),
-  });
+  const removeCtx = await ctx.runQuery(internal.domains.internal.getRemoveContext, { userId, appId, ...(hostname && { hostname }), ...(opts.domainId && { domainId: opts.domainId }) });
   if (!removeCtx) return { removed: false };
   const { domain: row, account, otherPrimaryVerified } = removeCtx;
   if (row.state.kind === "verified") throw new ConvexError("Verified domains cannot be deleted.");
-
   ensure(account?.convex, 'Convex is not connected. Reconnect Convex via connections/startFlow with provider="convex" before removing this domain.', 400);
   const tokenRes = await verifyConvexToken(userId, account.convex);
   if (!tokenRes.ok) throw new ConvexError(tokenRes.message);
@@ -567,52 +399,41 @@ export async function removeDomainImpl(
     const deleted = await deleteConvexCustomDomain(tokenRes.data, row.deploymentName, row.hostname, "convexSite");
     if (!deleted.ok) throw formatConvexDomainError(deleted);
   }
-  const removed = await ctx.runMutation(internal.domains.internal.purgeUnverifiedDomain, { userId, appId, domainId: row._id });
-  return { removed, domain: row.hostname };
+  return { removed: await ctx.runMutation(internal.domains.internal.purgeUnverifiedDomain, { userId, appId, domainId: row._id }), domain: row.hostname };
 }
-
-// --- Platform-Exposed Operations (CLI, MCP + MCP App, REST API, SDK, Plugins) ---
 
 export const list = platform.internalQuery({
   platforms: true,
   ui: { component: "components/domains/DomainsView", title: "App Domains", description: "Search available domains on Cloudflare and link custom domains to your Convex deployment." },
   description: "List custom domains, verification status, and required Convex DNS records for an app.",
-  args: { userId: v.id("users"), appId: v.id("apps") },
-  returns: v.union(listResultValidator, v.null()),
+  args: { userId: v.id("users"), appId: v.id("apps") }, returns: v.union(listResultValidator, v.null()),
   handler: (ctx, { userId, appId }) => listAppDomainsView(ctx, userId, appId),
 });
 
 export const search = platform.internalAction({
-  platforms: true,
-  ui: "components/domains/DomainsView",
+  platforms: true, ui: "components/domains/DomainsView",
   description: "Search domain availability and at-cost annual prices via Cloudflare Registrar with a direct Cloudflare buy link.",
-  args: { userId: v.id("users"), query: v.string(), tlds: v.optional(v.array(v.string())) },
-  returns: searchResultValidator,
+  args: { userId: v.id("users"), query: v.string(), tlds: v.optional(v.array(v.string())) }, returns: searchResultValidator,
   handler: (ctx, { userId, query, tlds }) => searchDomainsImpl(ctx, userId, query, tlds),
 });
 
 export const link = platform.internalAction({
-  platforms: true,
-  ui: "components/domains/DomainsView",
+  platforms: true, ui: "components/domains/DomainsView",
   description: "Idempotently link a custom domain to an app's Convex deployment (or check live verification status), auto-configure DNS if Cloudflare OAuth is connected, update CONVEX_SITE_URL when verified, and return required DNS records.",
-  args: { userId: v.id("users"), appId: v.id("apps"), domain: v.string() },
-  returns: presentedDomainValidator,
+  args: { userId: v.id("users"), appId: v.id("apps"), domain: v.string() }, returns: presentedDomainValidator,
   handler: (ctx, { userId, appId, domain }) => linkDomainImpl(ctx, userId, appId, domain),
 });
 
 export const buy = platform.internalAction({
   platforms: true,
   description: "Purchase an available domain at-cost via your connected Cloudflare OAuth account (after checking Convex Pro eligibility), link it to your app's Convex deployment, and auto-configure DNS records.",
-  args: { userId: v.id("users"), appId: v.id("apps"), domain: v.string(), maxPriceCents: v.optional(v.number()), autoRenew: v.optional(v.boolean()) },
-  returns: buyResultValidator,
+  args: { userId: v.id("users"), appId: v.id("apps"), domain: v.string(), maxPriceCents: v.optional(v.number()), autoRenew: v.optional(v.boolean()) }, returns: buyResultValidator,
   handler: (ctx, { userId, appId, domain, maxPriceCents, autoRenew }) => buyDomainImpl(ctx, userId, appId, domain, { maxPriceCents, autoRenew }),
 });
 
 export const remove = platform.internalAction({
-  platforms: true,
-  destructive: true,
+  platforms: true, destructive: true,
   description: "Delete an unverified custom domain from an app and Convex. Verified domains cannot be deleted.",
-  args: { userId: v.id("users"), appId: v.id("apps"), domain: v.optional(v.string()), domainId: v.optional(v.id("domains")) },
-  returns: removeResultValidator,
+  args: { userId: v.id("users"), appId: v.id("apps"), domain: v.optional(v.string()), domainId: v.optional(v.id("domains")) }, returns: removeResultValidator,
   handler: (ctx, { userId, appId, domain, domainId }) => removeDomainImpl(ctx, userId, appId, { domain, domainId }),
 });

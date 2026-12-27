@@ -15,14 +15,7 @@ export const connectionFlowMachine = defineMachine(
       server: {
         START: { stateHash: v.string() },
         CLAIM: {},
-        COMPLETE: {
-          connection: v.union(
-            v.object({ github: githubConnection }),
-            v.object({ convex: convexConnection }),
-            v.object({ cloudflare: cloudflareConnection }),
-            v.object({ googleCloud: googleCloudConnection }),
-          ),
-        },
+        COMPLETE: { connection: v.union(v.object({ github: githubConnection }), v.object({ convex: convexConnection }), v.object({ cloudflare: cloudflareConnection }), v.object({ googleCloud: googleCloudConnection })) },
         SUPERSEDE: {},
       },
     },
@@ -42,13 +35,7 @@ export const connectionFlowMachine = defineMachine(
         description: "Callback claimed the state hash and is exchanging the authorization code.",
         timers: { EXPIRE: { at: "expiresAt", description: "Expires a claimed flow if exchange misses the deadline." } },
         on: {
-          COMPLETE: {
-            to: "completed",
-            guard: ["notExpired", "providerMatches"],
-            effect: "complete",
-            job: "resumePausedApps",
-            description: "Saves verified credentials on connections and auto-resumes paused app creations.",
-          },
+          COMPLETE: { to: "completed", guard: ["notExpired", "providerMatches"], effect: "complete", job: "resumePausedApps", description: "Saves verified credentials on connections and auto-resumes paused app creations." },
           SUPERSEDE: { to: "superseded", description: "Invalidates an in-flight claimed flow on restart or disconnect." },
           EXPIRE: { to: "expired", description: "Marks a claimed flow expired if persistence missed the deadline." },
         },
@@ -62,14 +49,7 @@ export const connectionFlowMachine = defineMachine(
     guards: {
       notExpired: (_ctx, { state }) => state.expiresAt > Date.now(),
       providerMatches: (_ctx, { row, event }) =>
-        row.provider ===
-        ("github" in event.connection
-          ? "github"
-          : "convex" in event.connection
-            ? "convex"
-            : "cloudflare" in event.connection
-              ? "cloudflare"
-              : "googleCloud"),
+        row.provider === ("github" in event.connection ? "github" : "convex" in event.connection ? "convex" : "cloudflare" in event.connection ? "cloudflare" : "googleCloud"),
     },
     effects: {
       start: async (_ctx, { event }) => ({ kind: "pending", stateHash: event.stateHash }),
@@ -83,13 +63,7 @@ export const connectionFlowMachine = defineMachine(
     },
     jobs: {
       resumePausedApps: async (ctx, { row }) => {
-        if (row.provider === "googleCloud") {
-          await ctx.runMutation(internal.notifications.internal.resumeAwaiting, {
-            userId: row.userId,
-            provider: "androidPush",
-          });
-          return;
-        }
+        if (row.provider === "googleCloud") { await ctx.runMutation(internal.notifications.internal.resumeAwaiting, { userId: row.userId, provider: "androidPush" }); return; }
         await ctx.runMutation(internal.apps.internal.resumePausedForUser, { userId: row.userId });
       },
     },
