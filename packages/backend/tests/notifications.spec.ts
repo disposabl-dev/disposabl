@@ -254,6 +254,23 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
     expect((await authed.query(api.connections.index.get, {})).apns).toBeNull();
   });
 
+  test("the notifications app feature schedules both providers and a delayed job respects opt-out", async () => {
+    vi.useFakeTimers();
+    globalThis.fetch = vi.fn(async () => jsonRes({}, 404)) as typeof fetch;
+    const t = setupTest();
+    const userId = await t.run(ctx => ctx.db.insert("users", {}));
+    const appId = await seedApp(t, userId, ["web", "android", "ios"]);
+    await t.mutation(internal.apps.internal.applyUpdate, { userId, appId, features: ["notifications"] });
+    try { await t.finishAllScheduledFunctions(vi.runAllTimers); } finally { vi.useRealTimers(); }
+    const status = () => t.query(internal.notifications.internal.status, { userId, appId });
+    expect((await status())!.errors.map(e => e.code)).toEqual(["google_cloud_not_connected", "apns_not_connected"]);
+    await t.mutation(internal.apps.internal.applyUpdate, { userId, appId, features: [] });
+    await t.action(internal.notifications.internal.configureGeneratedApp, { userId, appId });
+    expect((await status())!.providers.androidPush.state).toBe("disabled");
+    expect((await status())!.providers.applePush.state).toBe("disabled");
+    expect((await t.run(ctx => ctx.db.get("apps", appId)))?.features).toEqual([]);
+  });
+
   test("web-only enables immediately; missing mobile prerequisites stay disabled and report both errors simultaneously", async () => {
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));

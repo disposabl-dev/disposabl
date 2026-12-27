@@ -307,6 +307,10 @@ export const onStepComplete = internalMutation({
     if (out.kind === "secrets_synced") {
       const res = await appMachine.trySend(ctx, appId, { type: "SECRETS_SYNCED", opSeq });
       if (res.status === "done") {
+        const ready = await ctx.db.get("apps", appId);
+        if (ready?.features.includes("notifications")) {
+          await ctx.scheduler.runAfter(0, internal.notifications.internal.configureGeneratedApp, { userId: ready.userId, appId });
+        }
         const [row, customGs] = await Promise.all([
           ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", appId).eq("provider", "androidPush")).unique(),
           ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId).eq("name", "GOOGLE_SERVICES_JSON")).unique(),

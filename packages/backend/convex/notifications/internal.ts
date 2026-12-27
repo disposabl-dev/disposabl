@@ -131,13 +131,17 @@ export const getJobContext = internalQuery({
 
 export const prepareEnable = internalMutation({
   args: {
-    userId: v.id("users"), appId: v.id("apps"), platforms: v.array(platformValidator), webOnly: v.boolean(),
+    userId: v.id("users"), appId: v.id("apps"), platforms: v.array(platformValidator), automatic: v.optional(v.boolean()), webOnly: v.boolean(),
     waiting: v.array(v.object({ provider: mobileProvider, targetId: v.string(), errorCode: pushErrorCode, errorMessage: v.string() })),
     start: v.array(v.object({ provider: mobileProvider, targetId: v.string() })),
   },
   returns: v.array(v.object({ provider: mobileProvider, providerId: v.id("notificationProviders"), opSeq: v.number(), targetId: v.string(), checkpoint: v.optional(pushCheckpoint) })),
-  handler: async (ctx, { userId, appId, platforms, webOnly, waiting, start }) => {
-    ensure((await ctx.db.get("apps", appId))?.userId === userId, "App not found.", 404);
+  handler: async (ctx, { userId, appId, platforms, webOnly, waiting, start, automatic }) => {
+    const app = await ctx.db.get("apps", appId);
+    ensure(app?.userId === userId && app.state.kind !== "deleting", "App not found.", 404);
+    // A delayed manifest read must never turn an app back on after an opt-out.
+    if (automatic && (!app.features.includes("notifications") || app.state.kind !== "ready")) return [];
+    if (!app.features.includes("notifications")) await ctx.db.patch("apps", appId, { features: [...app.features, "notifications"] });
     const appConn = await ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique();
     if (appConn) await ctx.db.patch("appConnections", appConn._id, { notificationPlatforms: platforms });
     else await ctx.db.insert("appConnections", { appId, notificationPlatforms: platforms });
@@ -302,7 +306,22 @@ export const status = platform.internalQuery({
 export const enable = platform.internalAction({
   platforms: true, description: "Enable push notifications for an app: checks disposabl.json platforms, verifies Google Cloud OAuth (Android) and APNs (iOS) returning actionable errors + OAuth links when missing, and provisions appConnections.androidPush / applePush via state machines when connected.",
   args: { userId: v.id("users"), appId: v.id("apps"), manifestPlatforms: v.optional(v.array(platformValidator)), bundleId: v.optional(v.string()), packageName: v.optional(v.string()) }, returns: notificationStatusView,
-  handler: async (ctx, { userId, appId, manifestPlatforms, bundleId, packageName }): Promise<NotificationStatusView> => {
+  handler: (ctx, args): Promise<NotificationStatusView> => enableProviders(ctx, args, false),
+});
+
+// Opted-in generated apps can provision before a store release. Read the same
+// manifest and drive the same state machines as the dashboard and CLI.
+export const configureGeneratedApp = internalAction({
+  args: { userId: v.id("users"), appId: v.id("apps") }, returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    await enableProviders(ctx, args, true);
+    return null;
+  },
+});
+
+async function enableProviders(ctx: ActionCtx, { userId, appId, manifestPlatforms, bundleId, packageName }: {
+  userId: Id<"users">; appId: Id<"apps">; manifestPlatforms?: AppPlatform[]; bundleId?: string; packageName?: string;
+}, automatic: boolean): Promise<NotificationStatusView> {
     const data = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
     ensure(data, "App not found.", 404);
     ensure(data.app.state.kind !== "deleting", "Cannot enable notifications while an app is being deleted.", 409);
@@ -326,7 +345,7 @@ export const enable = platform.internalAction({
     if (needsAndroid) {
       const targetId = packageName ?? ghManifest?.packageName ?? bundleId ?? ghManifest?.bundleId ?? defaultPkg;
       if (!data.account?.googleCloud) {
-        try { connectUrl = (await ctx.runAction(internal.connections.internal.startFlow, { userId, provider: "googleCloud" })).url; }
+        if (!automatic) try { connectUrl = (await ctx.runAction(internal.connections.internal.startFlow, { userId, provider: "googleCloud" })).url; }
         catch (err) { connectUrlError = err instanceof ConvexError && typeof err.data === "string" ? err.data : "Google Cloud OAuth connection link could not be generated."; }
         waiting.push({ provider: "androidPush", targetId, errorCode: "google_cloud_not_connected", errorMessage: GC_MISSING_MSG });
       } else start.push({ provider: "androidPush", targetId });
@@ -337,13 +356,12 @@ export const enable = platform.internalAction({
       else start.push({ provider: "applePush", targetId });
     }
 
-    const jobs = await ctx.runMutation(internal.notifications.internal.prepareEnable, { userId, appId, platforms, webOnly: !needsAndroid && !needsIos, waiting, start });
+    const jobs = await ctx.runMutation(internal.notifications.internal.prepareEnable, { userId, appId, platforms, automatic, webOnly: !needsAndroid && !needsIos, waiting, start });
     if (jobs.length) await Promise.all(jobs.map((job) => executeProvision(ctx, { userId, app: data.app, account: data.account, appConn: data.appConn, hasCustomGoogleServices: data.hasCustomGoogleServices, ...job })));
     const fresh = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
     ensure(fresh, "App not found.", 404);
     return assembleStatus({ ...fresh, platformsOverride: platforms, manifestSource, connectUrl, connectUrlError });
-  },
-});
+}
 
 export const disable = platform.internalMutation({
   platforms: true, description: "Disable push notifications for an app across all providers while retaining saved cloud checkpoints.",
@@ -352,6 +370,7 @@ export const disable = platform.internalMutation({
     const before = await loadBundle(ctx, userId, appId);
     ensure(before, "App not found.", 404);
     ensure(before.app.state.kind !== "deleting", "Cannot update notifications while an app is being deleted.", 409);
+    if (before.app.features.includes("notifications")) await ctx.db.patch("apps", appId, { features: before.app.features.filter(f => f !== "notifications") });
     for (const row of before.rows) await notificationProviderMachine.trySend(ctx, row._id, { type: "DISABLE" });
     const after = await loadBundle(ctx, userId, appId);
     ensure(after, "App not found.", 404);

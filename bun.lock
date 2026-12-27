@@ -80,6 +80,7 @@
     },
   },
   "patchedDependencies": {
+    "@disposabl/kit@1.17.0": "patches/@disposabl%2Fkit@1.17.0.patch",
     "@convex-dev/static-hosting@0.2.2": "patches/convex-static-hosting-preview.patch",
     "@convex-dev/auth@2.1.0": "patches/convex-auth.patch",
   },

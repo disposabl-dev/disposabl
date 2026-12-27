@@ -539,6 +539,14 @@ export const applyUpdate = internalMutation({
     }
 
     if (Object.keys(patch).length) await ctx.db.patch("apps", appId, patch);
+    if (patch.features || patch.platforms) {
+      const enabled = (patch.features ?? app.features).includes("notifications");
+      if (!enabled && app.features.includes("notifications")) {
+        await ctx.runMutation(internal.notifications.internal.disable, { userId, appId });
+      } else if (enabled && app.state.kind === "ready" && (patch.platforms || !app.features.includes("notifications"))) {
+        await ctx.scheduler.runAfter(0, internal.notifications.internal.configureGeneratedApp, { userId, appId });
+      }
+    }
     if (prevIcon && (clearIcon || (iconStorageId !== undefined && iconStorageId !== prevIcon))) {
       if (await ctx.db.system.get("_storage", prevIcon)) await ctx.storage.delete(prevIcon);
     }
@@ -724,6 +732,10 @@ export const purgeRecords = internalMutation({
 
     const appConns = await ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).collect();
     for (const c of appConns) await ctx.db.delete("appConnections", c._id);
+
+    const receipts = await ctx.db.query("pushReceipts").withIndex("by_delivery", q => q.eq("appId", appId)).take(100);
+    for (const receipt of receipts) await ctx.db.delete("pushReceipts", receipt._id);
+    if (receipts.length === 100) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
 
     const notifProviders = await ctx.db
       .query("notificationProviders")

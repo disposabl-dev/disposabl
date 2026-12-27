@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+### Managed push delivery for connected apps
+Platforms: iOS, Android, API
+
+Connected apps can send alerts with images and links through Disposabl. The service verifies each request, reports provider errors and reuses receipts for repeated requests.
+
 ### Push notifications setup, Google Cloud OAuth, Apple Push, and automatic provisioning
 Platforms: Web, iOS, Android, Mac, CLI, MCP, API
 
