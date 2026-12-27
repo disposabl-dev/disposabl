@@ -166,7 +166,7 @@ function AppSettingsContent(p: {
     op: 'apple' | 'google' | 'secret' | 'sync',
     fn: () => Promise<void>,
     slot?: 'apple' | 'google' | 'secret',
-  ) => (live && !appBusy ? run(op, fn, { slot }) : Promise.resolve(false))
+  ) => (live && !appBusy ? run(op, fn, { slot, exclusive: true }) : Promise.resolve(false))
   const syncToast = (name: string, enabled: boolean, count?: number) => {
     hapticNotification('success')
     showToast(

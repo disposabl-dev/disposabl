@@ -7,6 +7,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  Button,
 } from '@disposabl/kit/client/ui'
 import { copyText, hapticNotification, hapticSelection } from '../../lib/native'
 import { settingsErrorMessage } from '../../lib/settingsData'
@@ -17,7 +18,6 @@ import {
   useWorkspaceApps,
   useWorkspaceBilling,
 } from '../shell/WorkspaceContext'
-import { ActionBtn } from './Primitives'
 
 export * from './Primitives'
 
@@ -56,9 +56,9 @@ export function useBusyTask<S extends string = string>() {
   const run = async (
     key: string,
     fn: () => Promise<void>,
-    opts?: { slot?: S; fallback?: string; onError?: () => void },
+    opts?: { slot?: S; fallback?: string; onError?: () => void; exclusive?: boolean },
   ) => {
-    if (ref.current.has(key)) return false
+    if (ref.current.has(key) || (opts?.exclusive && ref.current.size > 0)) return false
     ref.current.add(key)
     setActive(new Set(ref.current))
     if (opts?.slot) setErr(opts.slot, null)
@@ -116,9 +116,15 @@ export function DeleteAppDialog(p: {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <ActionBtn variant="destructive" disabled={busy} onClick={del}>
+          <Button
+            variant="destructive"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+            disabled={busy}
+            onClick={del}
+          >
             {busy ? 'Deleting…' : 'Delete'}
-          </ActionBtn>
+          </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
