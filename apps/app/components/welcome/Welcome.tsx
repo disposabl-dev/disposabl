@@ -29,8 +29,8 @@ export function Welcome({
   const width = sw - left - right
   const reduced = useReducedMotion()
   const { value: scheme } = useUserScheme()
-  const suspended =
-    paused || useSyncExternalStore(One.AppState.subscribe, One.AppState.current) !== 'active'
+  const appState = useSyncExternalStore(One.AppState.subscribe, One.AppState.current)
+  const suspended = Boolean(paused) || appState !== 'active'
   const [index, setIndex] = useState(0)
   const scroll = useRef<ScrollHandle>(null)
   const selected = useRef(0)

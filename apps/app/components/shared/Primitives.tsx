@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react'
-import { cn, type HostProps } from '@disposabl/kit/client/ui/utils'
+import { Button as OneButton, Input as OneInput } from 'one/ui'
+import type { ComponentProps, ReactNode } from 'react'
+import { cn, partClassName } from '@disposabl/kit/client/ui/utils'
 import { Glyph, type GlyphName } from '../design/Icons'
 
 const BTN_BASE =
-  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border font-medium whitespace-nowrap transition-opacity duration-150 ease-out motion-reduce:transition-none select-none active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50'
+  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border font-medium whitespace-nowrap transition-opacity duration-150 ease-out motion-reduce:transition-none select-none active:opacity-80 disabled:active:opacity-50 data-[disabled]:active:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 data-[disabled]:opacity-50'
 const BTN_VAR = {
   default: 'border-transparent bg-primary text-primary-foreground hover:opacity-90',
   secondary: 'border-transparent bg-secondary text-secondary-foreground hover:opacity-90',
@@ -18,6 +19,8 @@ const BTN_SIZE = {
   lg: 'min-h-12 rounded-lg px-6 text-base sm:min-h-11',
   icon: 'h-11 w-11 p-0 sm:h-8 sm:w-8',
 } as const
+const INPUT_BASE =
+  'flex min-h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50'
 
 export const INPUT_CLS =
   'min-h-10 w-full rounded-lg border border-input bg-card px-2.5 py-2 font-mono text-xs leading-snug text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none disabled:opacity-50'
@@ -28,9 +31,10 @@ export const radioDotCls = (on: boolean) =>
     on ? 'border-[5px] border-brand' : 'border-[1.5px] border-muted-foreground/60',
   )
 
-type ActionProps = Omit<HostProps<'button'>, 'type'> & {
+type ActionProps = Omit<ComponentProps<typeof OneButton>, 'size' | 'className'> & {
   variant?: keyof typeof BTN_VAR
   size?: keyof typeof BTN_SIZE
+  className?: string
   danger?: boolean
   brand?: boolean
   compact?: boolean
@@ -51,15 +55,16 @@ export const ActionBtn = ({
   children,
   ...rest
 }: ActionProps) => (
-  <button
-    type="button"
-    className={cn(
-      BTN_BASE,
-      BTN_VAR[brand ? 'default' : variant],
-      BTN_SIZE[size],
-      size === 'sm' && compact && 'sm:min-h-8',
-      danger && variant !== 'destructive' && 'text-destructive',
-      brand && BRAND_BTN,
+  <OneButton
+    className={partClassName(
+      cn(
+        BTN_BASE,
+        BTN_VAR[brand ? 'default' : variant],
+        BTN_SIZE[size],
+        size === 'sm' && compact && 'sm:min-h-8',
+        danger && variant !== 'destructive' && 'text-destructive',
+        brand && BRAND_BTN,
+      ),
       className,
     )}
     {...rest}
@@ -67,7 +72,7 @@ export const ActionBtn = ({
     {icon ? <Glyph name={icon} size={iconSize} /> : null}
     {children}
     {endIcon ? <Glyph name={endIcon} size={iconSize} /> : null}
-  </button>
+  </OneButton>
 )
 
 type IconBtnProps = {
@@ -88,23 +93,24 @@ export const IconBtn = ({
   className,
   onClick,
 }: IconBtnProps) => (
-  <button
-    type="button"
+  <OneButton
     aria-label={label}
     disabled={disabled}
     onClick={onClick}
-    className={cn(
-      BTN_BASE,
-      BTN_VAR.ghost,
-      BTN_SIZE.icon,
-      danger
-        ? 'text-destructive hover:text-destructive'
-        : 'text-muted-foreground hover:text-foreground',
+    className={partClassName(
+      cn(
+        BTN_BASE,
+        BTN_VAR.ghost,
+        BTN_SIZE.icon,
+        danger
+          ? 'text-destructive hover:text-destructive'
+          : 'text-muted-foreground hover:text-foreground',
+      ),
       className,
     )}
   >
     <Glyph name={icon} size={size} />
-  </button>
+  </OneButton>
 )
 
 export const ErrorText = ({ error }: { error?: string | null }) =>
@@ -202,7 +208,7 @@ type SearchProps = {
   trailing?: ReactNode
 }
 const SEARCH_INP =
-  'min-h-9 w-full min-w-0 flex-1 border-0 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none'
+  'min-h-9 w-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none'
 export const SearchBox = (p: SearchProps) => (
   <div
     className={cn(
@@ -214,14 +220,13 @@ export const SearchBox = (p: SearchProps) => (
     {p.renderInput ? (
       p.renderInput({ value: p.value, onChange: p.onChange })
     ) : (
-      <input
+      <OneInput
         type="search"
-        size={1}
         aria-label={p.ariaLabel}
         placeholder={p.placeholder}
         value={p.value}
-        onChange={(e) => p.onChange(e.target.value)}
-        className={cn(SEARCH_INP, p.inputCls)}
+        onValueChange={p.onChange}
+        className={partClassName(SEARCH_INP, p.inputCls)}
       />
     )}
     {p.value ? (
@@ -237,10 +242,6 @@ export const SearchBox = (p: SearchProps) => (
   </div>
 )
 
-const CHIP_BASE =
-  'inline-flex min-h-11 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors sm:min-h-8'
-const CHIP_ON = 'border-transparent bg-primary text-primary-foreground'
-const CHIP_OFF = 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
 export const ChipGroup = <T extends string>(p: {
   options: ReadonlyArray<readonly [T, string]>
   value: T
@@ -249,15 +250,22 @@ export const ChipGroup = <T extends string>(p: {
 }) => (
   <div className="flex items-center gap-1.5">
     {p.options.map(([v, lbl]) => (
-      <button
+      <OneButton
         key={v}
-        type="button"
         aria-pressed={p.value === v}
         onClick={() => p.onChange(v)}
-        className={cn(CHIP_BASE, p.value === v ? CHIP_ON : CHIP_OFF, p.className)}
+        className={partClassName(
+          cn(
+            BTN_BASE,
+            p.value === v ? BTN_VAR.default : BTN_VAR.outline,
+            'min-h-11 rounded-full px-2.5 text-xs sm:min-h-8',
+            p.value !== v && 'text-muted-foreground',
+          ),
+          p.className,
+        )}
       >
         {lbl}
-      </button>
+      </OneButton>
     ))}
   </div>
 )
@@ -274,17 +282,15 @@ type FieldProps = {
 export const TextField = (p: FieldProps) => (
   <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
     <span>{p.label}</span>
-    <input
+    <OneInput
       type={p.type ?? 'text'}
-      className={INPUT_CLS}
+      className={partClassName(INPUT_BASE, INPUT_CLS)}
       placeholder={p.placeholder}
       autoCapitalize={p.upper ? 'characters' : 'none'}
       disabled={p.disabled}
       value={p.value}
-      onChange={
-        p.onChange
-          ? (e) => p.onChange!(p.upper ? e.target.value.toUpperCase() : e.target.value)
-          : undefined
+      onValueChange={
+        p.onChange ? (v: string) => p.onChange!(p.upper ? v.toUpperCase() : v) : undefined
       }
     />
   </label>

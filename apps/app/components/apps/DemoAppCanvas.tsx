@@ -18,13 +18,23 @@ export type DemoState = {
   drift: DriftLapState
 }
 
-export const initialDemoState = (): DemoState => ({
-  items: [
-    { id: 'sg1', title: 'Glass dome refraction', meta: 'WebGPU · Astra 6.3', done: false },
-    { id: 'sg2', title: 'Warm cabin lighting', meta: 'HDR · 60 fps', done: false },
-    { id: 'sg3', title: 'Swirling snow shaders', meta: 'Shake active', done: false },
-    { id: 'sg4', title: 'Gift reveal card', meta: 'Ready', done: true },
-  ],
+const INITIAL_SNOWGLOBE_ITEMS: readonly DemoChecklistItem[] = [
+  { id: 'sg1', title: 'Glass dome refraction', meta: 'WebGPU · Astra 6.3', done: false },
+  { id: 'sg2', title: 'Warm cabin lighting', meta: 'HDR · 60 fps', done: false },
+  { id: 'sg3', title: 'Swirling snow shaders', meta: 'Shake active', done: false },
+  { id: 'sg4', title: 'Gift reveal card', meta: 'Ready', done: true },
+]
+
+const INITIAL_INBOX_ITEMS: readonly DemoChecklistItem[] = [
+  { id: 'i1', title: 'App Store Connect · Build 42', meta: 'TestFlight Ready', done: false },
+  { id: 'i2', title: 'Design review · Holiday kit', meta: '2m ago', done: false },
+  { id: 'i3', title: 'Convex · Production deploy', meta: '14m ago', done: true },
+]
+
+export const initialDemoState = (slug?: string): DemoState => ({
+  items: (slug === 'inbox-zero' ? INITIAL_INBOX_ITEMS : INITIAL_SNOWGLOBE_ITEMS).map((item) => ({
+    ...item,
+  })),
   filter: 'all',
   drift: { mode: 'ready', lap: 1, bestMs: 72400, deltaMs: -420 },
 })
@@ -102,9 +112,15 @@ type Props = {
   onStateChange?: (u: (prev: DemoState) => DemoState) => void
 }
 export function DemoAppCanvas({ app, compact = false, url, state, onStateChange }: Props) {
-  const [local, setLocal] = useState<DemoState>(initialDemoState)
-  const st = state ?? local
-  const update = onStateChange ?? setLocal
+  const [localBySlug, setLocalBySlug] = useState<Record<string, DemoState>>({})
+  const st = state ?? localBySlug[app.slug] ?? initialDemoState(app.slug)
+  const update =
+    onStateChange ??
+    ((u: (prev: DemoState) => DemoState) =>
+      setLocalBySlug((prev) => ({
+        ...prev,
+        [app.slug]: u(prev[app.slug] ?? initialDemoState(app.slug)),
+      })))
 
   if (app.slug === 'neon-drift') {
     const { drift } = st
@@ -183,8 +199,10 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
     )
   }
 
+  const isInbox = app.slug === 'inbox-zero'
   const { items, filter } = st
   const doneCount = items.filter((i) => i.done).length
+  const remainingCount = items.length - doneCount
   const visible = items.filter((i) =>
     filter === 'open' ? !i.done : filter === 'done' ? i.done : true,
   )
@@ -193,8 +211,10 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
   return (
     <Frame
       compact={compact}
-      title={app.name}
-      sub={`${items.length - doneCount} layers · ${doneCount} baked`}
+      title={isInbox ? 'Inbox' : app.name}
+      sub={
+        isInbox ? `${remainingCount} to triage` : `${remainingCount} layers · ${doneCount} baked`
+      }
       stat={`${doneCount}/${items.length}`}
       body={
         <div
@@ -247,17 +267,23 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
           </div>
           {!compact ? (
             <div className="flex flex-col gap-3 rounded-xl border border-ds-border bg-ds-screen-card p-4">
-              <span className="text-xs text-ds-ink-muted">{nextUp ? '3D engine' : 'Status'}</span>
+              <span className="text-xs text-ds-ink-muted">
+                {nextUp ? (isInbox ? 'Next item' : '3D engine') : 'Status'}
+              </span>
               <div
                 className={cn(
                   'font-mono text-[28px] leading-none font-medium tabular-nums',
                   nextUp ? 'text-ds-ink' : 'text-ds-emerald',
                 )}
               >
-                {nextUp ? '60 fps' : 'Done'}
+                {nextUp ? (isInbox ? `${remainingCount} open` : '60 fps') : 'Done'}
               </div>
               <div className="text-[13px] leading-[1.4] text-ds-ink-secondary">
-                {nextUp ? nextUp.title : 'All 3D layers ready to share'}
+                {nextUp
+                  ? nextUp.title
+                  : isInbox
+                    ? 'Inbox zero reached'
+                    : 'All 3D layers ready to share'}
               </div>
               <Bar pct={Math.round((doneCount / Math.max(1, items.length)) * 100)} />
             </div>

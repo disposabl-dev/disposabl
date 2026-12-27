@@ -44,10 +44,18 @@ export function PromptComposer(p: Props) {
   const [targets, setTargets] = useState<PlatformKey[]>(DEF_PLATS)
   const [files, setFiles] = useState<PendingAttachment[]>([])
   const filesRef = useRef<PendingAttachment[]>([])
+  const transferredRef = useRef<Set<string>>(new Set())
   filesRef.current = files
   const voice = useDictation(setPrompt)
 
-  useEffect(() => () => filesRef.current.forEach((a) => revokePreviewUri(a.uri)), [])
+  useEffect(
+    () => () => {
+      for (const a of filesRef.current) {
+        if (!transferredRef.current.has(a.id)) revokePreviewUri(a.uri)
+      }
+    },
+    [],
+  )
   useEffect(() => {
     if (voice.error && p.onError) {
       p.onError(voice.error)
@@ -74,8 +82,17 @@ export function PromptComposer(p: Props) {
       : clean
         ? `${clean}\n\nPlatforms: ${platStr}`
         : `Platforms: ${platStr}`
-    if ((await p.onSubmit(text, files)) !== false) {
-      filesRef.current = []
+    const batch = files
+    for (const a of batch) transferredRef.current.add(a.id)
+    let ok = false
+    try {
+      ok = (await p.onSubmit(text, batch)) !== false
+    } finally {
+      if (!ok) {
+        for (const a of batch) transferredRef.current.delete(a.id)
+      }
+    }
+    if (ok) {
       setPrompt('')
       setFiles([])
     }
