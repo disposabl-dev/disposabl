@@ -41,6 +41,7 @@ jobs:
           persist-credentials: false
           fetch-depth: '0'
       - name: Fetch per-platform native baseline refs
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -58,6 +59,7 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Resolve deployment target and platforms
         id: resolve
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         shell: bash
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
@@ -116,24 +118,45 @@ jobs:
   web:
     name: ${{ github.event_name == 'pull_request' && format('web (PR {0})', github.event.number) || 'web' }}
     permissions:
-      contents: read
+      contents: write
       issues: read
-      pull-requests: read
+      pull-requests: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
-      deployed: ${{ steps.production.outputs.deployed }}
-      convex_url: ${{ steps.production.outputs.convex_url }}
-      site_url: ${{ steps.production.outputs.site_url }}
-      preview_url: ${{ steps.preview.outputs.site_url }}
-      tests_passed: ${{ steps.tests.outputs.passed }}
+      deployed: ${{ steps.run_web.outputs.deployed }}
+      convex_url: ${{ steps.run_web.outputs.convex_url }}
+      site_url: ${{ steps.run_web.outputs.site_url }}
+      preview_url: ${{ steps.run_web.outputs.preview_url }}
+      tests_passed: ${{ steps.checks.outputs.tests_passed }}
       needs_fallback: ${{ steps.gate.outputs.needs_fallback }}
       required_routes: ${{ steps.gate.outputs.required_routes }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: '0'
+          fetch-depth: 1
+      - name: Fetch PR base ref for diff, changelog, and proof contract
+        id: pr_base
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_REF_NAME: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)" 2>/dev/null \
+            || git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+                 fetch --no-tags --depth=2 origin "+refs/pull/${PR_NUMBER}/merge" 2>/dev/null || true
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            git update-ref "refs/remotes/origin/${BASE_REF_NAME}" HEAD^1
+          else
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+              fetch --no-tags --depth=1 origin "${BASE_REF_NAME}:refs/remotes/origin/${BASE_REF_NAME}"
+          fi
+          echo "base_sha=$(git rev-parse "refs/remotes/origin/${BASE_REF_NAME}")" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2.2.0
       - *cache-bun
       - &resolve-one-version
@@ -173,107 +196,182 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/one" version
       - run: bun install --frozen-lockfile --ignore-scripts
-      - uses: actions/setup-node@v6
-        if: github.repository == 'disposabl-dev/disposabl'
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: bun run check
-      - run: bun run lint --filter='!app'
-      - name: Run unit tests
-        id: tests
+      - name: Generate platform contract once
+        run: bun run --cwd packages/backend generate:platforms
+
+      - name: Run static checks, lint, tests, and formatting in parallel
+        id: checks
         shell: bash
-        run: |
-          out=$(bun test ./tests 2>&1)
-          printf '%s\n' "$out"
-          passed=$(printf '%s\n' "$out" | grep -Eo '[0-9]+ pass' | awk '{s+=$1} END {print s+0}')
-          echo "passed=${passed}" >> "$GITHUB_OUTPUT"
-      - name: Check formatting
-        run: bun run --cwd apps/app format --check
-      - name: Check customer changelog
-        if: github.event_name == 'pull_request'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           GITHUB_BASE_REF: ${{ github.base_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: ./node_modules/.bin/disposabl-kit check-changelog
+        run: |
+          set -uo pipefail
+          log_dir=$(mktemp -d "$RUNNER_TEMP/web-checks.XXXXXX")
+          cleanup() {
+            rm -rf "$log_dir"
+          }
+          trap cleanup EXIT
 
-      - name: Deploy web preview
-        id: preview
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        working-directory: packages/backend
+          # Static checks, backend eslint (without duplicate generate:platforms), unit tests, format, and PR changelog.
+          bun run check >"$log_dir/check.log" 2>&1 &
+          pid_check=$!
+
+          (
+            cd packages/backend
+            bun lint --no-script -c "$(../../node_modules/.bin/disposabl-kit eslint-config)" convex \
+              --report-unused-disable-directives --max-warnings 0
+          ) >"$log_dir/lint.log" 2>&1 &
+          pid_lint=$!
+
+          bun test ./tests >"$log_dir/tests.log" 2>&1 &
+          pid_tests=$!
+
+          bun run --cwd apps/app format --check >"$log_dir/format.log" 2>&1 &
+          pid_format=$!
+
+          pid_changelog=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            ./node_modules/.bin/disposabl-kit check-changelog >"$log_dir/changelog.log" 2>&1 &
+            pid_changelog=$!
+          fi
+
+          wait_and_print() {
+            local label="$1" pid="$2" logfile="$3"
+            local rc=0
+            wait "$pid" || rc=$?
+            if (( rc == 0 )); then
+              echo "::group::${label} (passed)"
+              cat "$logfile"
+              echo "::endgroup::"
+            else
+              echo "::error::${label} failed (exit ${rc})"
+              cat "$logfile"
+            fi
+            return "$rc"
+          }
+
+          check_failed=0
+          wait_and_print "bun run check" "$pid_check" "$log_dir/check.log" || check_failed=1
+          wait_and_print "backend lint" "$pid_lint" "$log_dir/lint.log" || check_failed=1
+          wait_and_print "unit tests (./tests)" "$pid_tests" "$log_dir/tests.log" || check_failed=1
+          wait_and_print "apps/app format --check" "$pid_format" "$log_dir/format.log" || check_failed=1
+          if [[ -n "$pid_changelog" ]]; then
+            wait_and_print "check-changelog" "$pid_changelog" "$log_dir/changelog.log" || check_failed=1
+          fi
+
+          passed=$({ grep -Eo '[0-9]+ pass' "$log_dir/tests.log" || true; } | awk '{s+=$1} END {print s+0}')
+          echo "tests_passed=${passed:-0}" >> "$GITHUB_OUTPUT"
+          exit "$check_failed"
+
+      - name: Deploy web preview or production
+        id: run_web
         shell: bash
         env:
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
+          EVENT_NAME: ${{ github.event_name }}
+          IS_MAIN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+          IS_SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.number }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PREVIEW_BRANCH: ${{ github.head_ref || github.ref_name }}
+          CONVEX_DEPLOY_KEY_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.CONVEX_DEPLOY_KEY_PREVIEW || '' }}
+          CONVEX_DEPLOY_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || '' }}
         run: |
-          if [[ -z "$CONVEX_DEPLOY_KEY" ]]; then
-            echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
-            exit 0
-          fi
-          [[ "$CONVEX_DEPLOY_KEY" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
-          branch=$(printf '%s' "${PREVIEW_BRANCH:-$GITHUB_HEAD_REF}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
-          export CONVEX_PREVIEW_NAME="${branch:-preview}${PR_NUMBER:+-$PR_NUMBER}"
-          deploy_log=$(mktemp "$RUNNER_TEMP/deploy-preview.log.XXXXXX")
-          trap 'rm -f "$deploy_log"' EXIT
-          set -o pipefail
-          bun run deploy | tee "$deploy_log"
-          site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-          if [[ -z "$site" ]]; then
-            site=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)
-          fi
-          echo "site_url=$site" >> "$GITHUB_OUTPUT"
-          echo "deployed=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          deploy_log=""
+          cleanup() {
+            if [[ -n "$deploy_log" ]]; then rm -f "$deploy_log"; fi
+          }
+          trap cleanup EXIT
 
-      - name: Deploy production web
-        id: production
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-        working-directory: packages/backend
-        shell: bash
-        env:
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-        run: |
-          if [[ -z "$CONVEX_DEPLOY_KEY" ]]; then
-            echo "::notice::Set CONVEX_DEPLOY_KEY to enable production web deployment."
-            exit 0
-          fi
-          if [[ ! "$CONVEX_DEPLOY_KEY" =~ ^prod:([a-z0-9-]+)\|[^[:space:]\|]+$ ]]; then
-            echo "::error::Expected a Convex production key"
-            exit 1
-          fi
-          # Copies deploy their own projects. Only Disposabl may deploy the controller.
-          deployment=${BASH_REMATCH[1]}
-          if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then
-            [[ "$deployment" == patient-giraffe-483 ]] || { echo "::error::Expected the Disposabl production key"; exit 1; }
-          elif [[ "$deployment" == patient-giraffe-483 ]]; then
-            echo "::error::Use this app's own production key"
-            exit 1
-          fi
-          deploy_log=$(mktemp "$RUNNER_TEMP/deploy-prod.log.XXXXXX")
-          trap 'rm -f "$deploy_log"' EXIT
-          set -o pipefail
-          bun run deploy | tee "$deploy_log"
-          site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-          cloud=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^[[:space:]]*VITE_CONVEX_URL=(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
-          if [[ -z "$site" || -z "$cloud" ]]; then
-            urls=$(bunx convex run --component staticHosting lib:getUrls '{}')
-            cloud="${cloud:-$(jq -er .cloudUrl <<< "$urls")}"
-            site="${site:-$(jq -er .siteUrl <<< "$urls")}"
-          fi
-          echo "convex_url=$cloud" >> "$GITHUB_OUTPUT"
-          echo "site_url=$site" >> "$GITHUB_OUTPUT"
-          echo "deployed=true" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            changed_files=$(git diff --name-only --no-renames "origin/${GITHUB_BASE_REF}" HEAD)
+            needs_preview=false
+            needs_app_build=false
+            if printf '%s\n' "$changed_files" | grep -qE '^(apps/app/|packages/backend/convex/)'; then
+              needs_preview=true
+              needs_app_build=true
+            fi
+            if printf '%s\n' "$changed_files" | grep -qE '^(apps/app/|patches/|docs/|blog/|packages/backend/|packages/cli/package\.json$|disposabl\.json$|payments\.ts$|package\.json$|bun\.lock$|turbo\.json$|CHANGELOG\.md$)'; then
+              needs_app_build=true
+            fi
+            has_preview_label=$(printf '%s' "${PR_LABELS:-[]}" | jq -r '(if type == "array" then . else [] end) | any(.[]; tostring | ascii_downcase == "preview")')
 
-      - name: Published web at ${{ steps.preview.outputs.site_url || steps.production.outputs.site_url }}
-        if: steps.preview.outputs.deployed == 'true' || steps.production.outputs.deployed == 'true'
+            if [[ "$needs_app_build" != "true" && "$has_preview_label" != "true" ]]; then
+              echo "::notice::Skipping web preview deploy and app build (no app build inputs changed and no 'preview' label)."
+              exit 0
+            fi
+
+            rm -rf apps/app/dist
+            if [[ ("$needs_preview" == "true" || "$has_preview_label" == "true") && "$IS_SAME_REPO_PR" == "true" && -n "$CONVEX_DEPLOY_KEY_PREVIEW" ]]; then
+              [[ "$CONVEX_DEPLOY_KEY_PREVIEW" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
+              branch=$(printf '%s' "${PREVIEW_BRANCH:-$GITHUB_HEAD_REF}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+              export CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY_PREVIEW"
+              export CONVEX_PREVIEW_NAME="${branch:-preview}${PR_NUMBER:+-$PR_NUMBER}"
+              unset CONVEX_DEPLOY_KEY_PREVIEW
+              deploy_log=$(mktemp "$RUNNER_TEMP/deploy-preview.log.XXXXXX")
+              cd packages/backend
+              bun run deploy | tee "$deploy_log"
+              site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
+              if [[ -z "$site" ]]; then
+                site=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)
+              fi
+              echo "preview_url=$site" >> "$GITHUB_OUTPUT"
+              echo "deployed=true" >> "$GITHUB_OUTPUT"
+            else
+              if [[ "$needs_preview" == "true" && "$IS_SAME_REPO_PR" == "true" ]]; then
+                echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
+              elif [[ "$needs_preview" != "true" && "$has_preview_label" != "true" ]]; then
+                echo "::notice::App build inputs changed without UI/backend edits; verifying local app build without Convex preview deploy."
+              fi
+              env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
+            fi
+          elif [[ "$IS_MAIN" == "true" ]]; then
+            rm -rf apps/app/dist
+            if [[ -n "$CONVEX_DEPLOY_KEY" ]]; then
+              if [[ ! "$CONVEX_DEPLOY_KEY" =~ ^prod:([a-z0-9-]+)\|[^[:space:]\|]+$ ]]; then
+                echo "::error::Expected a Convex production key"
+                exit 1
+              fi
+              # Copies deploy their own projects. Only Disposabl may deploy the controller.
+              deployment=${BASH_REMATCH[1]}
+              if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then
+                [[ "$deployment" == patient-giraffe-483 ]] || { echo "::error::Expected the Disposabl production key"; exit 1; }
+              elif [[ "$deployment" == patient-giraffe-483 ]]; then
+                echo "::error::Use this app's own production key"
+                exit 1
+              fi
+              unset CONVEX_DEPLOY_KEY_PREVIEW
+              deploy_log=$(mktemp "$RUNNER_TEMP/deploy-prod.log.XXXXXX")
+              cd packages/backend
+              bun run deploy | tee "$deploy_log"
+              site=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^Frontend:[[:space:]]+(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
+              cloud=$(tr -d '\r' < "$deploy_log" | sed -nE 's/^[[:space:]]*VITE_CONVEX_URL=(https:\/\/[^[:space:]]+)[[:space:]]*$/\1/p' | tail -n 1)
+              if [[ -z "$site" || -z "$cloud" ]]; then
+                urls=$(bunx convex run --component staticHosting lib:getUrls '{}')
+                cloud="${cloud:-$(jq -er .cloudUrl <<< "$urls")}"
+                site="${site:-$(jq -er .siteUrl <<< "$urls")}"
+              fi
+              echo "convex_url=$cloud" >> "$GITHUB_OUTPUT"
+              echo "site_url=$site" >> "$GITHUB_OUTPUT"
+              echo "deployed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::notice::Set CONVEX_DEPLOY_KEY to enable production web deployment."
+              env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
+            fi
+          else
+            rm -rf apps/app/dist
+            env -u CONVEX_DEPLOY_KEY -u CONVEX_DEPLOY_KEY_PREVIEW bun run build --filter=app
+          fi
+
+      - name: Published web at ${{ steps.run_web.outputs.preview_url || steps.run_web.outputs.site_url }}
+        if: steps.run_web.outputs.deployed == 'true'
         env:
-          SITE_URL: ${{ steps.preview.outputs.site_url || steps.production.outputs.site_url }}
+          SITE_URL: ${{ steps.run_web.outputs.preview_url || steps.run_web.outputs.site_url }}
         run: echo "[Open deployed site]($SITE_URL)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Build web without deployment
-        if: steps.preview.outputs.deployed != 'true' && steps.production.outputs.deployed != 'true'
-        run: bun run build --filter=app
 
       - name: Verify Layer-1 proof manifest & Proof Contract (fast gate)
         id: gate
@@ -287,7 +385,7 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: origin/${{ github.base_ref }}
-          TESTS_PASSED: ${{ steps.tests.outputs.passed || '0' }}
+          TESTS_PASSED: ${{ steps.checks.outputs.tests_passed || '0' }}
         run: |
           cat > "$RUNNER_TEMP/web-checks.json" <<EOF
           {"checkErrors":0,"verifyPassed":0,"verifyFailed":0,"overflows":0,"propertyTestsPassed":${TESTS_PASSED},"propertyTestsFailed":0}
@@ -301,53 +399,10 @@ jobs:
             --red-on-base \
             --allow-fallback
 
-  pr-proof:
-    name: ${{ github.event_name == 'pull_request' && format('pr-proof (PR {0})', github.event.number) || 'pr-proof' }}
-    needs: web
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      needs.web.outputs.needs_fallback == 'true'
-    permissions:
-      contents: write
-      pull-requests: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Fetch PR base ref for Proof Contract & Before/After comparison
-        env:
-          BASE_REF_NAME: ${{ github.base_ref }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
-            fetch --depth=1 origin "${BASE_REF_NAME}:refs/remotes/origin/${BASE_REF_NAME}"
-      - uses: oven-sh/setup-bun@v2.2.0
-      - *cache-bun
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Resolve One CLI version (fallback smoke)
-        id: one-version
-        shell: bash
-        env:
-          PINNED_ONE_VERSION: ${{ vars.ONE_VERSION }}
-        run: |
-          ver="${PINNED_ONE_VERSION:-}"
-          if [[ -z "$ver" ]]; then
-            ver=$(curl -fsSL --max-time 5 https://r2.rnxsim.com/one-cli/channels/latest | tr -d '[:space:]' || true)
-          fi
-          echo "version=${ver:-latest}" >> "$GITHUB_OUTPUT"
-      - name: Cache One CLI (fallback smoke)
-        uses: actions/cache@v5
-        with:
-          path: ~/.local/bin/one
-          key: one-cli-${{ runner.os }}-${{ steps.one-version.outputs.version }}
-          restore-keys: |
-            one-cli-${{ runner.os }}-
+      # Folded CI smoke proof: runs ONLY on UI/public-surface PRs without a fresh Layer-1 manifest.
+      # Skipped entirely on docs, backend, CI, CLI, and tests-only PRs.
       - name: Cache pr-proof tools (gh, ffmpeg, Chromium)
+        if: steps.gate.outputs.needs_fallback == 'true'
         uses: actions/cache@v5
         with:
           path: |
@@ -356,15 +411,20 @@ jobs:
             ~/.local/bin/ffprobe
             ~/.cache/ms-playwright
           key: pr-proof-tools-${{ runner.os }}-v1
-      - name: Ensure One CLI (fallback smoke)
-        shell: bash
-        env:
-          ONE_VERSION: ${{ steps.one-version.outputs.version != 'latest' && steps.one-version.outputs.version || '' }}
-        run: |
-          bun scripts/install-one.ts --strict
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/one" version
-      - name: Ensure gh CLI supports --attach, ffmpeg, and Chromium are available
+          restore-keys: |
+            pr-proof-tools-${{ runner.os }}-
+
+      - name: Cache before proof captures (origin/main SHA)
+        if: steps.gate.outputs.needs_fallback == 'true'
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/disposabl-proof-before
+          key: pr-proof-before-${{ runner.os }}-${{ steps.pr_base.outputs.base_sha }}-${{ steps.gate.outputs.routes_hash }}
+          restore-keys: |
+            pr-proof-before-${{ runner.os }}-${{ steps.pr_base.outputs.base_sha }}-
+
+      - name: Ensure gh CLI (--attach), ffmpeg, and Chromium are available
+        if: steps.gate.outputs.needs_fallback == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}
@@ -392,7 +452,9 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           gh --version
           ffmpeg -version | head -n 1
+
       - name: Record lean Before/After CI smoke proof (fallback)
+        if: steps.gate.outputs.needs_fallback == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}
@@ -402,14 +464,19 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: origin/${{ github.base_ref }}
-          PREVIEW_URL: ${{ needs.web.outputs.preview_url }}
-          REQUIRED_ROUTES: ${{ needs.web.outputs.required_routes }}
-          TESTS_PASSED: ${{ needs.web.outputs.tests_passed || '0' }}
+          PREVIEW_URL: ${{ steps.run_web.outputs.preview_url }}
+          REQUIRED_ROUTES: ${{ steps.gate.outputs.required_routes }}
         run: |
-          cat > "$RUNNER_TEMP/web-checks.json" <<EOF
-          {"checkErrors":0,"verifyPassed":0,"verifyFailed":0,"overflows":0,"propertyTestsPassed":${TESTS_PASSED},"propertyTestsFailed":0}
-          EOF
-          args=(scripts/verify-proof.ts --mode ci-smoke --base "$BASE_REF" --head-sha "$HEAD_SHA" --checks-from "$RUNNER_TEMP/web-checks.json" --pr "$PR_NUMBER" --post-pr)
+          args=(
+            scripts/verify-proof.ts
+            --mode ci-smoke
+            --base "$BASE_REF"
+            --head-sha "$HEAD_SHA"
+            --checks-from "$RUNNER_TEMP/web-checks.json"
+            --before-cache-dir "$HOME/.cache/disposabl-proof-before"
+            --pr "$PR_NUMBER"
+            --post-pr
+          )
           if [[ -n "$PREVIEW_URL" ]]; then
             args+=(--preview-url "$PREVIEW_URL")
           fi
@@ -421,18 +488,20 @@ jobs:
           fi
           bun "${args[@]}"
 
+  # Standalone mobile OTA job so deployment webhooks track `ota (<platforms>)` independently from `web`.
   ota:
     name: ${{ needs.plan.outputs.ota_platforms != '' && format('ota ({0})', needs.plan.outputs.ota_platforms) || 'ota' }}
     needs: [plan, web]
     if: >-
+      !cancelled() &&
+      needs.web.result == 'success' &&
       needs.web.outputs.deployed == 'true' &&
       needs.plan.outputs.public_key != '' &&
       needs.plan.outputs.ota_platforms != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - &checkout
-        uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -458,30 +527,40 @@ jobs:
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
         shell: bash
         run: |
+          set -euo pipefail
+          key=""
+          cleanup() {
+            if [[ -n "$key" ]]; then rm -f "$key"; fi
+          }
+          trap cleanup EXIT
+          if [[ -z "$OTA_SIGNING_KEY_PEM" || -z "$RUNTIME" ]]; then
+            echo "::error::Missing OTA signing key or runtime version"
+            exit 1
+          fi
           key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
-          trap 'rm -f "$key"' EXIT
+          chmod 600 "$key"
           printf '%s' "$OTA_SIGNING_KEY_PEM" > "$key"
           unset OTA_SIGNING_KEY_PEM
+          rm -rf "$RUNNER_TEMP/ota"
           mkdir -p "$RUNNER_TEMP/ota"
           echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
-          pids=()
           for platform in $PLATFORMS; do
             one updates publish --target "$platform" --out "$RUNNER_TEMP/ota/$platform/$RUNTIME" \
-              --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA" &
-            pids+=("$!")
+              --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA"
           done
-          failed=0
-          for pid in "${pids[@]}"; do
-            wait "$pid" || failed=1
-          done
-          exit "$failed"
       - name: Publish updates to Convex
         working-directory: packages/backend
+        shell: bash
         env:
           CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
           ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
-        run: ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"
+        run: |
+          if ! ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"; then
+            echo "::warning::publish-ota failed on attempt 1; retrying once after 5s..."
+            sleep 5
+            ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"
+          fi
 
   native:
     name: native-${{ matrix.platform }}
@@ -499,8 +578,10 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(needs.plan.outputs.native_required || '[]') }}
+    # Set repository variable APPLE_RUNNER (e.g. macos-26, macos-15, or a self-hosted Apple Silicon label)
+    # to override the default 'xcode-27' runner for iOS and macOS builds if runner capacity/queueing degrades.
     runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || (vars.APPLE_RUNNER || 'xcode-27') }}
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps: &native-steps
       - uses: actions/checkout@v7.0.1
         with:
@@ -508,7 +589,11 @@ jobs:
           fetch-depth: '0'
           filter: blob:none
       - uses: oven-sh/setup-bun@v2.2.0
-      - *cache-bun
+      - name: Cache Bun packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v2-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - *resolve-one-version
       - *cache-one-cli
       - name: Cache One native runtime and dex cache
@@ -528,13 +613,8 @@ jobs:
         if: matrix.platform == 'android'
         uses: actions/cache@v5
         with:
-          path: |
-            ~/android-sdk
-            /usr/local/lib/android/sdk/cmdline-tools/22.0
-            /usr/local/lib/android/sdk/platforms/android-37.0
-            /usr/local/lib/android/sdk/build-tools/37.0.0
-            /usr/local/lib/android/sdk/ndk/27.1.12297006
-          key: android-sdk-${{ runner.os }}-api37-ndk27-v1
+          path: ~/android-sdk
+          key: android-sdk-home-${{ runner.os }}-api37-ndk27-v2
       - name: Cache Android Gradle build cache
         if: matrix.platform == 'android'
         uses: actions/cache@v5
@@ -556,10 +636,19 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq openjdk-21-jdk-headless zip unzip >/dev/null
           fi
-          if [[ -z "${ANDROID_HOME:-}" || ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
-            export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
-            if [[ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
-              export ANDROID_HOME="$HOME/android-sdk"
+          # Always install SDK components into user-writable ~/android-sdk so actions/cache restores cleanly.
+          export ANDROID_HOME="$HOME/android-sdk"
+          export ANDROID_SDK_ROOT="$HOME/android-sdk"
+          export ANDROID_NDK_ROOT="$HOME/android-sdk/ndk/27.1.12297006"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$ANDROID_HOME"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            if [[ -x "/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              sdkmanager="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
+            else
               mkdir -p "$ANDROID_HOME/cmdline-tools"
               tmpzip=$(mktemp)
               curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$tmpzip"
@@ -568,18 +657,15 @@ jobs:
               rm -rf "$ANDROID_HOME/cmdline-tools/latest"
               mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
             fi
-            echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-            echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           fi
           missing=()
           [[ -f "$ANDROID_HOME/cmdline-tools/22.0/lib/build-system/manifest-merger/tools.manifest-merger.jar" ]] || missing+=("cmdline-tools;22.0")
           [[ -d "$ANDROID_HOME/platforms/android-37.0" ]] || missing+=("platforms;android-37.0")
           [[ -d "$ANDROID_HOME/build-tools/37.0.0" ]] || missing+=("build-tools;37.0.0")
-          ndk="${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk/27.1.12297006}"
-          [[ -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]] || missing+=("ndk;27.1.12297006")
+          [[ -x "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]] || missing+=("ndk;27.1.12297006")
           if (( ${#missing[@]} )); then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "${missing[@]}"
+            yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" "${missing[@]}"
           fi
       - name: Select Xcode
         if: runner.os == 'macOS'
@@ -665,7 +751,7 @@ jobs:
                 alias=$(keytool -J-Duser.language=en -list -v -keystore "$store" -storepass:env ONE_ANDROID_KEYSTORE_PASSWORD \
                   | awk '/^Alias name: /{a=substr($0,13)} /^Entry type: PrivateKeyEntry$/{print a}')
                 [[ $(printf '%s\n' "$alias" | grep -c .) -eq 1 ]] || {
-                  echo "::error::Set ONE_ANDROID_KEY_ALIAS to choose a key from the keystore."
+                  echo "::error::Set ANDROID_KEY_ALIAS to choose a key from the keystore."
                   exit 1
                 }
               fi
@@ -761,10 +847,12 @@ jobs:
             ) &
             pid_store=$!
           fi
-          wait "$pid_b2"
+          rc=0
+          wait "$pid_b2" || rc=$?
           if [[ -n "$pid_store" ]]; then
-            wait "$pid_store"
+            wait "$pid_store" || rc=$?
           fi
+          exit "$rc"
       - name: Record per-platform native baseline
         if: github.ref == 'refs/heads/main'
         env:
@@ -782,6 +870,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.web.result == 'success' &&
+      needs.web.outputs.deployed == 'true' &&
       needs.ota.result == 'failure' &&
       needs.plan.outputs.native_fallback != '' &&
       needs.plan.outputs.native_fallback != '[]'
@@ -793,5 +882,5 @@ jobs:
       matrix:
         platform: ${{ fromJSON(needs.plan.outputs.native_fallback || '[]') }}
     runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || (vars.APPLE_RUNNER || 'xcode-27') }}
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps: *native-steps
