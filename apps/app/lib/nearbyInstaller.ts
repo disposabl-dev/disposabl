@@ -8,11 +8,7 @@ export type NearbyDevice = {
   paired: boolean
 }
 
-export type LocalSigningIdentity = {
-  id: string
-  label: string
-  teamId: string
-}
+export type LocalSigningIdentity = { id: string; label: string; teamId: string }
 
 export type NearbyScanResult = {
   devices: NearbyDevice[]
@@ -23,43 +19,35 @@ export type NearbyScanResult = {
   nativeAvailable: boolean
 }
 
-export type NearbyActionResult = {
-  ok: boolean
-  step: string
-  message: string
+export type NearbyActionResult = { ok: boolean; step: string; message: string }
+
+const EMPTY_SCAN: NearbyScanResult = {
+  devices: [],
+  identities: [],
+  hasDevicectl: false,
+  hasAdb: false,
+  provisioningCount: 0,
+  nativeAvailable: false,
 }
 
-export async function scanNearbyDevices(): Promise<NearbyScanResult> {
-  return {
-    devices: [],
-    identities: [],
-    hasDevicectl: false,
-    hasAdb: false,
-    provisioningCount: 0,
-    nativeAvailable: false,
-  }
-}
+export const scanNearbyDevices = async (): Promise<NearbyScanResult> => ({ ...EMPTY_SCAN })
 
-export async function installToNearbyDevice(
+export const installToNearbyDevice = async (
   _platform: 'ios' | 'android',
   _deviceId: string,
   _artifactUrl: string,
   _signingIdentity: string,
-): Promise<NearbyActionResult> {
-  return {
-    ok: false,
-    step: 'unsupported',
-    message: 'Open Disposabl on macOS to sign and install directly to nearby devices.',
-  }
-}
+): Promise<NearbyActionResult> => ({
+  ok: false,
+  step: 'unsupported',
+  message: 'Open Disposabl on macOS to sign and install directly to nearby devices.',
+})
 
-export async function pairNearbyAndroidWifi(
+export const pairNearbyAndroidWifi = async (
   _address: string,
   _code: string,
-): Promise<NearbyActionResult> {
-  return {
-    ok: false,
-    step: 'unsupported',
-    message: 'WiFi ADB pairing is available in the Disposabl macOS app.',
-  }
-}
+): Promise<NearbyActionResult> => ({
+  ok: false,
+  step: 'unsupported',
+  message: 'WiFi ADB pairing is available in the Disposabl macOS app.',
+})

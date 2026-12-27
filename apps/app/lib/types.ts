@@ -1,5 +1,4 @@
 export type TabId = 'chat' | 'apps' | 'guides'
-
 export type PlatformKey =
   | 'web'
   | 'android'
@@ -11,9 +10,11 @@ export type PlatformKey =
   | 'sdk'
   | 'claude-plugin'
   | 'codex-plugin'
-
 export type DeploymentStatus = 'pending' | 'building' | 'success' | 'error' | 'skipped' | 'failed'
 export type DeploymentType = 'ota' | 'native'
+export type AppVisibility = 'private' | 'unlisted' | 'public'
+export type AppMemberRole = 'read' | 'write'
+export type AppAccessLevel = 'owner' | 'write' | 'read'
 
 export type AppDeployment = {
   _id: string
@@ -26,18 +27,6 @@ export type AppDeployment = {
   errorMessage?: string
   updatedAt: number
   artifacts?: Array<{ fileId: string; name: string; url?: string }>
-}
-
-export type AppVisibility = 'private' | 'unlisted' | 'public'
-export type AppMemberRole = 'read' | 'write'
-export type AppAccessLevel = 'owner' | 'write' | 'read'
-
-export type AppMemberItem = {
-  memberId: string
-  appId: string
-  email: string
-  role: AppMemberRole
-  invitedAt: number
 }
 
 export type AppItem = {
@@ -77,21 +66,24 @@ export type AppPreviewVerification = {
   confidenceScore?: number
   mergeTier?: 'auto_merge' | 'auto_fix' | 'human_review'
   verdict?: 'held' | 'broken' | 'needs_human' | 'unverified'
-  checks?: {
-    checkErrors?: number
-    verifyPassed?: number
-    verifyFailed?: number
-    overflows?: number
-    slowFramePct?: number
-    consoleErrors?: number
-    propertyTestsPassed?: number
-    propertyTestsFailed?: number
-    designScore?: number
-    p0Count?: number
-    p1Count?: number
-    assertionsPassed?: number
-    assertionsFailed?: number
-  }
+  checks?: Partial<
+    Record<
+      | 'checkErrors'
+      | 'verifyPassed'
+      | 'verifyFailed'
+      | 'overflows'
+      | 'slowFramePct'
+      | 'consoleErrors'
+      | 'propertyTestsPassed'
+      | 'propertyTestsFailed'
+      | 'designScore'
+      | 'p0Count'
+      | 'p1Count'
+      | 'assertionsPassed'
+      | 'assertionsFailed',
+      number
+    >
+  >
   updatedAt: number
 }
 
@@ -114,7 +106,6 @@ export type ChatAttachmentItem = {
   filename: string
   mediaType?: string
 }
-
 export type ChatToolStep = {
   id?: string
   name: string
@@ -150,14 +141,11 @@ export type ConnectionsState = {
 }
 
 export function formatRelativeTime(timestamp: number): string {
-  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000))
-  if (diffSec < 60) return 'now'
-  const mins = Math.floor(diffSec / 60)
-  if (mins < 60) return `${mins}m`
-  const hrs = Math.floor(mins / 60)
-  if (hrs < 24) return `${hrs}h`
-  const days = Math.floor(hrs / 24)
-  if (days < 30) return `${days}d`
+  const sec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000))
+  if (sec < 60) return 'now'
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`
+  if (sec < 86_400) return `${Math.floor(sec / 3600)}h`
+  if (sec < 2_592_000) return `${Math.floor(sec / 86_400)}d`
   return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
@@ -165,52 +153,35 @@ export function formatDuration(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))
   if (s < 60) return `${s}s`
   const m = Math.floor(s / 60)
-  const rem = s % 60
-  if (m < 60) return `${m}m${rem < 10 ? '0' : ''}${rem}s`
-  const h = Math.floor(m / 60)
-  const remM = m % 60
-  return `${h}h${remM < 10 ? '0' : ''}${remM}m`
+  return m < 60
+    ? `${m}m${String(s % 60).padStart(2, '0')}s`
+    : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`
 }
 
-export function computeElapsedSeconds(startedAt: number, now = Date.now()): number {
-  if (!Number.isFinite(startedAt) || startedAt <= 0) return 1
-  return Math.max(1, Math.floor((now - startedAt) / 1000))
-}
+export const computeElapsedSeconds = (startedAt: number, now = Date.now()) =>
+  Number.isFinite(startedAt) && startedAt > 0
+    ? Math.max(1, Math.floor((now - startedAt) / 1000))
+    : 1
 
 export function appHealth(deployments: AppDeployment[]): 'live' | 'building' | 'error' | 'pending' {
   if (deployments.some((d) => d.status === 'error' || d.status === 'failed')) return 'error'
   if (deployments.some((d) => d.status === 'building' || d.status === 'pending')) return 'building'
-  if (deployments.some((d) => d.status === 'success')) return 'live'
-  return 'pending'
+  return deployments.some((d) => d.status === 'success') ? 'live' : 'pending'
 }
 
-const ACRONYMS: Record<string, string> = {
-  oled: 'OLED',
-  ios: 'iOS',
-  macos: 'macOS',
-  api: 'API',
-  mcp: 'MCP',
-  qr: 'QR',
-  ui: 'UI',
-  ux: 'UX',
-  ai: 'AI',
-  ota: 'OTA',
-  usb: 'USB',
-  wifi: 'WiFi',
-}
+const ACRONYMS = Object.fromEntries(
+  'OLED iOS macOS API MCP QR UI UX AI OTA USB WiFi'.split(' ').map((w) => [w.toLowerCase(), w]),
+)
 
 export function humanizePreviewSlug(slug: string): string {
   const cleaned = slug
     .replace(/^pr-?\d+-?/i, '')
     .replace(/[-_]+/g, ' ')
     .trim()
-  if (!cleaned) return slug
   return cleaned
-    .split(/\s+/)
-    .map((word) => {
-      const special = ACRONYMS[word.toLowerCase()]
-      if (special) return special
-      return word.charAt(0).toUpperCase() + word.slice(1)
-    })
-    .join(' ')
+    ? cleaned
+        .split(/\s+/)
+        .map((w) => ACRONYMS[w.toLowerCase()] ?? w[0]!.toUpperCase() + w.slice(1))
+        .join(' ')
+    : slug
 }

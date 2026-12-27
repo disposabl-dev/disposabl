@@ -1,5 +1,5 @@
-import type { DictationPhase } from '../../lib/useDictation'
 import { cn } from '@disposabl/kit/client/ui/utils'
+import type { DictationPhase } from '../../lib/useDictation'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 
@@ -17,8 +17,6 @@ export function DictationButton({
   onPress: () => void
 }) {
   const active = phase !== 'idle'
-  const busy = phase === 'requesting' || phase === 'finishing'
-
   return (
     <button
       type="button"
@@ -35,7 +33,7 @@ export function DictationButton({
       )}
       aria-label={active ? 'Stop dictation' : 'Dictate message'}
       aria-pressed={active}
-      disabled={disabled || busy}
+      disabled={disabled || phase === 'requesting' || phase === 'finishing'}
       onClick={onPress}
       style={size !== 38 ? { width: size, height: size } : undefined}
     >

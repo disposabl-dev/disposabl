@@ -12,9 +12,6 @@ import {
   type ProvidersConfig,
 } from '@disposabl/kit/client/auth/hooks'
 import type { FeedbackApi } from '@disposabl/kit/client/feedback'
-import { useState } from 'react'
-import { project } from '../../lib/features'
-import { DisposablMark } from '../design/Brand'
 import { FeedbackForm } from '@disposabl/kit/client/feedback/ui'
 import {
   Button,
@@ -27,92 +24,13 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@disposabl/kit/client/ui'
+import { useState } from 'react'
+import { project } from '../../lib/features'
+import { DisposablMark } from '../design/Brand'
 import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
 import { AccountPanel, ConnectedAuthForm, DesktopSignInPanel } from './AuthForm'
 
-function MobileLegalAgreement({ site }: { site?: string }) {
-  const legal = useExternalLegal(site)
-  return (
-    <div className="flex flex-col items-center gap-1 pt-1 text-center text-xs text-muted-foreground">
-      {legal.error && (
-        <span role="alert" className="text-destructive">
-          {legal.error}
-        </span>
-      )}
-      <span>By continuing, you agree to our</span>
-      <div className="flex flex-wrap items-center justify-center gap-1.5">
-        <Button
-          variant="link"
-          size="sm"
-          className="min-h-11 px-1.5 text-xs"
-          disabled={!legal.canOpen}
-          onClick={legal.openPrivacy}
-        >
-          Privacy Policy
-        </Button>
-        <span>and</span>
-        <Button
-          variant="link"
-          size="sm"
-          className="min-h-11 px-1.5 text-xs"
-          disabled={!legal.canOpen}
-          onClick={legal.openTerms}
-        >
-          Terms of Use
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function MobileAuthBody({
-  api,
-  loading,
-  providers,
-  site,
-  initialFlow,
-  onClearInitialFlow,
-}: {
-  api: EmailAuthApi
-  loading: boolean
-  providers?: ProvidersConfig
-  site?: string
-  initialFlow?: { flow: EmailFlowKind; code: string } | null
-  onClearInitialFlow?: () => void
-}) {
-  const [mode, setMode] = useState<Mode>('sign-in')
-  const social = useMobileSocialAuth(api as unknown as AuthApi, providers)
-
-  return (
-    <ConnectedAuthForm
-      api={api}
-      mode={mode}
-      onMode={setMode}
-      isNative
-      initialFlow={initialFlow}
-      onClearInitialFlow={onClearInitialFlow}
-      waiting={loading || providers === undefined}
-      unavailable={providers?.enabled === false ? 'Sign-in is unavailable.' : undefined}
-      social={social}
-      footer={<MobileLegalAgreement site={site} />}
-    />
-  )
-}
-
-export function NativeAuthDialog({
-  open,
-  onOpenChange,
-  api,
-  isMobile,
-  signedIn,
-  loading,
-  providers,
-  site,
-  scheme,
-  feedback,
-  initialFlow,
-  onClearInitialFlow,
-}: {
+type DialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   api: EmailAuthApi
@@ -125,106 +43,133 @@ export function NativeAuthDialog({
   feedback?: FeedbackApi
   initialFlow?: { flow: EmailFlowKind; code: string } | null
   onClearInitialFlow?: () => void
-}) {
+}
+
+function MobileAuthBody(
+  p: Pick<
+    DialogProps,
+    'api' | 'loading' | 'providers' | 'site' | 'initialFlow' | 'onClearInitialFlow'
+  >,
+) {
+  const [mode, setMode] = useState<Mode>('sign-in')
+  const social = useMobileSocialAuth(p.api as unknown as AuthApi, p.providers)
+  const legal = useExternalLegal(p.site)
+  return (
+    <ConnectedAuthForm
+      api={p.api}
+      mode={mode}
+      onMode={setMode}
+      isNative
+      initialFlow={p.initialFlow}
+      onClearInitialFlow={p.onClearInitialFlow}
+      waiting={p.loading || p.providers === undefined}
+      unavailable={p.providers?.enabled === false ? 'Sign-in is unavailable.' : undefined}
+      social={social}
+      footer={
+        <div className="flex flex-col items-center gap-1 pt-1 text-center text-xs text-muted-foreground">
+          {legal.error && (
+            <span role="alert" className="text-destructive">
+              {legal.error}
+            </span>
+          )}
+          <span>By continuing, you agree to our</span>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <Button
+              variant="link"
+              size="sm"
+              className="min-h-11 px-1.5 text-xs"
+              disabled={!legal.canOpen}
+              onClick={legal.openPrivacy}
+            >
+              Privacy Policy
+            </Button>
+            <span>and</span>
+            <Button
+              variant="link"
+              size="sm"
+              className="min-h-11 px-1.5 text-xs"
+              disabled={!legal.canOpen}
+              onClick={legal.openTerms}
+            >
+              Terms of Use
+            </Button>
+          </div>
+        </div>
+      }
+    />
+  )
+}
+
+export function NativeAuthDialog(p: DialogProps) {
   const [reporting, setReporting] = useState(false)
   const { action, dismiss } = useDialogClose(() => {
     setReporting(false)
-    onClearInitialFlow?.()
-    onOpenChange(false)
+    p.onClearInitialFlow?.()
+    p.onOpenChange(false)
   })
-  const showAccount = signedIn && !loading && !initialFlow
+  const showAccount = p.signedIn && !p.loading && !p.initialFlow
   const title =
-    reporting && feedback
+    reporting && p.feedback
       ? 'Report a bug or feedback'
       : showAccount
         ? 'Your account'
-        : isMobile
-          ? `Continue to ${project.name}`
-          : `Sign in to ${project.name}`
+        : `${p.isMobile ? 'Continue' : 'Sign in'} to ${project.name}`
+  const onToggle = (next: boolean) => (next ? p.onOpenChange(true) : dismiss())
 
-  const body = open ? (
+  const body = p.open ? (
     <CancelAction.Provider value={action}>
       <div className="flex flex-col gap-4">
         <div className="flex justify-center">
           <DisposablMark size={38} />
         </div>
         {showAccount ? (
-          reporting && feedback ? (
-            <FeedbackForm api={feedback} onClose={() => setReporting(false)} />
+          reporting && p.feedback ? (
+            <FeedbackForm api={p.feedback} onClose={() => setReporting(false)} />
           ) : (
             <AccountPanel
-              api={api}
-              desktop={!isMobile}
-              onFeedback={!isMobile && feedback ? () => setReporting(true) : undefined}
-              onSignedOut={() => onOpenChange(false)}
+              api={p.api}
+              desktop={!p.isMobile}
+              onFeedback={!p.isMobile && p.feedback ? () => setReporting(true) : undefined}
+              onSignedOut={() => p.onOpenChange(false)}
             />
           )
-        ) : isMobile ? (
-          <MobileAuthBody
-            api={api}
-            loading={loading}
-            providers={providers}
-            site={site}
-            initialFlow={initialFlow}
-            onClearInitialFlow={onClearInitialFlow}
-          />
+        ) : p.isMobile ? (
+          <MobileAuthBody {...p} />
         ) : (
-          <DesktopSignInPanel api={api} loading={loading} config={providers} />
+          <DesktopSignInPanel api={p.api} loading={p.loading} config={p.providers} />
         )}
       </div>
     </CancelAction.Provider>
   ) : null
 
-  if (isMobile) {
-    return (
-      <Sheet
-        open={open}
-        onOpenChange={(next) => {
-          if (next) onOpenChange(true)
-          else dismiss()
-        }}
-      >
-        <SheetContent
-          showCloseButton={false}
-          className={
-            scheme === 'dark'
-              ? 'mobile-dark scheme-dark'
-              : scheme === 'light'
-                ? 'mobile-light scheme-light'
-                : ''
-          }
-        >
-          <div className="flex items-center justify-between gap-2">
-            <ModalCloseSpacer />
-            <SheetHeader className="flex-1 items-center pr-0 text-center">
-              <SheetTitle>{title}</SheetTitle>
-            </SheetHeader>
-            <ModalClose onClose={dismiss} label="Close" />
-          </div>
-          {body}
-        </SheetContent>
-      </Sheet>
-    )
-  }
+  const Header = p.isMobile ? SheetHeader : DialogHeader
+  const Title = p.isMobile ? SheetTitle : DialogTitle
+  const chrome = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <ModalCloseSpacer />
+        <Header className="flex-1 items-center pr-0 text-center">
+          <Title>{title}</Title>
+        </Header>
+        <ModalClose onClose={dismiss} label="Close" />
+      </div>
+      {body}
+    </>
+  )
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) onOpenChange(true)
-        else dismiss()
-      }}
-      presentation="adaptive"
-    >
+  return p.isMobile ? (
+    <Sheet open={p.open} onOpenChange={onToggle}>
+      <SheetContent
+        showCloseButton={false}
+        className={p.scheme ? `mobile-${p.scheme} scheme-${p.scheme}` : ''}
+      >
+        {chrome}
+      </SheetContent>
+    </Sheet>
+  ) : (
+    <Dialog open={p.open} onOpenChange={onToggle} presentation="adaptive">
       <DialogContent showCloseButton={false} className="ds-desktop-surface">
-        <div className="flex items-center justify-between gap-2">
-          <ModalCloseSpacer />
-          <DialogHeader className="flex-1 items-center pr-0 text-center">
-            <DialogTitle>{title}</DialogTitle>
-          </DialogHeader>
-          <ModalClose onClose={dismiss} label="Close" />
-        </div>
-        {body}
+        {chrome}
       </DialogContent>
     </Dialog>
   )

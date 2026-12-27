@@ -52,28 +52,22 @@ export type DomainSearchResponse = {
   results: DomainSearchOption[]
 }
 
-export const CLOUDFLARE_BUY_URL = 'https://dash.cloudflare.com/?to=/:account/domains/register'
+export const formatDomainPrice = (cents: number | null) =>
+  cents === null || !Number.isFinite(cents)
+    ? 'Price at Cloudflare'
+    : `$${(cents / 100).toFixed(2)}/yr`
 
-export function formatDomainPrice(cents: number | null): string {
-  if (cents === null || !Number.isFinite(cents)) return 'Price at Cloudflare'
-  return `$${(cents / 100).toFixed(2)}/yr`
-}
-
-export function domainStatusMeta(status: DomainStatus): {
-  label: string
-  tone: 'emerald' | 'amber'
-} {
-  return status === 'verified'
+export const domainStatusMeta = (
+  status: DomainStatus,
+): { label: string; tone: 'emerald' | 'amber' } =>
+  status === 'verified'
     ? { label: 'Verified', tone: 'emerald' }
     : { label: 'Unverified', tone: 'amber' }
-}
 
-export function getDemoDomainsPayload(appId: string, appSlug: string): AppDomainsListPayload {
-  return {
-    appId,
-    appSlug,
-    defaultUrl: `https://${appSlug}.disposabl.xyz`,
-    convexConnected: true,
-    domains: [],
-  }
-}
+export const getDemoDomainsPayload = (appId: string, appSlug: string): AppDomainsListPayload => ({
+  appId,
+  appSlug,
+  defaultUrl: `https://${appSlug}.disposabl.xyz`,
+  convexConnected: true,
+  domains: [],
+})

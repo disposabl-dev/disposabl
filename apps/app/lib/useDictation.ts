@@ -5,45 +5,30 @@ import { useDictationEscape } from './useDictationEscape'
 
 export type DictationPhase = 'idle' | 'requesting' | 'listening' | 'finishing'
 
-type SpeechSessionHandle = ReturnType<typeof One.Speech.start>
+type SpeechHandle = ReturnType<typeof One.Speech.start>
 type DraftUpdater = (next: string | ((prev: string) => string)) => void
 
-const FINISHING_TIMEOUT_MS = 2500
+const DENIED: Record<string, string> = {
+  web: 'Allow microphone access in your browser settings to dictate.',
+  android: 'Allow microphone access in Android settings to dictate.',
+  macos: 'Allow microphone and speech recognition in System Settings to dictate.',
+}
+const deniedMsg = () =>
+  DENIED[One.platform] ?? 'Allow microphone and speech recognition access in Settings to dictate.'
 
-function isSpeechAvailable(): boolean {
-  try {
-    return typeof One.Speech?.isAvailable === 'function' && Boolean(One.Speech.isAvailable())
-  } catch {
-    return false
-  }
+const SPEECH_ERRORS: Record<string, string> = {
+  network: 'Check your connection and try dictating again.',
+  'audio-capture': 'Microphone unavailable. Close other recording apps and try again.',
+  busy: 'Microphone unavailable. Close other recording apps and try again.',
+  'language-not-supported': 'Voice dictation isn’t supported for this device language.',
+  interrupted: 'Dictation was interrupted. Try again.',
 }
 
-function deniedMessage(): string {
-  switch (One.platform) {
-    case 'web':
-      return 'Allow microphone access in your browser settings to dictate.'
-    case 'android':
-      return 'Allow microphone access in Android settings to dictate.'
-    case 'macos':
-      return 'Allow microphone and speech recognition in System Settings to dictate.'
-    default:
-      return 'Allow microphone and speech recognition access in Settings to dictate.'
-  }
-}
-
-function unavailableMessage(): string {
-  if (One.platform === 'web') {
-    return 'Voice dictation isn’t supported in this browser. Try Chrome, Edge, or Safari, or type your message.'
-  }
-  return 'Voice dictation is unavailable on this device. You can still type your message.'
-}
-
-function startFailureMessage(err: unknown): string {
+function startError(err: unknown): string {
   const name = err instanceof Error ? err.name : ''
   const msg = err instanceof Error ? err.message : ''
-  if (/NotAllowedError|PermissionDenied/i.test(name) || /not-allowed|permission/i.test(msg)) {
-    return deniedMessage()
-  }
+  if (/NotAllowedError|PermissionDenied/i.test(name) || /not-allowed|permission/i.test(msg))
+    return deniedMsg()
   if (/NotFoundError|DevicesNotFound|NotReadableError|TrackStartError/i.test(name)) {
     return 'Microphone unavailable. Check your microphone and try again.'
   }
@@ -52,130 +37,102 @@ function startFailureMessage(err: unknown): string {
 
 export function joinSpeech(draft: string, text: string): string {
   const clean = text.trim()
-  if (!clean) return draft
-  return draft + (draft && !/\s$/.test(draft) ? ' ' : '') + clean
+  return clean ? draft + (draft && !/\s$/.test(draft) ? ' ' : '') + clean : draft
 }
 
-// One.Speech sends the full transcript on every event. Keep it separate from the
-// draft until dictation finishes so Cancel never overwrites existing text.
 export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boolean }) {
   const enabled = options?.enabled ?? true
   const [phase, setPhaseState] = useState<DictationPhase>('idle')
   const [transcript, setTranscript] = useState('')
   const [error, setError] = useState('')
   const phaseRef = useRef<DictationPhase>('idle')
-  const sessionRef = useRef<SpeechSessionHandle | null>(null)
-  const generationRef = useRef(0)
+  const sessionRef = useRef<SpeechHandle | null>(null)
+  const genRef = useRef(0)
   const latestRef = useRef('')
-  const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const setPhase = useCallback((next: DictationPhase) => {
     phaseRef.current = next
     setPhaseState(next)
   }, [])
 
-  const clearFinishTimer = useCallback(() => {
-    if (finishTimerRef.current !== null) {
-      clearTimeout(finishTimerRef.current)
-      finishTimerRef.current = null
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
     }
   }, [])
 
+  const reset = useCallback(
+    (haptic: boolean) => {
+      const captured = latestRef.current.trim()
+      if (sessionRef.current || captured || phaseRef.current !== 'idle') {
+        clearTimer()
+        genRef.current += 1
+        sessionRef.current?.abort()
+        sessionRef.current = null
+        latestRef.current = ''
+        setTranscript('')
+        setPhase('idle')
+        if (haptic) hapticSelection()
+      }
+      return captured
+    },
+    [clearTimer, setPhase],
+  )
+
   const cancel = useCallback(() => {
-    const wasActive =
-      sessionRef.current !== null || latestRef.current !== '' || phaseRef.current !== 'idle'
-    clearFinishTimer()
-    generationRef.current += 1
-    sessionRef.current?.abort()
-    sessionRef.current = null
-    latestRef.current = ''
-    setTranscript('')
-    setPhase('idle')
-    if (wasActive) hapticSelection()
-  }, [clearFinishTimer, setPhase])
-
-  // Synchronously abort an active session and return any captured speech so
-  // tapping Send while dictating submits the spoken text in one tap.
-  const flush = useCallback((): string => {
-    const captured = latestRef.current.trim()
-    if (sessionRef.current || phaseRef.current !== 'idle') {
-      clearFinishTimer()
-      generationRef.current += 1
-      sessionRef.current?.abort()
-      sessionRef.current = null
-      latestRef.current = ''
-      setTranscript('')
-      setPhase('idle')
-    }
-    return captured
-  }, [clearFinishTimer, setPhase])
-
+    reset(true)
+  }, [reset])
+  const flush = useCallback(() => reset(false), [reset])
   useDictationEscape(phase !== 'idle', cancel)
 
   useEffect(() => {
-    if (!enabled) {
-      cancel()
-      return
-    }
-    const unsubscribe =
+    if (!enabled) return cancel()
+    const unsub =
       typeof One.AppState?.subscribe === 'function'
-        ? One.AppState.subscribe((state) => {
-            // Only cancel an active recording session on backgrounding — never cancel
-            // while awaiting the OS permission prompt (Android's permission dialog
-            // briefly backgrounds the host activity before resolving).
-            if (state === 'background' && sessionRef.current) cancel()
-          })
+        ? One.AppState.subscribe((s) => s === 'background' && sessionRef.current && cancel())
         : () => {}
     return () => {
-      unsubscribe()
-      clearFinishTimer()
-      generationRef.current += 1
+      unsub()
+      clearTimer()
+      genRef.current += 1
       sessionRef.current?.abort()
       sessionRef.current = null
       latestRef.current = ''
       phaseRef.current = 'idle'
     }
-  }, [enabled, cancel, clearFinishTimer])
+  }, [enabled, cancel, clearTimer])
 
-  const finalizeSession = useCallback(
-    (finalTranscript: string, errCode?: string) => {
-      clearFinishTimer()
-      generationRef.current += 1
+  const finalize = useCallback(
+    (finalText: string, errCode?: string) => {
+      clearTimer()
+      genRef.current += 1
       sessionRef.current = null
-      const text = (finalTranscript || latestRef.current).trim()
+      const text = (finalText || latestRef.current).trim()
       latestRef.current = ''
       setTranscript('')
       setPhase('idle')
-
       if (text) {
-        setDraft((draft) => joinSpeech(draft, text))
+        setDraft((d) => joinSpeech(d, text))
         hapticNotification('success')
       }
-
       if (errCode && errCode !== 'aborted') {
         if (errCode === 'no-speech') {
           if (!text) setError('No speech detected. Try again.')
           return
         }
         hapticNotification('warning')
-        if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
-          setError(deniedMessage())
-        } else if (errCode === 'network') {
-          setError('Check your connection and try dictating again.')
-        } else if (errCode === 'audio-capture' || errCode === 'busy') {
-          setError('Microphone unavailable. Close other recording apps and try again.')
-        } else if (errCode === 'language-not-supported') {
-          setError('Voice dictation isn’t supported for this device language.')
-        } else if (errCode === 'interrupted') {
-          setError('Dictation was interrupted. Try again.')
-        } else {
-          setError('Dictation stopped. Try again or type your message.')
-        }
+        setError(
+          errCode === 'not-allowed' || errCode === 'service-not-allowed'
+            ? deniedMsg()
+            : (SPEECH_ERRORS[errCode] ?? 'Dictation stopped. Try again or type your message.'),
+        )
       } else if (!text && errCode !== 'aborted') {
         setError('No speech detected. Try again.')
       }
     },
-    [clearFinishTimer, setDraft, setPhase],
+    [clearTimer, setDraft, setPhase],
   )
 
   const toggle = useCallback(async () => {
@@ -183,105 +140,86 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
       if (phaseRef.current === 'finishing') return
       hapticSelection()
       setPhase('finishing')
-      const stopId = generationRef.current
-      clearFinishTimer()
-      finishTimerRef.current = setTimeout(() => {
-        if (generationRef.current !== stopId || phaseRef.current !== 'finishing') return
+      const stopId = genRef.current
+      clearTimer()
+      timerRef.current = setTimeout(() => {
+        if (genRef.current !== stopId || phaseRef.current !== 'finishing') return
         sessionRef.current?.abort()
-        finalizeSession(latestRef.current)
-      }, FINISHING_TIMEOUT_MS)
+        finalize(latestRef.current)
+      }, 2500)
       sessionRef.current.stop()
       return
     }
     if (phaseRef.current !== 'idle') return
 
-    const id = ++generationRef.current
+    const id = ++genRef.current
     setError('')
     latestRef.current = ''
     setTranscript('')
 
     try {
-      if (!isSpeechAvailable()) {
+      let available = false
+      try {
+        available =
+          typeof One.Speech?.isAvailable === 'function' && Boolean(One.Speech.isAvailable())
+      } catch {}
+      if (!available) {
         hapticNotification('warning')
-        setError(unavailableMessage())
+        setError(
+          One.platform === 'web'
+            ? 'Voice dictation isn’t supported in this browser. Try Chrome, Edge, or Safari, or type your message.'
+            : 'Voice dictation is unavailable on this device. You can still type your message.',
+        )
         return
       }
-
       setPhase('requesting')
-      // Check existing permissions first so already-granted sessions skip
-      // redundant prompts and avoid Web getUserMedia open/close contention.
-      let permissions =
+      let perms =
         typeof One.Speech.getPermissions === 'function'
           ? await One.Speech.getPermissions().catch(() => null)
           : null
-      if (generationRef.current !== id) return
-      if (!permissions?.granted) {
-        permissions = await One.Speech.requestPermissions()
-        if (generationRef.current !== id) return
+      if (genRef.current !== id) return
+      if (!perms?.granted) {
+        perms = await One.Speech.requestPermissions()
+        if (genRef.current !== id) return
       }
-
-      if (!permissions.granted) {
+      if (!perms.granted) {
         hapticNotification('warning')
-        setError(
-          permissions.restricted
-            ? 'Voice dictation is restricted on this device.'
-            : deniedMessage(),
-        )
+        setError(perms.restricted ? 'Voice dictation is restricted on this device.' : deniedMsg())
         setPhase('idle')
         return
       }
-
-      let startedHapticFired = false
+      let hapticFired = false
       const markListening = () => {
         if (phaseRef.current === 'finishing') return
-        if (!startedHapticFired) {
-          startedHapticFired = true
+        if (!hapticFired) {
+          hapticFired = true
           hapticImpact('light')
         }
         if (phaseRef.current !== 'listening') setPhase('listening')
       }
-
-      const handle = One.Speech.start({}, (event) => {
-        if (generationRef.current !== id) return
-
-        if (event.type === 'start' || event.type === 'transcript') {
-          latestRef.current = event.transcript
-          setTranscript(event.transcript)
+      const handle = One.Speech.start({}, (e) => {
+        if (genRef.current !== id) return
+        if (e.type === 'start' || e.type === 'transcript') {
+          latestRef.current = e.transcript
+          setTranscript(e.transcript)
           markListening()
-          return
+        } else {
+          finalize(e.transcript, e.type === 'error' ? (e.error ?? 'unknown') : undefined)
         }
-
-        finalizeSession(
-          event.transcript,
-          event.type === 'error' ? (event.error ?? 'unknown') : undefined,
-        )
       })
-
-      if (generationRef.current === id) {
+      if (genRef.current === id) {
         sessionRef.current = handle
         markListening()
-      } else {
-        handle.abort()
-      }
+      } else handle.abort()
     } catch (err) {
-      if (generationRef.current === id) {
+      if (genRef.current === id) {
         cancel()
         hapticNotification('warning')
-        setError(startFailureMessage(err))
+        setError(startError(err))
       }
     }
-  }, [cancel, clearFinishTimer, finalizeSession, setPhase])
+  }, [cancel, clearTimer, finalize, setPhase])
 
   const dismiss = useCallback(() => setError(''), [])
-
-  return {
-    phase,
-    transcript,
-    error,
-    active: phase !== 'idle',
-    toggle,
-    cancel,
-    flush,
-    dismiss,
-  }
+  return { phase, transcript, error, active: phase !== 'idle', toggle, cancel, flush, dismiss }
 }

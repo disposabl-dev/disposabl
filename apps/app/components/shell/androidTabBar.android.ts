@@ -1,6 +1,7 @@
 import { Android } from 'one/android'
 
-function readDynamicColor(read: () => string | undefined): string | undefined {
+const dyn = (ok: boolean, read: () => string | undefined) => {
+  if (!ok) return undefined
   try {
     return read()
   } catch {
@@ -8,26 +9,14 @@ function readDynamicColor(read: () => string | undefined): string | undefined {
   }
 }
 
-export function getAndroidTabBarColors(
-  scheme: 'light' | 'dark',
-  systemScheme: 'light' | 'dark',
-): {
-  activeTint: string
-  inactiveTint: string
-  background: string
-} {
-  const matchesSystem = scheme === systemScheme
+export function getAndroidTabBarColors(scheme: 'light' | 'dark', systemScheme: 'light' | 'dark') {
+  const same = scheme === systemScheme
+  const dark = scheme === 'dark'
   return {
-    activeTint:
-      (matchesSystem ? readDynamicColor(() => Android.Color.dynamic.onSurface) : undefined) ??
-      (scheme === 'dark' ? '#f8f5ef' : '#101a32'),
+    activeTint: dyn(same, () => Android.Color.dynamic.onSurface) ?? (dark ? '#f8f5ef' : '#101a32'),
     inactiveTint:
-      (matchesSystem
-        ? readDynamicColor(() => Android.Color.dynamic.onSurfaceVariant)
-        : undefined) ?? (scheme === 'dark' ? '#8f96a4' : '#55606e'),
+      dyn(same, () => Android.Color.dynamic.onSurfaceVariant) ?? (dark ? '#8f96a4' : '#55606e'),
     background:
-      (matchesSystem
-        ? readDynamicColor(() => Android.Color.dynamic.surfaceContainer)
-        : undefined) ?? (scheme === 'dark' ? '#1c1d21' : '#efedf1'),
+      dyn(same, () => Android.Color.dynamic.surfaceContainer) ?? (dark ? '#1c1d21' : '#efedf1'),
   }
 }

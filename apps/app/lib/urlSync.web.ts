@@ -1,8 +1,16 @@
 import type { TabId } from './types'
-import type { AppSection, InstallQueryTarget } from './urlSync'
+import type { AppSection, InitialRoute, InstallQueryTarget } from './urlSync'
 
 const VALID_TABS = new Set<TabId>(['chat', 'apps', 'guides'])
 const DRAFT_KEY = 'disposabl.pending_prompt.v1'
+const DEFAULT_ROUTE: InitialRoute = {
+  tab: 'chat',
+  hasExplicitTab: false,
+  appSlug: null,
+  appSection: 'details',
+  installTarget: null,
+  demoRequested: false,
+}
 
 export function appShareUrl(appId: string): string {
   const origin =
@@ -13,13 +21,12 @@ export function appShareUrl(appId: string): string {
 }
 
 export function extractAppIdFromPath(pathname: string): string | null {
-  const clean = pathname.replace(/\/+$/, '') || '/'
-  const match = /^\/apps\/([^/]+)(?:\/settings)?$/i.exec(clean)
-  if (!match?.[1]) return null
+  const m = /^\/apps\/([^/]+)(?:\/settings)?$/i.exec(pathname.replace(/\/+$/, '') || '/')
+  if (!m?.[1]) return null
   try {
-    return decodeURIComponent(match[1])
+    return decodeURIComponent(m[1])
   } catch {
-    return match[1]
+    return m[1]
   }
 }
 
@@ -32,79 +39,40 @@ export function isEmbeddedFrame(): boolean {
   }
 }
 
-export function readInitialRoute(): {
-  tab: TabId
-  hasExplicitTab: boolean
-  appSlug: string | null
-  appSection: AppSection
-  installTarget: InstallQueryTarget | null
-  demoRequested: boolean
-} {
-  if (typeof window === 'undefined') {
-    return {
-      tab: 'chat',
-      hasExplicitTab: false,
-      appSlug: null,
-      appSection: 'details',
-      installTarget: null,
-      demoRequested: false,
-    }
-  }
+export function readInitialRoute(): InitialRoute {
+  if (typeof window === 'undefined') return { ...DEFAULT_ROUTE }
   try {
     const pathname = window.location.pathname.replace(/\/+$/, '') || '/'
     const params = new URLSearchParams(window.location.search)
     const demoRequested = params.get('demo') === '1' || params.get('demo') === 'true'
-
-    const settingsMatch = /^\/apps\/([^/]+)\/settings$/i.exec(pathname)
-    if (settingsMatch?.[1]) {
+    const appMatch = /^\/apps\/([^/]+)(\/settings)?$/i.exec(pathname)
+    if (appMatch?.[1]) {
       return {
         tab: 'apps',
         hasExplicitTab: true,
-        appSlug: decodeURIComponent(settingsMatch[1]),
-        appSection: 'settings',
+        appSlug: decodeURIComponent(appMatch[1]),
+        appSection: appMatch[2] ? 'settings' : 'details',
         installTarget: null,
         demoRequested,
       }
     }
-
-    const detailMatch = /^\/apps\/([^/]+)$/i.exec(pathname)
-    if (detailMatch?.[1]) {
-      return {
-        tab: 'apps',
-        hasExplicitTab: true,
-        appSlug: decodeURIComponent(detailMatch[1]),
-        appSection: 'details',
-        installTarget: null,
-        demoRequested,
-      }
-    }
-
     const rawTab = params.get('tab') as TabId | null
     const hasExplicitTab = Boolean(rawTab && VALID_TABS.has(rawTab))
-    const tab = hasExplicitTab ? (rawTab as TabId) : pathname === '/apps' ? 'apps' : 'chat'
     const appSlug = params.get('app') || null
     const rawInstall = params.get('install')
-    const installTarget: InstallQueryTarget | null =
-      rawInstall === 'ios' || rawInstall === 'android' ? rawInstall : null
-    const rawView = params.get('view')
-    const appSection: AppSection = appSlug && rawView === 'settings' ? 'settings' : 'details'
     return {
-      tab,
+      tab: hasExplicitTab ? rawTab! : pathname === '/apps' ? 'apps' : 'chat',
       hasExplicitTab: hasExplicitTab || pathname === '/apps',
       appSlug,
-      appSection,
-      installTarget,
+      appSection: appSlug && params.get('view') === 'settings' ? 'settings' : 'details',
+      installTarget:
+        rawInstall === 'ios' || rawInstall === 'android'
+          ? (rawInstall as InstallQueryTarget)
+          : null,
       demoRequested,
     }
   } catch {
-    return {
-      tab: 'chat',
-      hasExplicitTab: false,
-      appSlug: null,
-      appSection: 'details',
-      installTarget: null,
-      demoRequested: false,
-    }
+    return { ...DEFAULT_ROUTE }
   }
 }
 
@@ -113,41 +81,25 @@ export function syncRouteUrl(tab: TabId, appSlug: string | null, section: AppSec
   try {
     const url = new URL(window.location.href)
     const preserveDemo = url.searchParams.get('demo') === '1'
-
     if (tab === 'apps' && appSlug) {
-      const encoded = encodeURIComponent(appSlug)
-      const targetPath = section === 'settings' ? `/apps/${encoded}/settings` : `/apps/${encoded}`
-      const next = new URL(targetPath, url.origin)
+      const next = new URL(
+        `/apps/${encodeURIComponent(appSlug)}${section === 'settings' ? '/settings' : ''}`,
+        url.origin,
+      )
       if (preserveDemo) next.searchParams.set('demo', '1')
-      const targetHref = next.pathname + next.search
-      if (url.pathname + url.search !== targetHref) {
-        window.history.pushState(null, '', targetHref)
-      }
+      const href = next.pathname + next.search
+      if (url.pathname + url.search !== href) window.history.pushState(null, '', href)
       return
     }
-
-    const isManagedPath =
-      url.pathname === '/' ||
-      url.pathname === '/apps' ||
-      url.pathname === '/guides' ||
-      /^\/apps\/[^/]+(?:\/settings)?$/i.test(url.pathname)
-    if (!isManagedPath) return
-
-    const nextPath = tab === 'apps' ? '/apps' : tab === 'guides' ? '/guides' : '/'
-    const next = new URL(nextPath, url.origin)
+    if (!/^\/(?:$|apps(?:\/[^/]+(?:\/settings)?)?$|guides$)/i.test(url.pathname)) return
+    const next = new URL(tab === 'chat' ? '/' : `/${tab}`, url.origin)
     if (preserveDemo) next.searchParams.set('demo', '1')
-    const targetHref = next.pathname + next.search + url.hash
-    if (url.pathname + url.search + url.hash !== targetHref) {
-      window.history.replaceState(null, '', targetHref)
-    }
-  } catch {
-    // Ignore history API errors in sandboxed iframes.
-  }
+    const href = next.pathname + next.search + url.hash
+    if (url.pathname + url.search + url.hash !== href) window.history.replaceState(null, '', href)
+  } catch {}
 }
 
-export function subscribeRoutePop(
-  handler: (route: ReturnType<typeof readInitialRoute>) => void,
-): () => void {
+export function subscribeRoutePop(handler: (route: InitialRoute) => void): () => void {
   if (typeof window === 'undefined') return () => {}
   const listener = () => handler(readInitialRoute())
   window.addEventListener('popstate', listener)
@@ -155,20 +107,17 @@ export function subscribeRoutePop(
 }
 
 export function loadDraftPrompt(): string {
-  if (typeof window === 'undefined') return ''
   try {
-    return window.sessionStorage.getItem(DRAFT_KEY) ?? ''
+    return typeof window !== 'undefined' ? (window.sessionStorage.getItem(DRAFT_KEY) ?? '') : ''
   } catch {
     return ''
   }
 }
 
 export function saveDraftPrompt(text: string) {
-  if (typeof window === 'undefined') return
   try {
+    if (typeof window === 'undefined') return
     if (text.trim()) window.sessionStorage.setItem(DRAFT_KEY, text)
     else window.sessionStorage.removeItem(DRAFT_KEY)
-  } catch {
-    // Ignore private browsing quota errors.
-  }
+  } catch {}
 }

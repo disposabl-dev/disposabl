@@ -10,14 +10,16 @@ export type {
 
 export async function scanNearbyDevices(): Promise<NearbyScanResult> {
   try {
-    const raw = await NearbyInstaller.scanDevices()
-    const parsed = JSON.parse(raw) as Omit<NearbyScanResult, 'nativeAvailable'>
+    const p = JSON.parse(await NearbyInstaller.scanDevices()) as Omit<
+      NearbyScanResult,
+      'nativeAvailable'
+    >
     return {
-      devices: Array.isArray(parsed.devices) ? parsed.devices : [],
-      identities: Array.isArray(parsed.identities) ? parsed.identities : [],
-      hasDevicectl: Boolean(parsed.hasDevicectl),
-      hasAdb: Boolean(parsed.hasAdb),
-      provisioningCount: Number(parsed.provisioningCount) || 0,
+      devices: Array.isArray(p.devices) ? p.devices : [],
+      identities: Array.isArray(p.identities) ? p.identities : [],
+      hasDevicectl: Boolean(p.hasDevicectl),
+      hasAdb: Boolean(p.hasAdb),
+      provisioningCount: Number(p.provisioningCount) || 0,
       nativeAvailable: true,
     }
   } catch {
@@ -32,41 +34,27 @@ export async function scanNearbyDevices(): Promise<NearbyScanResult> {
   }
 }
 
-export async function installToNearbyDevice(
+async function runAction(
+  step: string,
+  fallback: string,
+  fn: () => Promise<string>,
+): Promise<NearbyActionResult> {
+  try {
+    return JSON.parse(await fn()) as NearbyActionResult
+  } catch (err) {
+    return { ok: false, step, message: err instanceof Error ? err.message : fallback }
+  }
+}
+
+export const installToNearbyDevice = (
   platform: 'ios' | 'android',
   deviceId: string,
   artifactUrl: string,
   signingIdentity: string,
-): Promise<NearbyActionResult> {
-  try {
-    const raw = await NearbyInstaller.installToDevice(
-      platform,
-      deviceId,
-      artifactUrl,
-      signingIdentity,
-    )
-    return JSON.parse(raw) as NearbyActionResult
-  } catch (err) {
-    return {
-      ok: false,
-      step: 'install',
-      message: err instanceof Error ? err.message : 'Installation failed.',
-    }
-  }
-}
+) =>
+  runAction('install', 'Installation failed.', () =>
+    NearbyInstaller.installToDevice(platform, deviceId, artifactUrl, signingIdentity),
+  )
 
-export async function pairNearbyAndroidWifi(
-  address: string,
-  code: string,
-): Promise<NearbyActionResult> {
-  try {
-    const raw = await NearbyInstaller.pairAndroidWifi(address, code)
-    return JSON.parse(raw) as NearbyActionResult
-  } catch (err) {
-    return {
-      ok: false,
-      step: 'pair',
-      message: err instanceof Error ? err.message : 'WiFi pairing failed.',
-    }
-  }
-}
+export const pairNearbyAndroidWifi = (address: string, code: string) =>
+  runAction('pair', 'WiFi pairing failed.', () => NearbyInstaller.pairAndroidWifi(address, code))

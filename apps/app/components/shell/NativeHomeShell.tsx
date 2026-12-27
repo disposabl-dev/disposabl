@@ -11,39 +11,90 @@ import {
   useNativeAuthState,
 } from '@disposabl/kit/client/auth/native'
 import type { FeedbackApi } from '@disposabl/kit/client/feedback'
+import { FeedbackDialog } from '@disposabl/kit/client/feedback/ui'
 import { One } from 'one'
 import { SafeArea } from 'one/ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { paymentsEnabled, project } from '../../lib/features'
+import { readStorage, writeStorage } from '../../lib/native'
 import { NativeAuthDialog } from '../auth/NativeAuthDialog'
 import { DisposablMark } from '../design/Brand'
-import { FeedbackDialog } from '@disposabl/kit/client/feedback/ui'
 import { DisposablPaymentsProvider } from '../payments/PaymentsPanel'
 import { MobilePlansSheet, MobileSettingsSheet } from '../settings/MobileSettingsSheet'
 import { DesktopWelcome } from '../welcome/DesktopWelcome'
 import { Welcome } from '../welcome/Welcome'
 import { NativeTabsLayoutShell } from './WorkspaceShell'
 
-function useHapticsPreference() {
-  const [value, setValue] = useState(() => {
-    try {
-      return (One.Storage.getItem('haptics') ?? 'on') === 'on'
-    } catch {
-      return true
-    }
-  })
-
+function useHapticsPref() {
+  const [value, setValue] = useState(() => (readStorage('haptics') ?? 'on') === 'on')
   return [
     value,
     (next: boolean) => {
-      try {
-        One.Storage.setItem('haptics', next ? 'on' : 'off')
-      } catch {
-        // Ignore storage write when simulator omits OneSDK storage.
-      }
+      writeStorage('haptics', next ? 'on' : 'off')
       setValue(next)
     },
   ] as const
+}
+
+const wrapPayments = (enabled: boolean, children: ReactNode) =>
+  enabled ? <DisposablPaymentsProvider enabled>{children}</DisposablPaymentsProvider> : children
+
+function MobileShellChrome(p: {
+  scheme: 'light' | 'dark'
+  haptics: boolean
+  onHapticsChange: (next: boolean) => void
+  ariaHidden?: boolean
+  api?: EmailAuthApi
+  feedback?: FeedbackApi
+  site?: string
+  signedIn?: boolean
+  userLabel?: string
+  onOpenLogin?: () => void
+}) {
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [plansOpen, setPlansOpen] = useState(false)
+  useEffect(() => {
+    if (p.signedIn) setSettingsOpen(false)
+  }, [p.signedIn])
+  const trigger = (fn: () => void) => () => {
+    if (p.haptics) One.Haptics.selection()
+    fn()
+  }
+
+  return (
+    <div
+      aria-hidden={p.ariaHidden}
+      className={`mobile-${p.scheme} scheme-${p.scheme} flex flex-1 flex-col overflow-hidden bg-background text-foreground`}
+    >
+      <NativeTabsLayoutShell
+        onOpenSettings={trigger(() => setSettingsOpen(true))}
+        onOpenLogin={p.onOpenLogin}
+        onOpenPlans={paymentsEnabled ? trigger(() => setPlansOpen(true)) : undefined}
+        signedIn={p.signedIn}
+        userLabel={p.userLabel}
+        scheme={p.scheme}
+      />
+      <MobileSettingsSheet
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        api={p.api}
+        feedback={p.feedback}
+        site={p.site}
+        signedIn={p.signedIn}
+        haptics={p.haptics}
+        onHapticsChange={p.onHapticsChange}
+        onOpenLogin={p.onOpenLogin}
+        onOpenPlans={paymentsEnabled ? () => setPlansOpen(true) : undefined}
+      />
+      <MobilePlansSheet
+        open={plansOpen}
+        onOpenChange={setPlansOpen}
+        signedIn={p.signedIn}
+        site={p.site}
+        onOpenLogin={p.onOpenLogin}
+      />
+    </div>
+  )
 }
 
 function ConnectedNativeHomeShell({
@@ -63,10 +114,8 @@ function ConnectedNativeHomeShell({
     enabled,
   } = useNativeAuthState(authApi)
   const scheme = useAppScheme()
-  const [haptics, setHaptics] = useHapticsPreference()
+  const [haptics, setHaptics] = useHapticsPref()
   const [open, setOpen] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [plansOpen, setPlansOpen] = useState(false)
   const [pendingFlow, setPendingFlow] = useState<{ flow: EmailFlowKind; code: string } | null>(null)
   const [mobileSignedIn, setMobileSignedIn] = useState(signedIn)
   const [closingForAuth, setClosingForAuth] = useState(false)
@@ -74,8 +123,7 @@ function ConnectedNativeHomeShell({
   useEffect(() => {
     if (!isMobilePlatform) return
     const handleUrl = (url: string | null) => {
-      if (!url) return
-      const parsed = parseMobileAuthDeepLink(url, project.scheme)
+      const parsed = url ? parseMobileAuthDeepLink(url, project.scheme) : null
       if (!parsed) return
       setPendingFlow(parsed)
       setOpen(true)
@@ -84,7 +132,7 @@ function ConnectedNativeHomeShell({
       void One.Linking?.initialURL?.()
         .then(handleUrl)
         .catch(() => {})
-      return One.Linking?.subscribe?.((url) => handleUrl(url))
+      return One.Linking?.subscribe?.(handleUrl)
     } catch {
       return undefined
     }
@@ -96,16 +144,12 @@ function ConnectedNativeHomeShell({
       return
     }
     if (!signedIn) {
-      // Keep the workspace mounted across transient auth refreshes/reconnects;
-      // only return to Welcome once auth finishes resolving signed out.
       if (loading) return
       setClosingForAuth(false)
       setMobileSignedIn(false)
       return
     }
     if (open) {
-      // Dismiss the native iOS/Android auth sheet before swapping Welcome -> Tabs
-      // so the native runtime never retires root layers while a native modal sheet is presented.
       setClosingForAuth(true)
       setPendingFlow(null)
       setOpen(false)
@@ -121,24 +165,12 @@ function ConnectedNativeHomeShell({
     setMobileSignedIn(true)
   }, [signedIn, loading, open, closingForAuth])
 
-  useEffect(() => {
-    if (mobileSignedIn) {
-      setSettingsOpen(false)
-    }
-  }, [mobileSignedIn])
-
-  if (!enabled) {
-    return <OfflineNativeHomeShell feedback={feedback} />
-  }
-
-  const openLogin = () => {
-    if (!loading && !closingForAuth) setOpen(true)
-  }
+  if (!enabled) return <OfflineNativeHomeShell feedback={feedback} />
+  const openLogin = () => !loading && !closingForAuth && setOpen(true)
 
   if (isMobilePlatform) {
-    const authLoading = loading && !open && !closingForAuth
     const mobileBody = !mobileSignedIn ? (
-      authLoading ? (
+      loading && !open && !closingForAuth ? (
         <SafeArea.View
           className={`mobile-${scheme.value} scheme-${scheme.value} flex flex-1 items-center justify-center bg-background text-foreground`}
         >
@@ -148,61 +180,23 @@ function ConnectedNativeHomeShell({
         <Welcome onContinue={openLogin} paused={open} haptics={haptics} />
       )
     ) : (
-      <div
-        aria-hidden={open}
-        className={`mobile-${scheme.value} scheme-${scheme.value} flex flex-1 flex-col overflow-hidden bg-background text-foreground`}
-      >
-        <NativeTabsLayoutShell
-          onOpenSettings={() => {
-            if (haptics) One.Haptics.selection()
-            setSettingsOpen(true)
-          }}
-          onOpenLogin={openLogin}
-          onOpenPlans={
-            paymentsEnabled
-              ? () => {
-                  if (haptics) One.Haptics.selection()
-                  setPlansOpen(true)
-                }
-              : undefined
-          }
-          signedIn={mobileSignedIn}
-          userLabel={account?.label}
-          scheme={scheme.value}
-        />
-        <MobileSettingsSheet
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          api={emailApi}
-          feedback={feedback}
-          site={site}
-          signedIn={mobileSignedIn}
-          haptics={haptics}
-          onHapticsChange={setHaptics}
-          onOpenLogin={openLogin}
-          onOpenPlans={paymentsEnabled ? () => setPlansOpen(true) : undefined}
-        />
-        <MobilePlansSheet
-          open={plansOpen}
-          onOpenChange={setPlansOpen}
-          signedIn={mobileSignedIn}
-          site={site}
-          onOpenLogin={openLogin}
-        />
-      </div>
+      <MobileShellChrome
+        scheme={scheme.value}
+        haptics={haptics}
+        onHapticsChange={setHaptics}
+        ariaHidden={open}
+        api={emailApi}
+        feedback={feedback}
+        site={site}
+        signedIn={mobileSignedIn}
+        userLabel={account?.label}
+        onOpenLogin={openLogin}
+      />
     )
-
-    const wrappedMobile =
-      paymentsEnabled && mobileSignedIn ? (
-        <DisposablPaymentsProvider enabled>{mobileBody}</DisposablPaymentsProvider>
-      ) : (
-        mobileBody
-      )
-
     return (
       <>
-        {wrappedMobile}
-        {open ? (
+        {wrapPayments(paymentsEnabled && mobileSignedIn, mobileBody)}
+        {open && (
           <NativeAuthDialog
             open
             onOpenChange={setOpen}
@@ -216,12 +210,12 @@ function ConnectedNativeHomeShell({
             initialFlow={pendingFlow}
             onClearInitialFlow={() => setPendingFlow(null)}
           />
-        ) : null}
+        )}
       </>
     )
   }
 
-  const desktopContent = !signedIn ? (
+  const desktopBody = !signedIn ? (
     <DesktopWelcome onContinue={() => setOpen(true)} paused={open} />
   ) : (
     <NativeTabsLayoutShell
@@ -231,17 +225,9 @@ function ConnectedNativeHomeShell({
       onOpenSettings={() => setOpen(true)}
     />
   )
-
-  const wrappedDesktop =
-    paymentsEnabled && signedIn ? (
-      <DisposablPaymentsProvider enabled>{desktopContent}</DisposablPaymentsProvider>
-    ) : (
-      desktopContent
-    )
-
   return (
     <>
-      {wrappedDesktop}
+      {wrapPayments(paymentsEnabled && signedIn, desktopBody)}
       <NativeAuthDialog
         open={open}
         onOpenChange={setOpen}
@@ -259,44 +245,17 @@ function ConnectedNativeHomeShell({
 
 function OfflineNativeHomeShell({ feedback }: { feedback?: FeedbackApi }) {
   const scheme = useAppScheme()
-  const [haptics, setHaptics] = useHapticsPreference()
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [plansOpen, setPlansOpen] = useState(false)
+  const [haptics, setHaptics] = useHapticsPref()
   const [feedbackOpen, setFeedbackOpen] = useState(false)
-
-  if (isMobilePlatform) {
+  if (isMobilePlatform)
     return (
-      <div
-        className={`mobile-${scheme.value} scheme-${scheme.value} flex flex-1 flex-col overflow-hidden bg-background text-foreground`}
-      >
-        <NativeTabsLayoutShell
-          onOpenSettings={() => {
-            if (haptics) One.Haptics.selection()
-            setSettingsOpen(true)
-          }}
-          onOpenPlans={
-            paymentsEnabled
-              ? () => {
-                  if (haptics) One.Haptics.selection()
-                  setPlansOpen(true)
-                }
-              : undefined
-          }
-          scheme={scheme.value}
-        />
-        <MobileSettingsSheet
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          feedback={feedback}
-          haptics={haptics}
-          onHapticsChange={setHaptics}
-          onOpenPlans={paymentsEnabled ? () => setPlansOpen(true) : undefined}
-        />
-        <MobilePlansSheet open={plansOpen} onOpenChange={setPlansOpen} />
-      </div>
+      <MobileShellChrome
+        scheme={scheme.value}
+        haptics={haptics}
+        onHapticsChange={setHaptics}
+        feedback={feedback}
+      />
     )
-  }
-
   return (
     <>
       <NativeTabsLayoutShell onOpenSettings={feedback ? () => setFeedbackOpen(true) : undefined} />
