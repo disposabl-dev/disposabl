@@ -2,6 +2,7 @@ import { platform } from 'one'
 import { WebView, type WebViewHandle } from 'one/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
+import { cn } from '../../lib/utils'
 import { DisposablInlineLoader, DisposablLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { MaterialSurface } from '../design/MaterialSurface'
@@ -15,19 +16,19 @@ function normalizePreviewUrl(raw?: string): string | undefined {
   if (!/^https?:\/\//i.test(trimmed)) return undefined
   try {
     const parsed = new URL(trimmed)
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString()
-    }
-    return undefined
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+      ? parsed.toString()
+      : undefined
   } catch {
     return undefined
   }
 }
 
+const ACTION_ICON_CLASS =
+  'inline-flex h-11 w-11 min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-ds-ink-secondary select-none transition-colors duration-[140ms] ease-ds hover:bg-ds-hover hover:text-ds-ink active:opacity-80 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+
 /**
  * Unified native Live Preview Stage for iOS, Android, and macOS powered by `WebView` from `one/ui`.
- * Preserves reload, macOS viewport framing & light/dark colorScheme evaluation, load/error
- * callbacks, Android Material 3 tonal surface framing, and clean HTTP/HTTPS URL safety.
  */
 export function LivePreview({
   app,
@@ -46,9 +47,7 @@ export function LivePreview({
   const isIos = platform === 'ios'
 
   const safeUrl = !isDemo ? normalizePreviewUrl(url) : undefined
-  const canRenderLive = Boolean(safeUrl)
   const cleanHost = safeUrl ? safeUrl.replace(/^https?:\/\//i, '') : `${app.slug}.disposabl.dev`
-
   const webViewRef = useRef<WebViewHandle>(null)
   const prevReloadKeyRef = useRef(reloadKey)
   const [loading, setLoading] = useState(false)
@@ -57,14 +56,13 @@ export function LivePreview({
   const colorSchemeScript = `try { document.documentElement.style.colorScheme = ${JSON.stringify(schemeVal)}; } catch (e) {}`
 
   const applyMacosAppearance = useCallback(() => {
-    if (!isMacos || !safeUrl) return
-    webViewRef.current?.evaluate(colorSchemeScript)
+    if (isMacos && safeUrl) webViewRef.current?.evaluate(colorSchemeScript)
   }, [colorSchemeScript, isMacos, safeUrl])
 
   useEffect(() => {
     setLoading(false)
     prevReloadKeyRef.current = reloadKey
-  }, [safeUrl, canRenderLive])
+  }, [safeUrl])
 
   useEffect(() => {
     if (reloadKey !== prevReloadKeyRef.current) {
@@ -75,9 +73,7 @@ export function LivePreview({
 
   useEffect(() => {
     if (!isMacos || !safeUrl) return
-    const timer = setTimeout(() => {
-      webViewRef.current?.evaluate(colorSchemeScript)
-    }, 180)
+    const timer = setTimeout(() => webViewRef.current?.evaluate(colorSchemeScript), 180)
     return () => clearTimeout(timer)
   }, [colorSchemeScript, isMacos, safeUrl, reloadKey])
 
@@ -98,115 +94,86 @@ export function LivePreview({
 
     return (
       <div
-        className="ds-workbench-stage"
         data-scheme={appearanceScheme}
-        style={{
-          width: '100%',
-          minHeight: compact ? 260 : flush ? 460 : 320,
-          borderRadius: flush ? 0 : 16,
-          border: flush ? 'none' : '1px solid var(--ds-border)',
-          borderBottom: '1px solid var(--ds-border)',
-          padding: edgeToEdge ? 0 : isMobilePreset ? '20px 16px' : '12px',
-          boxSizing: 'border-box',
-        }}
+        className={cn(
+          'relative flex w-full items-center justify-center overflow-hidden bg-ds-canvas box-border',
+          compact ? 'min-h-[260px]' : flush ? 'min-h-[460px]' : 'min-h-[320px]',
+          flush ? 'border-b border-ds-border' : 'rounded-2xl border border-ds-border',
+          edgeToEdge ? 'p-0' : isMobilePreset ? 'px-4 py-5' : 'p-3',
+        )}
       >
         {building && !safeUrl ? (
           <DisposablLoader label="Building preview" />
-        ) : safeUrl ? (
-          <div
-            className={edgeToEdge ? undefined : 'ds-web-frame'}
-            style={{
-              width: frameWidth,
-              maxWidth: '100%',
-              height: stageHeight,
-              display: 'flex',
-              flexDirection: 'column',
-              backgroundColor: 'var(--ds-screen)',
-              overflow: 'hidden',
-              borderRadius: edgeToEdge ? 0 : isMobilePreset ? 20 : 12,
-              border: edgeToEdge ? 'none' : '1px solid var(--ds-border-strong)',
-            }}
-          >
-            <WebView
-              key={safeUrl}
-              ref={webViewRef}
-              source={safeUrl}
-              script={colorSchemeScript}
-              onLoadStart={() => setLoading(true)}
-              onLoadEnd={handleLoadEnd}
-              onError={() => setLoading(false)}
-              onProcessTerminate={() => setLoading(false)}
-              style={{ flex: 1, width: '100%', height: stageHeight }}
-            />
-          </div>
         ) : (
           <div
-            className={edgeToEdge ? undefined : 'ds-web-frame'}
-            style={{
-              width: frameWidth,
-              maxWidth: '100%',
-              minHeight: compact ? 220 : isMobilePreset ? 520 : 320,
-              display: 'flex',
-              flexDirection: 'column',
-              backgroundColor: 'var(--ds-screen)',
-              overflow: 'hidden',
-              borderRadius: edgeToEdge ? 0 : isMobilePreset ? 20 : 12,
-              border: edgeToEdge ? 'none' : '1px solid var(--ds-border-strong)',
-            }}
+            className={cn(
+              'flex max-w-full flex-col overflow-hidden bg-ds-screen',
+              !edgeToEdge && 'border border-ds-border-strong shadow-ds-md',
+              !edgeToEdge && (isMobilePreset ? 'rounded-[20px]' : 'rounded-xl'),
+              !safeUrl &&
+                (compact ? 'min-h-[220px]' : isMobilePreset ? 'min-h-[520px]' : 'min-h-[320px]'),
+            )}
+            style={{ width: frameWidth, ...(safeUrl ? { height: stageHeight } : undefined) }}
           >
-            <DemoAppCanvas app={app} url={safeUrl} compact={compact || isMobilePreset} />
+            {safeUrl ? (
+              <WebView
+                key={safeUrl}
+                ref={webViewRef}
+                source={safeUrl}
+                script={colorSchemeScript}
+                onLoadStart={() => setLoading(true)}
+                onLoadEnd={handleLoadEnd}
+                onError={() => setLoading(false)}
+                onProcessTerminate={() => setLoading(false)}
+                style={{ flex: 1, width: '100%', height: stageHeight }}
+              />
+            ) : (
+              <DemoAppCanvas app={app} url={safeUrl} compact={compact || isMobilePreset} />
+            )}
           </div>
         )}
       </div>
     )
   }
 
+  const mobileWebViewHeight = compact ? 260 : flush ? 360 : 340
   const stageBody = (
     <>
       <div
-        className="ds-row-between"
-        style={{
-          width: '100%',
-          boxSizing: 'border-box',
-          padding: flush ? '7px 14px' : '6px 8px 6px 12px',
-          borderBottom: '1px solid var(--ds-border)',
-          ...(isAndroid ? null : { backgroundColor: 'var(--ds-surface)' }),
-          gap: 8,
-        }}
+        className={cn(
+          'flex w-full items-center justify-between gap-2 border-b border-ds-border box-border',
+          flush ? 'px-3.5 py-[7px]' : 'py-1.5 pe-2 ps-3',
+          !isAndroid && 'bg-ds-surface',
+        )}
       >
-        <div className="ds-row" style={{ gap: 7, minWidth: 0, flex: 1 }}>
+        <div className="flex min-w-0 flex-1 items-center gap-[7px]">
           <PlatformIcon platform="web" size={13} />
-          <span
-            className="ds-truncate"
-            style={{ fontSize: 12.5, fontWeight: 560, color: 'var(--ds-ink-secondary)' }}
-          >
+          <span className="min-w-0 truncate text-[12.5px] font-medium text-ds-ink-secondary">
             {cleanHost}
           </span>
           {loading ? <DisposablInlineLoader /> : null}
         </div>
-        {!flush && canRenderLive && safeUrl ? (
-          <div className="ds-row" style={{ gap: 2, flexShrink: 0 }}>
+        {!flush && safeUrl ? (
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
-              className="ds-btn ds-ghost-icon"
+              className={ACTION_ICON_CLASS}
               aria-label="Reload live preview"
               onClick={() => {
                 hapticSelection()
                 webViewRef.current?.reload()
               }}
-              style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
             >
               <Glyph name="refresh" size={15} />
             </button>
             <button
               type="button"
-              className="ds-btn ds-ghost-icon"
+              className={ACTION_ICON_CLASS}
               aria-label={isIos ? `Open ${app.name} in Safari` : `Open ${app.name} in browser`}
               onClick={() => {
                 hapticSelection()
                 void openExternalUrl(safeUrl)
               }}
-              style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
             >
               <Glyph name="external" size={15} />
             </button>
@@ -215,18 +182,10 @@ export function LivePreview({
       </div>
 
       {building && !safeUrl ? (
-        <div
-          style={{
-            flex: 1,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: 260,
-          }}
-        >
+        <div className="flex min-h-[260px] flex-1 items-center justify-center">
           <DisposablLoader label="Building live preview" />
         </div>
-      ) : canRenderLive && safeUrl ? (
+      ) : safeUrl ? (
         <WebView
           key={safeUrl}
           ref={webViewRef}
@@ -235,22 +194,14 @@ export function LivePreview({
           onLoadEnd={handleLoadEnd}
           onError={() => setLoading(false)}
           onProcessTerminate={() => setLoading(false)}
-          style={{
-            width: '100%',
-            height: compact ? 260 : flush ? 360 : 340,
-          }}
+          style={{ width: '100%', height: mobileWebViewHeight }}
         />
       ) : (
         <div
-          style={{
-            flex: 1,
-            width: '100%',
-            minHeight: compact ? 240 : 280,
-            display: 'flex',
-            flexDirection: 'column',
-            backgroundColor: 'var(--ds-screen)',
-            overflow: 'hidden',
-          }}
+          className={cn(
+            'flex w-full flex-1 flex-col overflow-hidden bg-ds-screen',
+            compact ? 'min-h-[240px]' : 'min-h-[280px]',
+          )}
         >
           <DemoAppCanvas app={app} url={safeUrl} compact />
         </div>
@@ -258,45 +209,21 @@ export function LivePreview({
     </>
   )
 
-  if (isAndroid) {
-    return (
-      <MaterialSurface
-        level="low"
-        style={{
-          width: '100%',
-          minHeight: compact ? 300 : flush ? 380 : 360,
-          borderRadius: flush ? 0 : 20,
-          border: flush ? 'none' : '1px solid var(--ds-border)',
-          borderBottom: '1px solid var(--ds-border)',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'stretch',
-        }}
-      >
-        {stageBody}
-      </MaterialSurface>
-    )
-  }
+  const shellClass = cn(
+    'flex w-full flex-col items-stretch overflow-hidden box-border',
+    compact ? 'min-h-[300px]' : flush ? 'min-h-[380px]' : 'min-h-[360px]',
+    flush
+      ? 'border-b border-ds-border'
+      : isAndroid
+        ? 'rounded-[20px] border border-ds-border'
+        : 'rounded-[18px] border border-ds-border',
+  )
 
-  return (
-    <div
-      className="ds-workbench-stage"
-      style={{
-        width: '100%',
-        minHeight: compact ? 300 : flush ? 380 : 360,
-        borderRadius: flush ? 0 : 18,
-        border: flush ? 'none' : '1px solid var(--ds-border)',
-        borderBottom: '1px solid var(--ds-border)',
-        padding: 0,
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'stretch',
-        justifyContent: 'flex-start',
-      }}
-    >
+  return isAndroid ? (
+    <MaterialSurface level="low" className={shellClass}>
       {stageBody}
-    </div>
+    </MaterialSurface>
+  ) : (
+    <div className={cn('relative justify-start bg-ds-canvas p-0', shellClass)}>{stageBody}</div>
   )
 }

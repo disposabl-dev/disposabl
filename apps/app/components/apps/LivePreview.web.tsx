@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AppItem } from '../../lib/types'
+import { cn } from '../../lib/utils'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { DemoAppCanvas } from './DemoAppCanvas'
+import type { LivePreviewProps } from './LivePreview'
 import {
   buildSmoothStrokePath,
   computeStrokeBounds,
@@ -10,7 +11,6 @@ import {
   type AnnotationPoint,
   type PickedPreviewElement,
   type PreviewAnnotationDraft,
-  type PreviewAppearance,
   type PreviewViewportPreset,
 } from './previewAnnotation'
 
@@ -28,13 +28,12 @@ function inspectDomElementAt(
     const r = el.getBoundingClientRect()
     const tagName = el.tagName.toLowerCase()
     const aria = el.getAttribute('aria-label')
-    const id = el.id ? `#${el.id}` : ''
     const cls =
       typeof el.className === 'string' && el.className.trim()
         ? `.${el.className.trim().split(/\s+/).slice(0, 2).join('.')}`
         : ''
-    const selector = id
-      ? `${tagName}${id}`
+    const selector = el.id
+      ? `${tagName}#${el.id}`
       : aria
         ? `${tagName}[aria-label="${aria.slice(0, 32)}"]`
         : `${tagName}${cls}`
@@ -55,15 +54,14 @@ function inspectDomElementAt(
     }
     const textRaw = (aria || el.textContent || '').trim().replace(/\s+/g, ' ')
     const cs = doc.defaultView?.getComputedStyle(el)
-    const styles = cs
-      ? `font=${cs.fontSize}/${cs.fontWeight}, color=${cs.color}, bg=${cs.backgroundColor}, pad=${cs.padding}, radius=${cs.borderRadius}`
-      : null
     return {
       tagName,
       selector,
       componentName,
       textPreview: textRaw ? textRaw.slice(0, 48) : null,
-      styles,
+      styles: cs
+        ? `font=${cs.fontSize}/${cs.fontWeight}, color=${cs.color}, bg=${cs.backgroundColor}, pad=${cs.padding}, radius=${cs.borderRadius}`
+        : null,
       rect: {
         x: Math.round(r.left - offsetX),
         y: Math.round(r.top - offsetY),
@@ -76,12 +74,13 @@ function inspectDomElementAt(
   }
 }
 
+const BTN_BASE =
+  'inline-flex shrink-0 cursor-pointer items-center justify-center font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none active:opacity-80 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+
 /**
  * Disposabl Live Preview Stage (Web & macOS):
- * - Defaults to the live deployed Web app viewport (Desktop, Tablet 768px, or Mobile 390px)
- *   with optional Light/Dark appearance preview and interactive Annotate / Element Pick mode
- *   that sends structured design feedback directly to Chat for agent hill-climbing.
- * - Live 10-device Disposabl Canvas is only surfaced when an active chat/sandbox is running.
+ * Live deployed Web app viewport (Desktop, Tablet 768px, or Mobile 390px) with optional
+ * Light/Dark appearance preview and interactive Annotate / Element Pick mode.
  */
 export function LivePreview({
   app,
@@ -101,26 +100,7 @@ export function LivePreview({
   isDemo = false,
   compact = false,
   flush = false,
-}: {
-  app: AppItem
-  url?: string
-  building?: boolean
-  mobileFrame?: boolean
-  viewportPreset?: PreviewViewportPreset
-  appearance?: PreviewAppearance
-  annotateMode?: boolean
-  onSendAnnotation?: (prompt: string) => void
-  onDraftAnnotation?: (prompt: string) => void
-  onExitAnnotate?: () => void
-  canvasMode?: boolean
-  chatActive?: boolean
-  reloadKey?: number
-  onReload?: () => void
-  onExitCanvas?: () => void
-  isDemo?: boolean
-  compact?: boolean
-  flush?: boolean
-}) {
+}: LivePreviewProps) {
   const effectivePreset: PreviewViewportPreset =
     viewportPreset ?? (mobileFrame ? 'mobile' : 'desktop')
   const canRenderIframe = Boolean(url && !isDemo)
@@ -157,7 +137,6 @@ export function LivePreview({
     }
   }, [annotateMode, url, effectivePreset])
 
-  // Sync light/dark override into same-origin iframes and broadcast via postMessage for cross-origin apps.
   useEffect(() => {
     const frame = iframeRef.current
     if (!frame) return
@@ -179,45 +158,18 @@ export function LivePreview({
   if (canvasMode) {
     return (
       <div
-        className="ds-workbench-stage"
-        style={{
-          width: '100%',
-          minHeight: compact ? 300 : flush ? 420 : 320,
-          borderRadius: flush ? 0 : 16,
-          border: flush ? 'none' : '1px solid var(--ds-border)',
-          borderBottom: '1px solid var(--ds-border)',
-          padding: 24,
-          flexDirection: 'column',
-          gap: 14,
-          textAlign: 'center',
-        }}
+        className={cn(
+          'relative flex w-full flex-col items-center justify-center gap-3.5 overflow-hidden bg-ds-canvas p-6 text-center box-border',
+          compact ? 'min-h-[300px]' : flush ? 'min-h-[420px]' : 'min-h-[320px]',
+          flush ? 'border-b border-ds-border' : 'rounded-2xl border border-ds-border',
+        )}
       >
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '5px 11px',
-            borderRadius: 999,
-            backgroundColor: 'var(--ds-surface)',
-            border: '1px solid var(--ds-border-strong)',
-            fontSize: 12,
-            fontWeight: 600,
-            color: 'var(--ds-ink)',
-          }}
-        >
+        <div className="inline-flex items-center gap-2 rounded-full border border-ds-border-strong bg-ds-surface px-[11px] py-[5px] text-xs font-semibold text-ds-ink">
           <PlatformIcon platform="ios" size={13} />
           <PlatformIcon platform="android" size={13} />
           <span>Devices</span>
         </div>
-        <div
-          style={{
-            fontSize: 13.5,
-            lineHeight: 1.5,
-            color: 'var(--ds-ink-secondary)',
-            maxWidth: 360,
-          }}
-        >
+        <div className="max-w-[360px] text-[13.5px] leading-normal text-ds-ink-secondary">
           {chatActive
             ? 'Live device previews are running across iPhone, Android, and iPad.'
             : 'Device previews wake automatically while a build runs in Chat.'}
@@ -225,9 +177,11 @@ export function LivePreview({
         {onExitCanvas ? (
           <button
             type="button"
-            className="ds-btn ds-secondary-pill"
+            className={cn(
+              BTN_BASE,
+              'min-h-11 sm:min-h-8 gap-1.5 rounded-lg border border-ds-border bg-ds-surface-2 px-3 text-[12.5px] font-medium text-ds-ink hover:bg-ds-surface-3',
+            )}
             onClick={onExitCanvas}
-            style={{ minHeight: 32, padding: '0 12px', fontSize: 12.5, gap: 6 }}
           >
             <PlatformIcon platform="web" size={13.5} />
             <span>Back to Web Preview</span>
@@ -254,9 +208,8 @@ export function LivePreview({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!annotateMode || e.button !== 0) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    const pt = getLocalPoint(e.clientX, e.clientY)
     setDraft(null)
-    setDrawingPoints([pt])
+    setDrawingPoints([getLocalPoint(e.clientX, e.clientY)])
     setIsDrawing(true)
   }
 
@@ -265,8 +218,7 @@ export function LivePreview({
     const pt = getLocalPoint(e.clientX, e.clientY)
     setDrawingPoints((prev) => {
       const last = prev[prev.length - 1]
-      if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 3) return prev
-      return [...prev, pt]
+      return last && Math.hypot(pt.x - last.x, pt.y - last.y) < 3 ? prev : [...prev, pt]
     })
   }
 
@@ -285,7 +237,6 @@ export function LivePreview({
         element = null
       }
     } else if (stageRef.current && rect) {
-      // Demo canvas lives in the same DOM; temporarily hide overlay to pick the element underneath.
       const overlayEl = e.currentTarget
       const prevEvents = overlayEl.style.pointerEvents
       overlayEl.style.pointerEvents = 'none'
@@ -330,58 +281,33 @@ export function LivePreview({
 
   return (
     <div
-      className="ds-workbench-stage"
-      style={{
-        width: '100%',
-        minHeight: compact ? 320 : flush ? 520 : 340,
-        borderRadius: flush ? 0 : 16,
-        border: flush ? 'none' : '1px solid var(--ds-border)',
-        borderBottom: '1px solid var(--ds-border)',
-        padding: edgeToEdge ? 0 : flush ? '14px 18px 18px' : '12px 14px 14px',
-        flexDirection: 'column',
-      }}
+      className={cn(
+        'relative flex w-full flex-col items-center justify-center overflow-hidden bg-ds-canvas box-border',
+        compact ? 'min-h-[320px]' : flush ? 'min-h-[520px]' : 'min-h-[340px]',
+        flush ? 'border-b border-ds-border' : 'rounded-2xl border border-ds-border',
+        edgeToEdge ? 'p-0' : flush ? 'px-[18px] pb-[18px] pt-3.5' : 'px-3.5 pb-3.5 pt-3',
+      )}
     >
       <div
-        style={{
-          width: frameWidth,
-          maxWidth: '100%',
-          height: compact ? 300 : flush ? 520 : 320,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: edgeToEdge ? 0 : 7,
-          marginInline: 'auto',
-          transition: 'width 180ms ease',
-        }}
+        className={cn(
+          'mx-auto flex max-w-full flex-col transition-[width] duration-[180ms] ease-ds motion-reduce:transition-none',
+          compact ? 'h-[300px]' : flush ? 'h-[520px]' : 'h-[320px]',
+          edgeToEdge ? 'gap-0' : 'gap-[7px]',
+        )}
+        style={{ width: frameWidth }}
       >
-        {/* Minimal Web URL Strip (edge-to-edge hairline when flush) */}
         <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            padding: edgeToEdge ? '8px 14px' : '0 2px',
-            borderBottom: edgeToEdge ? '1px solid var(--ds-border)' : 'none',
-            fontSize: 11,
-            fontFamily: 'var(--app-font-mono)',
-            color: 'var(--ds-ink-muted)',
-            backgroundColor: 'var(--ds-bg)',
-          }}
+          className={cn(
+            'flex items-center justify-between gap-2 bg-ds-bg font-mono text-[11px] text-ds-ink-muted',
+            edgeToEdge ? 'border-b border-ds-border px-3.5 py-2' : 'px-0.5',
+          )}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+          <div className="flex min-w-0 items-center gap-[7px]">
             <PlatformIcon platform="web" size={12.5} />
-            <span
-              style={{
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {cleanHost}
-            </span>
+            <span className="truncate">{cleanHost}</span>
           </div>
           {annotateMode || appearance !== 'system' || effectivePreset !== 'desktop' ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <div className="flex shrink-0 items-center gap-1.5">
               {effectivePreset !== 'desktop' ? (
                 <span>{effectivePreset === 'mobile' ? '390px' : '768px'}</span>
               ) : null}
@@ -389,19 +315,12 @@ export function LivePreview({
               {annotateMode ? (
                 <button
                   type="button"
-                  className="ds-btn"
+                  className={cn(
+                    BTN_BASE,
+                    'min-h-6 gap-1 rounded-full border-0 bg-ds-coral-soft px-2 text-[11.5px] font-semibold text-ds-coral',
+                  )}
                   aria-label="Exit annotate mode"
                   onClick={() => onExitAnnotate?.()}
-                  style={{
-                    minHeight: 24,
-                    padding: '0 8px',
-                    borderRadius: 999,
-                    backgroundColor: 'var(--ds-coral-soft)',
-                    color: 'var(--ds-coral)',
-                    fontSize: 11.5,
-                    fontWeight: 650,
-                    gap: 4,
-                  }}
                 >
                   <span>Annotate</span>
                   <Glyph name="close" size={10} />
@@ -413,22 +332,16 @@ export function LivePreview({
 
         <div
           ref={stageRef}
-          className={edgeToEdge ? undefined : 'ds-web-frame'}
-          style={{
-            position: 'relative',
-            flex: 1,
-            minHeight: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            backgroundColor:
-              appearance === 'dark'
-                ? '#000000'
-                : appearance === 'light'
-                  ? '#ffffff'
-                  : 'var(--ds-screen)',
-            colorScheme: appearanceScheme,
-            overflow: 'hidden',
-          }}
+          className={cn(
+            'relative flex min-h-0 flex-1 flex-col overflow-hidden',
+            !edgeToEdge && 'rounded-[14px] border border-ds-border-strong shadow-ds-md',
+            appearance === 'dark'
+              ? 'bg-black'
+              : appearance === 'light'
+                ? 'bg-white'
+                : 'bg-ds-screen',
+          )}
+          style={appearanceScheme ? { colorScheme: appearanceScheme } : undefined}
         >
           {canRenderIframe && url ? (
             <iframe
@@ -437,25 +350,14 @@ export function LivePreview({
               src={url}
               aria-label={`${app.name} web live preview`}
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-              style={{
-                flex: 1,
-                width: '100%',
-                border: 0,
-                display: 'block',
-                colorScheme: appearanceScheme,
-                backgroundColor: appearance === 'dark' ? '#000000' : '#ffffff',
-              }}
+              className={cn(
+                'block w-full flex-1 border-0',
+                appearance === 'dark' ? 'bg-black' : 'bg-white',
+              )}
+              style={appearanceScheme ? { colorScheme: appearanceScheme } : undefined}
             />
           ) : building && !url ? (
-            <div
-              style={{
-                flex: 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 20,
-              }}
-            >
+            <div className="flex flex-1 items-center justify-center p-5">
               <DisposablLoader label="Building live preview" />
             </div>
           ) : (
@@ -469,20 +371,9 @@ export function LivePreview({
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
-              style={{
-                position: 'absolute',
-                inset: 0,
-                cursor: 'crosshair',
-                zIndex: 20,
-                touchAction: 'none',
-                backgroundColor: 'rgba(16, 26, 50, 0.04)',
-              }}
+              className="absolute inset-0 z-20 cursor-crosshair touch-none bg-[rgba(16,26,50,0.04)]"
             >
-              <svg
-                width="100%"
-                height="100%"
-                style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
-              >
+              <svg width="100%" height="100%" className="pointer-events-none absolute inset-0">
                 {draft ? (
                   <rect
                     x={draft.bounds.x}
@@ -509,21 +400,7 @@ export function LivePreview({
               </svg>
 
               {!draft && !isDrawing ? (
-                <div
-                  style={{
-                    position: 'absolute',
-                    left: 12,
-                    bottom: 12,
-                    padding: '6px 10px',
-                    borderRadius: 999,
-                    backgroundColor: 'var(--ds-surface)',
-                    border: '1px solid var(--ds-border-strong)',
-                    color: 'var(--ds-ink)',
-                    fontSize: 11.5,
-                    fontWeight: 550,
-                    pointerEvents: 'none',
-                  }}
-                >
+                <div className="pointer-events-none absolute bottom-3 start-3 rounded-full border border-ds-border-strong bg-ds-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ds-ink">
                   Click an element or drag to circle a region
                 </div>
               ) : null}
@@ -531,60 +408,32 @@ export function LivePreview({
               {draft ? (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
-                  style={{
-                    position: 'absolute',
-                    left: 10,
-                    right: 10,
-                    bottom: 10,
-                    padding: 10,
-                    borderRadius: 12,
-                    backgroundColor: 'var(--ds-surface)',
-                    border: '1px solid var(--ds-border-strong)',
-                    boxShadow: '0 10px 28px rgba(0,0,0,0.28)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                    zIndex: 25,
-                  }}
+                  className="absolute inset-x-2.5 bottom-2.5 z-[25] flex flex-col gap-2 rounded-xl border border-ds-border-strong bg-ds-surface p-2.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)]"
                 >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      fontSize: 11,
-                      fontFamily: 'var(--app-font-mono)',
-                      color: 'var(--ds-ink-secondary)',
-                    }}
-                  >
-                    <span
-                      style={{
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
+                  <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-ds-ink-secondary">
+                    <span className="truncate">
                       {draft.element
                         ? `${draft.element.componentName ? `<${draft.element.componentName}> ` : ''}${draft.element.selector}`
                         : `Region ${draft.bounds.width}×${draft.bounds.height}px @ (${draft.bounds.x}, ${draft.bounds.y})`}
                     </span>
                     <button
                       type="button"
-                      className="ds-btn ds-ghost-icon"
+                      className={cn(
+                        BTN_BASE,
+                        'h-[22px] w-[22px] rounded-md border-0 bg-transparent text-ds-ink-secondary hover:bg-ds-hover hover:text-ds-ink',
+                      )}
                       aria-label="Clear annotation"
                       onClick={() => {
                         setDraft(null)
                         setDrawingPoints([])
                         setNote('')
                       }}
-                      style={{ width: 22, height: 22, minWidth: 22, minHeight: 22 }}
                     >
                       <Glyph name="close" size={11} />
                     </button>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="text"
                       value={note}
@@ -601,35 +450,29 @@ export function LivePreview({
                           setDrawingPoints([])
                         }
                       }}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: 32,
-                        padding: '0 10px',
-                        borderRadius: 8,
-                        border: '1px solid var(--ds-border-strong)',
-                        backgroundColor: 'var(--ds-bg)',
-                        color: 'var(--ds-ink)',
-                        fontSize: 12.5,
-                      }}
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-ds-border-strong bg-ds-bg px-2.5 text-[12.5px] text-ds-ink caret-ds-ink focus:outline-none"
                     />
                     <button
                       type="button"
-                      className="ds-btn ds-secondary-pill"
+                      className={cn(
+                        BTN_BASE,
+                        'h-8 rounded-lg border border-ds-border bg-ds-surface-2 px-2.5 text-xs font-medium text-ds-ink hover:bg-ds-surface-3',
+                      )}
                       aria-label="Add annotation to chat draft"
                       disabled={!note.trim()}
                       onClick={() => submitAnnotation('draft')}
-                      style={{ height: 32, padding: '0 10px', fontSize: 12 }}
                     >
                       Draft
                     </button>
                     <button
                       type="button"
-                      className="ds-btn ds-primary-pill"
+                      className={cn(
+                        BTN_BASE,
+                        'h-8 gap-[5px] rounded-lg border-0 bg-ds-inverse px-[11px] text-xs font-medium text-ds-inverse-ink hover:opacity-90',
+                      )}
                       aria-label="Send annotation to chat agent"
                       disabled={!note.trim()}
                       onClick={() => submitAnnotation('send')}
-                      style={{ height: 32, padding: '0 11px', fontSize: 12, gap: 5 }}
                     >
                       <Glyph name="send" size={11.5} />
                       <span>Send</span>

@@ -1,18 +1,19 @@
-import { ModalClose } from '../ui/modal-close'
 import { platform } from 'one'
-import { Dialog, SafeArea, Scroll, TextArea } from 'one/ui'
+import { TextArea } from 'one/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { uploadPendingAttachments, type PendingAttachment } from '../../lib/attachments'
 import { hapticImpact, hapticSelection, revokePreviewUri } from '../../lib/native'
 import { STARTER_IDEAS } from '../../lib/starters'
 import type { PlatformKey } from '../../lib/types'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
+import { cn } from '../../lib/utils'
+import { WorkspaceOfflineError } from '../../lib/workspaceData'
 import { AttachTrigger } from '../chat/AttachTrigger'
 import { DictationButton } from '../chat/DictationControls'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { PLATFORM_LABELS, PlatformTargetsDropdown } from '../design/PlatformSelector'
-import { WorkspaceOfflineError } from '../../lib/workspaceData'
+import { ModalShell } from '../shared/ModalShell'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
 export function NewAppSheet() {
@@ -93,135 +94,127 @@ export function NewAppSheet() {
   const isDesktop = platform === 'web' || platform === 'macos'
 
   return (
-    <Dialog.Root open presentation="adaptive" onOpenChange={setNewAppSheetOpen}>
-      <Dialog.Viewport>
-        <Dialog.Backdrop className="ds-dialog-backdrop" />
-        <Dialog.Popup
-          aria-label="New app"
-          className="ds-dialog-popup"
-          style={{ width: 'min(540px, calc(100% - 32px))', padding: 0, gap: 0, overflow: 'hidden' }}
-        >
-          <SafeArea.View
-            edges={['left', 'right', 'bottom']}
-            style={{
-              flex: 1,
-              minHeight: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
+    <ModalShell
+      open={newAppSheetOpen}
+      onOpenChange={setNewAppSheetOpen}
+      ariaLabel="New app"
+      title="New app"
+      closeLabel="Close"
+      size="lg"
+      scrollable
+    >
+      <div className="flex flex-col gap-3 rounded-2xl border border-ds-border bg-ds-surface p-4">
+        {pendingFiles.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {pendingFiles.map((att) => (
+              <div
+                key={att.id}
+                className={cn(
+                  'relative inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-surface-2',
+                  att.kind === 'image' ? 'p-0' : 'px-2.5 py-1.5',
+                )}
+              >
+                {att.kind === 'image' ? (
+                  <img
+                    src={att.uri}
+                    alt={att.filename}
+                    className="h-[50px] w-[50px] rounded-[11px] object-cover"
+                  />
+                ) : (
+                  <>
+                    <Glyph name="attach" size={14} />
+                    <span className="max-w-[120px] min-w-0 truncate text-xs">{att.filename}</span>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className={cn(
+                    'inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-black/72 p-0 text-white select-none transition-colors duration-[140ms] ease-ds active:opacity-80 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus',
+                    att.kind === 'image' && 'absolute -top-[5px] -end-[5px]',
+                  )}
+                  aria-label={`Remove ${att.filename}`}
+                  onClick={() => {
+                    revokePreviewUri(att.uri)
+                    setPendingFiles((p) => p.filter((x) => x.id !== att.id))
+                  }}
+                >
+                  <Glyph name="close" size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <TextArea
+          aria-label="Describe your app"
+          placeholder={
+            voice.phase === 'listening' ? 'Listening…' : 'Describe what you want to build'
+          }
+          value={livePrompt}
+          onValueChange={setPrompt}
+          onKeyDown={
+            isDesktop
+              ? (event) => {
+                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                    event.preventDefault()
+                    void handleCreate()
+                  }
+                }
+              : undefined
+          }
+          className="min-h-[120px] max-h-[220px] w-full resize-none border-0 bg-transparent p-0 font-sans text-[15px] leading-normal text-ds-ink caret-ds-ink box-border focus:outline-none"
+        />
+
+        <div className="flex items-center justify-between gap-2.5">
+          <AttachTrigger
+            count={pendingFiles.length}
+            disabled={sending}
+            onAdd={handleAddFiles}
+            onError={(msg) => showToast(msg, 'error')}
+          />
+          <div className="flex items-center gap-2">
+            <PlatformTargetsDropdown value={targets} onChange={setTargets} align="end" />
+            <DictationButton
+              phase={voice.phase}
+              disabled={sending}
+              quietActive={canSubmit}
+              size={38}
+              onPress={() => void voice.toggle()}
+            />
+            <button
+              type="button"
+              className={cn(
+                'inline-flex h-11 w-11 min-h-11 min-w-11 sm:h-[38px] sm:w-[38px] sm:min-h-[38px] sm:min-w-[38px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 font-sans select-none transition-colors duration-[140ms] ease-ds active:opacity-80 disabled:cursor-default disabled:opacity-40 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus',
+                canSubmit
+                  ? 'bg-ds-accent text-ds-accent-ink'
+                  : 'bg-[light-dark(rgba(16,26,50,0.07),rgba(248,245,239,0.1))] text-ds-ink-muted',
+              )}
+              aria-label="Start building"
+              disabled={!canSubmit}
+              onClick={() => void handleCreate()}
+            >
+              {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={15.5} />}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {STARTER_IDEAS.map((idea) => (
+          <button
+            key={idea.id}
+            type="button"
+            className="inline-flex min-h-9 sm:min-h-8 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-ds-border bg-ds-surface-2 px-3 font-sans text-xs font-medium text-ds-ink select-none transition-colors duration-[140ms] ease-ds hover:bg-ds-surface-3 active:opacity-80 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
+            onClick={() => {
+              hapticSelection()
+              setPrompt(idea.prompt)
             }}
           >
-            <header className="ds-sheet-header" style={{ padding: '16px 20px 12px' }}>
-              <Dialog.Title className="ds-modal-title">New app</Dialog.Title>
-              <ModalClose onClose={() => setNewAppSheetOpen(false)} label="Close" />
-            </header>
-
-            <Scroll style={{ flex: 1, minHeight: 0 }} keyboardDismissMode="interactive">
-              <div className="ds-new-app-body" style={{ padding: '4px 20px 16px' }}>
-                <div className="ds-new-app-composer">
-                  {pendingFiles.length > 0 ? (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      {pendingFiles.map((att) => (
-                        <div
-                          key={att.id}
-                          className={`ds-chat-pending-item${att.kind === 'image' ? ' is-img' : ''}`}
-                        >
-                          {att.kind === 'image' ? (
-                            <img src={att.uri} alt={att.filename} className="ds-chat-pending-img" />
-                          ) : (
-                            <>
-                              <Glyph name="attach" size={14} />
-                              <span className="ds-truncate" style={{ fontSize: 12, maxWidth: 120 }}>
-                                {att.filename}
-                              </span>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            className={`ds-btn ds-chat-pending-rm${att.kind === 'image' ? ' is-img' : ''}`}
-                            aria-label={`Remove ${att.filename}`}
-                            onClick={() => {
-                              revokePreviewUri(att.uri)
-                              setPendingFiles((p) => p.filter((x) => x.id !== att.id))
-                            }}
-                          >
-                            <Glyph name="close" size={12} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  <TextArea
-                    aria-label="Describe your app"
-                    placeholder={
-                      voice.phase === 'listening' ? 'Listening…' : 'Describe what you want to build'
-                    }
-                    value={livePrompt}
-                    onValueChange={setPrompt}
-                    onKeyDown={
-                      isDesktop
-                        ? (event) => {
-                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                              event.preventDefault()
-                              void handleCreate()
-                            }
-                          }
-                        : undefined
-                    }
-                    className="ds-new-app-textarea resize-none"
-                  />
-
-                  <div className="ds-row-between">
-                    <AttachTrigger
-                      count={pendingFiles.length}
-                      disabled={sending}
-                      onAdd={handleAddFiles}
-                      onError={(msg) => showToast(msg, 'error')}
-                    />
-                    <div className="ds-row" style={{ gap: 8 }}>
-                      <PlatformTargetsDropdown value={targets} onChange={setTargets} align="end" />
-                      <DictationButton
-                        phase={voice.phase}
-                        disabled={sending}
-                        quietActive={canSubmit}
-                        size={38}
-                        onPress={() => void voice.toggle()}
-                      />
-                      <button
-                        type="button"
-                        className={`ds-btn ds-chat-send-btn${canSubmit ? ' is-ready' : ''}`}
-                        aria-label="Start building"
-                        disabled={!canSubmit}
-                        onClick={() => void handleCreate()}
-                      >
-                        {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={15.5} />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {STARTER_IDEAS.map((idea) => (
-                    <button
-                      key={idea.id}
-                      type="button"
-                      className="ds-btn ds-secondary-pill ds-pill-sm"
-                      onClick={() => {
-                        hapticSelection()
-                        setPrompt(idea.prompt)
-                      }}
-                    >
-                      <Glyph name={idea.icon} size={14} />
-                      <span>{idea.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </Scroll>
-          </SafeArea.View>
-        </Dialog.Popup>
-      </Dialog.Viewport>
-    </Dialog.Root>
+            <Glyph name={idea.icon} size={14} />
+            <span>{idea.label}</span>
+          </button>
+        ))}
+      </div>
+    </ModalShell>
   )
 }

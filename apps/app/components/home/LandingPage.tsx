@@ -5,6 +5,7 @@ import { STARTER_IDEAS } from '../../lib/starters'
 import { STORE_DOWNLOADS } from '../../lib/storeDownloads'
 import type { PlatformKey } from '../../lib/types'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
+import { cn } from '../../lib/utils'
 import { SAMPLE_APPS } from '../../lib/workspaceData'
 import {
   DemoAppCanvas,
@@ -130,19 +131,29 @@ export function LandingPage({
               {pendingFiles.map((att) => (
                 <div
                   key={att.id}
-                  className={`ds-chat-pending-item${att.kind === 'image' ? ' is-img' : ''}`}
+                  className={cn(
+                    'relative inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-surface-2',
+                    att.kind === 'image' ? 'p-0' : 'px-2.5 py-1.5',
+                  )}
                 >
                   {att.kind === 'image' ? (
-                    <img src={att.uri} alt={att.filename} className="ds-chat-pending-img" />
+                    <img
+                      src={att.uri}
+                      alt={att.filename}
+                      className="h-[50px] w-[50px] rounded-[11px] object-cover"
+                    />
                   ) : (
                     <>
                       <Glyph name="attach" size={14} />
-                      <span className="ds-truncate text-xs max-w-[120px]">{att.filename}</span>
+                      <span className="max-w-[120px] min-w-0 truncate text-xs">{att.filename}</span>
                     </>
                   )}
                   <button
                     type="button"
-                    className={`ds-btn ds-chat-pending-rm${att.kind === 'image' ? ' is-img' : ''}`}
+                    className={cn(
+                      'inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-black/72 p-0 text-white select-none transition-colors duration-[140ms] ease-ds active:opacity-80 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus',
+                      att.kind === 'image' && 'absolute -top-[5px] -end-[5px]',
+                    )}
                     aria-label={`Remove ${att.filename}`}
                     onClick={() => {
                       revokePreviewUri(att.uri)
@@ -182,7 +193,12 @@ export function LandingPage({
               />
               <button
                 type="button"
-                className={`ds-btn ds-chat-send-btn${hasContent ? ' is-ready' : ''}`}
+                className={cn(
+                  'inline-flex h-11 w-11 min-h-11 min-w-11 sm:h-[38px] sm:w-[38px] sm:min-h-[38px] sm:min-w-[38px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 p-0 font-sans select-none transition-colors duration-[140ms] ease-ds active:opacity-80 disabled:cursor-default disabled:opacity-40 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus',
+                  hasContent
+                    ? 'bg-ds-accent text-ds-accent-ink'
+                    : 'bg-[light-dark(rgba(16,26,50,0.07),rgba(248,245,239,0.1))] text-ds-ink-muted',
+                )}
                 aria-label="Build app from prompt"
                 onClick={handleSubmit}
               >

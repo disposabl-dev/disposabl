@@ -11,6 +11,7 @@ import {
   type DeploymentType,
   type PlatformKey,
 } from '../../lib/types'
+import { cn } from '../../lib/utils'
 import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
 import { DEV_PLATFORM_OPTIONS, PlatformFilterDropdown } from '../design/PlatformSelector'
@@ -70,6 +71,23 @@ type McpV2Summary = {
   deployments: AppsListDeploymentSummary[]
   lastActivityAt?: number
 }
+
+const BTN_BASE =
+  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus disabled:cursor-default disabled:opacity-40 active:opacity-80'
+const GHOST_ICON = cn(
+  BTN_BASE,
+  'h-10 w-10 min-h-10 min-w-10 sm:h-8 sm:w-8 sm:min-h-8 sm:min-w-8 rounded-lg border-0 bg-transparent text-ds-ink-secondary hover:bg-ds-hover hover:text-ds-ink',
+)
+const PRIMARY_PILL = cn(
+  BTN_BASE,
+  'min-h-11 sm:min-h-9 rounded-lg border-0 bg-ds-inverse px-4 text-[13px] font-medium text-ds-inverse-ink hover:opacity-90',
+)
+const SECONDARY_PILL = cn(
+  BTN_BASE,
+  'min-h-11 sm:min-h-9 rounded-lg border border-ds-border bg-ds-surface-2 px-3 text-[13px] font-medium text-ds-ink hover:bg-ds-surface-3',
+)
+const ROW_CLASS =
+  'relative flex w-full min-h-14 flex-row flex-wrap @[520px]:flex-nowrap items-center justify-between gap-x-3 gap-y-2 border-b border-ds-border text-start box-border transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none'
 
 const isV2App = (v: unknown): v is McpV2App =>
   typeof v === 'object' &&
@@ -131,20 +149,15 @@ function InlineAppDetail({
   const liveUrl =
     deployments.find((d) => d.platform === 'web' && d.status === 'success' && d.url)?.url ?? app.url
   return (
-    <main className="ds-apps-page is-compact">
-      <div className="ds-row-between">
-        <button
-          type="button"
-          className="ds-btn ds-ghost-icon"
-          aria-label="Back to apps"
-          onClick={onBack}
-        >
+    <main className="@container mx-auto flex w-full max-w-full flex-col gap-3 p-3 box-border">
+      <div className="flex items-center justify-between gap-2.5">
+        <button type="button" className={GHOST_ICON} aria-label="Back to apps" onClick={onBack}>
           <Glyph name="back" size={16} />
         </button>
-        <div className="ds-row" style={{ gap: 4 }}>
+        <div className="flex items-center gap-1">
           <button
             type="button"
-            className="ds-btn ds-ghost-icon"
+            className={GHOST_ICON}
             aria-label="Refresh app"
             disabled={busy}
             onClick={onRefresh}
@@ -154,7 +167,7 @@ function InlineAppDetail({
           {liveUrl ? (
             <button
               type="button"
-              className="ds-btn ds-primary-pill ds-pill-sm"
+              className={cn(PRIMARY_PILL, 'min-h-11 sm:min-h-8 px-3 text-xs')}
               onClick={() => onOpenUrl(liveUrl)}
             >
               <span>Open</span>
@@ -163,40 +176,34 @@ function InlineAppDetail({
           ) : null}
         </div>
       </div>
-      <div className="ds-row" style={{ gap: 12 }}>
+      <div className="flex items-center gap-3">
         <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={40} />
-        <h1 className="ds-modal-title">{app.name}</h1>
+        <h1 className="m-0 text-lg font-semibold text-ds-ink">{app.name}</h1>
       </div>
-      <div className="ds-row-list">
+      <div className="flex w-full flex-col border-t border-ds-border">
         {detail.deploymentsLoaded === false ? (
-          <div className="ds-row" style={{ gap: 8, padding: '16px 4px' }}>
+          <div className="flex items-center gap-2 px-1 py-4">
             <DisposablInlineLoader />
-            <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)' }}>Loading builds…</span>
+            <span className="text-[13px] text-ds-ink-muted">Loading builds…</span>
           </div>
         ) : !deployments.length ? (
-          <div style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '16px 4px' }}>
-            No builds yet.
-          </div>
+          <div className="px-1 py-4 text-[13px] text-ds-ink-muted">No builds yet.</div>
         ) : (
           deployments.map((dep, idx) => (
-            <div key={dep._id ?? `${dep.platform}-${idx}`} className="ds-app-row">
-              <div className="ds-row" style={{ gap: 10 }}>
+            <div key={dep._id ?? `${dep.platform}-${idx}`} className={cn(ROW_CLASS, 'px-2 py-3')}>
+              <div className="flex items-center gap-2.5">
                 <PlatformIcon platform={dep.platform} size={15} />
-                <span style={{ fontSize: 14, fontWeight: 600, textTransform: 'capitalize' }}>
-                  {dep.platform}
-                </span>
+                <span className="text-sm font-semibold capitalize text-ds-ink">{dep.platform}</span>
                 {dep.status === 'building' || dep.status === 'pending' ? (
                   <DisposablInlineLoader />
                 ) : dep.status === 'error' || dep.status === 'failed' ? (
-                  <span style={{ fontSize: 12, color: 'var(--ds-error)' }}>
-                    {dep.errorMessage || 'Failed'}
-                  </span>
+                  <span className="text-xs text-ds-error">{dep.errorMessage || 'Failed'}</span>
                 ) : null}
               </div>
               {dep.url ? (
                 <button
                   type="button"
-                  className="ds-btn ds-ghost-icon"
+                  className={GHOST_ICON}
                   aria-label={`Open ${dep.platform}`}
                   onClick={() => onOpenUrl(dep.url!)}
                 >
@@ -227,12 +234,6 @@ export type AppsListViewProps<T extends AppsListViewItem = AppsListViewItem> = {
   onSelectionFeedback?: () => void
   renderCover?: (app: T) => ReactNode
   renderSearchInput?: (props: { value: string; onChange: (value: string) => void }) => ReactNode
-  renderFilterContainer?: (children: ReactNode) => ReactNode
-  renderExtraFilter?: (props: {
-    value: PlatformKey | 'all'
-    options: ReadonlyArray<{ id: PlatformKey; label: string }>
-    onChange: (next: PlatformKey | 'all') => void
-  }) => ReactNode
   renderRowWrapper?: (app: T, row: ReactNode) => ReactNode
 }
 
@@ -250,8 +251,6 @@ export function AppsListView<T extends AppsListViewItem>({
   onSelectionFeedback,
   renderCover,
   renderSearchInput,
-  renderFilterContainer,
-  renderExtraFilter,
   renderRowWrapper,
 }: AppsListViewProps<T>) {
   const mcp = useMcpApp<McpV2Summary[] | McpV2Summary | McpV2App>()
@@ -286,20 +285,16 @@ export function AppsListView<T extends AppsListViewItem>({
       )
       if (needsHydrate) {
         hydratedSlugRef.current = app.slug
+        const markLoaded = () =>
+          setMcpDetail((prev) =>
+            prev?.app._id === app._id ? { ...prev, deploymentsLoaded: true } : prev,
+          )
         void mcp
           .callTool('apps_getBySlug', { slug: app.slug })
           .then((res) => {
-            if (!isV2Summary(res)) {
-              setMcpDetail((prev) =>
-                prev?.app._id === app._id ? { ...prev, deploymentsLoaded: true } : prev,
-              )
-            }
+            if (!isV2Summary(res)) markLoaded()
           })
-          .catch(() => {
-            setMcpDetail((prev) =>
-              prev?.app._id === app._id ? { ...prev, deploymentsLoaded: true } : prev,
-            )
-          })
+          .catch(markLoaded)
       }
     }
   }, [mcp?.data])
@@ -309,11 +304,7 @@ export function AppsListView<T extends AppsListViewItem>({
   const compact = compactProp ?? Boolean(mcp)
   const handleSelectApp =
     onSelectApp ??
-    (mcp
-      ? (app: T) => {
-          void mcp.callTool('apps_getBySlug', { slug: app.slug })
-        }
-      : undefined)
+    (mcp ? (app: T) => void mcp.callTool('apps_getBySlug', { slug: app.slug }) : undefined)
 
   const filteredApps = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -345,16 +336,26 @@ export function AppsListView<T extends AppsListViewItem>({
 
   return (
     <main
-      className={`ds-apps-grid-container ds-apps-page${compact ? ' is-compact' : ` ds-scroll-pad${currentPlatform === 'android' ? ' is-android' : ''}`}`}
+      className={cn(
+        '@container mx-auto flex w-full flex-col box-border',
+        compact
+          ? 'max-w-full gap-3 p-3'
+          : currentPlatform === 'android'
+            ? 'max-w-[780px] gap-4 p-4 pb-[calc(24px+env(safe-area-inset-bottom,0px))] md:pb-10'
+            : 'max-w-[780px] gap-4 p-4 pb-[calc(96px+env(safe-area-inset-bottom,0px))] md:pb-10',
+      )}
     >
       {mcp?.error ? (
-        <div role="alert" className="ds-modal-alert">
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2.5 rounded-[14px] bg-ds-error-soft px-3 py-2.5 text-[13px] text-ds-error"
+        >
           {mcp.error}
         </div>
       ) : null}
 
-      <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <div className="ds-search-box">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-h-9 min-w-[140px] flex-[1_1_160px] items-center gap-2 rounded-lg border border-ds-border-strong bg-ds-surface px-3 box-border">
           <Glyph name="search" size={16} color="var(--ds-ink-muted)" />
           {renderSearchInput ? (
             renderSearchInput({ value: query, onChange: setQuery })
@@ -366,21 +367,26 @@ export function AppsListView<T extends AppsListViewItem>({
               placeholder="Search apps"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="ds-search-input"
+              className="min-h-9 w-full min-w-0 flex-1 border-0 bg-transparent font-sans text-[13px] text-ds-ink caret-ds-ink focus:outline-none"
             />
           )}
           {query ? (
             <button
               type="button"
-              className="ds-btn"
+              className={cn(
+                BTN_BASE,
+                'h-7 w-7 rounded-md border-0 bg-transparent text-ds-ink-muted hover:text-ds-ink',
+              )}
               aria-label="Clear search"
               onClick={() => setQuery('')}
-              style={{ width: 28, height: 28, color: 'var(--ds-ink-muted)' }}
             >
               <Glyph name="close" size={14} />
             </button>
           ) : currentPlatform === 'macos' || currentPlatform === 'web' ? (
-            <kbd className="ds-kbd ds-search-kbd" aria-hidden="true">
+            <kbd
+              className="hidden min-[720px]:inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded border border-ds-border bg-ds-surface-2 px-1 font-mono text-[11px] leading-none text-ds-ink-muted"
+              aria-hidden="true"
+            >
               ⌘K
             </kbd>
           ) : null}
@@ -398,7 +404,7 @@ export function AppsListView<T extends AppsListViewItem>({
         {onCreateApp ? (
           <button
             type="button"
-            className="ds-btn ds-primary-pill ds-apps-new-btn"
+            className={cn(PRIMARY_PILL, 'gap-1.5 px-3')}
             aria-label="Create new app"
             onClick={onCreateApp}
           >
@@ -408,22 +414,21 @@ export function AppsListView<T extends AppsListViewItem>({
       </div>
 
       {loading ? (
-        <div className="ds-row-list" role="status" aria-label="Loading apps">
+        <div
+          className="flex w-full flex-col border-t border-ds-border"
+          role="status"
+          aria-label="Loading apps"
+        >
           {loadingSlot ? (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: 36 }}>
-              {loadingSlot}
-            </div>
+            <div className="flex justify-center p-9">{loadingSlot}</div>
           ) : (
             [0, 1, 2].map((i) => (
-              <div key={i} className="ds-app-row" style={{ pointerEvents: 'none' }}>
-                <div className="ds-row" style={{ gap: 12 }}>
-                  <div
-                    className="ds-skeleton"
-                    style={{ width: 38, height: 38, borderRadius: 11 }}
-                  />
-                  <div className="ds-col" style={{ gap: 6 }}>
-                    <div className="ds-skeleton" style={{ width: 124, height: 13 }} />
-                    <div className="ds-skeleton" style={{ width: 64, height: 10 }} />
+              <div key={i} className={cn(ROW_CLASS, 'pointer-events-none px-2 py-3')}>
+                <div className="flex items-center gap-3">
+                  <div className="h-[38px] w-[38px] animate-pulse rounded-[11px] bg-ds-surface-2 motion-reduce:animate-none" />
+                  <div className="flex flex-col gap-1.5">
+                    <div className="h-[13px] w-[124px] animate-pulse rounded-lg bg-ds-surface-2 motion-reduce:animate-none" />
+                    <div className="h-2.5 w-16 animate-pulse rounded-lg bg-ds-surface-2 motion-reduce:animate-none" />
                   </div>
                 </div>
               </div>
@@ -431,21 +436,26 @@ export function AppsListView<T extends AppsListViewItem>({
           )}
         </div>
       ) : !filteredApps.length ? (
-        <div className={`ds-apps-empty${compact ? ' is-compact' : ''}`}>
+        <div
+          className={cn(
+            'flex flex-col items-center gap-3 rounded-xl bg-ds-surface-2 text-center',
+            compact ? 'px-4 py-6' : 'px-5 py-10',
+          )}
+        >
           <Glyph name="apps" size={24} color="var(--ds-ink-muted)" />
-          <div style={{ fontSize: 15, fontWeight: 620, color: 'var(--ds-ink)' }}>
+          <div className="text-[15px] font-semibold text-ds-ink">
             {apps.length === 0 ? 'No apps yet' : 'No matching apps'}
           </div>
           {onCreateApp || onBuildInChat ? (
-            <div className="ds-row">
+            <div className="flex items-center gap-2">
               {onCreateApp ? (
-                <button type="button" className="ds-btn ds-primary-pill" onClick={onCreateApp}>
+                <button type="button" className={PRIMARY_PILL} onClick={onCreateApp}>
                   <Glyph name="plus" size={14} />
                   <span>New app</span>
                 </button>
               ) : null}
               {onBuildInChat ? (
-                <button type="button" className="ds-btn ds-secondary-pill" onClick={onBuildInChat}>
+                <button type="button" className={SECONDARY_PILL} onClick={onBuildInChat}>
                   <Glyph name="chat" size={14} />
                   <span>Chat</span>
                 </button>
@@ -454,7 +464,7 @@ export function AppsListView<T extends AppsListViewItem>({
           ) : null}
         </div>
       ) : (
-        <div className="ds-row-list">
+        <div className="flex w-full flex-col border-t border-ds-border">
           {filteredApps.map((app) => {
             const issue = itemIssue(app.deployments)
             const selected = selectedSlug === app._id || selectedSlug === app.slug
@@ -464,94 +474,64 @@ export function AppsListView<T extends AppsListViewItem>({
             )
             const handlePlatPress = (plat: PlatformKey) => {
               onSelectionFeedback?.()
-              if (onPlatformClick) {
-                onPlatformClick(app, plat)
-                return
-              }
+              if (onPlatformClick) return onPlatformClick(app, plat)
               const dep = app.deployments?.find((d) => d.platform === plat)
               const url = dep?.url ?? (plat === 'web' ? app.url : undefined)
-              if (url && (onOpenUrl || mcp?.openLink)) {
-                ;(onOpenUrl ?? mcp!.openLink)(url)
-              } else {
-                handleSelectApp?.(app)
-              }
-            }
-            const handleOpenApp = () => {
-              onSelectionFeedback?.()
-              handleSelectApp?.(app)
+              if (url && (onOpenUrl || mcp?.openLink)) (onOpenUrl ?? mcp!.openLink)(url)
+              else handleSelectApp?.(app)
             }
             const rowNode = (
               <div
                 key={app._id}
-                className="ds-app-row"
-                style={
-                  selected
-                    ? {
-                        position: 'relative',
-                        padding: '12px 10px',
-                        borderRadius: 12,
-                        backgroundColor: 'var(--ds-selected)',
-                      }
-                    : { position: 'relative', padding: '12px 6px' }
-                }
+                className={cn(
+                  ROW_CLASS,
+                  selected ? 'rounded-xl bg-ds-selected px-2.5 py-3' : 'px-1.5 py-3',
+                )}
               >
                 <button
                   type="button"
-                  className="ds-btn ds-app-row-main"
+                  className={cn(
+                    'absolute inset-0 h-full w-full cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus',
+                    selected && 'rounded-xl',
+                  )}
                   aria-label={`Open ${app.name} details`}
-                  onClick={handleOpenApp}
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    width: '100%',
-                    height: '100%',
-                    borderRadius: selected ? 12 : 0,
+                  onClick={() => {
+                    onSelectionFeedback?.()
+                    handleSelectApp?.(app)
                   }}
                 />
-                <div
-                  className="ds-app-row-main"
-                  style={{ position: 'relative', zIndex: 1, pointerEvents: 'none' }}
-                >
+                <div className="pointer-events-none relative z-[1] flex min-w-0 flex-[1_1_180px] flex-row items-center justify-start gap-3 text-start">
                   {renderCover ? (
                     renderCover(app)
                   ) : (
                     <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={40} />
                   )}
-                  <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
-                    <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-                      <span
-                        className="ds-truncate"
-                        style={{
-                          fontSize: 15,
-                          fontWeight: 500,
-                          color: 'var(--ds-ink)',
-                        }}
-                      >
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 truncate text-[15px] font-medium text-ds-ink">
                         {app.name}
                       </span>
                       {app.access === 'read' ? (
-                        <span className="ds-access-badge">Read only</span>
+                        <span className="inline-flex h-[22px] shrink-0 items-center whitespace-nowrap rounded-full border border-ds-border bg-ds-surface-2 px-2 text-[11px] font-medium text-ds-ink-secondary">
+                          Read only
+                        </span>
                       ) : app.access === 'write' ? (
-                        <span className="ds-access-badge is-write">Collaborator</span>
+                        <span className="inline-flex h-[22px] shrink-0 items-center whitespace-nowrap rounded-full bg-ds-blue-soft px-2 text-[11px] font-medium text-ds-blue">
+                          Collaborator
+                        </span>
                       ) : null}
                     </div>
-                    <span
-                      className="ds-tabular"
-                      style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}
-                    >
+                    <span className="text-xs tabular-nums text-ds-ink-muted">
                       {formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
                     </span>
                   </div>
                 </div>
 
-                <div
-                  className="ds-app-row-trailing"
-                  style={{ position: 'relative', zIndex: 1, pointerEvents: 'none' }}
-                >
+                <div className="pointer-events-none relative z-[1] flex flex-[0_0_100%] @[520px]:flex-[0_1_auto] flex-row items-center justify-start @[520px]:justify-end gap-1 ps-[52px] @[520px]:ps-0 box-border">
                   <div
                     role="group"
                     aria-label={`${app.name} platforms`}
-                    className="ds-app-row-platforms"
+                    className="flex flex-row flex-wrap items-center justify-start @[520px]:justify-end gap-1"
                   >
                     {rowPlatforms.map((plat) => {
                       const dep = app.deployments?.find((d) => d.platform === plat)
@@ -560,8 +540,10 @@ export function AppsListView<T extends AppsListViewItem>({
                         <button
                           key={plat}
                           type="button"
-                          className="ds-btn ds-app-plat-btn"
-                          style={{ pointerEvents: 'auto' }}
+                          className={cn(
+                            BTN_BASE,
+                            'pointer-events-auto h-10 w-10 min-h-10 min-w-10 sm:h-8 sm:w-8 sm:min-h-8 sm:min-w-8 rounded-lg border border-transparent bg-transparent text-ds-ink-secondary hover:border-ds-border hover:bg-ds-hover hover:text-ds-ink',
+                          )}
                           aria-label={
                             isStoreMobile
                               ? `Open ${app.name} on ${platLabel}`
@@ -577,7 +559,10 @@ export function AppsListView<T extends AppsListViewItem>({
                   {issue === 'building' && rowPlatforms.length === 0 ? (
                     <DisposablInlineLoader />
                   ) : null}
-                  <span aria-hidden="true" className="ds-app-row-chevron">
+                  <span
+                    aria-hidden="true"
+                    className="hidden @[520px]:inline-flex w-5 shrink-0 items-center justify-center text-ds-ink-muted"
+                  >
                     <Glyph name="chevron-right" size={14} />
                   </span>
                 </div>

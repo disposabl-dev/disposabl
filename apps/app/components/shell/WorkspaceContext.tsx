@@ -939,26 +939,13 @@ class WorkspaceErrorBoundary extends Component<
       return (
         <div
           role="alert"
-          style={{
-            flex: 1,
-            minHeight: '100%',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 12,
-            padding: 24,
-            backgroundColor: 'var(--ds-bg)',
-            color: 'var(--ds-ink)',
-            textAlign: 'center',
-          }}
+          className="flex min-h-full flex-1 flex-col items-center justify-center gap-3 bg-ds-bg p-6 text-center text-ds-ink"
         >
-          <div style={{ fontSize: 16, fontWeight: 600 }}>Couldn’t load your workspace</div>
+          <div className="text-base font-semibold">Couldn’t load your workspace</div>
           <button
             type="button"
-            className="ds-btn ds-primary-pill"
+            className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-ds-inverse px-5 font-sans text-[13px] font-medium text-ds-inverse-ink select-none hover:opacity-90 active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
             onClick={() => this.setState({ hasError: false })}
-            style={{ minHeight: 44, padding: '0 20px' }}
           >
             Try again
           </button>

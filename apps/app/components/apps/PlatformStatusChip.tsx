@@ -1,28 +1,19 @@
 import { Popover } from 'one/ui'
 import { useState } from 'react'
+import { PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
 import { hapticSelection } from '../../lib/native'
 import type { AppDeployment, PlatformKey } from '../../lib/types'
+import { cn } from '../../lib/utils'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
 
-const PLATFORM_LABELS: Record<PlatformKey, string> = {
-  web: 'Web',
-  ios: 'iOS',
-  android: 'Android',
-  macos: 'macOS',
-  api: 'API',
-  mcp: 'MCP',
-  cli: 'CLI',
-  sdk: 'SDK',
-  'claude-plugin': 'Claude',
-  'codex-plugin': 'Codex',
-}
+const CHIP_BTN_CLASS =
+  'relative inline-flex h-10 w-10 min-h-10 min-w-10 sm:h-8 sm:w-8 sm:min-h-8 sm:min-w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-ds-ink-secondary select-none transition-colors duration-[140ms] ease-ds hover:bg-ds-hover hover:text-ds-ink active:opacity-80 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 
 /**
  * Interactive platform badge with zero sub-icon clutter on ready builds.
  * - Ready: pure icon button; click/tap opens link or install flow directly.
- * - Loading / Pending: orbiting ring; tap (phone) or click (web/desktop) opens a crisp Popover explaining it's pending.
- * - Error / Failed: red `!` sub-badge; tap (phone) or click (web/desktop) opens a crisp Popover showing the error + "Fix in Chat".
+ * - Loading / Pending or Error: click/tap opens a crisp Popover with status and "Fix in Chat".
  */
 export function PlatformStatusChip({
   platform,
@@ -48,7 +39,7 @@ export function PlatformStatusChip({
     return (
       <button
         type="button"
-        className="ds-btn ds-chip-btn"
+        className={CHIP_BTN_CLASS}
         aria-label={ariaLabel}
         onClick={onReadyPress}
       >
@@ -57,7 +48,7 @@ export function PlatformStatusChip({
     )
   }
 
-  const label = PLATFORM_LABELS[platform] ?? platform
+  const label = PLATFORM_DISPLAY_NAMES[platform] ?? platform
 
   return (
     <Popover.Root
@@ -68,7 +59,7 @@ export function PlatformStatusChip({
       }}
     >
       <Popover.Trigger
-        className="ds-btn ds-chip-btn"
+        className={CHIP_BTN_CLASS}
         aria-label={ariaLabel}
         onClick={() => {
           hapticSelection()
@@ -83,24 +74,15 @@ export function PlatformStatusChip({
             side="top"
             align="end"
             sideOffset={8}
-            style={{
-              width: 248,
-              maxWidth: 'calc(100vw - 32px)',
-              padding: '11px 13px',
-              borderRadius: 14,
-              backgroundColor: 'var(--ds-elevated)',
-              border: isError
-                ? '1px solid light-dark(rgba(185,28,46,0.28), rgba(255,107,122,0.34))'
-                : '1px solid var(--ds-border-strong)',
-              boxShadow: 'var(--ds-shadow-md)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              zIndex: 75,
-            }}
+            className={cn(
+              'z-[75] flex w-[248px] max-w-[calc(100vw-32px)] flex-col gap-2 rounded-[14px] border bg-ds-elevated px-[13px] py-[11px] shadow-ds-md',
+              isError
+                ? 'border-[light-dark(rgba(185,28,46,0.28),rgba(255,107,122,0.34))]'
+                : 'border-ds-border-strong',
+            )}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-[7px]">
                 <PlatformIcon platform={platform} size={14} />
                 {isPending ? (
                   <DisposablInlineLoader />
@@ -108,44 +90,33 @@ export function PlatformStatusChip({
                   <Glyph name="alert" size={14} color="var(--ds-error)" />
                 )}
                 <span
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 650,
-                    color: isError ? 'var(--ds-error)' : 'var(--ds-ink)',
-                  }}
+                  className={cn(
+                    'text-[13px] font-semibold',
+                    isError ? 'text-ds-error' : 'text-ds-ink',
+                  )}
                 >
                   {label} · {isPending ? (status === 'pending' ? 'Pending' : 'Building') : 'Failed'}
                 </span>
               </div>
               <Popover.Close
-                className="ds-btn ds-ghost-icon"
+                className="inline-flex h-6 w-6 min-h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent text-ds-ink-secondary hover:bg-ds-hover hover:text-ds-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
                 aria-label="Close status"
-                style={{ width: 24, height: 24, minWidth: 24, minHeight: 24 }}
               >
                 <Glyph name="close" size={12.5} />
               </Popover.Close>
             </div>
 
-            <p
-              style={{
-                margin: 0,
-                fontSize: 12.5,
-                lineHeight: 1.45,
-                color: 'var(--ds-ink-secondary)',
-                overflowWrap: 'anywhere',
-              }}
-            >
+            <p className="m-0 wrap-anywhere text-[12.5px] leading-[1.45] text-ds-ink-secondary">
               {isPending
                 ? 'Build in progress. Link updates automatically when ready.'
                 : deployment?.errorMessage || 'Build failed. Open Chat to inspect logs and fix.'}
             </p>
 
             {isError && deployment && onFixError ? (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 2 }}>
+              <div className="flex justify-end pt-0.5">
                 <Popover.Close
-                  className="ds-btn ds-primary-pill"
+                  className="inline-flex min-h-11 sm:min-h-8 cursor-pointer items-center justify-center rounded-lg border-0 bg-ds-inverse px-3 text-xs font-medium text-ds-inverse-ink hover:opacity-90 active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
                   onClick={() => onFixError(deployment)}
-                  style={{ minHeight: 30, padding: '0 11px', fontSize: 12 }}
                 >
                   <span>Fix in Chat</span>
                 </Popover.Close>

@@ -1,16 +1,6 @@
 export function ProofVideo({ url, label }: { url: string; label?: string }) {
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
-        borderRadius: 12,
-        overflow: 'hidden',
-        border: '1px solid var(--ds-border)',
-        backgroundColor: 'var(--ds-surface-2)',
-      }}
-    >
+    <div className="flex flex-col gap-1.5 overflow-hidden rounded-xl border border-ds-border bg-ds-surface-2">
       <video
         src={url}
         controls
@@ -18,19 +8,10 @@ export function ProofVideo({ url, label }: { url: string; label?: string }) {
         muted
         loop
         preload="metadata"
-        style={{ width: '100%', maxHeight: 420, display: 'block', backgroundColor: '#0d1117' }}
+        className="block max-h-[420px] w-full bg-[#0d1117]"
       />
       {label ? (
-        <span
-          style={{
-            fontSize: 11,
-            fontWeight: 600,
-            color: 'var(--ds-ink-secondary)',
-            padding: '0 10px 8px',
-          }}
-        >
-          {label}
-        </span>
+        <span className="px-2.5 pb-2 text-[11px] font-semibold text-ds-ink-secondary">{label}</span>
       ) : null}
     </div>
   )

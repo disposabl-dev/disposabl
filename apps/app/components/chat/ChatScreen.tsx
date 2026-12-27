@@ -23,6 +23,7 @@ import {
   type PlatformKey,
 } from '../../lib/types'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
+import { cn } from '../../lib/utils'
 import {
   AppGlyphTile,
   DisposablInlineLoader,
@@ -46,6 +47,22 @@ import { DictationButton } from './DictationControls'
 import { MessageMarkdown } from './MessageMarkdown'
 
 const CONSUMER_KEYS = ['web', 'ios', 'android', 'macos'] as const
+
+const BTN_BASE =
+  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none active:opacity-80 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+const SEND_BTN_BASE = cn(
+  BTN_BASE,
+  'h-11 w-11 min-h-11 min-w-11 sm:h-[38px] sm:w-[38px] sm:min-h-[38px] sm:min-w-[38px] rounded-full border-0 p-0',
+)
+const MINI_BTN_CLASS = cn(
+  BTN_BASE,
+  'h-9 w-9 min-h-9 min-w-9 rounded-full border-0 bg-transparent p-0 text-ds-ink-muted hover:bg-ds-hover hover:text-ds-ink',
+)
+const MENU_POPUP_CLASS =
+  'z-[70] min-w-[200px] rounded-xl border border-ds-border-strong bg-ds-elevated p-1 shadow-ds-md'
+const MENU_ITEM_CLASS =
+  'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2 text-start text-[13px] font-medium text-ds-ink box-border hover:bg-ds-hover data-[highlighted]:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+const MSG_WRAP_CLASS = 'mx-auto flex w-full flex-col pb-[18px] box-border'
 
 /** Match an app card ONLY when the message actually performed build/preview work referencing that app. */
 const BUILD_RESULT_WORK_RE = /(preview|updated|built|deployed|shipped|pushed|ota|verified)/i
@@ -95,25 +112,25 @@ function ActiveBuildDivider({ startedAt }: { startedAt?: number }) {
     return () => clearInterval(timer)
   }, [anchor])
   return (
-    <div role="status" className="ds-chat-working">
-      <span className="ds-chat-working-line" aria-hidden="true" />
-      <span className="ds-chat-working-pill">
+    <div role="status" className="flex w-full items-center gap-2.5 py-1">
+      <span className="h-px flex-1 bg-ds-border" aria-hidden="true" />
+      <span className="inline-flex shrink-0 items-center gap-[7px] text-xs font-medium tabular-nums text-ds-ink-muted">
         <DisposablInlineLoader />
-        <span className="ds-tabular">Working for {formatDuration(tickSec)}</span>
+        <span>Working for {formatDuration(tickSec)}</span>
       </span>
-      <span className="ds-chat-working-line" aria-hidden="true" />
+      <span className="h-px flex-1 bg-ds-border" aria-hidden="true" />
     </div>
   )
 }
 
 function WorkedDivider({ seconds }: { seconds: number }) {
   return (
-    <div className="ds-chat-working">
-      <span className="ds-chat-working-line" aria-hidden="true" />
-      <span className="ds-chat-working-pill">
+    <div className="flex w-full items-center gap-2.5 py-1">
+      <span className="h-px flex-1 bg-ds-border" aria-hidden="true" />
+      <span className="inline-flex shrink-0 items-center gap-[7px] text-xs font-medium tabular-nums text-ds-ink-muted">
         <span>Worked for {formatDuration(seconds)}</span>
       </span>
-      <span className="ds-chat-working-line" aria-hidden="true" />
+      <span className="h-px flex-1 bg-ds-border" aria-hidden="true" />
     </div>
   )
 }
@@ -131,7 +148,10 @@ function ToolStepsDisclosure({ steps }: { steps: ChatMessageItem['toolSteps'] })
     <div>
       <button
         type="button"
-        className="ds-btn ds-chat-steps-btn"
+        className={cn(
+          BTN_BASE,
+          '-ms-1.5 min-h-9 gap-1.5 rounded-lg border-0 bg-transparent px-1.5 text-[13px] font-medium tabular-nums text-ds-ink-muted hover:bg-ds-hover hover:text-ds-ink',
+        )}
         aria-label={`Toggle ${label}`}
         aria-expanded={open}
         onClick={() => {
@@ -154,13 +174,19 @@ function ToolStepsDisclosure({ steps }: { steps: ChatMessageItem['toolSteps'] })
         />
       </button>
       {open ? (
-        <div className="ds-chat-steps-box">
+        <div className="mt-1.5 flex flex-col gap-1.5 rounded-[14px] border border-ds-border bg-ds-surface px-3 py-2.5">
           {steps.map((step, i) => (
-            <div key={i} className="ds-chat-step-row">
+            <div
+              key={i}
+              className="flex items-center gap-2 font-mono text-xs text-ds-ink-secondary"
+            >
               <span
-                className={`ds-chat-step-dot${step.exitCode && step.exitCode !== 0 ? ' is-error' : ''}`}
+                className={cn(
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  step.exitCode && step.exitCode !== 0 ? 'bg-ds-error' : 'bg-ds-emerald',
+                )}
               />
-              <span className="ds-truncate">{step.command || step.name}</span>
+              <span className="min-w-0 truncate">{step.command || step.name}</span>
             </div>
           ))}
         </div>
@@ -178,30 +204,22 @@ function EmptyChatState({
 }) {
   return (
     <div
-      style={{
-        flex: 1,
-        minHeight: 0,
-        width: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: '28px 20px 20px',
-        ...(duoRightPad ? { paddingRight: duoRightPad } : null),
-        boxSizing: 'border-box',
-      }}
+      className="flex min-h-0 w-full flex-1 flex-col items-center justify-center px-5 pt-7 pb-5 box-border"
+      style={duoRightPad ? { paddingRight: duoRightPad } : undefined}
     >
-      <div className="ds-chat-hero" style={{ gap: 20 }}>
+      <div className="flex w-full max-w-[520px] flex-col items-center gap-5">
         <DisposablMark size={38} />
         <button
           type="button"
-          className="ds-btn ds-coral-pill"
+          className={cn(
+            BTN_BASE,
+            'min-h-11 rounded-full border-0 bg-ds-coral px-[22px] text-[14.5px] font-medium text-ds-accent-ink hover:bg-ds-accent-hover',
+          )}
           aria-label="Create App"
           onClick={() => {
             hapticImpact('light')
             onCreateApp()
           }}
-          style={{ minHeight: 44, padding: '0 22px', borderRadius: 999, gap: 8, fontSize: 14.5 }}
         >
           <Glyph name="plus" size={16} />
           <span>Create App</span>
@@ -321,34 +339,39 @@ function ChatComposer({
   const hasContent = Boolean(liveDraft.trim() || pendingFiles.length)
   const expanded = isFirstScreen || focused || hasContent || voice.active || pendingFiles.length > 0
   const showSendBtn = !chatActive || hasContent || sending
-  const outerClass = compact
-    ? 'ds-chat-composer-outer is-compact'
-    : `ds-chat-composer-outer ds-chat-composer-wrap${platform === 'ios' ? ' is-ios-lift' : ''}`
   const isNativeComposer = platform === 'ios' || platform === 'android' || platform === 'macos'
-  const composerRadius = platform === 'android' ? 28 : expanded ? 22 : 28
 
   const composerBody = (
     <>
       {pendingFiles.length > 0 ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '2px 4px 0' }}>
+        <div className="flex flex-wrap gap-2 px-1 pt-0.5">
           {pendingFiles.map((att) => (
             <div
               key={att.id}
-              className={`ds-chat-pending-item${att.kind === 'image' ? ' is-img' : ''}`}
+              className={cn(
+                'relative inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-surface-2',
+                att.kind === 'image' ? 'p-0' : 'px-2.5 py-1.5',
+              )}
             >
               {att.kind === 'image' ? (
-                <img src={att.uri} alt={att.filename} className="ds-chat-pending-img" />
+                <img
+                  src={att.uri}
+                  alt={att.filename}
+                  className="h-[50px] w-[50px] rounded-[11px] object-cover"
+                />
               ) : (
                 <>
                   <Glyph name="attach" size={13} />
-                  <span className="ds-truncate" style={{ fontSize: 12, maxWidth: 120 }}>
-                    {att.filename}
-                  </span>
+                  <span className="max-w-[120px] min-w-0 truncate text-xs">{att.filename}</span>
                 </>
               )}
               <button
                 type="button"
-                className={`ds-btn ds-chat-pending-rm${att.kind === 'image' ? ' is-img' : ''}`}
+                className={cn(
+                  BTN_BASE,
+                  'h-5 w-5 rounded-full border-0 bg-black/72 p-0 text-white',
+                  att.kind === 'image' && 'absolute -top-[5px] -end-[5px]',
+                )}
                 aria-label={`Remove ${att.filename}`}
                 onClick={() => {
                   revokePreviewUri(att.uri)
@@ -362,10 +385,16 @@ function ChatComposer({
         </div>
       ) : null}
 
-      <div className={`ds-chat-composer-inner${expanded ? ' is-expanded' : ''}`}>
+      <div
+        className={cn(
+          'flex flex-row items-center gap-[7px]',
+          expanded ? 'flex-wrap justify-between gap-y-2' : 'flex-nowrap',
+        )}
+      >
         <AttachTrigger
           count={pendingFiles.length}
           disabled={sending}
+          className={expanded ? 'order-2' : 'order-1'}
           onAdd={handleAddFiles}
           onError={(msg) => showToast(msg, 'error')}
         />
@@ -430,10 +459,20 @@ function ChatComposer({
             onFocusInput?.()
           }}
           onBlur={() => setFocused(false)}
-          className={`ds-chat-textarea ds-cc-input resize-none${expanded ? ' is-expanded' : ''}`}
+          className={cn(
+            'min-w-0 resize-none border-0 bg-transparent font-sans text-[15.5px] text-ds-ink caret-ds-ink box-border focus:outline-none',
+            expanded
+              ? 'order-1 h-auto max-h-[150px] min-h-[52px] w-full shrink-0 grow-0 basis-full px-1.5 pt-1 pb-0.5 leading-[1.45]'
+              : 'order-2 h-[34px] max-h-[34px] min-h-[34px] flex-1 px-0.5 py-[7px] leading-5',
+          )}
         />
 
-        <div className="ds-cc-trailing">
+        <div
+          className={cn(
+            'order-3 flex shrink-0 flex-row items-center gap-1.5',
+            expanded && 'ms-auto',
+          )}
+        >
           {isFirstScreen ? (
             <PlatformTargetsDropdown value={targets} onChange={setTargets} side="top" align="end" />
           ) : null}
@@ -448,7 +487,7 @@ function ChatComposer({
           {chatActive ? (
             <button
               type="button"
-              className="ds-btn ds-chat-send-btn is-stop"
+              className={cn(SEND_BTN_BASE, 'bg-ds-inverse text-ds-inverse-ink')}
               aria-label="Stop response"
               onClick={() => {
                 hapticImpact('light')
@@ -462,7 +501,12 @@ function ChatComposer({
           {showSendBtn ? (
             <button
               type="button"
-              className={`ds-btn ds-chat-send-btn${hasContent ? ' is-ready' : ''}`}
+              className={cn(
+                SEND_BTN_BASE,
+                hasContent
+                  ? 'bg-ds-accent text-ds-accent-ink'
+                  : 'bg-[light-dark(rgba(16,26,50,0.07),rgba(248,245,239,0.1))] text-ds-ink-muted',
+              )}
               aria-label="Send message"
               disabled={sending || !hasContent}
               onClick={() => void handleSend()}
@@ -477,22 +521,29 @@ function ChatComposer({
 
   return (
     <div
-      className={outerClass}
-      style={{
-        position: 'relative',
-        ...(duoRightPad ? { paddingRight: duoRightPad } : null),
-      }}
+      className={cn(
+        'relative mx-auto w-full shrink-0 box-border',
+        compact
+          ? 'max-w-full px-3 pt-2 pb-4'
+          : platform === 'ios'
+            ? 'max-w-[752px] px-4 pt-2 pb-[calc(76px+env(safe-area-inset-bottom,0px))]'
+            : 'max-w-[752px] px-4 pt-2 pb-3.5 md:px-5 md:pb-4',
+      )}
+      style={duoRightPad ? { paddingRight: duoRightPad } : undefined}
       motion={composerMotion}
     >
       {showScrollBottom ? (
         <div
-          className="ds-chat-scroll-bottom-wrap"
+          className="pointer-events-none absolute inset-x-0 -top-12 z-20 flex justify-center"
           style={duoRightPad ? { paddingRight: duoRightPad } : undefined}
         >
-          <DsGlass interactive style={{ borderRadius: 999, pointerEvents: 'auto' }}>
+          <DsGlass interactive className="pointer-events-auto rounded-full">
             <button
               type="button"
-              className="ds-btn ds-chat-scroll-bottom is-glass"
+              className={cn(
+                BTN_BASE,
+                'pointer-events-auto h-10 w-10 rounded-full border-0 bg-transparent p-0 text-ds-ink shadow-none',
+              )}
               aria-label="Scroll to bottom"
               onClick={() => {
                 hapticSelection()
@@ -507,13 +558,26 @@ function ChatComposer({
 
       {isNativeComposer ? (
         <DsGlass
-          className={`ds-chat-composer-card is-glass${expanded ? ' is-expanded' : ''}`}
-          style={{ borderRadius: composerRadius }}
+          className={cn(
+            'flex flex-col gap-2 border-0 shadow-none contrast-more:border contrast-more:border-ds-border-strong',
+            platform !== 'android' && 'bg-transparent contrast-more:bg-ds-glass-bg',
+            platform === 'android'
+              ? 'rounded-[28px]'
+              : expanded
+                ? 'rounded-[22px]'
+                : 'rounded-[28px]',
+            expanded ? 'p-3' : 'p-2',
+          )}
         >
           {composerBody}
         </DsGlass>
       ) : (
-        <div className={`ds-chat-composer-card${expanded ? ' is-expanded' : ''}`}>
+        <div
+          className={cn(
+            'flex flex-col gap-2 border border-ds-border-strong bg-ds-surface shadow-ds-md',
+            expanded ? 'rounded-2xl p-3' : 'rounded-[20px] p-2',
+          )}
+        >
           {composerBody}
         </div>
       )}
@@ -621,13 +685,18 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
 
   const renderMessage = useCallback(
     (msg: ChatMessageItem) => {
-      const wrapClass = `ds-chat-msg-wrap${compact ? ' is-compact' : ''}`
+      const wrapClass = cn(MSG_WRAP_CLASS, compact ? 'max-w-full' : 'max-w-[720px]')
       if (msg.role === 'user') {
         const imageAtts = msg.attachments.filter((a) => a.kind === 'image' && Boolean(a.url))
         const fileAtts = msg.attachments.filter((a) => a.kind !== 'image' || !a.url)
         return (
           <div className={wrapClass}>
-            <article className={`ds-chat-user${compact ? ' is-compact' : ''}`}>
+            <article
+              className={cn(
+                'flex flex-col items-end gap-[5px] self-end',
+                compact ? 'max-w-[88%]' : 'max-w-[80%]',
+              )}
+            >
               {imageAtts.length > 0 ? (
                 <MediaViewer
                   items={imageAtts.map((a, idx) => ({
@@ -636,26 +705,21 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
                     title: a.filename,
                   }))}
                 >
-                  <div className="ds-chat-att-row">
+                  <div className="flex flex-wrap justify-end gap-2">
                     {imageAtts.map((att, aIdx) => (
                       <MediaViewer.Thumbnail
                         key={`${att.url}-${aIdx}`}
                         index={aIdx}
-                        className="ds-btn"
+                        className={cn(BTN_BASE, 'overflow-hidden rounded-2xl p-0')}
                         aria-label={`View ${att.filename}`}
-                        style={{ borderRadius: 16, overflow: 'hidden', padding: 0 }}
                       >
                         <img
                           src={att.url}
                           alt={att.filename}
-                          style={{
-                            width: imageAtts.length === 1 ? 200 : 96,
-                            height: imageAtts.length === 1 ? 140 : 96,
-                            objectFit: 'cover',
-                            borderRadius: 16,
-                            border: '1px solid var(--ds-border)',
-                            display: 'block',
-                          }}
+                          className={cn(
+                            'block rounded-2xl border border-ds-border object-cover',
+                            imageAtts.length === 1 ? 'h-[140px] w-[200px]' : 'h-24 w-24',
+                          )}
                         />
                       </MediaViewer.Thumbnail>
                     ))}
@@ -663,21 +727,29 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
                 </MediaViewer>
               ) : null}
               {fileAtts.length > 0 ? (
-                <div className="ds-chat-att-row">
+                <div className="flex flex-wrap justify-end gap-2">
                   {fileAtts.map((att, aIdx) => (
-                    <span key={aIdx} className="ds-chat-att-chip">
+                    <span
+                      key={aIdx}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-surface-2 px-2.5 py-1.5 text-xs"
+                    >
                       <Glyph name="attach" size={13} />
                       <span>{att.filename}</span>
                     </span>
                   ))}
                 </div>
               ) : null}
-              <div className={`ds-chat-user-bubble${platform === 'android' ? ' is-android' : ''}`}>
+              <div
+                className={cn(
+                  'rounded-2xl rounded-ee-[6px] px-4 py-3 text-sm leading-normal whitespace-pre-wrap wrap-anywhere text-ds-bubble-user-ink',
+                  platform === 'android' ? 'bg-ds-bubble-m3' : 'bg-ds-bubble-user',
+                )}
+              >
                 {msg.text}
               </div>
               {msg.steered ? (
-                <div className="ds-chat-user-meta">
-                  <span className="ds-chat-steered">
+                <div className="flex items-center gap-2 px-1 text-xs text-ds-ink-muted">
+                  <span className="inline-flex items-center gap-1 font-semibold text-ds-blue">
                     <Glyph name="steer" size={12} />
                     <span>Queued</span>
                   </span>
@@ -694,7 +766,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
       if (gate.kind === 'billing') {
         return (
           <div className={wrapClass}>
-            <article className="ds-chat-assistant">
+            <article className="flex flex-col gap-2 self-stretch">
               <ChatBillingCard
                 checkoutUrls={gate.checkoutUrls}
                 isLatest={isLatest}
@@ -708,7 +780,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
       if (gate.kind === 'connections') {
         return (
           <div className={wrapClass}>
-            <article className="ds-chat-assistant">
+            <article className="flex flex-col gap-2 self-stretch">
               <ChatConnectionsCard isLatest={isLatest} onAutoStart={handleContinueAfterGate} />
             </article>
           </div>
@@ -722,42 +794,42 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
       const isTouchMobile = platform === 'ios' || platform === 'android'
 
       const articleNode = (
-        <article className="ds-chat-assistant">
+        <article className="flex flex-col gap-2 self-stretch">
           {msg.working ? (
             <ActiveBuildDivider startedAt={startedAtById.get(msg.id) ?? msg.createdAt} />
           ) : workedSec ? (
             <WorkedDivider seconds={workedSec} />
           ) : null}
           <ToolStepsDisclosure steps={msg.toolSteps} />
-          <div className="ds-chat-assistant-body">
+          <div className="wrap-anywhere text-sm leading-[1.6] text-ds-ink">
             <MessageMarkdown text={msg.text} streaming={msg.working} />
           </div>
 
           {mentionedApp ? (
             <button
               type="button"
-              className="ds-btn ds-chat-app-link"
+              className={cn(
+                BTN_BASE,
+                'mt-1 w-full max-w-[360px] justify-between gap-3 rounded-xl border border-ds-border bg-ds-surface px-3 py-2.5 text-start hover:bg-ds-hover',
+              )}
               aria-label={`Open ${mentionedApp.name}`}
               onClick={() => {
                 hapticSelection()
                 selectApp(mentionedApp._id, true)
               }}
             >
-              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <AppGlyphTile
                   name={mentionedApp.name}
                   slug={mentionedApp.slug}
                   iconUrl={mentionedApp.iconUrl}
                   size={32}
                 />
-                <div className="ds-row" style={{ minWidth: 0, gap: 8 }}>
-                  <span
-                    className="ds-truncate"
-                    style={{ fontSize: 14, fontWeight: 630, color: 'var(--ds-ink)' }}
-                  >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 truncate text-sm font-semibold text-ds-ink">
                     {mentionedApp.name}
                   </span>
-                  <span className="ds-row" style={{ gap: 5 }}>
+                  <span className="flex items-center gap-[5px]">
                     {CONSUMER_KEYS.filter((p) => mentionedApp.platforms.includes(p)).map((p) => (
                       <PlatformIcon key={p} platform={p} size={12.5} />
                     ))}
@@ -769,10 +841,10 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
           ) : null}
 
           {!msg.working && !isTouchMobile ? (
-            <div className="ds-chat-actions">
+            <div className="flex items-center gap-1 text-ds-ink-muted">
               <button
                 type="button"
-                className="ds-btn ds-chat-mini-btn"
+                className={MINI_BTN_CLASS}
                 aria-label="Copy response"
                 onClick={() => void handleCopy(msg.id, msg.text)}
               >
@@ -784,7 +856,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
               </button>
               <button
                 type="button"
-                className="ds-btn ds-chat-mini-btn"
+                className={MINI_BTN_CLASS}
                 aria-label="Report response"
                 disabled={reportedId === msg.id}
                 onClick={() => void handleReport(msg.id, msg.text)}
@@ -801,9 +873,9 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
           {useContextMenu ? (
             <ContextMenu.Root>
               <ContextMenu.Trigger>{articleNode}</ContextMenu.Trigger>
-              <ContextMenu.Popup className="ds-menu-popup">
+              <ContextMenu.Popup className={MENU_POPUP_CLASS}>
                 <ContextMenu.Item
-                  className="ds-menu-item"
+                  className={MENU_ITEM_CLASS}
                   onClick={() => void handleCopy(msg.id, msg.text)}
                 >
                   <ContextMenu.ItemIcon ios={{ name: 'doc.on.doc' }}>
@@ -812,7 +884,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
                   Copy response
                 </ContextMenu.Item>
                 <ContextMenu.Item
-                  className="ds-menu-item"
+                  className={MENU_ITEM_CLASS}
                   disabled={reportedId === msg.id}
                   onClick={() => void handleReport(msg.id, msg.text)}
                 >
@@ -845,11 +917,14 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
   )
 
   const headerNode = hasMoreMessages ? (
-    <div className="ds-chat-earlier">
-      <DsGlass interactive style={{ borderRadius: 999 }}>
+    <div className="flex justify-center pt-0.5 pb-2.5">
+      <DsGlass interactive className="rounded-full">
         <button
           type="button"
-          className="ds-btn ds-chat-earlier-btn is-glass"
+          className={cn(
+            BTN_BASE,
+            'min-h-[38px] gap-[7px] rounded-full border-0 bg-transparent px-3.5 text-[13px] font-semibold tabular-nums text-ds-ink',
+          )}
           aria-label="Load earlier messages"
           disabled={loadingEarlier}
           onClick={() => {
@@ -869,7 +944,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
 
   const footerNode =
     chatActive && !hasWorkingAssistant ? (
-      <div className={`ds-chat-msg-wrap${compact ? ' is-compact' : ''}`}>
+      <div className={cn(MSG_WRAP_CLASS, compact ? 'max-w-full' : 'max-w-[720px]')}>
         <ActiveBuildDivider startedAt={lastUserMessageStartedAt} />
       </div>
     ) : null
@@ -895,9 +970,12 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
   }, [])
 
   return (
-    <section aria-label="Chat workspace" className="ds-chat-root">
+    <section
+      aria-label="Chat workspace"
+      className="relative flex min-h-0 w-full flex-1 flex-col bg-ds-bg"
+    >
       {chatLoading ? (
-        <div className="ds-chat-loading">
+        <div className="flex flex-1 items-center justify-center p-10">
           <DisposablLoader label="Loading messages" />
         </div>
       ) : isFirstScreen ? (

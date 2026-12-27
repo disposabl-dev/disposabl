@@ -7,8 +7,17 @@ import {
   type AppDomainsListPayload,
 } from '../../lib/domainsData'
 import type { AppItem } from '../../lib/types'
+import { cn } from '../../lib/utils'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph } from '../design/Icons'
+
+const STATUS_PILL_BASE =
+  'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs leading-[1.4] font-semibold whitespace-nowrap'
+const STATUS_PILL_TONE = {
+  emerald: 'bg-ds-emerald-soft text-ds-emerald',
+  amber: 'bg-ds-amber-soft text-ds-amber',
+  neutral: 'bg-ds-neutral-soft text-ds-ink-secondary',
+} as const
 
 function SummaryContent({
   app,
@@ -36,37 +45,40 @@ function SummaryContent({
   return (
     <button
       type="button"
-      className={`ds-btn ds-summary-row${unverifiedCount > 0 && !primary ? ' is-review' : ''}`}
+      className={cn(
+        'flex min-h-[46px] w-full cursor-pointer items-center justify-between gap-2.5 rounded-[13px] border px-3 py-2.5 text-start font-sans text-ds-ink box-border select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus',
+        unverifiedCount > 0 && !primary
+          ? 'border-[light-dark(rgba(154,77,4,0.22),rgba(251,191,36,0.26))] bg-ds-amber-soft hover:border-ds-border-strong'
+          : 'border-ds-border bg-ds-surface-2 hover:border-ds-border-strong hover:bg-ds-hover',
+      )}
       aria-label={`Manage custom domains for ${app.name}`}
       onClick={onOpenDomains}
     >
-      <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-        <div className="ds-row" style={{ gap: 7, minWidth: 0 }}>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 items-center gap-[7px]">
           <Glyph
             name="globe"
             size={14}
             color={primary?.status === 'verified' ? 'var(--ds-emerald)' : 'var(--ds-ink-secondary)'}
           />
           <span
-            className={`ds-truncate${primary ? ' ds-mono' : ''}`}
-            style={{ fontSize: 13.5, fontWeight: 620 }}
+            className={cn('min-w-0 truncate text-[13.5px] font-semibold', primary && 'font-mono')}
           >
             {headline}
           </span>
         </div>
-        <span
-          className="ds-truncate"
-          style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)', paddingLeft: 21 }}
-        >
+        <span className="min-w-0 truncate ps-[21px] text-[11.5px] text-ds-ink-muted">
           {subline}
         </span>
       </div>
 
-      <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
+      <div className="flex shrink-0 items-center gap-1.5">
         {statusMeta ? (
-          <span className={`ds-status-pill is-${statusMeta.tone}`}>{statusMeta.label}</span>
+          <span className={cn(STATUS_PILL_BASE, STATUS_PILL_TONE[statusMeta.tone])}>
+            {statusMeta.label}
+          </span>
         ) : (
-          <span className="ds-status-pill is-neutral">Add</span>
+          <span className={cn(STATUS_PILL_BASE, STATUS_PILL_TONE.neutral)}>Add</span>
         )}
         <Glyph name="chevron-right" size={14} color="var(--ds-ink-muted)" />
       </div>

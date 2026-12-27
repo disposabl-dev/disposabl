@@ -6,6 +6,7 @@ import { copyText, hapticNotification, hapticSelection, openExternalUrl } from '
 import { settingsErrorMessage } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
 import { Glyph, PlatformIcon } from '../design/Icons'
+import { SettingGroup, SettingRow } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -135,59 +136,67 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
       : 'Enable Notifications'
 
   return (
-    <div className="ds-col" style={{ gap: 14 }}>
-      <div className="ds-settings-group">
-        <div className="ds-settings-row">
-          <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
-            <Glyph name="bolt" size={18} color="var(--ds-ink)" />
-            <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
-              <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <span className="ds-settings-row-title">Push Notifications</span>
-                <Badge variant={status.enabled ? 'success' : 'secondary'}>
-                  {status.enabled ? 'Enabled' : 'Disabled'}
-                </Badge>
+    <div className="flex flex-col gap-3.5">
+      <SettingGroup>
+        <SettingRow
+          icon={<Glyph name="bolt" size={18} color="var(--ds-ink)" />}
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>Push Notifications</span>
+              <Badge variant={status.enabled ? 'success' : 'secondary'}>
+                {status.enabled ? 'Enabled' : 'Disabled'}
+              </Badge>
+            </span>
+          }
+          subtitle={
+            status.enabled
+              ? 'Push notifications are enabled and provisioned.'
+              : 'Checks disposabl.json platforms, verifies credentials, and provisions push automatically.'
+          }
+          trailing={
+            <Button
+              type="button"
+              variant={status.enabled ? 'outline' : 'default'}
+              size="sm"
+              className={BTN}
+              disabled={busy}
+              onClick={() => void run(status.enabled ? 'disable' : 'enable')}
+            >
+              {actionLabel}
+            </Button>
+          }
+        >
+          <div className="flex flex-col gap-2.5">
+            {rows.map(([key, label, [text, variant]]) => (
+              <div key={key} className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <PlatformIcon platform={key} size={15} monochrome />
+                  <span className="truncate text-sm text-foreground">{label}</span>
+                </div>
+                <Badge variant={variant}>{text}</Badge>
               </div>
-              <span className="ds-settings-row-sub">
-                {status.enabled
-                  ? 'Push notifications are enabled and provisioned.'
-                  : 'Checks disposabl.json platforms, verifies credentials, and provisions push automatically.'}
-              </span>
-            </div>
+            ))}
           </div>
-          <Button
-            type="button"
-            variant={status.enabled ? 'outline' : 'default'}
-            size="sm"
-            className={BTN}
-            disabled={busy}
-            onClick={() => void run(status.enabled ? 'disable' : 'enable')}
-          >
-            {actionLabel}
-          </Button>
-        </div>
-        <div className="ds-settings-editor" style={{ gap: 10 }}>
-          {rows.map(([key, label, [text, variant]]) => (
-            <div key={key} className="ds-row-between" style={{ gap: 8 }}>
-              <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-                <PlatformIcon platform={key} size={15} monochrome />
-                <span className="truncate text-sm text-foreground">{label}</span>
-              </div>
-              <Badge variant={variant}>{text}</Badge>
-            </div>
-          ))}
-        </div>
-      </div>
+        </SettingRow>
+      </SettingGroup>
 
       {reqErr ? (
-        <div role="alert" className="ds-error-banner">
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-transparent bg-ds-error-soft p-3"
+        >
           <span className="text-xs text-destructive">{reqErr}</span>
         </div>
       ) : null}
 
       {errors.map((err) => (
-        <div key={`${err.platform}-${err.code}`} role="alert" className="ds-error-banner">
-          <div className="ds-col" style={{ gap: 10, flex: 1, minWidth: 0 }}>
-            <div className="ds-row" style={{ gap: 6 }}>
+        <div
+          key={`${err.platform}-${err.code}`}
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-transparent bg-ds-error-soft p-3"
+        >
+          <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+            <div className="flex items-center gap-1.5">
               <PlatformIcon platform={err.platform} size={14} monochrome />
               <span className="text-sm font-medium text-destructive">{err.title}</span>
             </div>
@@ -202,7 +211,7 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
                 onSaved={() => void run('enable')}
               />
             ) : null}
-            <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <div className="flex flex-wrap items-center gap-2">
               {err.action === 'connect_google_cloud' ? (
                 <>
                   <Button
@@ -262,16 +271,12 @@ export function AppNotificationsTab({ app, liveMode }: { app: AppItem; liveMode:
   return liveMode ? (
     <LiveAppNotificationsTab app={app} />
   ) : (
-    <div className="ds-settings-group">
-      <div className="ds-settings-row">
-        <div className="ds-col" style={{ gap: 2 }}>
-          <span className="ds-settings-row-title">Push Notifications</span>
-          <span className="ds-settings-row-sub">
-            Sign in to configure and provision push notifications.
-          </span>
-        </div>
-        <Badge variant="secondary">Disabled</Badge>
-      </div>
-    </div>
+    <SettingGroup>
+      <SettingRow
+        title="Push Notifications"
+        subtitle="Sign in to configure and provision push notifications."
+        trailing={<Badge variant="secondary">Disabled</Badge>}
+      />
+    </SettingGroup>
   )
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { isDirectMobileDownloadUrl, sanitizeMobileMarkdownLinks } from '../../lib/appDistribution'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
+import { cn } from '../../lib/utils'
 import { MaterialSurface } from '../design/MaterialSurface'
 
 function isHttpUrl(url: string): boolean {
@@ -36,12 +37,7 @@ function renderInline(text: string): ReactNode[] {
                 hapticSelection()
                 void openExternalUrl(href)
               }}
-              style={{
-                color: 'var(--ds-blue)',
-                textDecorationLine: 'underline',
-                textUnderlineOffset: 2,
-                fontWeight: 560,
-              }}
+              className="font-medium text-ds-blue underline underline-offset-2"
             >
               {label}
             </a>,
@@ -52,13 +48,13 @@ function renderInline(text: string): ReactNode[] {
       }
     } else if (token.startsWith('**') && token.endsWith('**')) {
       parts.push(
-        <strong key={key++} style={{ fontWeight: 680 }}>
+        <strong key={key++} className="font-semibold">
           {token.slice(2, -2)}
         </strong>,
       )
     } else if (token.startsWith('*') && token.endsWith('*')) {
       parts.push(
-        <em key={key++} style={{ fontStyle: 'italic' }}>
+        <em key={key++} className="italic">
           {token.slice(1, -1)}
         </em>,
       )
@@ -66,14 +62,7 @@ function renderInline(text: string): ReactNode[] {
       parts.push(
         <code
           key={key++}
-          style={{
-            fontFamily: 'var(--app-font-mono)',
-            fontSize: 13,
-            padding: '1px 6px',
-            borderRadius: 6,
-            backgroundColor: 'var(--ds-surface-2)',
-            border: '1px solid var(--ds-border)',
-          }}
+          className="rounded-md border border-ds-border bg-ds-surface-2 px-1.5 py-[1px] font-mono text-[13px]"
         >
           {token.slice(1, -1)}
         </code>,
@@ -204,51 +193,17 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
   const blocks = parseBlocks(sanitizeMobileMarkdownLinks(text))
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 9,
-        fontSize: 15,
-        lineHeight: 1.56,
-        color: 'var(--ds-ink)',
-        overflowWrap: 'anywhere',
-      }}
-    >
+    <div className="flex flex-col gap-[9px] wrap-anywhere text-[15px] leading-[1.56] text-ds-ink">
       {blocks.map((block, index) => {
         if (block.kind === 'code') {
           return (
-            <MaterialSurface
-              key={index}
-              level="low"
-              style={{
-                borderRadius: 20,
-                overflow: 'hidden',
-              }}
-            >
+            <MaterialSurface key={index} level="low" className="overflow-hidden rounded-[20px]">
               {block.lang ? (
-                <div
-                  style={{
-                    padding: '6px 14px',
-                    borderBottom: '1px solid var(--ds-border)',
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    color: 'var(--ds-ink-muted)',
-                  }}
-                >
+                <div className="border-b border-ds-border px-3.5 py-1.5 text-[11.5px] font-semibold text-ds-ink-muted">
                   {block.lang}
                 </div>
               ) : null}
-              <pre
-                style={{
-                  margin: 0,
-                  padding: '12px 14px',
-                  fontFamily: 'var(--app-font-mono)',
-                  fontSize: 13,
-                  lineHeight: 1.48,
-                  overflowX: 'auto',
-                }}
-              >
+              <pre className="m-0 overflow-x-auto px-3.5 py-3 font-mono text-[13px] leading-[1.48]">
                 <code>{block.body}</code>
               </pre>
             </MaterialSurface>
@@ -256,32 +211,22 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
         }
 
         if (block.kind === 'rule') {
-          return (
-            <div
-              key={index}
-              style={{
-                height: 1,
-                backgroundColor: 'var(--ds-border)',
-                marginBlock: 4,
-              }}
-            />
-          )
+          return <div key={index} className="my-1 h-px bg-ds-border" />
         }
 
         if (block.kind === 'heading') {
-          const size = block.level === 1 ? 20 : block.level === 2 ? 17.5 : 15.5
-          const weight = block.level === 1 ? 700 : block.level === 2 ? 680 : 640
           return (
             <div
               key={index}
-              style={{
-                fontSize: size,
-                fontWeight: weight,
-                letterSpacing: '-0.02em',
-                lineHeight: 1.3,
-                color: 'var(--ds-ink)',
-                marginTop: index > 0 ? 6 : 0,
-              }}
+              className={cn(
+                'leading-[1.3] tracking-[-0.02em] text-ds-ink',
+                block.level === 1
+                  ? 'text-xl font-bold'
+                  : block.level === 2
+                    ? 'text-[17.5px] font-semibold'
+                    : 'text-[15.5px] font-semibold',
+                index > 0 && 'mt-1.5',
+              )}
             >
               {renderInline(block.text)}
             </div>
@@ -292,17 +237,10 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
           return (
             <div
               key={index}
-              style={{
-                borderLeft: '3px solid var(--ds-control-border)',
-                paddingLeft: 12,
-                color: 'var(--ds-ink-secondary)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-              }}
+              className="flex flex-col gap-1 border-s-[3px] border-ds-control-border ps-3 text-ds-ink-secondary"
             >
               {block.lines.map((line, li) => (
-                <p key={li} style={{ margin: 0 }}>
+                <p key={li} className="m-0">
                   {renderInline(line)}
                 </p>
               ))}
@@ -312,29 +250,18 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
 
         if (block.kind === 'list') {
           return (
-            <div key={index} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <div key={index} className="flex flex-col gap-[5px]">
               {block.items.map((item, li) => (
-                <div
-                  key={li}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'row',
-                    alignItems: 'flex-start',
-                    gap: 8,
-                  }}
-                >
+                <div key={li} className="flex flex-row items-start gap-2">
                   <span
-                    style={{
-                      color: 'var(--ds-ink-muted)',
-                      fontWeight: 620,
-                      minWidth: block.ordered ? 24 : 10,
-                      textAlign: block.ordered ? 'right' : 'left',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
+                    className={cn(
+                      'font-semibold tabular-nums text-ds-ink-muted',
+                      block.ordered ? 'min-w-6 text-end' : 'min-w-2.5 text-start',
+                    )}
                   >
                     {block.ordered ? `${li + 1}.` : '•'}
                   </span>
-                  <span style={{ flex: 1 }}>{renderInline(item)}</span>
+                  <span className="flex-1">{renderInline(item)}</span>
                 </div>
               ))}
             </div>
@@ -342,7 +269,7 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
         }
 
         return (
-          <p key={index} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+          <p key={index} className="m-0 whitespace-pre-wrap">
             {renderInline(block.text)}
           </p>
         )
