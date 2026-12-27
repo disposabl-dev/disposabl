@@ -1,3 +1,4 @@
+import { platform } from 'one'
 import { Button as OneButton, Input as OneInput } from 'one/ui'
 import type { ComponentProps, ReactNode } from 'react'
 import { cn, partClassName } from '@disposabl/kit/client/ui/utils'
@@ -110,6 +111,7 @@ export const IconBtn = ({
     )}
   >
     <Glyph name={icon} size={size} />
+    {platform === 'web' ? <span className="sr-only">{label}</span> : null}
   </OneButton>
 )
 

@@ -44,9 +44,9 @@ import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
 
 const APPEARANCE: Record<SchemeSetting, string> = { system: 'System', light: 'Light', dark: 'Dark' }
 const ROW_CLS =
-  'flex min-h-12 w-full min-w-0 items-center justify-between gap-3 rounded-none border-0 bg-transparent px-4 py-3 text-left text-foreground'
+  'flex min-h-12 w-full min-w-0 items-center justify-between gap-3 rounded-none bg-transparent px-4 py-3 text-left text-foreground'
 const TRIG_CLS =
-  'flex min-h-12 w-full cursor-pointer items-center justify-between border-0 bg-transparent px-4 text-left text-sm font-medium text-foreground hover:bg-accent'
+  'flex min-h-12 w-full cursor-pointer items-center justify-between bg-transparent px-4 text-left text-sm font-medium text-foreground hover:bg-accent'
 
 const readVersion = () => {
   try {
