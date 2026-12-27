@@ -59,10 +59,18 @@ export function resolveSandboxProvider(raw?: string | null): SandboxProvider {
   const n = (raw ?? "").trim().toLowerCase();
   if (!n || n === "boat") return "boat";
   if (n === "cubicle") return "cubicle";
-  throw new ConvexError(`Invalid DISPOSABL_SANDBOX_PROVIDER "${raw}". Expected "boat" or "cubicle".`);
+  throw new ConvexError(
+    `Invalid DISPOSABL_SANDBOX_PROVIDER "${raw}". Expected "boat" or "cubicle".`,
+  );
 }
 
-export const getSandboxProvider = (): SandboxProvider => resolveSandboxProvider(env.DISPOSABL_SANDBOX_PROVIDER);
-export const getActiveSnapshot = (): string => resolveSandboxSnapshot(env.CONVEX_CLOUD_URL, env.DISPOSABL_SANDBOX_SNAPSHOT);
-export const sandboxRefFor = (userId: string): SandboxRef => ({ ownerId: userId, key: `${userId}:${getActiveSnapshot()}` });
-export const formatProviderLabel = (provider: SandboxProvider) => (provider === "cubicle" ? "Cubicle" : "Boat");
+export const getSandboxProvider = (): SandboxProvider =>
+  resolveSandboxProvider(env.DISPOSABL_SANDBOX_PROVIDER);
+export const getActiveSnapshot = (): string =>
+  resolveSandboxSnapshot(env.CONVEX_CLOUD_URL, env.DISPOSABL_SANDBOX_SNAPSHOT);
+export const sandboxRefFor = (userId: string): SandboxRef => ({
+  ownerId: userId,
+  key: `${userId}:${getActiveSnapshot()}`,
+});
+export const formatProviderLabel = (provider: SandboxProvider) =>
+  provider === "cubicle" ? "Cubicle" : "Boat";

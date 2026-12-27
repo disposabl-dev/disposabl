@@ -5,76 +5,155 @@ import { env, httpAction } from "../_generated/server";
 import { positiveId } from "../lib/core";
 
 const ref = z.object({ id: positiveId });
-const pullRequestClosedSchema = z.object({ installation: ref, repository: ref, action: z.literal("closed"), pull_request: z.object({ number: positiveId, closed_at: z.nullish(z.string()) }) });
+const pullRequestClosedSchema = z.object({
+  installation: ref,
+  repository: ref,
+  action: z.literal("closed"),
+  pull_request: z.object({ number: positiveId, closed_at: z.nullish(z.string()) }),
+});
 const branchDeleteSchema = z.object({
-  installation: ref, repository: z.object({ id: positiveId, default_branch: z.nullish(z.string()), name: z.nullish(z.string()), owner: z.optional(z.object({ login: z.nullish(z.string()) })) }),
-  ref_type: z.literal("branch"), ref: z.string().check(z.minLength(1)),
+  installation: ref,
+  repository: z.object({
+    id: positiveId,
+    default_branch: z.nullish(z.string()),
+    name: z.nullish(z.string()),
+    owner: z.optional(z.object({ login: z.nullish(z.string()) })),
+  }),
+  ref_type: z.literal("branch"),
+  ref: z.string().check(z.minLength(1)),
 });
 const jobSchema = z.object({
-  installation: ref, repository: ref, action: z.enum(["waiting", "queued", "in_progress", "completed"]),
+  installation: ref,
+  repository: ref,
+  action: z.enum(["waiting", "queued", "in_progress", "completed"]),
   workflow_job: z.object({
-    run_id: positiveId, head_branch: z.string(), workflow_name: z.literal("Pipeline"), head_sha: z.string().check(z.minLength(1)),
-    name: z.string(), status: z.string(), conclusion: z.nullish(z.string()), created_at: z.string(),
-    started_at: z.nullish(z.string()), completed_at: z.nullish(z.string()),
+    run_id: positiveId,
+    head_branch: z.string(),
+    workflow_name: z.literal("Pipeline"),
+    head_sha: z.string().check(z.minLength(1)),
+    name: z.string(),
+    status: z.string(),
+    conclusion: z.nullish(z.string()),
+    created_at: z.string(),
+    started_at: z.nullish(z.string()),
+    completed_at: z.nullish(z.string()),
     steps: z.optional(z.array(z.object({ name: z.string(), conclusion: z.nullish(z.string()) }))),
   }),
 });
 
-const ts = (v?: string | null) => { const t = v ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : undefined; };
+const ts = (v?: string | null) => {
+  const t = v ? Date.parse(v) : NaN;
+  return Number.isFinite(t) ? t : undefined;
+};
 const previewTarget = (branch: string, pr?: number) => {
-  const slug = branch.match(/[a-zA-Z0-9]+/g)?.join("-").toLowerCase() ?? "preview";
-  return pr === undefined ? { branch: `refs/heads/${branch}`, slug } : { branch: `refs/pull/${pr}/merge`, slug: `${slug}-${pr}` };
+  const slug =
+    branch
+      .match(/[a-zA-Z0-9]+/g)
+      ?.join("-")
+      .toLowerCase() ?? "preview";
+  return pr === undefined
+    ? { branch: `refs/heads/${branch}`, slug }
+    : { branch: `refs/pull/${pr}/merge`, slug: `${slug}-${pr}` };
 };
 
 function resolveJobTarget(name: string, branch: string) {
   const pr = /^web \(PR (\d+)\)$/.exec(name);
-  if (pr) return { type: "native" as const, platforms: ["web"] as const, preview: previewTarget(branch, +pr[1]) };
-  if (branch !== "main") return name === "web" ? { type: "native" as const, platforms: ["web"] as const, preview: previewTarget(branch) } : undefined;
+  if (pr)
+    return {
+      type: "native" as const,
+      platforms: ["web"] as const,
+      preview: previewTarget(branch, +pr[1]),
+    };
+  if (branch !== "main")
+    return name === "web"
+      ? { type: "native" as const, platforms: ["web"] as const, preview: previewTarget(branch) }
+      : undefined;
   if (name === "web") return { type: "native" as const, platforms: ["web"] as const };
-  for (const p of ["ios", "android", "macos"] as const) if (name === `native-${p}` || name === `native (${p})`) return { type: "native" as const, platforms: [p] as const };
+  for (const p of ["ios", "android", "macos"] as const)
+    if (name === `native-${p}` || name === `native (${p})`)
+      return { type: "native" as const, platforms: [p] as const };
   const mobile = /^ota \((ios|android|ios android|android ios)\)$/.exec(name)?.[1];
-  return mobile ? { type: "ota" as const, platforms: (["ios", "android"] as const).filter((p) => mobile.includes(p)) } : undefined;
+  return mobile
+    ? {
+        type: "ota" as const,
+        platforms: (["ios", "android"] as const).filter((p) => mobile.includes(p)),
+      }
+    : undefined;
 }
 
 function jobOutcome(job: z.infer<typeof jobSchema>["workflow_job"], web: boolean) {
   if (job.status === "waiting" || job.status === "queued") return { status: "pending" as const };
   if (job.status === "in_progress") return { status: "building" as const };
   if (job.status !== "completed" || !job.conclusion) return undefined;
-  if (["skipped", "cancelled", "neutral"].includes(job.conclusion)) return { status: "skipped" as const };
+  if (["skipped", "cancelled", "neutral"].includes(job.conclusion))
+    return { status: "skipped" as const };
   if (job.conclusion !== "success") {
     const failed = job.steps?.find((s) => s.conclusion === "failure");
-    return { status: "error" as const, errorMessage: failed ? `Failed step: ${failed.name.slice(0, 256)}` : job.conclusion };
+    return {
+      status: "error" as const,
+      errorMessage: failed ? `Failed step: ${failed.name.slice(0, 256)}` : job.conclusion,
+    };
   }
   if (!web) return { status: "success" as const };
   const ok = job.steps?.filter((s) => s.conclusion === "success") ?? [];
-  if (ok.some((s) => s.name === "Build web without deployment")) return { status: "skipped" as const };
-  const url = ok.find((s) => s.name.startsWith("Published web at "))?.name.slice("Published web at ".length);
-  if (url && url.length <= 2048 && /^https:\/\/[^\s]+$/.test(url)) return { status: "success" as const, url };
-  return ok.some((s) => ["Deploy web preview", "Deploy production web"].includes(s.name)) ? { status: "success" as const } : { status: "skipped" as const };
+  if (ok.some((s) => s.name === "Build web without deployment"))
+    return { status: "skipped" as const };
+  const url = ok
+    .find((s) => s.name.startsWith("Published web at "))
+    ?.name.slice("Published web at ".length);
+  if (url && url.length <= 2048 && /^https:\/\/[^\s]+$/.test(url))
+    return { status: "success" as const, url };
+  return ok.some((s) => ["Deploy web preview", "Deploy production web"].includes(s.name))
+    ? { status: "success" as const }
+    : { status: "skipped" as const };
 }
 
 export const workflowEvent = httpAction(async (ctx, request) => {
   const secret = env.GITHUB_WEBHOOK_SECRET;
   if (!secret) return new Response(null, { status: 503 });
-  const sig = request.headers.get("X-Hub-Signature-256"), body = sig && /^sha256=[0-9a-f]{64}$/.test(sig) ? await request.text() : "";
+  const sig = request.headers.get("X-Hub-Signature-256"),
+    body = sig && /^sha256=[0-9a-f]{64}$/.test(sig) ? await request.text() : "";
   if (!body || !(await verify(secret, body, sig!))) return new Response(null, { status: 401 });
-  const ignored = new Response(null, { status: 204 }), eventName = request.headers.get("X-GitHub-Event");
-  if (eventName !== "workflow_job" && eventName !== "pull_request" && eventName !== "delete") return ignored;
+  const ignored = new Response(null, { status: 204 }),
+    eventName = request.headers.get("X-GitHub-Event");
+  if (eventName !== "workflow_job" && eventName !== "pull_request" && eventName !== "delete")
+    return ignored;
   let data: unknown;
-  try { data = JSON.parse(body); } catch { return new Response(null, { status: 400 }); }
+  try {
+    data = JSON.parse(body);
+  } catch {
+    return new Response(null, { status: 400 });
+  }
 
   if (eventName === "pull_request") {
     const p = pullRequestClosedSchema.safeParse(data).data;
-    if (p) await ctx.runMutation(internal.previews.internal.archiveByBranch, { repositoryId: p.repository.id, installationId: String(p.installation.id), branch: `refs/pull/${p.pull_request.number}/merge`, closedAt: ts(p.pull_request.closed_at) ?? Date.now() });
+    if (p)
+      await ctx.runMutation(internal.previews.internal.archiveByBranch, {
+        repositoryId: p.repository.id,
+        installationId: String(p.installation.id),
+        branch: `refs/pull/${p.pull_request.number}/merge`,
+        closedAt: ts(p.pull_request.closed_at) ?? Date.now(),
+      });
     return ignored;
   }
   if (eventName === "delete") {
-    const p = branchDeleteSchema.safeParse(data).data, branchName = p?.ref.replace(/^refs\/heads\//, "").trim(), defaultBranch = p?.repository.default_branch?.trim();
-    if (p && branchName && branchName !== "main" && (!defaultBranch || branchName !== defaultBranch)) {
-      const repoName = p.repository.name?.trim(), repoOwner = p.repository.owner?.login?.trim();
+    const p = branchDeleteSchema.safeParse(data).data,
+      branchName = p?.ref.replace(/^refs\/heads\//, "").trim(),
+      defaultBranch = p?.repository.default_branch?.trim();
+    if (
+      p &&
+      branchName &&
+      branchName !== "main" &&
+      (!defaultBranch || branchName !== defaultBranch)
+    ) {
+      const repoName = p.repository.name?.trim(),
+        repoOwner = p.repository.owner?.login?.trim();
       await ctx.runMutation(internal.previews.internal.enqueueBranchDeleteArchive, {
-        repositoryId: p.repository.id, installationId: String(p.installation.id), branchName,
-        ...(repoName && /^[A-Za-z0-9._-]+$/.test(repoName) && { repoName }), ...(repoOwner && /^[A-Za-z0-9._-]+$/.test(repoOwner) && { repoOwner }),
+        repositoryId: p.repository.id,
+        installationId: String(p.installation.id),
+        branchName,
+        ...(repoName && /^[A-Za-z0-9._-]+$/.test(repoName) && { repoName }),
+        ...(repoOwner && /^[A-Za-z0-9._-]+$/.test(repoOwner) && { repoOwner }),
       });
     }
     return ignored;
@@ -83,11 +162,29 @@ export const workflowEvent = httpAction(async (ctx, request) => {
   const parsed = jobSchema.safeParse(data).data;
   if (!parsed || parsed.action !== parsed.workflow_job.status) return ignored;
   const { workflow_job: job, repository, installation } = parsed;
-  const target = resolveJobTarget(job.name, job.head_branch), result = target ? jobOutcome(job, target.platforms[0] === "web") : undefined;
-  const createdAt = ts(job.created_at), updatedAt = job.status === "completed" ? ts(job.completed_at) : job.status === "in_progress" ? ts(job.started_at) : createdAt;
+  const target = resolveJobTarget(job.name, job.head_branch),
+    result = target ? jobOutcome(job, target.platforms[0] === "web") : undefined;
+  const createdAt = ts(job.created_at),
+    updatedAt =
+      job.status === "completed"
+        ? ts(job.completed_at)
+        : job.status === "in_progress"
+          ? ts(job.started_at)
+          : createdAt;
   if (!target || !result || !createdAt || !updatedAt) return ignored;
   await ctx.runMutation(internal.deployments.internal.reportJob, {
-    event: { repositoryId: repository.id, installationId: String(installation.id), commitSha: job.head_sha, runId: job.run_id, createdAt, updatedAt, preview: "preview" in target ? target.preview : undefined, platforms: [...target.platforms], type: target.type, ...result },
+    event: {
+      repositoryId: repository.id,
+      installationId: String(installation.id),
+      commitSha: job.head_sha,
+      runId: job.run_id,
+      createdAt,
+      updatedAt,
+      preview: "preview" in target ? target.preview : undefined,
+      platforms: [...target.platforms],
+      type: target.type,
+      ...result,
+    },
   });
   return ignored;
 });

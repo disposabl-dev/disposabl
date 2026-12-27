@@ -12,8 +12,14 @@
     "test": "CONVEX_SITE_URL=https://example.convex.site bun test",
     "check": "bun run generate:platforms && bun run diagrams:check && bun run typecheck && bun run test",
     "lint": "bun run generate:platforms && bun lint --no-script -c \"$(disposabl-kit eslint-config)\" convex --report-unused-disable-directives --max-warnings 0",
+    "format": "bun fmt convex tests",
     "generate:platforms": "disposabl-kit platforms",
     "deploy": "bun run generate:platforms && bun run diagrams:check && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && bun run build\""
+  },
+  "prettier": {
+    "printWidth": 100,
+    "singleQuote": false,
+    "semi": true
   },
   "dependencies": {
     "@boatdev/convex": "^0.3.0",

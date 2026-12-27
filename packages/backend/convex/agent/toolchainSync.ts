@@ -130,16 +130,25 @@ if [ "$ALL_OK" -eq 1 ]; then printf '%s\\n' "$(date +%s)" > "$STAMP_FILE"; elif 
 
 const SCRIPT_B64 = encodeUtf8Base64(SANDBOX_TOOLCHAIN_SYNC_SCRIPT);
 
-export function buildBackgroundToolchainSyncCommand(peachKeyB64?: string, opts?: { keySourceFile?: string }): string {
+export function buildBackgroundToolchainSyncCommand(
+  peachKeyB64?: string,
+  opts?: { keySourceFile?: string },
+): string {
   const lines = [
     `if ! grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null; then printf '%s' '${SCRIPT_B64}' | base64 -d | sudo tee '${TOOLCHAIN_SYNC_PATH}.tmp' >/dev/null && sudo chmod 0755 '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo chown root:root '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo mv -f '${TOOLCHAIN_SYNC_PATH}.tmp' '${TOOLCHAIN_SYNC_PATH}'; fi`,
   ];
   if (opts?.keySourceFile) {
     const safeSrc = opts.keySourceFile.replace(/'/g, "'\\''");
-    lines.push(`if [ -r '${safeSrc}' ]; then sudo sh -c 'umask 077 && cat "$1" > "$2" && chmod 0600 "$2" && rm -f "$1"' _ '${safeSrc}' '${TOOLCHAIN_SYNC_KEY_FILE}' 2>/dev/null || rm -f '${safeSrc}'; fi`);
+    lines.push(
+      `if [ -r '${safeSrc}' ]; then sudo sh -c 'umask 077 && cat "$1" > "$2" && chmod 0600 "$2" && rm -f "$1"' _ '${safeSrc}' '${TOOLCHAIN_SYNC_KEY_FILE}' 2>/dev/null || rm -f '${safeSrc}'; fi`,
+    );
   } else if (peachKeyB64) {
-    lines.push(`printf '%s' '${peachKeyB64}' | base64 -d | sudo sh -c 'umask 077 && cat > "${TOOLCHAIN_SYNC_KEY_FILE}" && chmod 0600 "${TOOLCHAIN_SYNC_KEY_FILE}"' 2>/dev/null || true`);
+    lines.push(
+      `printf '%s' '${peachKeyB64}' | base64 -d | sudo sh -c 'umask 077 && cat > "${TOOLCHAIN_SYNC_KEY_FILE}" && chmod 0600 "${TOOLCHAIN_SYNC_KEY_FILE}"' 2>/dev/null || true`,
+    );
   }
-  lines.push(`(sudo systemd-run --quiet --no-block --collect '${TOOLCHAIN_SYNC_PATH}' >/dev/null 2>&1 || setsid sudo '${TOOLCHAIN_SYNC_PATH}' >/dev/null 2>&1 </dev/null &) || true`);
+  lines.push(
+    `(sudo systemd-run --quiet --no-block --collect '${TOOLCHAIN_SYNC_PATH}' >/dev/null 2>&1 || setsid sudo '${TOOLCHAIN_SYNC_PATH}' >/dev/null 2>&1 </dev/null &) || true`,
+  );
   return lines.join("\n");
 }

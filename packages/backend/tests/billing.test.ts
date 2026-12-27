@@ -20,11 +20,16 @@ function setupTest() {
   registerAiBudget(t, "aiBudget");
   registerStateMachines(t);
   workpoolTest.register(t, "appProvisioning");
-  t.registerComponent("staticHosting", defineSchema({}), { "./_generated/api.js": async () => ({}) });
+  t.registerComponent("staticHosting", defineSchema({}), {
+    "./_generated/api.js": async () => ({}),
+  });
   t.registerComponent("auth", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
     "./public.ts": async () => ({
-      getSession: queryGeneric({ args: { sessionId: v.string() }, handler: async (_ctx, { sessionId }) => ({ userId: sessionId }) }),
+      getSession: queryGeneric({
+        args: { sessionId: v.string() },
+        handler: async (_ctx, { sessionId }) => ({ userId: sessionId }),
+      }),
     }),
   });
   return t;
@@ -35,15 +40,52 @@ function mockBillingFetch(state: { credits: number }, extra?: (url: string) => R
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const custom = extra?.(url);
     if (custom) return custom;
-    const raw = init?.body !== undefined ? String(init.body) : input instanceof Request ? await input.clone().text() : "";
+    const raw =
+      init?.body !== undefined
+        ? String(init.body)
+        : input instanceof Request
+          ? await input.clone().text()
+          : "";
     const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-    const balance = { feature_id: "disposabl_credits", granted: state.credits, remaining: state.credits, usage: 0, unlimited: false, overage_allowed: false, max_purchase: null, next_reset_at: null, breakdown: [] };
+    const balance = {
+      feature_id: "disposabl_credits",
+      granted: state.credits,
+      remaining: state.credits,
+      usage: 0,
+      unlimited: false,
+      overage_allowed: false,
+      max_purchase: null,
+      next_reset_at: null,
+      breakdown: [],
+    };
     if (url.endsWith("/balances.check")) {
       const req = Number(body.required_balance ?? 1);
-      return Response.json({ allowed: state.credits >= req, customer_id: String(body.customer_id ?? "u"), entity_id: null, required_balance: req, balance, flag: null });
+      return Response.json({
+        allowed: state.credits >= req,
+        customer_id: String(body.customer_id ?? "u"),
+        entity_id: null,
+        required_balance: req,
+        balance,
+        flag: null,
+      });
     }
     if (url.endsWith("/customers.get_or_create")) {
-      return Response.json({ id: String(body.customer_id ?? "u"), created_at: Date.now(), env: "sandbox", name: null, email: null, fingerprint: null, metadata: {}, send_email_receipts: false, billing_controls: {}, licenses: [], subscriptions: [], purchases: [], balances: { disposabl_credits: balance }, flags: {} });
+      return Response.json({
+        id: String(body.customer_id ?? "u"),
+        created_at: Date.now(),
+        env: "sandbox",
+        name: null,
+        email: null,
+        fingerprint: null,
+        metadata: {},
+        send_email_receipts: false,
+        billing_controls: {},
+        licenses: [],
+        subscriptions: [],
+        purchases: [],
+        balances: { disposabl_credits: balance },
+        flags: {},
+      });
     }
     return new Response(`Unhandled ${url}`, { status: 500 });
   }) as typeof fetch;
@@ -51,7 +93,16 @@ function mockBillingFetch(state: { credits: number }, extra?: (url: string) => R
 
 describe("billing and provisioning gates", () => {
   const originalFetch = globalThis.fetch;
-  const ENV_KEYS = ["CONVEX_SITE_URL", "CONNECTIONS_ENCRYPTION_KEY", "AUTUMN_SECRET_KEY", "STORE_WEBHOOK_SECRET", "APP_STORE_ISSUER_ID", "APP_STORE_KEY_ID", "APP_STORE_PRIVATE_KEY", "DISPOSABL_SANDBOX_PROVIDER"] as const;
+  const ENV_KEYS = [
+    "CONVEX_SITE_URL",
+    "CONNECTIONS_ENCRYPTION_KEY",
+    "AUTUMN_SECRET_KEY",
+    "STORE_WEBHOOK_SECRET",
+    "APP_STORE_ISSUER_ID",
+    "APP_STORE_KEY_ID",
+    "APP_STORE_PRIVATE_KEY",
+    "DISPOSABL_SANDBOX_PROVIDER",
+  ] as const;
   let savedEnv: Record<string, string | undefined> = {};
 
   beforeEach(() => {
@@ -78,20 +129,52 @@ describe("billing and provisioning gates", () => {
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
 
-    expect(await t.action(internal.payments.checkCredits, { userId, required: 1 })).toEqual({ enabled: true, allowed: false, balance: 0, plan: null });
-    await expect(t.action(internal.canvas.heartbeat, { userId, ttlSeconds: 600 })).rejects.toThrow("Out of credits. Add credits to continue.");
+    expect(await t.action(internal.payments.checkCredits, { userId, required: 1 })).toEqual({
+      enabled: true,
+      allowed: false,
+      balance: 0,
+      plan: null,
+    });
+    await expect(t.action(internal.canvas.heartbeat, { userId, ttlSeconds: 600 })).rejects.toThrow(
+      "Out of credits. Add credits to continue.",
+    );
 
     state.credits = 500;
-    expect(await t.action(internal.payments.checkCredits, { userId, required: 1 })).toEqual({ enabled: true, allowed: true, balance: 500, plan: null });
+    expect(await t.action(internal.payments.checkCredits, { userId, required: 1 })).toEqual({
+      enabled: true,
+      allowed: true,
+      balance: 500,
+      plan: null,
+    });
 
     // retryDeduct reschedules below MAX_RETRY_DEDUCT_ATTEMPTS and stops at the cap
-    globalThis.fetch = (async () => new Response(JSON.stringify({ code: "bad_request", message: "boom" }), { status: 400, headers: { "Content-Type": "application/json" } })) as typeof fetch;
-    const before = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length;
-    await t.action(internal.billing.retryDeduct, { userId, credits: 1, key: "retry-0", kind: "ai", attempt: 0 });
-    const afterFirst = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ code: "bad_request", message: "boom" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+    const before = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect()))
+      .length;
+    await t.action(internal.billing.retryDeduct, {
+      userId,
+      credits: 1,
+      key: "retry-0",
+      kind: "ai",
+      attempt: 0,
+    });
+    const afterFirst = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect()))
+      .length;
     expect(afterFirst).toBe(before + 1);
-    await t.action(internal.billing.retryDeduct, { userId, credits: 1, key: "retry-cap", kind: "ai", attempt: 11 });
-    expect((await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length).toBe(afterFirst);
+    await t.action(internal.billing.retryDeduct, {
+      userId,
+      credits: 1,
+      key: "retry-cap",
+      kind: "ai",
+      attempt: 11,
+    });
+    expect(
+      (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length,
+    ).toBe(afterFirst);
   });
 
   test("settled usage advances usageVersion even when requests settle out of order", async () => {
@@ -102,16 +185,36 @@ describe("billing and provisioning gates", () => {
     expect(await t.query(api.billing.usageVersion, {})).toBeNull();
     expect(await authed.query(api.billing.usageVersion, {})).toBeNull();
 
-    const older = await t.run((ctx) => budget.begin(ctx, { userId, model: "model/primary", action: "agent.turn", estimatedCostNanos: 5_000_000, idempotencyKey: "uv-1" }));
-    const newer = await t.run((ctx) => budget.begin(ctx, { userId, model: "compute/session", action: "sandbox.compute", estimatedCostNanos: 10_000_000, idempotencyKey: "uv-2" }));
+    const older = await t.run((ctx) =>
+      budget.begin(ctx, {
+        userId,
+        model: "model/primary",
+        action: "agent.turn",
+        estimatedCostNanos: 5_000_000,
+        idempotencyKey: "uv-1",
+      }),
+    );
+    const newer = await t.run((ctx) =>
+      budget.begin(ctx, {
+        userId,
+        model: "compute/session",
+        action: "sandbox.compute",
+        estimatedCostNanos: 10_000_000,
+        idempotencyKey: "uv-2",
+      }),
+    );
     expect(older.allowed && newer.allowed).toBe(true);
     expect(await authed.query(api.billing.usageVersion, {})).toBeNull();
 
     if (older.allowed && newer.allowed) {
-      await t.run((ctx) => budget.settle(ctx, { requestId: newer.requestId, costNanos: 10_000_000 }));
+      await t.run((ctx) =>
+        budget.settle(ctx, { requestId: newer.requestId, costNanos: 10_000_000 }),
+      );
       const v1 = await authed.query(api.billing.usageVersion, {});
       expect(v1).toBe(`${newer.requestId}:10000000`);
-      await t.run((ctx) => budget.settle(ctx, { requestId: older.requestId, costNanos: 5_000_000 }));
+      await t.run((ctx) =>
+        budget.settle(ctx, { requestId: older.requestId, costNanos: 5_000_000 }),
+      );
       const v2 = await authed.query(api.billing.usageVersion, {});
       expect(v2).toBe(`${newer.requestId}:10000000,${older.requestId}:5000000`);
       expect(v2).not.toBe(v1);
@@ -123,13 +226,18 @@ describe("billing and provisioning gates", () => {
     process.env.STORE_WEBHOOK_SECRET = "webhook_secret_42";
     process.env.APP_STORE_ISSUER_ID = "issuer-uuid";
     process.env.APP_STORE_KEY_ID = "KEY1234567";
-    process.env.APP_STORE_PRIVATE_KEY = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+    process.env.APP_STORE_PRIVATE_KEY = privateKey
+      .export({ format: "pem", type: "pkcs8" })
+      .toString();
 
     const makeJws = (payload: Record<string, unknown>) =>
       `${Buffer.from('{"alg":"ES256"}').toString("base64url")}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.sig`;
 
     const t = setupTest();
-    const [userId, otherUserId] = await t.run(async (ctx) => [await ctx.db.insert("users", {}), await ctx.db.insert("users", {})]);
+    const [userId, otherUserId] = await t.run(async (ctx) => [
+      await ctx.db.insert("users", {}),
+      await ctx.db.insert("users", {}),
+    ]);
     const otherToken = await t.mutation(internal.payments.storeAccount, { userId: otherUserId });
     const authed = t.withIdentity({ subject: userId });
     let receiptAccount = "00000000-0000-0000-0000-000000000000";
@@ -153,11 +261,21 @@ describe("billing and provisioning gates", () => {
       return null;
     });
 
-    await expect(authed.action(api.payments.sync, { receipt: { store: "apple", token: "500001", subscription: true } })).rejects.toThrow("Purchase belongs to another account.");
+    await expect(
+      authed.action(api.payments.sync, {
+        receipt: { store: "apple", token: "500001", subscription: true },
+      }),
+    ).rejects.toThrow("Purchase belongs to another account.");
     receiptAccount = otherToken;
-    await expect(authed.action(api.payments.sync, { receipt: { store: "apple", token: "500001", subscription: true } })).rejects.toThrow("Purchase belongs to another account.");
+    await expect(
+      authed.action(api.payments.sync, {
+        receipt: { store: "apple", token: "500001", subscription: true },
+      }),
+    ).rejects.toThrow("Purchase belongs to another account.");
     expect((await t.fetch("/payments/store", { method: "POST", body: "{}" })).status).toBe(401);
-    expect((await t.fetch("/payments/store?token=wrong", { method: "POST", body: "{}" })).status).toBe(401);
+    expect(
+      (await t.fetch("/payments/store?token=wrong", { method: "POST", body: "{}" })).status,
+    ).toBe(401);
   });
 
   test("missing required connections gate app creation", async () => {
@@ -165,9 +283,18 @@ describe("billing and provisioning gates", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
 
-    await expect(authed.mutation(api.apps.index.startCreate, { name: "Orbit App" })).rejects.toThrow(/connections\/startFlow.*github/i);
-    await t.run((ctx) => ctx.db.insert("connections", { userId, github: { owner: "acme", installationId: "101", member: { id: 7, login: "alice" } } }));
-    await expect(authed.mutation(api.apps.index.startCreate, { name: "Orbit App" })).rejects.toThrow(/connections\/startFlow.*convex/i);
+    await expect(
+      authed.mutation(api.apps.index.startCreate, { name: "Orbit App" }),
+    ).rejects.toThrow(/connections\/startFlow.*github/i);
+    await t.run((ctx) =>
+      ctx.db.insert("connections", {
+        userId,
+        github: { owner: "acme", installationId: "101", member: { id: 7, login: "alice" } },
+      }),
+    );
+    await expect(
+      authed.mutation(api.apps.index.startCreate, { name: "Orbit App" }),
+    ).rejects.toThrow(/connections\/startFlow.*convex/i);
   });
 
   test("runBudgetedAiTool settles once, redacts secrets, handles abort/timeout, and does not double-settle", async () => {
@@ -229,7 +356,12 @@ describe("billing and provisioning gates", () => {
     settled.length = 0;
     await expect(
       runBudgetedAiTool(
-        { ...base, timeoutMs: 15, signal: new AbortController().signal, reserveImpl: makeReserve() },
+        {
+          ...base,
+          timeoutMs: 15,
+          signal: new AbortController().signal,
+          reserveImpl: makeReserve(),
+        },
         async ({ requestSignal }) =>
           await new Promise((_, reject) => {
             requestSignal.addEventListener("abort", () => reject(new Error("aborted")));

@@ -1,4 +1,5 @@
 .agents/skills/
 .claude/skills/
 convex/_generated/
+convex/components/**/_generated/
 example/convex/_generated/

@@ -3,7 +3,12 @@ import { resolve } from "node:path";
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { sha256Base64Url, signFeedbackToken } from "@disposabl/kit/server/feedback";
-import { GATEWAY_ORIGIN_HEADER, GATEWAY_ORIGIN_SIG_HEADER, normalizeResourceName, verifyGatewayOrigin } from "@disposabl/kit/server/lib/mcpApps";
+import {
+  GATEWAY_ORIGIN_HEADER,
+  GATEWAY_ORIGIN_SIG_HEADER,
+  normalizeResourceName,
+  verifyGatewayOrigin,
+} from "@disposabl/kit/server/lib/mcpApps";
 import { relayUrl } from "@disposabl/kit/server/notifications/schema";
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { convexTest } from "convex-test";
@@ -24,11 +29,16 @@ function setupTest() {
   registerStateMachines(t);
   rateLimiterTest.register(t);
   t.registerComponent("auth", defineSchema({}), { "./_generated/api.js": async () => ({}) });
-  t.registerComponent("staticHosting", defineSchema({}), { "./_generated/api.js": async () => ({}) });
+  t.registerComponent("staticHosting", defineSchema({}), {
+    "./_generated/api.js": async () => ({}),
+  });
   t.registerComponent("mcp", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
     "./tokens.ts": async () => ({
-      verify: queryGeneric({ args: { hash: v.string(), now: v.number() }, handler: async () => null }),
+      verify: queryGeneric({
+        args: { hash: v.string(), now: v.number() },
+        handler: async () => null,
+      }),
       touch: mutationGeneric({ args: { grantId: v.string() }, handler: async () => null }),
     }),
   });
@@ -36,7 +46,11 @@ function setupTest() {
 }
 
 async function makeEs256Signer(issuer: string, kid = "k1") {
-  const { publicKey, privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
   const jwk = { ...(await exportJWK(publicKey)), kid, alg: "ES256", use: "sig" };
   return {
     jwks: { keys: [jwk] } as JSONWebKeySet,
@@ -53,17 +67,31 @@ async function makeEs256Signer(issuer: string, kid = "k1") {
 
 async function makeRsaPem() {
   const { privateKey } = await crypto.subtle.generateKey(
-    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
     true,
     ["sign", "verify"],
   );
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey)))).match(/.{1,64}/g)?.join("\n") ?? "";
+  const b64 =
+    btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey))))
+      .match(/.{1,64}/g)
+      ?.join("\n") ?? "";
   return `-----BEGIN PRIVATE KEY-----\n${b64}\n-----END PRIVATE KEY-----`;
 }
 
 describe("MCP and signed relay invariants", () => {
   const originalFetch = globalThis.fetch;
-  const ENV_KEYS = ["CONVEX_SITE_URL", "CONVEX_CLOUD_URL", "CONNECTIONS_ENCRYPTION_KEY", "GITHUB_CLIENT_ID", "GITHUB_APP_PRIVATE_KEY"] as const;
+  const ENV_KEYS = [
+    "CONVEX_SITE_URL",
+    "CONVEX_CLOUD_URL",
+    "CONNECTIONS_ENCRYPTION_KEY",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_APP_PRIVATE_KEY",
+  ] as const;
   let savedEnv: Record<string, string | undefined> = {};
 
   beforeEach(() => {
@@ -86,7 +114,9 @@ describe("MCP and signed relay invariants", () => {
     expect(normalizeResourceName("components/apps/AppsListView")).toBe("apps-list-view");
     expect(normalizeResourceName("apps-list")).toBe("apps-list");
     expect(() => normalizeResourceName("../secret")).toThrow(/Invalid MCP App UI target/);
-    expect(() => normalizeResourceName("bad path/with spaces")).toThrow(/Invalid MCP App UI target/);
+    expect(() => normalizeResourceName("bad path/with spaces")).toThrow(
+      /Invalid MCP App UI target/,
+    );
   });
 
   test("unauthenticated POST /mcp returns 401 with WWW-Authenticate metadata", async () => {
@@ -98,9 +128,14 @@ describe("MCP and signed relay invariants", () => {
     });
     expect(res.status).toBe(401);
     const challenge = res.headers.get("WWW-Authenticate") ?? "";
-    expect(challenge).toBe(`Bearer resource_metadata="${SITE_URL}/.well-known/oauth-protected-resource/mcp"`);
+    expect(challenge).toBe(
+      `Bearer resource_metadata="${SITE_URL}/.well-known/oauth-protected-resource/mcp"`,
+    );
     expect(challenge).not.toContain("scope=");
-    expect(await res.json()).toMatchObject({ error: "unauthorized", resource_metadata: `${SITE_URL}/.well-known/oauth-protected-resource/mcp` });
+    expect(await res.json()).toMatchObject({
+      error: "unauthorized",
+      resource_metadata: `${SITE_URL}/.well-known/oauth-protected-resource/mcp`,
+    });
 
     const invalid = await t.fetch("/mcp", {
       method: "POST",
@@ -112,15 +147,33 @@ describe("MCP and signed relay invariants", () => {
   });
 
   test("verifyGatewayOrigin accepts valid P-256 attestations and rejects spoofing", async () => {
-    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-    const spki = Buffer.from(await crypto.subtle.exportKey("spki", pair.publicKey)).toString("base64");
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+      "sign",
+      "verify",
+    ]);
+    const spki = Buffer.from(await crypto.subtle.exportKey("spki", pair.publicKey)).toString(
+      "base64",
+    );
     const sign = async (upstream: string, origin: string) =>
-      Buffer.from(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(`${upstream}\n${origin}`))).toString("base64url");
+      Buffer.from(
+        await crypto.subtle.sign(
+          { name: "ECDSA", hash: "SHA-256" },
+          pair.privateKey,
+          new TextEncoder().encode(`${upstream}\n${origin}`),
+        ),
+      ).toString("base64url");
 
     const upstream = "https://reliable-caiman-910.convex.site";
     const goodOrigin = "https://snowglobe-3d.disposabl.xyz";
     const goodSig = await sign(upstream, goodOrigin);
-    expect(await verifyGatewayOrigin(new Request(`${upstream}/mcp`, { headers: { [GATEWAY_ORIGIN_HEADER]: goodOrigin, [GATEWAY_ORIGIN_SIG_HEADER]: goodSig } }), spki)).toBe(goodOrigin);
+    expect(
+      await verifyGatewayOrigin(
+        new Request(`${upstream}/mcp`, {
+          headers: { [GATEWAY_ORIGIN_HEADER]: goodOrigin, [GATEWAY_ORIGIN_SIG_HEADER]: goodSig },
+        }),
+        spki,
+      ),
+    ).toBe(goodOrigin);
 
     const replaySig = await sign("https://other-app.convex.site", goodOrigin);
     const convexSig = await sign(upstream, "https://spoof.convex.site");
@@ -128,25 +181,46 @@ describe("MCP and signed relay invariants", () => {
       { [GATEWAY_ORIGIN_HEADER]: goodOrigin, [GATEWAY_ORIGIN_SIG_HEADER]: replaySig },
       { [GATEWAY_ORIGIN_HEADER]: goodOrigin },
       { [GATEWAY_ORIGIN_HEADER]: "https://evil.example.com", [GATEWAY_ORIGIN_SIG_HEADER]: goodSig },
-      { [GATEWAY_ORIGIN_HEADER]: "https://spoof.convex.site", [GATEWAY_ORIGIN_SIG_HEADER]: convexSig },
+      {
+        [GATEWAY_ORIGIN_HEADER]: "https://spoof.convex.site",
+        [GATEWAY_ORIGIN_SIG_HEADER]: convexSig,
+      },
     ]) {
-      expect(await verifyGatewayOrigin(new Request(`${upstream}/mcp`, { headers }), spki)).toBeNull();
+      expect(
+        await verifyGatewayOrigin(new Request(`${upstream}/mcp`, { headers }), spki),
+      ).toBeNull();
     }
-    expect(await verifyGatewayOrigin(new Request(`${upstream}/mcp`, { headers: { [GATEWAY_ORIGIN_HEADER]: goodOrigin, [GATEWAY_ORIGIN_SIG_HEADER]: goodSig } }))).toBeNull();
+    expect(
+      await verifyGatewayOrigin(
+        new Request(`${upstream}/mcp`, {
+          headers: { [GATEWAY_ORIGIN_HEADER]: goodOrigin, [GATEWAY_ORIGIN_SIG_HEADER]: goodSig },
+        }),
+      ),
+    ).toBeNull();
   });
 
   test("UI component callTool targets match registered MCP tools in platforms.generated.json", () => {
-    const manifest = JSON.parse(readFileSync(resolve(import.meta.dir, "../platforms.generated.json"), "utf8")) as {
+    const manifest = JSON.parse(
+      readFileSync(resolve(import.meta.dir, "../platforms.generated.json"), "utf8"),
+    ) as {
       operations: Array<{ path: string; platforms?: { mcp?: boolean }; ui?: { target?: string } }>;
     };
-    const mcpTools = new Set(manifest.operations.filter((op) => op.platforms?.mcp !== false).map((op) => op.path.replace(/\//g, "_")));
-    const uiComponents = new Set(manifest.operations.map((op) => op.ui?.target).filter((c): c is string => Boolean(c)));
+    const mcpTools = new Set(
+      manifest.operations
+        .filter((op) => op.platforms?.mcp !== false)
+        .map((op) => op.path.replace(/\//g, "_")),
+    );
+    const uiComponents = new Set(
+      manifest.operations.map((op) => op.ui?.target).filter((c): c is string => Boolean(c)),
+    );
     expect(uiComponents.size).toBeGreaterThan(0);
 
     const appDir = resolve(import.meta.dir, "../../../apps/app");
     const called: Array<{ component: string; tool: string }> = [];
     for (const component of uiComponents) {
-      for (const match of readFileSync(resolve(appDir, `${component}.tsx`), "utf8").matchAll(/\.callTool\(\s*['"]([^'"]+)['"]/g)) {
+      for (const match of readFileSync(resolve(appDir, `${component}.tsx`), "utf8").matchAll(
+        /\.callTool\(\s*['"]([^'"]+)['"]/g,
+      )) {
         called.push({ component, tool: match[1]! });
       }
     }
@@ -176,7 +250,12 @@ describe("MCP and signed relay invariants", () => {
           kind: "ready",
           slug: "orbit",
           github: { owner: "acme", installationId: "9001", repoName: "orbit", repositoryId: 777 },
-          convex: { teamId: 1, projectId: 101, deploymentName: "cool-chef-123", siteUrl: "https://cool-chef-123.convex.site" },
+          convex: {
+            teamId: 1,
+            projectId: 101,
+            deploymentName: "cool-chef-123",
+            siteUrl: "https://cool-chef-123.convex.site",
+          },
           readyAt: Date.now(),
         },
       });
@@ -186,51 +265,164 @@ describe("MCP and signed relay invariants", () => {
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
-      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      const body = init?.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : undefined;
       calls.push({ url, method, body });
       if (url === `${appIssuer}/.well-known/jwks.json`) return Response.json(signer.jwks);
-      if (url === "https://api.github.com/app/installations/9001/access_tokens") return Response.json({ token: "ghs_test_tok" });
-      if (url === "https://api.github.com/repos/acme/orbit/issues") return Response.json({ number: 55, html_url: "https://github.com/acme/orbit/issues/55" });
+      if (url === "https://api.github.com/app/installations/9001/access_tokens")
+        return Response.json({ token: "ghs_test_tok" });
+      if (url === "https://api.github.com/repos/acme/orbit/issues")
+        return Response.json({ number: 55, html_url: "https://github.com/acme/orbit/issues/55" });
       return Response.json([]);
     }) as typeof fetch;
 
-    const validBody = JSON.stringify({ reportId: "fb_orbit_1", kind: "bug", source: "human", platform: "web", message: "Crash on checkout with Bearer secret_token_1234567890", attachments: [] });
+    const validBody = JSON.stringify({
+      reportId: "fb_orbit_1",
+      kind: "bug",
+      source: "human",
+      platform: "web",
+      message: "Crash on checkout with Bearer secret_token_1234567890",
+      attachments: [],
+    });
     expect((await t.fetch("/api/feedback", { method: "POST", body: validBody })).status).toBe(401);
-    const unknownTok = await signer.sign("https://orbit.disposabl.xyz/api/feedback", "fb_orbit_1", validBody, "https://evil-999.convex.cloud");
-    const subTok = await signer.sign("https://orbit.disposabl.xyz/api/feedback", "fb_orbit_1", validBody, `${appIssuer}/components/auth`);
-    expect((await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${unknownTok}` }, body: validBody })).status).toBe(401);
-    expect((await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${subTok}` }, body: validBody })).status).toBe(401);
+    const unknownTok = await signer.sign(
+      "https://orbit.disposabl.xyz/api/feedback",
+      "fb_orbit_1",
+      validBody,
+      "https://evil-999.convex.cloud",
+    );
+    const subTok = await signer.sign(
+      "https://orbit.disposabl.xyz/api/feedback",
+      "fb_orbit_1",
+      validBody,
+      `${appIssuer}/components/auth`,
+    );
+    expect(
+      (
+        await t.fetch("/api/feedback", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${unknownTok}` },
+          body: validBody,
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await t.fetch("/api/feedback", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${subTok}` },
+          body: validBody,
+        })
+      ).status,
+    ).toBe(401);
     expect(calls).toHaveLength(0);
 
-    const goodTok = await signer.sign("https://orbit.disposabl.xyz/api/feedback", "fb_orbit_1", validBody);
-    const wrongAudTok = await signer.sign("https://other.disposabl.xyz/api/feedback", "fb_orbit_1", validBody);
-    expect((await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${wrongAudTok}` }, body: validBody })).status).toBe(401);
-    expect((await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${goodTok}` }, body: `${validBody} ` })).status).toBe(401);
+    const goodTok = await signer.sign(
+      "https://orbit.disposabl.xyz/api/feedback",
+      "fb_orbit_1",
+      validBody,
+    );
+    const wrongAudTok = await signer.sign(
+      "https://other.disposabl.xyz/api/feedback",
+      "fb_orbit_1",
+      validBody,
+    );
+    expect(
+      (
+        await t.fetch("/api/feedback", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${wrongAudTok}` },
+          body: validBody,
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await t.fetch("/api/feedback", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${goodTok}` },
+          body: `${validBody} `,
+        })
+      ).status,
+    ).toBe(401);
 
     calls.length = 0;
-    const ok = await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${goodTok}`, "Content-Type": "application/json" }, body: validBody });
+    const ok = await t.fetch("/api/feedback", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${goodTok}`, "Content-Type": "application/json" },
+      body: validBody,
+    });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ status: "ok", issueNumber: 55, deduplicated: false });
-    const issueCall = calls.find((c) => c.url === "https://api.github.com/repos/acme/orbit/issues" && c.method === "POST");
+    const issueCall = calls.find(
+      (c) => c.url === "https://api.github.com/repos/acme/orbit/issues" && c.method === "POST",
+    );
     expect(issueCall?.body?.title).toBe("Crash on checkout with Bearer [redacted]");
     expect(String(issueCall?.body?.body)).not.toContain("secret_token_1234567890");
 
     // Exact replay returns cached result without creating a duplicate issue; conflicting body returns 409; UTF-8 byte cap returns 413
-    const prevIssueCalls = calls.filter((c) => c.url === "https://api.github.com/repos/acme/orbit/issues").length;
-    const replay = await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${goodTok}`, "Content-Type": "application/json" }, body: validBody });
+    const prevIssueCalls = calls.filter(
+      (c) => c.url === "https://api.github.com/repos/acme/orbit/issues",
+    ).length;
+    const replay = await t.fetch("/api/feedback", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${goodTok}`, "Content-Type": "application/json" },
+      body: validBody,
+    });
     expect(replay.status).toBe(200);
     expect(await replay.json()).toMatchObject({ status: "ok", issueNumber: 55 });
-    expect(calls.filter((c) => c.url === "https://api.github.com/repos/acme/orbit/issues").length).toBe(prevIssueCalls);
+    expect(
+      calls.filter((c) => c.url === "https://api.github.com/repos/acme/orbit/issues").length,
+    ).toBe(prevIssueCalls);
 
-    const conflictBody = JSON.stringify({ reportId: "fb_orbit_1", kind: "bug", source: "human", platform: "web", message: "Tampered", attachments: [] });
-    const conflictTok = await signer.sign("https://orbit.disposabl.xyz/api/feedback", "fb_orbit_1", conflictBody);
-    expect((await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${conflictTok}`, "Content-Type": "application/json" }, body: conflictBody })).status).toBe(409);
+    const conflictBody = JSON.stringify({
+      reportId: "fb_orbit_1",
+      kind: "bug",
+      source: "human",
+      platform: "web",
+      message: "Tampered",
+      attachments: [],
+    });
+    const conflictTok = await signer.sign(
+      "https://orbit.disposabl.xyz/api/feedback",
+      "fb_orbit_1",
+      conflictBody,
+    );
+    expect(
+      (
+        await t.fetch("/api/feedback", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${conflictTok}`, "Content-Type": "application/json" },
+          body: conflictBody,
+        })
+      ).status,
+    ).toBe(409);
 
-    const bigBody = JSON.stringify({ reportId: "fb_utf8_cap", kind: "bug", source: "human", platform: "web", message: "€".repeat(Math.floor(MAX_RELAY_BODY_BYTES / 2)), attachments: [] });
+    const bigBody = JSON.stringify({
+      reportId: "fb_utf8_cap",
+      kind: "bug",
+      source: "human",
+      platform: "web",
+      message: "€".repeat(Math.floor(MAX_RELAY_BODY_BYTES / 2)),
+      attachments: [],
+    });
     expect(bigBody.length).toBeLessThan(MAX_RELAY_BODY_BYTES);
     expect(new TextEncoder().encode(bigBody).byteLength).toBeGreaterThan(MAX_RELAY_BODY_BYTES);
-    const bigTok = await signer.sign("https://orbit.disposabl.xyz/api/feedback", "fb_utf8_cap", bigBody);
-    expect((await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${bigTok}`, "Content-Type": "application/json" }, body: bigBody })).status).toBe(413);
+    const bigTok = await signer.sign(
+      "https://orbit.disposabl.xyz/api/feedback",
+      "fb_utf8_cap",
+      bigBody,
+    );
+    expect(
+      (
+        await t.fetch("/api/feedback", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${bigTok}`, "Content-Type": "application/json" },
+          body: bigBody,
+        })
+      ).status,
+    ).toBe(413);
   });
 
   test("/api/notifications rejects unregistered issuers, cross-route JWTs, tampered bodies, and deduplicates replays", async () => {
@@ -250,11 +442,25 @@ describe("MCP and signed relay invariants", () => {
           kind: "ready",
           slug: "pulse",
           github: { owner: "test", installationId: "1", repoName: "pulse", repositoryId: 9 },
-          convex: { teamId: 1, projectId: 2, deploymentName: "pulse-prod", siteUrl: "https://pulse-prod.convex.site" },
+          convex: {
+            teamId: 1,
+            projectId: 2,
+            deploymentName: "pulse-prod",
+            siteUrl: "https://pulse-prod.convex.site",
+          },
           readyAt: Date.now(),
         },
       });
-      await ctx.db.insert("connections", { userId, googleCloud: { email: "ops@example.org", subject: "alice", accessToken: token, scopes: [], connectedAt: Date.now() } });
+      await ctx.db.insert("connections", {
+        userId,
+        googleCloud: {
+          email: "ops@example.org",
+          subject: "alice",
+          accessToken: token,
+          scopes: [],
+          connectedAt: Date.now(),
+        },
+      });
       return id;
     });
     const [job] = await t.mutation(internal.notifications.internal.prepareEnable, {
@@ -268,7 +474,17 @@ describe("MCP and signed relay invariants", () => {
     await t.mutation(internal.notifications.internal.finishProvision, {
       providerId: job.providerId,
       opSeq: job.opSeq,
-      result: { ok: true, syncedGithub: true, targetId: "dev.pulse", androidPush: { packageName: "dev.pulse", androidAppId: "a", projectId: "own-project", projectNumber: "33" } },
+      result: {
+        ok: true,
+        syncedGithub: true,
+        targetId: "dev.pulse",
+        androidPush: {
+          packageName: "dev.pulse",
+          androidAppId: "a",
+          projectId: "own-project",
+          projectNumber: "33",
+        },
+      },
     });
 
     const requests: string[] = [];
@@ -277,29 +493,65 @@ describe("MCP and signed relay invariants", () => {
       const url = String(input);
       requests.push(url);
       if (url.endsWith("jwks.json")) return Response.json(jwks);
-      if (new Headers(init?.headers).get("authorization") !== "Bearer mockToken") return new Response(null, { status: 403 });
+      if (new Headers(init?.headers).get("authorization") !== "Bearer mockToken")
+        return new Response(null, { status: 403 });
       return Response.json({ name: "projects/own-project/messages/ok" });
     }) as typeof fetch;
 
-    const body = JSON.stringify({ deliveryId: "delivery-1", attempt: 1, notificationId: "item-1", expiresAt: Date.now() + 60_000, content: { title: "Test", body: "Event", url: "/orders/1" }, endpoint: { platform: "android", token: "a".repeat(64) } });
-    const sign = (raw: string, audience = relayUrl) => t.run(() => signFeedbackToken({ audience, reportId: "delivery-1", body: raw }));
-    const send = (jwt: string, raw = body) => t.fetch("/api/notifications", { method: "POST", body: raw, headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" } });
+    const body = JSON.stringify({
+      deliveryId: "delivery-1",
+      attempt: 1,
+      notificationId: "item-1",
+      expiresAt: Date.now() + 60_000,
+      content: { title: "Test", body: "Event", url: "/orders/1" },
+      endpoint: { platform: "android", token: "a".repeat(64) },
+    });
+    const sign = (raw: string, audience = relayUrl) =>
+      t.run(() => signFeedbackToken({ audience, reportId: "delivery-1", body: raw }));
+    const send = (jwt: string, raw = body) =>
+      t.fetch("/api/notifications", {
+        method: "POST",
+        body: raw,
+        headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+      });
 
     const jwt = await sign(body);
-    const otherJwt = await (await makeEs256Signer("https://other.convex.cloud")).sign(relayUrl, "delivery-1", body);
-    expect(await t.query(internal.notifications.relay.lookup, { issuer: "https://other.convex.cloud" })).toBeNull();
+    const otherJwt = await (
+      await makeEs256Signer("https://other.convex.cloud")
+    ).sign(relayUrl, "delivery-1", body);
+    expect(
+      await t.query(internal.notifications.relay.lookup, { issuer: "https://other.convex.cloud" }),
+    ).toBeNull();
     expect((await send(otherJwt)).status).toBe(401);
-    expect((await send(await sign(body, "https://www.disposabl.dev/api/feedback"))).status).toBe(401);
+    expect((await send(await sign(body, "https://www.disposabl.dev/api/feedback"))).status).toBe(
+      401,
+    );
     expect((await send(jwt, `${body} `)).status).toBe(401);
     expect(requests.filter((u) => !u.endsWith("jwks.json"))).toEqual([]);
 
-    expect(await (await send(jwt)).json()).toMatchObject({ status: "accepted", providerId: "projects/own-project/messages/ok" });
+    expect(await (await send(jwt)).json()).toMatchObject({
+      status: "accepted",
+      providerId: "projects/own-project/messages/ok",
+    });
     expect(await (await send(jwt)).json()).toMatchObject({ status: "accepted" });
-    expect(requests.filter((u) => !u.endsWith("jwks.json"))).toEqual(["https://fcm.googleapis.com/v1/projects/own-project/messages:send"]);
+    expect(requests.filter((u) => !u.endsWith("jwks.json"))).toEqual([
+      "https://fcm.googleapis.com/v1/projects/own-project/messages:send",
+    ]);
 
     // Mixed-case issuer normalizes and multibyte UTF-8 body > 12_000 bytes returns 413
-    expect(await t.query(internal.notifications.relay.lookup, { issuer: "https://PULSE-PROD.convex.cloud" })).not.toBeNull();
-    const bigPush = JSON.stringify({ deliveryId: "utf8-cap", attempt: 1, notificationId: "i", expiresAt: Date.now() + 60_000, content: { title: "T", body: "€".repeat(5_000) }, endpoint: { platform: "android", token: "a".repeat(64) } });
+    expect(
+      await t.query(internal.notifications.relay.lookup, {
+        issuer: "https://PULSE-PROD.convex.cloud",
+      }),
+    ).not.toBeNull();
+    const bigPush = JSON.stringify({
+      deliveryId: "utf8-cap",
+      attempt: 1,
+      notificationId: "i",
+      expiresAt: Date.now() + 60_000,
+      content: { title: "T", body: "€".repeat(5_000) },
+      endpoint: { platform: "android", token: "a".repeat(64) },
+    });
     expect(bigPush.length).toBeLessThan(12_000);
     expect(new TextEncoder().encode(bigPush).byteLength).toBeGreaterThan(12_000);
     expect((await send(await sign(bigPush), bigPush)).status).toBe(413);

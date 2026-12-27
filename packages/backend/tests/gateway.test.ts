@@ -128,27 +128,49 @@ describe("gateway/index:resolve", () => {
     expect(await t.query(api.gateway.index.resolve, { hostname: "orbit.disposabl.xyz" })).toEqual({
       origin: "https://prod-orbit.convex.site",
     });
-    expect(await t.query(api.gateway.index.resolve, { hostname: "  ORBIT.DISPOSABL.XYZ. " })).toEqual({
+    expect(
+      await t.query(api.gateway.index.resolve, { hostname: "  ORBIT.DISPOSABL.XYZ. " }),
+    ).toEqual({
       origin: "https://prod-orbit.convex.site",
     });
-    expect(await t.query(api.gateway.index.resolve, { hostname: "gone-app.disposabl.xyz" })).toBeNull();
-    expect(await t.query(api.gateway.index.resolve, { hostname: "orbit--feat-login.disposabl.xyz" })).toEqual({
+    expect(
+      await t.query(api.gateway.index.resolve, { hostname: "gone-app.disposabl.xyz" }),
+    ).toBeNull();
+    expect(
+      await t.query(api.gateway.index.resolve, { hostname: "orbit--feat-login.disposabl.xyz" }),
+    ).toEqual({
       origin: "https://prev-login.convex.site",
     });
-    expect(await t.query(api.gateway.index.resolve, { hostname: "orbit--pr-42.disposabl.xyz" })).toEqual({
+    expect(
+      await t.query(api.gateway.index.resolve, { hostname: "orbit--pr-42.disposabl.xyz" }),
+    ).toEqual({
       origin: "https://prev-pr42.convex.site",
     });
-    expect(await t.query(api.gateway.index.resolve, { hostname: "orbit--old-branch.disposabl.xyz" })).toBeNull();
+    expect(
+      await t.query(api.gateway.index.resolve, { hostname: "orbit--old-branch.disposabl.xyz" }),
+    ).toBeNull();
   });
 
   test("resolves verified custom apex domains and verified custom subdomains", async () => {
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-    const apexAppId = await seedReadyApp(t, userId, "apex-app", "https://prod-apex.convex.site", 10);
+    const apexAppId = await seedReadyApp(
+      t,
+      userId,
+      "apex-app",
+      "https://prod-apex.convex.site",
+      10,
+    );
     const subAppId = await seedReadyApp(t, userId, "sub-app", "https://prod-sub.convex.site", 11);
     const ukAppId = await seedReadyApp(t, userId, "uk-app", "https://prod-uk.convex.site", 12);
 
-    await seedDomain(t, { userId, appId: apexAppId, hostname: "example.com", isApex: true, verified: true });
+    await seedDomain(t, {
+      userId,
+      appId: apexAppId,
+      hostname: "example.com",
+      isApex: true,
+      verified: true,
+    });
     await seedDomain(t, {
       userId,
       appId: subAppId,
@@ -157,7 +179,13 @@ describe("gateway/index:resolve", () => {
       isApex: false,
       verified: true,
     });
-    await seedDomain(t, { userId, appId: ukAppId, hostname: "brand.co.uk", isApex: true, verified: true });
+    await seedDomain(t, {
+      userId,
+      appId: ukAppId,
+      hostname: "brand.co.uk",
+      isApex: true,
+      verified: true,
+    });
 
     expect(await t.query(api.gateway.index.resolve, { hostname: "example.com" })).toEqual({
       origin: "https://prod-apex.convex.site",
@@ -179,11 +207,41 @@ describe("gateway/index:resolve", () => {
       await ctx.db.insert("users", {}),
       await ctx.db.insert("users", {}),
     ]);
-    const apexAppId = await seedReadyApp(t, ownerId, "apex-main", "https://prod-apex-main.convex.site", 20);
-    const wwwAppId = await seedReadyApp(t, ownerId, "www-app", "https://prod-www-app.convex.site", 21);
-    const subAppId = await seedReadyApp(t, ownerId, "sub-only", "https://prod-sub-only.convex.site", 22);
-    const unverifiedAppId = await seedReadyApp(t, ownerId, "pending-app", "https://prod-pending.convex.site", 23);
-    const foreignAppId = await seedReadyApp(t, otherUserId, "foreign-app", "https://prod-foreign.convex.site", 24);
+    const apexAppId = await seedReadyApp(
+      t,
+      ownerId,
+      "apex-main",
+      "https://prod-apex-main.convex.site",
+      20,
+    );
+    const wwwAppId = await seedReadyApp(
+      t,
+      ownerId,
+      "www-app",
+      "https://prod-www-app.convex.site",
+      21,
+    );
+    const subAppId = await seedReadyApp(
+      t,
+      ownerId,
+      "sub-only",
+      "https://prod-sub-only.convex.site",
+      22,
+    );
+    const unverifiedAppId = await seedReadyApp(
+      t,
+      ownerId,
+      "pending-app",
+      "https://prod-pending.convex.site",
+      23,
+    );
+    const foreignAppId = await seedReadyApp(
+      t,
+      otherUserId,
+      "foreign-app",
+      "https://prod-foreign.convex.site",
+      24,
+    );
     const deletingWwwAppId = await t.run((ctx) =>
       ctx.db.insert("apps", {
         userId: ownerId,
@@ -204,7 +262,13 @@ describe("gateway/index:resolve", () => {
     );
 
     // Verified apex -> www resolves
-    await seedDomain(t, { userId: ownerId, appId: apexAppId, hostname: "launch.com", isApex: true, verified: true });
+    await seedDomain(t, {
+      userId: ownerId,
+      appId: apexAppId,
+      hostname: "launch.com",
+      isApex: true,
+      verified: true,
+    });
     // Verified non-apex subdomain -> www.<sub.domain> must NOT resolve
     await seedDomain(t, {
       userId: ownerId,
@@ -215,10 +279,22 @@ describe("gateway/index:resolve", () => {
       verified: true,
     });
     // Unverified apex -> www must NOT resolve
-    await seedDomain(t, { userId: ownerId, appId: unverifiedAppId, hostname: "pending.com", isApex: true, verified: false });
+    await seedDomain(t, {
+      userId: ownerId,
+      appId: unverifiedAppId,
+      hostname: "pending.com",
+      isApex: true,
+      verified: false,
+    });
 
     // Explicit verified www row overrides verified apex
-    await seedDomain(t, { userId: ownerId, appId: apexAppId, hostname: "split.com", isApex: true, verified: true });
+    await seedDomain(t, {
+      userId: ownerId,
+      appId: apexAppId,
+      hostname: "split.com",
+      isApex: true,
+      verified: true,
+    });
     await seedDomain(t, {
       userId: ownerId,
       appId: wwwAppId,
@@ -229,7 +305,13 @@ describe("gateway/index:resolve", () => {
     });
 
     // Explicit verified www row pointing to a non-ready app must NOT fall back to apex
-    await seedDomain(t, { userId: ownerId, appId: apexAppId, hostname: "stopped.com", isApex: true, verified: true });
+    await seedDomain(t, {
+      userId: ownerId,
+      appId: apexAppId,
+      hostname: "stopped.com",
+      isApex: true,
+      verified: true,
+    });
     await seedDomain(t, {
       userId: ownerId,
       appId: deletingWwwAppId,
@@ -240,7 +322,13 @@ describe("gateway/index:resolve", () => {
     });
 
     // Unverified foreign www row must NOT DoS a verified apex domain's www traffic
-    await seedDomain(t, { userId: ownerId, appId: apexAppId, hostname: "shield.com", isApex: true, verified: true });
+    await seedDomain(t, {
+      userId: ownerId,
+      appId: apexAppId,
+      hostname: "shield.com",
+      isApex: true,
+      verified: true,
+    });
     await seedDomain(t, {
       userId: otherUserId,
       appId: foreignAppId,
@@ -270,7 +358,13 @@ describe("gateway/index:resolve", () => {
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const readyAppId = await seedReadyApp(t, userId, "ready-ok", "https://prod-ok.convex.site", 30);
-    const readyApp2Id = await seedReadyApp(t, userId, "ready-two", "https://prod-two.convex.site", 31);
+    const readyApp2Id = await seedReadyApp(
+      t,
+      userId,
+      "ready-two",
+      "https://prod-two.convex.site",
+      31,
+    );
     const badSiteAppId = await seedReadyApp(t, userId, "bad-site", "https://evil.example.com", 32);
 
     const [deletingAppId, provisioningAppId, deletedAppId] = await t.run(async (ctx) => {
@@ -300,8 +394,18 @@ describe("gateway/index:resolve", () => {
         state: {
           kind: "syncing_secrets",
           slug: "sync-custom",
-          github: { owner: "acme", repoName: "sync-custom", repositoryId: 33, installationId: "101" },
-          convex: { teamId: 42, projectId: 133, deploymentName: "prod-sync", siteUrl: "https://prod-sync.convex.site" },
+          github: {
+            owner: "acme",
+            repoName: "sync-custom",
+            repositoryId: 33,
+            installationId: "101",
+          },
+          convex: {
+            teamId: 42,
+            projectId: 133,
+            deploymentName: "prod-sync",
+            siteUrl: "https://prod-sync.convex.site",
+          },
           retryCount: 0,
           opSeq: 1,
           deadlineAt: 1_700_000_060_000,
@@ -317,8 +421,18 @@ describe("gateway/index:resolve", () => {
         state: {
           kind: "ready",
           slug: "temp-deleted",
-          github: { owner: "acme", repoName: "temp-deleted", repositoryId: 34, installationId: "101" },
-          convex: { teamId: 42, projectId: 134, deploymentName: "prod-temp", siteUrl: "https://prod-temp.convex.site" },
+          github: {
+            owner: "acme",
+            repoName: "temp-deleted",
+            repositoryId: 34,
+            installationId: "101",
+          },
+          convex: {
+            teamId: 42,
+            projectId: 134,
+            deploymentName: "prod-temp",
+            siteUrl: "https://prod-temp.convex.site",
+          },
           readyAt: 1_700_000_000_000,
         },
       });
@@ -326,22 +440,105 @@ describe("gateway/index:resolve", () => {
       return [deleting, provisioning, temp] as const;
     });
 
-    await seedDomain(t, { userId, appId: readyAppId, hostname: "unverified.example.com", apexDomain: "example.com", isApex: false, verified: false });
-    await seedDomain(t, { userId, appId: deletingAppId, hostname: "deleting.example.org", apexDomain: "example.org", isApex: false, verified: true });
-    await seedDomain(t, { userId, appId: provisioningAppId, hostname: "syncing.example.org", apexDomain: "example.org", isApex: false, verified: true });
-    await seedDomain(t, { userId, appId: badSiteAppId, hostname: "badsite.example.org", apexDomain: "example.org", isApex: false, verified: true });
-    await seedDomain(t, { userId, appId: deletedAppId, hostname: "orphan.example.org", apexDomain: "example.org", isApex: false, verified: true });
+    await seedDomain(t, {
+      userId,
+      appId: readyAppId,
+      hostname: "unverified.example.com",
+      apexDomain: "example.com",
+      isApex: false,
+      verified: false,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: deletingAppId,
+      hostname: "deleting.example.org",
+      apexDomain: "example.org",
+      isApex: false,
+      verified: true,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: provisioningAppId,
+      hostname: "syncing.example.org",
+      apexDomain: "example.org",
+      isApex: false,
+      verified: true,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: badSiteAppId,
+      hostname: "badsite.example.org",
+      apexDomain: "example.org",
+      isApex: false,
+      verified: true,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: deletedAppId,
+      hostname: "orphan.example.org",
+      apexDomain: "example.org",
+      isApex: false,
+      verified: true,
+    });
 
     // Duplicate rows fail closed
-    await seedDomain(t, { userId, appId: readyAppId, hostname: "dup.example.net", apexDomain: "example.net", isApex: false, verified: true });
-    await seedDomain(t, { userId, appId: readyApp2Id, hostname: "dup.example.net", apexDomain: "example.net", isApex: false, verified: true });
-    await seedDomain(t, { userId, appId: readyAppId, hostname: "mixed.example.net", apexDomain: "example.net", isApex: false, verified: true });
-    await seedDomain(t, { userId, appId: readyApp2Id, hostname: "mixed.example.net", apexDomain: "example.net", isApex: false, verified: false });
+    await seedDomain(t, {
+      userId,
+      appId: readyAppId,
+      hostname: "dup.example.net",
+      apexDomain: "example.net",
+      isApex: false,
+      verified: true,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: readyApp2Id,
+      hostname: "dup.example.net",
+      apexDomain: "example.net",
+      isApex: false,
+      verified: true,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: readyAppId,
+      hostname: "mixed.example.net",
+      apexDomain: "example.net",
+      isApex: false,
+      verified: true,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: readyApp2Id,
+      hostname: "mixed.example.net",
+      apexDomain: "example.net",
+      isApex: false,
+      verified: false,
+    });
 
     // Duplicate verified www rows fail closed rather than falling back to apex
-    await seedDomain(t, { userId, appId: readyAppId, hostname: "conflict.net", isApex: true, verified: true });
-    await seedDomain(t, { userId, appId: readyAppId, hostname: "www.conflict.net", apexDomain: "conflict.net", isApex: false, verified: true });
-    await seedDomain(t, { userId, appId: readyApp2Id, hostname: "www.conflict.net", apexDomain: "conflict.net", isApex: false, verified: true });
+    await seedDomain(t, {
+      userId,
+      appId: readyAppId,
+      hostname: "conflict.net",
+      isApex: true,
+      verified: true,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: readyAppId,
+      hostname: "www.conflict.net",
+      apexDomain: "conflict.net",
+      isApex: false,
+      verified: true,
+    });
+    await seedDomain(t, {
+      userId,
+      appId: readyApp2Id,
+      hostname: "www.conflict.net",
+      apexDomain: "conflict.net",
+      isApex: false,
+      verified: true,
+    });
 
     for (const host of [
       "unverified.example.com",
@@ -364,7 +561,13 @@ describe("gateway/index:resolve", () => {
     const appId = await seedReadyApp(t, userId, "norm-app", "https://prod-norm.convex.site", 40);
 
     await seedDomain(t, { userId, appId, hostname: "custom.io", isApex: true, verified: true });
-    await seedDomain(t, { userId, appId, hostname: "mydisposabl.dev", isApex: true, verified: true });
+    await seedDomain(t, {
+      userId,
+      appId,
+      hostname: "mydisposabl.dev",
+      isApex: true,
+      verified: true,
+    });
 
     // Even if reserved platform hostnames exist in the domains table, gateway must never resolve them
     for (const reserved of [

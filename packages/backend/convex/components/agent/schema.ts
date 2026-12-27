@@ -18,7 +18,11 @@ const activeTurnFields = {
 
 export const agentThreadState = v.union(
   v.object({ kind: v.literal("idle"), stoppedThroughOrder: v.number() }),
-  v.object({ kind: v.literal("running"), continuation: v.optional(vContinuation), ...activeTurnFields }),
+  v.object({
+    kind: v.literal("running"),
+    continuation: v.optional(vContinuation),
+    ...activeTurnFields,
+  }),
   v.object({ kind: v.literal("stopping"), ...activeTurnFields }),
 );
 

@@ -116,7 +116,9 @@ export const pruneAll = internalMutation({
   },
   returns: v.object({ scannedApps: v.number(), scheduledTargets: v.number(), more: v.boolean() }),
   handler: async (ctx, { cursor }) => {
-    const page = await ctx.db.query("apps").paginate({ numItems: APPS_PAGE_SIZE, cursor: cursor ?? null });
+    const page = await ctx.db
+      .query("apps")
+      .paginate({ numItems: APPS_PAGE_SIZE, cursor: cursor ?? null });
 
     let scheduledTargets = 0;
     for (const app of page.page) {
