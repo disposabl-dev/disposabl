@@ -1,6 +1,7 @@
 import { defineMachine } from "@convex-dev/state-machines";
 import { v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
+import { appGithubOwner } from "../lib/github";
 import schema from "../schema";
 import { appConvexInfo, appErrorCode, type appStage, type appState } from "../states";
 
@@ -311,7 +312,7 @@ export const appMachine = defineMachine(
       }),
       enterDeleting: async (_ctx, { state }) => {
         const github = "github" in state ? state.github : undefined;
-        const githubOwner = "githubOwner" in state ? state.githubOwner : state.github.owner;
+        const githubOwner = appGithubOwner({ state });
         const convexProjectId =
           "convex" in state && state.convex
             ? state.convex.projectId

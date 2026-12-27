@@ -11,6 +11,7 @@ import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { exportJWK, SignJWT, type JSONWebKeySet } from "jose";
 import { internal } from "../convex/_generated/api";
+import { MAX_RELAY_BODY_BYTES } from "../convex/feedbackRelay";
 import { sealSecret } from "../convex/lib/core";
 import schema from "../convex/schema";
 
@@ -42,6 +43,7 @@ async function makeEs256Signer(issuer: string, kid = "k1") {
     sign: async (audience: string, reportId: string, rawBody: string, overrideIssuer = issuer) =>
       new SignJWT({ aud: audience, reportId, bodyHash: await sha256Base64Url(rawBody) })
         .setProtectedHeader({ alg: "ES256", typ: "JWT", kid })
+        .setJti(crypto.randomUUID())
         .setIssuer(overrideIssuer)
         .setIssuedAt()
         .setExpirationTime(Math.floor(Date.now() / 1000) + 300)
@@ -212,6 +214,23 @@ describe("MCP and signed relay invariants", () => {
     const issueCall = calls.find((c) => c.url === "https://api.github.com/repos/acme/orbit/issues" && c.method === "POST");
     expect(issueCall?.body?.title).toBe("Crash on checkout with Bearer [redacted]");
     expect(String(issueCall?.body?.body)).not.toContain("secret_token_1234567890");
+
+    // Exact replay returns cached result without creating a duplicate issue; conflicting body returns 409; UTF-8 byte cap returns 413
+    const prevIssueCalls = calls.filter((c) => c.url === "https://api.github.com/repos/acme/orbit/issues").length;
+    const replay = await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${goodTok}`, "Content-Type": "application/json" }, body: validBody });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ status: "ok", issueNumber: 55 });
+    expect(calls.filter((c) => c.url === "https://api.github.com/repos/acme/orbit/issues").length).toBe(prevIssueCalls);
+
+    const conflictBody = JSON.stringify({ reportId: "fb_orbit_1", kind: "bug", source: "human", platform: "web", message: "Tampered", attachments: [] });
+    const conflictTok = await signer.sign("https://orbit.disposabl.xyz/api/feedback", "fb_orbit_1", conflictBody);
+    expect((await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${conflictTok}`, "Content-Type": "application/json" }, body: conflictBody })).status).toBe(409);
+
+    const bigBody = JSON.stringify({ reportId: "fb_utf8_cap", kind: "bug", source: "human", platform: "web", message: "€".repeat(Math.floor(MAX_RELAY_BODY_BYTES / 2)), attachments: [] });
+    expect(bigBody.length).toBeLessThan(MAX_RELAY_BODY_BYTES);
+    expect(new TextEncoder().encode(bigBody).byteLength).toBeGreaterThan(MAX_RELAY_BODY_BYTES);
+    const bigTok = await signer.sign("https://orbit.disposabl.xyz/api/feedback", "fb_utf8_cap", bigBody);
+    expect((await t.fetch("/api/feedback", { method: "POST", headers: { Authorization: `Bearer ${bigTok}`, "Content-Type": "application/json" }, body: bigBody })).status).toBe(413);
   });
 
   test("/api/notifications rejects unregistered issuers, cross-route JWTs, tampered bodies, and deduplicates replays", async () => {
@@ -277,5 +296,12 @@ describe("MCP and signed relay invariants", () => {
     expect(await (await send(jwt)).json()).toMatchObject({ status: "accepted", providerId: "projects/own-project/messages/ok" });
     expect(await (await send(jwt)).json()).toMatchObject({ status: "accepted" });
     expect(requests.filter((u) => !u.endsWith("jwks.json"))).toEqual(["https://fcm.googleapis.com/v1/projects/own-project/messages:send"]);
+
+    // Mixed-case issuer normalizes and multibyte UTF-8 body > 12_000 bytes returns 413
+    expect(await t.query(internal.notifications.relay.lookup, { issuer: "https://PULSE-PROD.convex.cloud" })).not.toBeNull();
+    const bigPush = JSON.stringify({ deliveryId: "utf8-cap", attempt: 1, notificationId: "i", expiresAt: Date.now() + 60_000, content: { title: "T", body: "€".repeat(5_000) }, endpoint: { platform: "android", token: "a".repeat(64) } });
+    expect(bigPush.length).toBeLessThan(12_000);
+    expect(new TextEncoder().encode(bigPush).byteLength).toBeGreaterThan(12_000);
+    expect((await send(await sign(bigPush), bigPush)).status).toBe(413);
   });
 });

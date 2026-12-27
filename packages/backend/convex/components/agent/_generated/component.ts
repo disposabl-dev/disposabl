@@ -23,6 +23,15 @@ import type { FunctionReference } from "convex/server";
  */
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
+    machines: {
+      pruneOldHistory: FunctionReference<
+        "mutation",
+        "internal",
+        { before?: number },
+        { deleted: number; more: boolean },
+        Name
+      >;
+    };
     messages: {
       getMessages: FunctionReference<
         "query",

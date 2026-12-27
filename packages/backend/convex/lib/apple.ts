@@ -196,6 +196,7 @@ export async function ascRequest<T>(token: string, path: string, body?: unknown)
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
   }).catch(() => null);
   if (!res) return { ok: false, status: 503, message: "App Store Connect API unavailable." };
   const json = (await res.json().catch(() => null)) as (T & { errors?: Array<{ code?: string; detail?: string; title?: string }> }) | null;
@@ -204,16 +205,6 @@ export async function ascRequest<T>(token: string, path: string, body?: unknown)
     return { ok: false, status: res.status, message: [e?.code, e?.detail || e?.title].filter(Boolean).join(": ") || `App Store Connect returned HTTP ${res.status}.` };
   }
   return { ok: true, data: (json ?? {}) as T };
-}
-
-export async function verifyAppleStoreAccess(userId: Id<"users">, apple: NonNullable<Doc<"connections">["apple"]>) {
-  let token: string;
-  try { token = await signAscJwt(userId, apple); } catch (err) {
-    return { ok: false as const, code: err instanceof HttpError && err.status === 400 ? ("invalid_credentials" as const) : ("transient" as const), message: err instanceof HttpError ? err.data : "Could not sign App Store Connect JWT." };
-  }
-  const res = await ascRequest<unknown>(token, "/v1/bundleIds?limit=1");
-  if (res.ok) return { ok: true as const };
-  return { ok: false as const, code: res.status === 401 ? ("invalid_credentials" as const) : res.status === 403 ? ("insufficient_permissions" as const) : ("transient" as const), message: res.message };
 }
 
 export function resolveAppleAuth(

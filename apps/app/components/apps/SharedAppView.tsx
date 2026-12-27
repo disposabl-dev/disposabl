@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { AppItem, PlatformKey } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
-import { AppGlyphTile, DisposablLoader } from '../design/Brand'
+import { DisposablLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { PublicPageShell } from '../home/PublicPageShell'
 import { useWorkspace } from '../shell/WorkspaceContext'
@@ -90,16 +90,11 @@ function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedde
   if (result.kind === 'invite_gate') {
     const redirectTarget = encodeURIComponent(`/apps/${appId}`)
     return (
-      <section className="ds-invite-gate" aria-label={`Invitation to ${result.name}`}>
+      <section className="ds-invite-gate" aria-label="Private app invitation">
         <div className="ds-invite-card">
-          <AppGlyphTile
-            name={result.name}
-            slug={String(result.appId)}
-            iconUrl={result.iconUrl}
-            size={64}
-          />
+          <Glyph name="lock" size={28} color="var(--ds-ink-muted)" />
           <div className="ds-col" style={{ gap: 6, alignItems: 'center' }}>
-            <h1 className="ds-invite-title">{result.name}</h1>
+            <h1 className="ds-invite-title">Private app</h1>
             <p className="ds-invite-sub">
               Sign up or sign in with your invited email to open this app.
             </p>

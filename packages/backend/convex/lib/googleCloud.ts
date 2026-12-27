@@ -52,7 +52,11 @@ export async function verifyGoogleCloudCode(code: string, userId: Id<"users">): 
   ensure(tokens.scopes.includes(REQUIRED_GOOGLE_CLOUD_SCOPE), "Google Cloud access was not granted. Reconnect Google Cloud and approve Cloud Platform permissions.");
   ensure(tokens.refreshToken, "Google did not issue an offline refresh token. Reconnect Google Cloud and approve consent.");
 
-  const infoRes = await fetch(USERINFO_URL, { headers: { Authorization: `Bearer ${tokens.accessToken}`, Accept: "application/json" }, redirect: "error" }).catch(() => null);
+  const infoRes = await fetch(USERINFO_URL, {
+    headers: { Authorization: `Bearer ${tokens.accessToken}`, Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
   if (!infoRes || (!infoRes.ok && infoRes.status >= 500)) throw new HttpError("Google userinfo unavailable. Retry later.", 502);
   const info = infoRes.ok ? ((await infoRes.json().catch(() => null)) as { sub?: unknown; email?: unknown } | null) : null;
   const subject = typeof info?.sub === "string" ? info.sub.trim() : "";
@@ -83,6 +87,7 @@ export async function googleApiRequest<T>(url: string, token: string, init?: { m
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}) },
     ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
   }).catch(() => null);
   if (!res) return { ok: false, status: 503, message: "Google Cloud API unavailable." };
   const json = (await res.json().catch(() => null)) as (T & { error?: { status?: string; message?: string } }) | null;

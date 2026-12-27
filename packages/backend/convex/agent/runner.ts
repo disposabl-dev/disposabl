@@ -13,9 +13,10 @@ import {
 import { components, internal } from "../_generated/api";
 import { internalAction, type ActionCtx } from "../_generated/server";
 import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
+import { detectImageMime } from "../lib/core";
 import { createImageGenerationTool } from "./imageGen";
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
-import { createSandboxRuntime, detectImageMime, prepareTurn } from "./sandbox";
+import { createSandboxRuntime, prepareTurn } from "./sandbox";
 import { createParallelWebSearchTool, getParallelApiKey, shouldUseDirectParallelSearch } from "./webSearch";
 
 const INLINE_MAX = 32 * 1024;
@@ -40,7 +41,7 @@ async function buildPromptBlocks(ctx: ActionCtx, userId: string, content: unknow
       const info = await ctx.runQuery(components.files.lib.fileInfo, { userId, fileId });
       const mediaType = (typeof rec.mediaType === "string" ? rec.mediaType : info.contentType) || "application/octet-stream";
       if (/^image\/(png|jpeg|webp|gif)$/i.test(mediaType)) {
-        const res = await fetch(info.url, { redirect: "error" });
+        const res = await fetch(info.url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
         if (res.ok) {
           const bytes = new Uint8Array(await res.arrayBuffer());
           const mimeType = detectImageMime(bytes);
@@ -56,13 +57,18 @@ async function buildPromptBlocks(ctx: ActionCtx, userId: string, content: unknow
 
 const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => {
   const fetchBytes = async (url: string) => {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(`Blob download failed (${res.status})`);
     return new Uint8Array(await res.arrayBuffer());
   };
   const uploadBlob = async (buf: ArrayBuffer) => {
     const url = await ctx.runMutation(components.agent.persistence.generateUploadUrl, {});
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: buf });
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: buf,
+      signal: AbortSignal.timeout(60_000),
+    });
     if (!res.ok) throw new Error(`Blob upload failed (${res.status})`);
     const { storageId } = (await res.json()) as { storageId?: string };
     if (!storageId) throw new Error("Blob upload response missing storageId");

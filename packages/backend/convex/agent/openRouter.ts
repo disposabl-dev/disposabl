@@ -94,10 +94,12 @@ export function createOpenRouterRuntime(p: {
   const referer = env.CONVEX_SITE_URL || "https://disposabl.dev";
   let callSeq = 0;
   let activePurpose = "agent";
-  let pending: Promise<void> = Promise.resolve();
+  const pending = new Set<Promise<void>>();
   let failure: Error | undefined;
   const drain = async () => {
-    await pending;
+    while (pending.size > 0) {
+      await Promise.all([...pending]);
+    }
     if (failure) throw failure;
   };
 
@@ -164,9 +166,14 @@ export function createOpenRouterRuntime(p: {
       await settleOnce({ error: `HTTP ${res.status}: ${(await res.clone().text().catch(() => "")).slice(0, 300)}` });
       return res;
     }
-    pending = readUsage(res.clone(), p.usage, settleOnce).catch((err) => {
-      failure = err instanceof Error ? err : new Error("Usage settlement failed");
-    });
+    const task = readUsage(res.clone(), p.usage, settleOnce)
+      .catch((err) => {
+        failure ??= err instanceof Error ? err : new Error("Usage settlement failed");
+      })
+      .finally(() => {
+        pending.delete(task);
+      });
+    pending.add(task);
     return res;
   };
 

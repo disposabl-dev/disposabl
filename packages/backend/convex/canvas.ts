@@ -1,5 +1,10 @@
 import { type Infer, v } from "convex/values";
-import { internal } from "./_generated/api";
+import {
+  heartbeatCanvasSandbox,
+  startCanvasSandbox,
+  statusCanvasSandbox,
+  stopCanvasSandbox,
+} from "./agent/sandboxCore";
 import { platform } from "./functions";
 
 const userArgs = { userId: v.id("users") };
@@ -43,7 +48,7 @@ export const start = platform.internalAction({
   description: "Start or resume your 10-device Disposabl Canvas sandbox and return its private hosted URL.",
   args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
   returns: startReturns,
-  handler: (ctx, args): Promise<Infer<typeof startReturns>> => ctx.runAction(internal.agent.sandbox.canvasStart, args),
+  handler: (ctx, { userId, ttlSeconds }): Promise<Infer<typeof startReturns>> => startCanvasSandbox(ctx, userId, ttlSeconds),
 });
 
 export const status = platform.internalAction({
@@ -51,7 +56,7 @@ export const status = platform.internalAction({
   description: "Inspect your Disposabl Canvas sandbox status without starting a stopped sandbox.",
   args: userArgs,
   returns: statusReturns,
-  handler: (ctx, args): Promise<Infer<typeof statusReturns>> => ctx.runAction(internal.agent.sandbox.canvasStatus, args),
+  handler: (ctx, { userId }): Promise<Infer<typeof statusReturns>> => statusCanvasSandbox(ctx, userId),
 });
 
 export const heartbeat = platform.internalAction({
@@ -59,7 +64,7 @@ export const heartbeat = platform.internalAction({
   description: "Extend the active idle TTL for your running Disposabl Canvas sandbox.",
   args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
   returns: heartbeatReturns,
-  handler: (ctx, args): Promise<Infer<typeof heartbeatReturns>> => ctx.runAction(internal.agent.sandbox.canvasHeartbeat, args),
+  handler: (ctx, { userId, ttlSeconds }): Promise<Infer<typeof heartbeatReturns>> => heartbeatCanvasSandbox(ctx, userId, ttlSeconds),
 });
 
 export const stop = platform.internalAction({
@@ -67,5 +72,6 @@ export const stop = platform.internalAction({
   description: "Stop or pause your Disposabl Canvas sandbox, or disconnect one reverse tunnel when port is provided.",
   args: { ...userArgs, force: v.optional(v.boolean()), port: v.optional(v.number()), keepSlots: v.optional(v.boolean()) },
   returns: stopReturns,
-  handler: (ctx, args): Promise<Infer<typeof stopReturns>> => ctx.runAction(internal.agent.sandbox.canvasStop, args),
+  handler: (ctx, { userId, force, port, keepSlots }): Promise<Infer<typeof stopReturns>> =>
+    stopCanvasSandbox(ctx, userId, { force, port, keepSlots }),
 });

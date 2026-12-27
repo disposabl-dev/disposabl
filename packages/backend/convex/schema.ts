@@ -194,10 +194,24 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_state_nextCheckAt", ["state.kind", "state.nextCheckAt"]),
 
-  // Token-free replay log. Retention exceeds the relay signature and retry windows.
+  // Token-free replay logs. Retention exceeds relay signature and retry windows.
   pushReceipts: defineTable({
     appId: v.id("apps"), deliveryId: v.string(), attempt: v.number(), digest: v.string(), result: v.optional(pushResult),
   }).index("by_delivery", ["appId", "deliveryId", "attempt"]),
+
+  feedbackReceipts: defineTable({
+    issuer: v.string(),
+    key: v.string(),
+    digest: v.string(),
+    result: v.optional(
+      v.object({
+        aiProcessed: v.boolean(),
+        issueNumber: v.number(),
+        issueUrl: v.string(),
+        deduplicated: v.boolean(),
+      }),
+    ),
+  }).index("by_issuer_key", ["issuer", "key"]),
 
   notificationProviders: defineTable({
     userId: v.id("users"),

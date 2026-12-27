@@ -78,10 +78,19 @@ describe("billing and provisioning gates", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
 
     expect(await t.action(internal.payments.checkCredits, { userId, required: 1 })).toEqual({ enabled: true, allowed: false, balance: 0, plan: null });
-    await expect(t.action(internal.agent.sandbox.canvasHeartbeat, { userId, ttlSeconds: 600 })).rejects.toThrow("Out of credits. Add credits to continue.");
+    await expect(t.action(internal.canvas.heartbeat, { userId, ttlSeconds: 600 })).rejects.toThrow("Out of credits. Add credits to continue.");
 
     state.credits = 500;
     expect(await t.action(internal.payments.checkCredits, { userId, required: 1 })).toEqual({ enabled: true, allowed: true, balance: 500, plan: null });
+
+    // retryDeduct reschedules below MAX_RETRY_DEDUCT_ATTEMPTS and stops at the cap
+    globalThis.fetch = (async () => new Response(JSON.stringify({ code: "bad_request", message: "boom" }), { status: 400, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+    const before = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length;
+    await t.action(internal.billing.retryDeduct, { userId, credits: 1, key: "retry-0", kind: "ai", attempt: 0 });
+    const afterFirst = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length;
+    expect(afterFirst).toBe(before + 1);
+    await t.action(internal.billing.retryDeduct, { userId, credits: 1, key: "retry-cap", kind: "ai", attempt: 11 });
+    expect((await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length).toBe(afterFirst);
   });
 
   test("settled usage advances usageVersion even when requests settle out of order", async () => {

@@ -77,6 +77,29 @@ export function presentDeployment(d: Doc<"deployments">): DeploymentView {
 export const findAppByRepo = (ctx: Pick<QueryCtx, "db">, repositoryId: number) =>
   ctx.db.query("apps").withIndex("by_githubRepositoryId", (q) => q.eq("state.github.repositoryId", repositoryId)).unique();
 
+export async function authorizeWebhookApp(
+  ctx: QueryCtx,
+  repositoryId: number,
+  installationId: string,
+): Promise<
+  | { status: "ok"; app: Doc<"apps">; gh: NonNullable<ReturnType<typeof appGithub>> }
+  | { status: "missing" }
+  | { status: "ignored" }
+> {
+  const app = await findAppByRepo(ctx, repositoryId);
+  if (!app) return { status: "missing" };
+  if (app.state.kind === "deleting") return { status: "ignored" };
+  const gh = appGithub(app);
+  if (!gh) return { status: "missing" };
+  if (gh.installationId !== installationId) {
+    const accountGh = (await readAccount(ctx, app.userId))?.github;
+    if (accountGh?.owner.toLowerCase() !== gh.owner.toLowerCase() || accountGh.installationId !== installationId) {
+      return { status: "ignored" };
+    }
+  }
+  return { status: "ok", app, gh };
+}
+
 const latestSuccessfulNative = (
   ctx: Pick<QueryCtx, "db">,
   appId: Id<"apps">,
@@ -124,6 +147,7 @@ export async function latestDeployments(
     targets.map(async (plat) => {
       let latest: Doc<"deployments"> | null;
       if (onlySuccess) {
+        const supportsOta = plat === "ios" || plat === "android";
         const [latestNative, latestOta] = await Promise.all([
           ctx.db
             .query("deployments")
@@ -132,13 +156,15 @@ export async function latestDeployments(
             )
             .order("desc")
             .first(),
-          ctx.db
-            .query("deployments")
-            .withIndex("by_target_and_status", (q) =>
-              q.eq("appId", appId).eq("previewId", previewId).eq("platform", plat).eq("type", "ota").eq("state.kind", "success"),
-            )
-            .order("desc")
-            .first(),
+          supportsOta
+            ? ctx.db
+                .query("deployments")
+                .withIndex("by_target_and_status", (q) =>
+                  q.eq("appId", appId).eq("previewId", previewId).eq("platform", plat).eq("type", "ota").eq("state.kind", "success"),
+                )
+                .order("desc")
+                .first()
+            : Promise.resolve(null),
         ]);
         latest =
           latestNative && latestOta
@@ -212,15 +238,9 @@ export const reportJob = internalMutation({
   args: { event: jobEventValidator },
   returns: v.boolean(),
   handler: async (ctx, { event }) => {
-    const app = await findAppByRepo(ctx, event.repositoryId);
-    if (!app) return false;
-    if (app.state.kind === "deleting") return true;
-    const gh = appGithub(app);
-    if (!gh) return false;
-    if (gh.installationId !== event.installationId) {
-      const accountGh = (await readAccount(ctx, app.userId))?.github;
-      if (accountGh?.owner.toLowerCase() !== gh.owner.toLowerCase() || accountGh.installationId !== event.installationId) return true;
-    }
+    const auth = await authorizeWebhookApp(ctx, event.repositoryId, event.installationId);
+    if (auth.status !== "ok") return auth.status === "ignored";
+    const { app } = auth;
 
     let previewId: Id<"previews"> | undefined;
     let staleClosure = false;

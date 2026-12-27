@@ -10,6 +10,7 @@ import { internal } from "../_generated/api";
 import { internalAction } from "../_generated/server";
 import { signApnsJwt } from "../lib/apple";
 import { resolveGoogleCloudAccessToken } from "../lib/googleCloud";
+import { siteUrlFromCloudIssuer } from "../lib/relay";
 
 export const send = internalAction({
   args: {
@@ -25,9 +26,11 @@ export const send = internalAction({
       { userId, appId },
     );
     const unavailable: Result = { status: "failed", code: "provider_disabled" };
+    const expectedSite = siteUrlFromCloudIssuer(issuer);
     if (
+      !expectedSite ||
       data?.app.state.kind !== "ready" ||
-      data.app.state.convex.siteUrl !== issuer.replace(/\.cloud$/, ".site")
+      data.app.state.convex.siteUrl !== expectedSite
     )
       return unavailable;
     const ios = message.endpoint.platform === "ios";

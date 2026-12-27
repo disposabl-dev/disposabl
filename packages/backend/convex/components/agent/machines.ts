@@ -1,6 +1,6 @@
 import { defineMachine, defineMachines, type Machines } from "@convex-dev/state-machines";
 import { v } from "convex/values";
-import { components } from "./_generated/api.js";
+import { components, internal } from "./_generated/api.js";
 import {
   internalMutation as rawInternalMutation,
   internalQuery as rawInternalQuery,
@@ -126,3 +126,12 @@ export const machines: Machines<typeof schema> = defineMachines(schema, [agentTh
 
 export const { mutation, internalMutation, internalQuery } = machines;
 export const { pruneHistory } = machines.defineFunctions();
+
+export const pruneOldHistory = mutation({
+  args: { before: v.optional(v.number()) },
+  returns: v.object({ deleted: v.number(), more: v.boolean() }),
+  handler: async (ctx, { before }): Promise<{ deleted: number; more: boolean }> =>
+    ctx.runMutation(internal.machines.pruneHistory, {
+      before: before ?? Date.now() - 30 * 24 * 60 * 60 * 1000,
+    }),
+});
