@@ -257,7 +257,11 @@ type StreamAccum = {
 }
 
 function extractToolExitCode(out: unknown): number | undefined {
-  if (out && typeof out === 'object' && typeof (out as { exitCode?: unknown }).exitCode === 'number') {
+  if (
+    out &&
+    typeof out === 'object' &&
+    typeof (out as { exitCode?: unknown }).exitCode === 'number'
+  ) {
     return (out as { exitCode: number }).exitCode
   }
   if (typeof out === 'string' && out.startsWith('{') && out.includes('"exitCode"')) {

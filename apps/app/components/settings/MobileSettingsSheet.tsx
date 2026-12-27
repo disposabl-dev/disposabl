@@ -162,11 +162,7 @@ function BillingRow({ onOpen }: { onOpen: () => void }) {
   const status = usePaymentStatus()
   const reactive = useQuery(convexApi.billing.liveBalance, {})
   const credits =
-    reactive !== undefined && reactive !== null
-      ? reactive.credits
-      : status
-        ? status.credits
-        : null
+    reactive !== undefined && reactive !== null ? reactive.credits : status ? status.credits : null
   const planId =
     reactive !== undefined && reactive !== null && reactive.plan !== undefined
       ? reactive.plan
