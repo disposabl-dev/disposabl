@@ -10,7 +10,8 @@ function isHttpUrl(url: string): boolean {
 
 function renderInline(text: string): ReactNode[] {
   const parts: ReactNode[] = []
-  const regex = /(\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g
+  const regex =
+    /(\[[^\]]+\]\(https?:\/\/(?:[^\s()]|\([^\s()]*\))+\)|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g
   let last = 0
   let match: RegExpExecArray | null
   let key = 0
@@ -21,7 +22,7 @@ function renderInline(text: string): ReactNode[] {
     }
     const token = match[0]
     if (token.startsWith('[')) {
-      const parsed = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(token)
+      const parsed = /^\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)$/.exec(token)
       if (parsed && isHttpUrl(parsed[2]!)) {
         const label = parsed[1]!
         const href = parsed[2]!
