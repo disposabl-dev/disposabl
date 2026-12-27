@@ -9,18 +9,18 @@ import { usePaymentStatus } from '@disposabl/kit/client/payments'
 import { useQuery } from 'convex/react'
 import { One, platform, useWindowSize } from 'one'
 import { Scroll } from 'one/ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { plans, topups } from '../../../../payments'
 import { paymentsEnabled, project } from '../../lib/features'
 import {
   getMobileSettingsItem,
   subscribeMobileSettingsItem,
-  type MobileSettingsExtraItem,
 } from '../../lib/mobileSettingsRegistry'
 import { AccountActions } from '../auth/AccountActions'
 import { DisposablMark } from '../design/Brand'
 import { FeedbackForm } from '../FeedbackDialog'
 import { PaymentsPanel } from '../payments/PaymentsPanel'
+import { BRAND_BTN } from '../shared/SettingRow'
 import { Avatar, AvatarFallback } from '../ui/avatar'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
@@ -32,104 +32,96 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
+import { GroupedList, ListRow } from '../ui/grouped-list'
 import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
-import { Separator } from '../ui/separator'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../ui/sheet'
 import { Switch } from '../ui/switch'
 
-const APPEARANCE_LABELS: Record<SchemeSetting, string> = {
-  system: 'System',
-  light: 'Light',
-  dark: 'Dark',
-}
+const SCROLL = { flex: 1 } as const
+const APPEARANCE: Record<SchemeSetting, string> = { system: 'System', light: 'Light', dark: 'Dark' }
+const EYE_D = [
+  'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Zm10-2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z',
+  'M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6',
+] as const
 
-function readAppInfo(): { version?: string | null; build?: string | null; name?: string | null } {
+const readVersion = () => {
   try {
-    return {
-      version: One.AppInfo.version,
-      build: One.AppInfo.build,
-      name: One.AppInfo.name,
-    }
+    return One.AppInfo.version
+      ? `v${One.AppInfo.version}${One.AppInfo.build ? ` (${One.AppInfo.build})` : ''}`
+      : (One.AppInfo.name ?? 'App')
   } catch {
-    return { name: 'App' }
+    return 'App'
   }
 }
-
-function maskIdentity(raw: string): string {
-  const trimmed = raw.trim()
-  const at = trimmed.indexOf('@')
-  if (at > 0) return `${trimmed[0]}••••${trimmed.slice(at)}`
-  return trimmed.length <= 2 ? '••••' : `${trimmed.slice(0, 2)}••••`
+const mask = (raw: string) => {
+  const s = raw.trim(),
+    at = s.indexOf('@')
+  return at > 0 ? `${s[0]}••••${s.slice(at)}` : s.length <= 2 ? '••••' : `${s.slice(0, 2)}••••`
 }
 
-function useMobileSettingsExtraItem(): MobileSettingsExtraItem | null {
-  const [item, setItem] = useState<MobileSettingsExtraItem | null>(() => getMobileSettingsItem())
-  useEffect(() => {
-    const sync = () => setItem(getMobileSettingsItem())
-    sync()
-    return subscribeMobileSettingsItem(sync)
-  }, [])
-  return item
-}
-
-function EyeIcon({ visible }: { visible: boolean }) {
+function SheetFrame(p: {
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  title: string
+  snap: number
+  children: ReactNode
+}) {
+  const { value } = useAppScheme()
+  const { height } = useWindowSize()
+  const iosStyle =
+    platform === 'ios' && height > 0 ? { minHeight: Math.round(height * 0.92) } : undefined
   return (
-    <svg
-      width={18}
-      height={18}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {visible ? (
-        <path d="M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6" />
-      ) : (
-        <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Zm10-2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z" />
-      )}
-    </svg>
+    <Sheet open={p.open} onOpenChange={p.onOpenChange} snapPoints={[p.snap]}>
+      <SheetContent
+        showCloseButton={false}
+        style={iosStyle}
+        className={`h-[88dvh] bg-background px-4 pt-3 ${value === 'dark' ? 'mobile-dark scheme-dark' : 'mobile-light scheme-light'}`}
+      >
+        <div className="flex items-center justify-between gap-2 px-1">
+          <ModalClose onClose={() => p.onOpenChange(false)} label="Close" />
+          <SheetHeader className="flex-1 items-center pr-0 text-center">
+            <SheetTitle>{p.title}</SheetTitle>
+          </SheetHeader>
+          <ModalCloseSpacer />
+        </div>
+        <Scroll style={SCROLL}>
+          <div className="flex flex-col gap-4 pb-6">{p.children}</div>
+        </Scroll>
+      </SheetContent>
+    </Sheet>
   )
 }
 
-function ProfileCard({
-  api,
-  signedIn,
-  haptics,
-  onOpen,
-}: {
+function ProfileCard(p: {
   api: EmailAuthApi
   signedIn?: boolean
   haptics: boolean
   onOpen: () => void
 }) {
-  const account = useQuery(api.account, signedIn ? {} : 'skip')
-  const [revealIdentity, setRevealIdentity] = useState(false)
-  const label = signedIn ? (account?.label ?? 'Account') : 'Sign in or create account'
-  const masked = Boolean(signedIn && account?.label && !revealIdentity)
-  const visibleLabel = masked && account?.label ? maskIdentity(account.label) : label
-  const initials = account?.label ? account.label.slice(0, 2).toUpperCase() : '?'
-
+  const acct = useQuery(p.api.account, p.signedIn ? {} : 'skip')
+  const [reveal, setReveal] = useState(false)
+  const label = p.signedIn ? (acct?.label ?? 'Account') : 'Sign in or create account'
+  const masked = Boolean(p.signedIn && acct?.label && !reveal)
   return (
-    <Card className="flex flex-row items-center overflow-hidden p-0">
+    <Card className="flex flex-row items-center gap-0 overflow-hidden p-0">
       <Button
         variant="ghost"
         aria-label={masked ? 'Account' : label}
         className="flex min-h-[72px] min-w-0 flex-1 items-center justify-between gap-3 rounded-none px-4 py-3 text-left sm:min-h-[72px]"
-        onClick={onOpen}
+        onClick={p.onOpen}
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <Avatar>
             <AvatarFallback className="bg-primary font-semibold text-primary-foreground">
-              {signedIn && !revealIdentity ? '•' : initials}
+              {p.signedIn && !reveal ? '•' : (acct?.label?.slice(0, 2).toUpperCase() ?? '?')}
             </AvatarFallback>
           </Avatar>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm font-semibold text-foreground">{visibleLabel}</span>
+            <span className="truncate text-sm font-semibold text-foreground">
+              {masked && acct?.label ? mask(acct.label) : label}
+            </span>
             <span className="text-xs text-muted-foreground">
-              {signedIn ? 'Manage your account' : 'Sync your data across devices'}
+              {p.signedIn ? 'Manage your account' : 'Sync your data across devices'}
             </span>
           </div>
         </div>
@@ -137,19 +129,31 @@ function ProfileCard({
           ›
         </span>
       </Button>
-      {signedIn && account?.label ? (
+      {p.signedIn && acct?.label ? (
         <Button
           variant="ghost"
           size="icon"
-          className="mr-1.5 h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground sm:h-11 sm:w-11"
-          aria-label={revealIdentity ? 'Hide email' : 'Reveal email'}
-          aria-pressed={revealIdentity}
+          className="me-1.5 h-11 w-11 shrink-0 text-muted-foreground hover:text-foreground sm:h-11 sm:w-11"
+          aria-label={reveal ? 'Hide email' : 'Reveal email'}
+          aria-pressed={reveal}
           onClick={() => {
-            if (haptics) One.Haptics.selection()
-            setRevealIdentity((v) => !v)
+            if (p.haptics) One.Haptics.selection()
+            setReveal((v) => !v)
           }}
         >
-          <EyeIcon visible={revealIdentity} />
+          <svg
+            width={18}
+            height={18}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.7}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d={EYE_D[reveal ? 1 : 0]} />
+          </svg>
         </Button>
       ) : null}
     </Card>
@@ -157,383 +161,256 @@ function ProfileCard({
 }
 
 function BillingRow({ onOpen }: { onOpen: () => void }) {
-  const status = usePaymentStatus()
-  const activePlan = plans.find((p) => p.id === status?.plan) ?? null
-  const summary = status
-    ? `${activePlan ? `${activePlan.name} · ` : ''}${Math.floor(status.credits).toLocaleString()} cr`
-    : 'Manage'
-
+  const s = usePaymentStatus()
+  const plan = plans.find((x) => x.id === s?.plan)
   return (
-    <Button
-      variant="ghost"
-      className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
+    <ListRow
+      title="Plans & credits"
+      trailing={
+        <span className="text-sm tabular-nums">
+          {s
+            ? `${plan ? `${plan.name} · ` : ''}${Math.floor(s.credits).toLocaleString()} cr`
+            : 'Manage'}
+        </span>
+      }
+      chevron
       onClick={onOpen}
-    >
-      <span className="text-sm font-medium text-foreground">Plans & credits</span>
-      <span className="flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums">
-        <span>{summary}</span>
-        <span aria-hidden="true">›</span>
-      </span>
-    </Button>
+    />
   )
 }
 
 export type MobileSettingsSheetProps = {
   open: boolean
-  onOpenChange: (open: boolean) => void
+  onOpenChange: (o: boolean) => void
   api?: EmailAuthApi
   feedback?: FeedbackApi
   site?: string
   signedIn?: boolean
   haptics: boolean
-  onHapticsChange: (enabled: boolean) => void
+  onHapticsChange: (e: boolean) => void
   onOpenLogin?: () => void
   onOpenPlans?: () => void
 }
 
-export function MobileSettingsSheet({
-  open,
-  onOpenChange,
-  api,
-  feedback,
-  site,
-  signedIn,
-  haptics,
-  onHapticsChange,
-  onOpenLogin,
-  onOpenPlans,
-}: MobileSettingsSheetProps) {
+export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
   const scheme = useAppScheme()
-  const legal = useExternalLegal(site)
-  const { height: winHeight } = useWindowSize()
-  const extraSettingsItem = useMobileSettingsExtraItem()
+  const legal = useExternalLegal(p.site)
+  const [extra, setExtra] = useState(getMobileSettingsItem)
   const [reporting, setReporting] = useState(false)
-  const [copiedVersion, setCopiedVersion] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const version = readVersion()
 
-  const { version, build, name: appName } = readAppInfo()
-  const versionText = version ? `v${version}${build ? ` (${build})` : ''}` : (appName ?? 'App')
-
-  function handleOpenChange(next: boolean) {
+  useEffect(() => {
+    const sync = () => setExtra(getMobileSettingsItem())
+    sync()
+    return subscribeMobileSettingsItem(sync)
+  }, [])
+  const close = (next: boolean) => {
     if (!next) {
       setReporting(false)
-      setCopiedVersion(false)
+      setCopied(false)
     }
-    onOpenChange(next)
+    p.onOpenChange(next)
   }
-
-  function afterClose(action: () => void) {
-    handleOpenChange(false)
-    setTimeout(action, 120)
+  const after = (fn: () => void) => {
+    close(false)
+    setTimeout(fn, 120)
   }
-
-  const iosSheetStyle =
-    platform === 'ios' && winHeight > 0 ? { minHeight: Math.round(winHeight * 0.92) } : undefined
 
   return (
-    <Sheet open={open} onOpenChange={handleOpenChange} snapPoints={[0.93]}>
-      <SheetContent
-        showCloseButton={false}
-        style={iosSheetStyle}
-        className={`h-[88dvh] bg-background px-4 pt-3 ${
-          scheme.value === 'dark' ? 'mobile-dark scheme-dark' : 'mobile-light scheme-light'
-        }`}
-      >
-        <div className="flex items-center justify-between gap-2 px-1">
-          <ModalClose onClose={() => handleOpenChange(false)} label="Close" />
-          <SheetHeader className="flex-1 items-center pr-0 text-center">
-            <SheetTitle>{reporting ? 'Report a bug or feedback' : 'Settings'}</SheetTitle>
-          </SheetHeader>
-          <ModalCloseSpacer />
-        </div>
-
-        <Scroll style={{ flex: 1 }}>
-          <div className="flex flex-col gap-4 pb-6">
-            {reporting && feedback ? (
-              <Card className="p-4">
-                <FeedbackForm api={feedback} onClose={() => setReporting(false)} />
-              </Card>
-            ) : (
-              <>
-                {legal.error && (
-                  <p
-                    role="alert"
-                    className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                  >
-                    {legal.error}
-                  </p>
-                )}
-
-                {api && onOpenLogin && (
-                  <ProfileCard
-                    api={api}
-                    signedIn={signedIn}
-                    haptics={haptics}
-                    onOpen={() => afterClose(onOpenLogin)}
-                  />
-                )}
-
-                {signedIn && (paymentsEnabled || extraSettingsItem) && (
-                  <Card className="gap-0 overflow-hidden p-0">
-                    {paymentsEnabled && onOpenPlans && (
-                      <BillingRow onOpen={() => afterClose(onOpenPlans)} />
-                    )}
-                    {paymentsEnabled && onOpenPlans && extraSettingsItem && <Separator />}
-                    {extraSettingsItem && (
-                      <Button
-                        variant="ghost"
-                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
-                        onClick={() => afterClose(extraSettingsItem.onOpen)}
-                      >
-                        <span className="text-sm font-medium text-foreground">
-                          {extraSettingsItem.label}
-                        </span>
-                        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                          {extraSettingsItem.summary ? (
-                            <span>{extraSettingsItem.summary}</span>
-                          ) : null}
-                          <span aria-hidden="true">›</span>
-                        </span>
-                      </Button>
-                    )}
-                  </Card>
-                )}
-
-                <Card className="gap-0 overflow-hidden p-0">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      className="flex min-h-12 w-full cursor-pointer items-center justify-between border-0 bg-transparent px-4 text-left text-sm font-medium text-foreground hover:bg-accent"
-                      aria-label={`Appearance, ${APPEARANCE_LABELS[scheme.setting]}`}
-                    >
-                      <span>Appearance</span>
-                      <span className="text-sm text-muted-foreground">
-                        {APPEARANCE_LABELS[scheme.setting]} ⌵
-                      </span>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuRadioGroup
-                        value={scheme.setting}
-                        onValueChange={(value) => {
-                          if (value === 'system' || value === 'light' || value === 'dark') {
-                            scheme.set(value)
-                          }
-                        }}
-                      >
-                        <DropdownMenuRadioItem value="system">System</DropdownMenuRadioItem>
-                        <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
-                        <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-
-                  <Separator />
-
-                  <div className="flex min-h-12 items-center justify-between px-4">
-                    <span className="text-sm font-medium text-foreground">Haptic feedback</span>
-                    <Switch
-                      aria-label="Haptic feedback"
-                      checked={haptics}
-                      onCheckedChange={(next) => {
-                        onHapticsChange(next)
-                        if (next) One.Haptics.selection()
-                      }}
-                    />
-                  </div>
-
-                  {feedback && (
-                    <>
-                      <Separator />
-                      <Button
-                        variant="ghost"
-                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
-                        onClick={() => setReporting(true)}
-                      >
-                        <span className="text-sm font-medium text-foreground">
-                          Report bug or feedback
-                        </span>
-                        <span aria-hidden="true" className="text-muted-foreground">
-                          ›
-                        </span>
-                      </Button>
-                    </>
-                  )}
-                </Card>
-
-                <Card className="gap-0 overflow-hidden p-0">
-                  {legal.canOpen && (
-                    <>
-                      <Button
-                        variant="ghost"
-                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
-                        onClick={legal.openPrivacy}
-                      >
-                        <span className="text-sm font-medium text-foreground">Privacy Policy</span>
-                        <span aria-hidden="true" className="text-muted-foreground">
-                          ↗
-                        </span>
-                      </Button>
-                      <Separator />
-                      <Button
-                        variant="ghost"
-                        className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
-                        onClick={legal.openTerms}
-                      >
-                        <span className="text-sm font-medium text-foreground">Terms of Use</span>
-                        <span aria-hidden="true" className="text-muted-foreground">
-                          ↗
-                        </span>
-                      </Button>
-                      <Separator />
-                    </>
-                  )}
-                  <Button
-                    variant="ghost"
-                    className="flex min-h-12 w-full items-center justify-between rounded-none px-4 text-left sm:min-h-12"
-                    onClick={() => {
-                      void One.Clipboard.setString(versionText)
-                        .then((ok) => {
-                          if (ok) setCopiedVersion(true)
-                        })
-                        .catch(() => {})
-                    }}
-                  >
-                    <span className="text-sm font-medium text-foreground">Version</span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {copiedVersion ? 'Copied' : versionText}
-                    </span>
-                  </Button>
-                </Card>
-
-                {api && signedIn && open && (
-                  <AccountActions api={api} onSignedOut={() => handleOpenChange(false)} />
-                )}
-              </>
-            )}
-          </div>
-        </Scroll>
-      </SheetContent>
-    </Sheet>
+    <SheetFrame
+      open={p.open}
+      onOpenChange={close}
+      title={reporting ? 'Report a bug or feedback' : 'Settings'}
+      snap={0.93}
+    >
+      {reporting && p.feedback ? (
+        <Card className="p-4">
+          <FeedbackForm api={p.feedback} onClose={() => setReporting(false)} />
+        </Card>
+      ) : (
+        <>
+          {legal.error ? (
+            <p
+              role="alert"
+              className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {legal.error}
+            </p>
+          ) : null}
+          {p.api && p.onOpenLogin ? (
+            <ProfileCard
+              api={p.api}
+              signedIn={p.signedIn}
+              haptics={p.haptics}
+              onOpen={() => after(p.onOpenLogin!)}
+            />
+          ) : null}
+          {p.signedIn && ((paymentsEnabled && p.onOpenPlans) || extra) ? (
+            <GroupedList insetDividers={false}>
+              {paymentsEnabled && p.onOpenPlans ? (
+                <BillingRow onOpen={() => after(p.onOpenPlans!)} />
+              ) : null}
+              {extra ? (
+                <ListRow
+                  title={extra.label}
+                  trailing={
+                    extra.summary ? <span className="text-sm">{extra.summary}</span> : undefined
+                  }
+                  chevron
+                  onClick={() => after(extra.onOpen)}
+                />
+              ) : null}
+            </GroupedList>
+          ) : null}
+          <GroupedList insetDividers={false}>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                className="flex min-h-12 w-full cursor-pointer items-center justify-between border-0 bg-transparent px-4 text-left text-sm font-medium text-foreground hover:bg-accent"
+                aria-label={`Appearance, ${APPEARANCE[scheme.setting]}`}
+              >
+                <span>Appearance</span>
+                <span className="text-sm text-muted-foreground">
+                  {APPEARANCE[scheme.setting]} ⌵
+                </span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuRadioGroup
+                  value={scheme.setting}
+                  onValueChange={(v) => {
+                    if (v === 'system' || v === 'light' || v === 'dark') scheme.set(v)
+                  }}
+                >
+                  {(['system', 'light', 'dark'] as const).map((v) => (
+                    <DropdownMenuRadioItem key={v} value={v}>
+                      {APPEARANCE[v]}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ListRow
+              title="Haptic feedback"
+              trailing={
+                <Switch
+                  aria-label="Haptic feedback"
+                  checked={p.haptics}
+                  onCheckedChange={(n) => {
+                    p.onHapticsChange(n)
+                    if (n) One.Haptics.selection()
+                  }}
+                />
+              }
+            />
+            {p.feedback ? (
+              <ListRow title="Report bug or feedback" chevron onClick={() => setReporting(true)} />
+            ) : null}
+          </GroupedList>
+          <GroupedList insetDividers={false}>
+            {legal.canOpen ? (
+              <ListRow title="Privacy Policy" trailing="↗" onClick={legal.openPrivacy} />
+            ) : null}
+            {legal.canOpen ? (
+              <ListRow title="Terms of Use" trailing="↗" onClick={legal.openTerms} />
+            ) : null}
+            <ListRow
+              title="Version"
+              trailing={<span className="font-mono text-xs">{copied ? 'Copied' : version}</span>}
+              onClick={() =>
+                void One.Clipboard.setString(version)
+                  .then((ok) => ok && setCopied(true))
+                  .catch(() => {})
+              }
+            />
+          </GroupedList>
+          {p.api && p.signedIn && p.open ? (
+            <AccountActions api={p.api} onSignedOut={() => close(false)} />
+          ) : null}
+        </>
+      )}
+    </SheetFrame>
   )
 }
 
-export function MobilePlansSheet({
-  open,
-  onOpenChange,
-  signedIn,
-  site,
-  onOpenLogin,
-}: {
+export function MobilePlansSheet(p: {
   open: boolean
-  onOpenChange: (open: boolean) => void
+  onOpenChange: (o: boolean) => void
   signedIn?: boolean
   site?: string
   onOpenLogin?: () => void
 }) {
-  const scheme = useAppScheme()
-  const { height: winHeight } = useWindowSize()
-  const iosSheetStyle =
-    platform === 'ios' && winHeight > 0 ? { minHeight: Math.round(winHeight * 0.92) } : undefined
-
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} snapPoints={[0.92]}>
-      <SheetContent
-        showCloseButton={false}
-        style={iosSheetStyle}
-        className={`h-[88dvh] bg-background px-4 pt-3 ${
-          scheme.value === 'dark' ? 'mobile-dark scheme-dark' : 'mobile-light scheme-light'
-        }`}
-      >
-        <div className="flex items-center justify-between gap-2 px-1">
-          <ModalClose onClose={() => onOpenChange(false)} label="Close" />
-          <SheetHeader className="flex-1 items-center pr-0 text-center">
-            <SheetTitle>Plans & credits</SheetTitle>
-          </SheetHeader>
-          <ModalCloseSpacer />
-        </div>
-
-        <Scroll style={{ flex: 1 }}>
-          <div className="pb-6">
-            {signedIn && paymentsEnabled ? (
-              <PaymentsPanel defaultExpanded site={site} />
-            ) : (
-              <div className="flex flex-col gap-3">
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {plans.map((plan, index) => {
-                    const isTopTier = index === plans.length - 1 && plans.length > 1
-                    return (
-                      <div
-                        key={plan.id}
-                        className={`flex flex-col gap-2 rounded-xl border p-4 ${
-                          isTopTier ? 'border-brand/40 bg-card' : 'border-border bg-card'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
-                            <DisposablMark size={16} />
-                            <strong className="text-sm font-semibold text-card-foreground">
-                              {plan.name}
-                            </strong>
-                            {isTopTier ? (
-                              <Badge
-                                variant="outline"
-                                className="border-brand/40 text-[11px] text-brand"
-                              >
-                                Popular
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <span className="text-sm font-semibold text-card-foreground tabular-nums">
-                            ${plan.dollars}/mo
-                          </span>
-                        </div>
-                        <span className="text-xs text-muted-foreground">{plan.tagline}</span>
-                      </div>
-                    )
-                  })}
-                </div>
-
-                {topups.map((topup) => (
-                  <div
-                    key={topup.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3"
-                  >
-                    <div className="flex flex-col gap-0.5">
-                      <div className="flex items-center gap-2">
-                        <strong className="text-sm font-semibold text-card-foreground">
-                          {topup.credits.toLocaleString()} {topup.name}
-                        </strong>
-                        <Badge variant="secondary" className="text-[11px]">
-                          Once
+    <SheetFrame open={p.open} onOpenChange={p.onOpenChange} title="Plans & credits" snap={0.92}>
+      {p.signedIn && paymentsEnabled ? (
+        <PaymentsPanel defaultExpanded site={p.site} />
+      ) : (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {plans.map((pl, i) => {
+              const top = i === plans.length - 1 && plans.length > 1
+              return (
+                <div
+                  key={pl.id}
+                  className={`flex flex-col gap-2 rounded-xl border bg-card p-4 ${top ? 'border-brand/40' : 'border-border'}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <DisposablMark size={16} />
+                      <strong className="text-sm font-semibold text-card-foreground">
+                        {pl.name}
+                      </strong>
+                      {top ? (
+                        <Badge variant="outline" className="border-brand/40 text-brand">
+                          Popular
                         </Badge>
-                      </div>
-                      <span className="text-xs text-muted-foreground">{topup.tagline}</span>
+                      ) : null}
                     </div>
                     <span className="text-sm font-semibold text-card-foreground tabular-nums">
-                      ${topup.dollars}
+                      ${pl.dollars}/mo
                     </span>
                   </div>
-                ))}
-
-                {onOpenLogin ? (
-                  <Button
-                    size="lg"
-                    className="w-full border-transparent bg-brand text-brand-foreground hover:opacity-90"
-                    onClick={() => {
-                      onOpenChange(false)
-                      setTimeout(onOpenLogin, 120)
-                    }}
-                  >
-                    Sign in to subscribe or top up
-                  </Button>
-                ) : (
-                  <p className="m-0 pt-1 text-center text-xs text-muted-foreground">
-                    Sign in with your {project.name} account to subscribe or top up credits.
-                  </p>
-                )}
-              </div>
-            )}
+                  <span className="text-xs text-muted-foreground">{pl.tagline}</span>
+                </div>
+              )
+            })}
           </div>
-        </Scroll>
-      </SheetContent>
-    </Sheet>
+          <GroupedList insetDividers={false}>
+            {topups.map((t) => (
+              <ListRow
+                key={t.id}
+                title={
+                  <span className="inline-flex items-center gap-2">
+                    <strong>
+                      {t.credits.toLocaleString()} {t.name}
+                    </strong>
+                    <Badge variant="secondary">Once</Badge>
+                  </span>
+                }
+                subtitle={t.tagline}
+                trailing={
+                  <strong className="text-sm text-foreground tabular-nums">${t.dollars}</strong>
+                }
+              />
+            ))}
+          </GroupedList>
+          {p.onOpenLogin ? (
+            <Button
+              size="lg"
+              className={`${BRAND_BTN} w-full`}
+              onClick={() => {
+                p.onOpenChange(false)
+                setTimeout(p.onOpenLogin!, 120)
+              }}
+            >
+              Sign in to subscribe or top up
+            </Button>
+          ) : (
+            <p className="m-0 pt-1 text-center text-xs text-muted-foreground">
+              Sign in with your {project.name} account to subscribe or top up credits.
+            </p>
+          )}
+        </div>
+      )}
+    </SheetFrame>
   )
 }

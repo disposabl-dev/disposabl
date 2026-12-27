@@ -1,10 +1,6 @@
 import { platform as currentPlatform } from 'one'
-import { Dialog, Input } from 'one/ui'
-import { ModalClose } from '../ui/modal-close'
-import { Segmented } from '../ui/segmented'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  copyText,
   hapticImpact,
   hapticNotification,
   hapticSelection,
@@ -14,28 +10,43 @@ import {
   installToNearbyDevice,
   pairNearbyAndroidWifi,
   scanNearbyDevices,
-  type LocalSigningIdentity,
-  type NearbyDevice,
   type NearbyScanResult,
 } from '../../lib/nearbyInstaller'
 import type { AppItem } from '../../lib/types'
+import { cn } from '../../lib/utils'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
+import { ModalShell } from '../shared/ModalShell'
+import { ActionBtn, IconBtn, useCopyToast } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
+import { Badge } from '../ui/badge'
+import { Input } from '../ui/input'
+import { Segmented } from '../ui/segmented'
 
-type InstallPhase = 'idle' | 'downloading' | 'signing' | 'installing' | 'done' | 'error'
+type Phase = 'idle' | 'downloading' | 'signing' | 'installing' | 'done' | 'error'
 
-export function NearbyInstallModal({
-  open,
-  onOpenChange,
-  app,
-  branchLabel,
-  iosUrl,
-  androidUrl,
-  initialPlatform,
-}: {
+const PickRow = (p: {
+  selected: boolean
+  compact?: boolean
+  onClick: () => void
+  children: ReactNode
+}) => (
+  <button
+    type="button"
+    onClick={p.onClick}
+    className={cn(
+      'flex w-full cursor-pointer items-center justify-between gap-2 border-0 text-left hover:bg-accent',
+      p.compact ? 'min-h-10 px-2 py-1.5' : 'min-h-12 p-2',
+      p.selected ? 'rounded-lg bg-muted' : 'bg-transparent',
+    )}
+  >
+    {p.children}
+  </button>
+)
+
+export function NearbyInstallModal(p: {
   open: boolean
-  onOpenChange: (open: boolean) => void
+  onOpenChange: (o: boolean) => void
   app: AppItem
   branchLabel?: string
   iosUrl?: string
@@ -43,440 +54,340 @@ export function NearbyInstallModal({
   initialPlatform?: 'ios' | 'android'
 }) {
   const { showToast } = useWorkspaceActions()
-  const [platform, setPlatform] = useState<'ios' | 'android'>(
-    initialPlatform ?? (iosUrl || app.platforms.includes('ios') ? 'ios' : 'android'),
+  const copy = useCopyToast()
+  const [plat, setPlat] = useState<'ios' | 'android'>(
+    p.initialPlatform ?? (p.iosUrl || p.app.platforms.includes('ios') ? 'ios' : 'android'),
   )
   const [scanning, setScanning] = useState(false)
   const [scan, setScan] = useState<NearbyScanResult | null>(null)
-  const [selectedDeviceId, setSelectedDeviceId] = useState('')
-  const [selectedIdentityId, setSelectedIdentityId] = useState('')
-  const [phase, setPhase] = useState<InstallPhase>('idle')
-  const [statusMessage, setStatusMessage] = useState('')
-  const [wifiPairOpen, setWifiPairOpen] = useState(false)
-  const [wifiAddr, setWifiAddr] = useState('')
-  const [wifiCode, setWifiCode] = useState('')
-  const [pairing, setPairing] = useState(false)
+  const [deviceId, setDeviceId] = useState('')
+  const [identityId, setIdentityId] = useState('')
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [msg, setMsg] = useState('')
+  const [wifi, setWifi] = useState({ open: false, addr: '', code: '', busy: false })
 
   useEffect(() => {
-    if (initialPlatform) setPlatform(initialPlatform)
-  }, [initialPlatform])
+    if (p.initialPlatform) setPlat(p.initialPlatform)
+  }, [p.initialPlatform])
 
   const runScan = useCallback(async () => {
     setScanning(true)
-    setStatusMessage('')
+    setMsg('')
     try {
-      const result = await scanNearbyDevices()
-      setScan(result)
-      const matching = result.devices.filter((d) => d.platform === platform)
-      if (matching.length)
-        setSelectedDeviceId((prev) =>
-          matching.some((d) => d.id === prev) ? prev : matching[0]!.id,
-        )
-      if (result.identities.length)
-        setSelectedIdentityId((prev) =>
-          result.identities.some((id) => id.id === prev) ? prev : result.identities[0]!.id,
-        )
+      const res = await scanNearbyDevices()
+      setScan(res)
+      const list = res.devices.filter((d) => d.platform === plat)
+      if (list.length) setDeviceId((c) => (list.some((d) => d.id === c) ? c : list[0]!.id))
+      if (res.identities.length)
+        setIdentityId((c) => (res.identities.some((i) => i.id === c) ? c : res.identities[0]!.id))
     } finally {
       setScanning(false)
     }
-  }, [platform])
+  }, [plat])
 
   useEffect(() => {
-    if (!open) return
+    if (!p.open) return
     setPhase('idle')
-    setStatusMessage('')
-    setWifiPairOpen(false)
-    setWifiAddr('')
-    setWifiCode('')
+    setMsg('')
+    setWifi({ open: false, addr: '', code: '', busy: false })
     void runScan()
-  }, [open, runScan])
+  }, [p.open, runScan])
 
-  const filteredDevices = useMemo<NearbyDevice[]>(
-    () => (scan?.devices ?? []).filter((d) => d.platform === platform),
-    [scan?.devices, platform],
+  const devices = useMemo(
+    () => (scan?.devices ?? []).filter((d) => d.platform === plat),
+    [scan?.devices, plat],
   )
   useEffect(() => {
-    if (filteredDevices.length && !filteredDevices.some((d) => d.id === selectedDeviceId))
-      setSelectedDeviceId(filteredDevices[0]!.id)
-  }, [filteredDevices, selectedDeviceId])
+    if (devices.length && !devices.some((d) => d.id === deviceId)) setDeviceId(devices[0]!.id)
+  }, [devices, deviceId])
 
-  const identities: LocalSigningIdentity[] = scan?.identities ?? []
-  const artifactUrl =
-    platform === 'ios'
-      ? iosUrl || `https://${app.slug}.disposabl.dev/download?platform=ios`
-      : androidUrl || `https://${app.slug}.disposabl.dev/download?platform=android`
-  const hasBothPlatforms =
-    (Boolean(iosUrl) || app.platforms.includes('ios')) &&
-    (Boolean(androidUrl) || app.platforms.includes('android'))
+  const ids = scan?.identities ?? []
+  const url =
+    plat === 'ios'
+      ? p.iosUrl || `https://${p.app.slug}.disposabl.dev/download?platform=ios`
+      : p.androidUrl || `https://${p.app.slug}.disposabl.dev/download?platform=android`
+  const hasBoth =
+    (Boolean(p.iosUrl) || p.app.platforms.includes('ios')) &&
+    (Boolean(p.androidUrl) || p.app.platforms.includes('android'))
   const busy = phase === 'downloading' || phase === 'signing' || phase === 'installing'
+  const selected = devices.find((d) => d.id === deviceId) ?? null
+  const isNative = Boolean(scan?.nativeAvailable || currentPlatform === 'macos')
 
-  const handleInstall = async () => {
-    if (!selectedDeviceId || busy) return
+  const install = async () => {
+    if (!deviceId || busy) return
     hapticImpact('medium')
     setPhase('installing')
-    setStatusMessage(
-      platform === 'ios'
-        ? 'Downloading, signing locally, and installing over Wi-Fi / USB…'
-        : 'Downloading and installing over Wi-Fi / USB…',
+    setMsg(
+      `Downloading${plat === 'ios' ? ', signing locally,' : ''} and installing over Wi-Fi / USB…`,
     )
     try {
-      const res = await installToNearbyDevice(
-        platform,
-        selectedDeviceId,
-        artifactUrl,
-        platform === 'ios' ? selectedIdentityId : '',
-      )
+      const res = await installToNearbyDevice(plat, deviceId, url, plat === 'ios' ? identityId : '')
       setPhase(res.ok ? 'done' : 'error')
-      setStatusMessage(res.message)
+      setMsg(res.message)
       if (res.ok) {
         hapticNotification('success')
-        showToast(`Installed ${app.name}`, 'success')
+        showToast(`Installed ${p.app.name}`, 'success')
       }
-    } catch (err) {
+    } catch (e) {
       setPhase('error')
-      setStatusMessage(err instanceof Error ? err.message : 'Install failed.')
+      setMsg(e instanceof Error ? e.message : 'Install failed.')
     }
   }
 
-  const handlePairAndroid = async () => {
-    if (pairing || !wifiAddr.trim() || !wifiCode.trim()) return
-    setPairing(true)
-    setStatusMessage('')
+  const pairAndroid = async () => {
+    if (wifi.busy || !wifi.addr.trim() || !wifi.code.trim()) return
+    setWifi((w) => ({ ...w, busy: true }))
+    setMsg('')
     try {
-      const res = await pairNearbyAndroidWifi(wifiAddr, wifiCode)
-      setStatusMessage(res.message)
+      const res = await pairNearbyAndroidWifi(wifi.addr, wifi.code)
+      setMsg(res.message)
       if (res.ok) {
-        setWifiPairOpen(false)
-        setWifiAddr('')
-        setWifiCode('')
+        setWifi({ open: false, addr: '', code: '', busy: false })
         await runScan()
       }
     } finally {
-      setPairing(false)
+      setWifi((w) => ({ ...w, busy: false }))
     }
   }
 
-  if (!open) return null
-  const selectedDevice = filteredDevices.find((d) => d.id === selectedDeviceId) ?? null
-
   return (
-    <Dialog.Root open onOpenChange={onOpenChange}>
-      <Dialog.Viewport className="ds-dialog-viewport">
-        <Dialog.Backdrop className="ds-dialog-backdrop" />
-        <Dialog.Popup
-          className="ds-dialog-popup"
-          aria-label={`Install ${app.name} to nearby device`}
-          style={{ width: 'min(500px, 100%)', gap: 16 }}
-        >
-          <div className="ds-row-between">
-            <div style={{ minWidth: 0 }}>
-              <Dialog.Title className="ds-modal-title" style={{ fontSize: 16, fontWeight: 600 }}>
-                Install to device
-              </Dialog.Title>
-              <div className="ds-truncate" style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
-                {app.name}
-                {branchLabel ? ` · ${branchLabel}` : ' · Production'}
-              </div>
-            </div>
-            <div className="ds-row" style={{ gap: 4 }}>
-              <button
-                type="button"
-                className="ds-btn ds-ghost-icon"
-                aria-label="Rescan nearby devices"
-                disabled={scanning || busy}
-                onClick={() => void runScan()}
-              >
-                <Glyph name="refresh" size={14} />
-              </button>
-              <ModalClose onClose={() => onOpenChange(false)} />
-            </div>
-          </div>
-
-          {hasBothPlatforms ? (
-            <Segmented<'ios' | 'android'>
-              aria-label="Target device OS"
-              value={platform}
-              onChange={(p) => {
-                hapticSelection()
-                setPlatform(p)
-                setPhase('idle')
-                setStatusMessage('')
-              }}
-              options={[
-                { value: 'ios', label: 'iPhone & iPad' },
-                { value: 'android', label: 'Android' },
-              ]}
+    <ModalShell
+      open={p.open}
+      onOpenChange={p.onOpenChange}
+      ariaLabel={`Install ${p.app.name} to nearby device`}
+      title="Install to device"
+      subtitle={`${p.app.name}${p.branchLabel ? ` · ${p.branchLabel}` : ' · Production'}`}
+      headerActions={
+        <IconBtn
+          icon="refresh"
+          label="Rescan nearby devices"
+          disabled={scanning || busy}
+          onClick={() => void runScan()}
+        />
+      }
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <ActionBtn variant="secondary" onClick={() => void openExternalUrl(url)}>
+              <Glyph name="download" size={13} />
+              {plat === 'ios' ? 'IPA' : 'APK'}
+            </ActionBtn>
+            <IconBtn
+              icon="copy"
+              label="Copy artifact URL"
+              onClick={() => copy(url, 'Build URL copied')}
             />
-          ) : null}
-
-          <div className="ds-col">
-            <div className="ds-row-between">
-              <span className="ds-eyebrow">Nearby · Wi-Fi & USB</span>
-              {scanning ? <DisposablInlineLoader /> : null}
-            </div>
-
-            {scanning && !scan ? (
-              <div
-                className="ds-row"
-                style={{
-                  gap: 10,
-                  padding: '16px 4px',
-                  borderTop: '1px solid var(--ds-border)',
-                  borderBottom: '1px solid var(--ds-border)',
-                  color: 'var(--ds-ink-muted)',
-                  fontSize: 13,
-                }}
-              >
-                <DisposablInlineLoader />
-                <span>Scanning Wi-Fi & USB…</span>
-              </div>
-            ) : !filteredDevices.length ? (
-              <div className="ds-nearby-empty">
-                <div className="ds-row">
-                  <Glyph name="wifi" size={15} color="var(--ds-ink-muted)" />
-                  <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ds-ink)' }}>
-                    {scan?.nativeAvailable || currentPlatform === 'macos'
-                      ? `No ${platform === 'ios' ? 'iOS' : 'Android'} devices found`
-                      : 'Disposabl for Mac required for direct Wi-Fi / USB install'}
-                  </span>
-                </div>
-                <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)', lineHeight: 1.45 }}>
-                  {scan?.nativeAvailable || currentPlatform === 'macos'
-                    ? platform === 'ios'
-                      ? 'Connect via USB or join the same Wi-Fi network with Developer Mode enabled.'
-                      : 'Enable USB or Wireless Debugging on Android, then rescan or pair over Wi-Fi.'
-                    : 'Download Disposabl for Mac to discover nearby devices, sign locally, and install in one click.'}
-                </span>
-                {scan?.nativeAvailable && platform === 'android' ? (
-                  <div>
-                    <button
-                      type="button"
-                      className="ds-btn ds-secondary-pill ds-pill-sm"
-                      onClick={() => setWifiPairOpen((v) => !v)}
-                    >
-                      <Glyph name="wifi" size={13} />
-                      <span>Pair over Wi-Fi</span>
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <div className="ds-row-list">
-                {filteredDevices.map((dev) => {
-                  const selected = dev.id === selectedDeviceId
-                  return (
-                    <button
-                      key={dev.id}
-                      type="button"
-                      className="ds-btn ds-app-row cursor-pointer"
-                      onClick={() => {
-                        hapticSelection()
-                        setSelectedDeviceId(dev.id)
-                      }}
-                      style={{
-                        minHeight: 48,
-                        padding: 8,
-                        backgroundColor: selected ? 'var(--ds-selected)' : 'transparent',
-                        borderRadius: selected ? 10 : 0,
-                      }}
-                    >
-                      <div className="ds-row" style={{ gap: 10, minWidth: 0 }}>
-                        <span
-                          style={{
-                            width: 7,
-                            height: 7,
-                            borderRadius: 999,
-                            flexShrink: 0,
-                            backgroundColor: dev.paired ? 'var(--ds-emerald)' : 'var(--ds-amber)',
-                          }}
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div
-                            className="ds-truncate"
-                            style={{ fontSize: 13.5, fontWeight: 650, color: 'var(--ds-ink)' }}
-                          >
-                            {dev.name}
-                          </div>
-                          <div style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-                            {dev.model}
-                            {dev.osVersion ? ` · ${dev.osVersion}` : ''}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="ds-row" style={{ flexShrink: 0 }}>
-                        <span
-                          className={`ds-nearby-badge${dev.transport === 'wifi' ? ' is-wifi' : ''}`}
-                        >
-                          <Glyph name={dev.transport === 'wifi' ? 'wifi' : 'usb'} size={11} />
-                          <span>{dev.transport === 'wifi' ? 'Wi-Fi' : 'USB'}</span>
-                        </span>
-                        {selected ? <Glyph name="check" size={14} color="var(--ds-ink)" /> : null}
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
           </div>
-
-          {wifiPairOpen && platform === 'android' ? (
-            <div className="ds-modal-hero" style={{ padding: 12, borderRadius: 12, gap: 8 }}>
-              <div className="ds-row">
-                <Input
-                  aria-label="Android Wi-Fi IP and port"
-                  placeholder="192.168.1.42:37123"
-                  value={wifiAddr}
-                  onValueChange={setWifiAddr}
-                  className="ds-nearby-input"
-                />
-                <Input
-                  aria-label="6-digit pairing code"
-                  placeholder="123456"
-                  value={wifiCode}
-                  onValueChange={setWifiCode}
-                  className="ds-nearby-input"
-                  style={{ flex: 'none', width: 108 }}
-                />
-              </div>
-              <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                <button
-                  type="button"
-                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                  onClick={() => setWifiPairOpen(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="ds-btn ds-primary-pill ds-pill-sm"
-                  disabled={pairing || !wifiAddr.trim() || !wifiCode.trim()}
-                  onClick={() => void handlePairAndroid()}
-                >
-                  {pairing ? 'Pairing…' : 'Pair'}
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {platform === 'ios' && scan?.nativeAvailable ? (
-            <div className="ds-col" style={{ gap: 6 }}>
-              <span className="ds-eyebrow">Signing</span>
-              {identities.length > 0 ? (
-                <div className="ds-row-list" style={{ maxHeight: 156, overflowY: 'auto' }}>
-                  {identities.map((ident) => {
-                    const active = ident.id === selectedIdentityId
-                    return (
-                      <button
-                        key={ident.id}
-                        type="button"
-                        className="ds-btn ds-app-row cursor-pointer"
-                        onClick={() => setSelectedIdentityId(ident.id)}
-                        style={{
-                          minHeight: 42,
-                          padding: '7px 8px',
-                          backgroundColor: active ? 'var(--ds-selected)' : 'transparent',
-                          borderRadius: active ? 9 : 0,
-                        }}
-                      >
-                        <div className="ds-row" style={{ minWidth: 0 }}>
-                          <Glyph name="shield" size={14} color="var(--ds-ink-secondary)" />
-                          <span
-                            className="ds-truncate"
-                            style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ds-ink)' }}
-                          >
-                            {ident.label}
-                          </span>
-                        </div>
-                        {active ? <Glyph name="check" size={13} color="var(--ds-ink)" /> : null}
-                      </button>
-                    )
-                  })}
-                </div>
-              ) : (
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--ds-ink-muted)',
-                    padding: '6px 2px',
-                    lineHeight: 1.45,
-                  }}
-                >
-                  No Apple Development certificate detected in Keychain. Open Xcode → Settings →
-                  Accounts to sign locally.
-                </div>
-              )}
-            </div>
-          ) : null}
-
-          {statusMessage ? (
-            <div
-              role={phase === 'error' ? 'alert' : 'status'}
-              className={`ds-nearby-status${phase === 'error' ? ' is-error' : phase === 'done' ? ' is-done' : ''}`}
+          {selected ? (
+            <ActionBtn
+              variant="default"
+              className="px-4"
+              disabled={busy}
+              onClick={() => void install()}
             >
-              {busy ? <DisposablInlineLoader /> : null}
-              <span>{statusMessage}</span>
-            </div>
+              {busy ? <DisposablInlineLoader /> : <Glyph name="device-install" size={14} />}
+              {busy
+                ? phase === 'signing'
+                  ? 'Signing…'
+                  : 'Installing…'
+                : plat === 'ios'
+                  ? 'Sign & install'
+                  : `Install to ${selected.name}`}
+            </ActionBtn>
+          ) : !isNative ? (
+            <ActionBtn
+              variant="default"
+              onClick={() => void openExternalUrl('https://www.disposabl.dev/downloads')}
+            >
+              <PlatformIcon platform="macos" size={14} />
+              Get Mac app
+            </ActionBtn>
           ) : null}
+        </div>
+      }
+    >
+      {hasBoth ? (
+        <Segmented<'ios' | 'android'>
+          aria-label="Target device OS"
+          value={plat}
+          onChange={(v) => {
+            hapticSelection()
+            setPlat(v)
+            setPhase('idle')
+            setMsg('')
+          }}
+          options={[
+            { value: 'ios', label: 'iPhone & iPad' },
+            { value: 'android', label: 'Android' },
+          ]}
+        />
+      ) : null}
 
-          <div
-            className="ds-row-between"
-            style={{ flexWrap: 'wrap', paddingTop: 4, borderTop: '1px solid var(--ds-border)' }}
-          >
-            <div className="ds-row" style={{ gap: 6 }}>
-              <button
-                type="button"
-                className="ds-btn ds-secondary-pill"
-                onClick={() => void openExternalUrl(artifactUrl)}
-                style={{ fontSize: 12.5 }}
-              >
-                <Glyph name="download" size={13} />
-                <span>{platform === 'ios' ? 'IPA' : 'APK'}</span>
-              </button>
-              <button
-                type="button"
-                className="ds-btn ds-ghost-icon"
-                aria-label="Copy artifact URL"
-                onClick={() => {
-                  void copyText(artifactUrl)
-                  hapticSelection()
-                  showToast('Build URL copied', 'success')
-                }}
-              >
-                <Glyph name="copy" size={14} />
-              </button>
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Nearby · Wi-Fi &amp; USB
+          </span>
+          {scanning ? <DisposablInlineLoader /> : null}
+        </div>
+        {scanning && !scan ? (
+          <div className="flex items-center gap-2.5 border-y border-border px-1 py-4 text-xs text-muted-foreground">
+            <DisposablInlineLoader />
+            Scanning Wi-Fi &amp; USB…
+          </div>
+        ) : !devices.length ? (
+          <div className="flex flex-col items-center gap-2 rounded-xl bg-muted px-4 py-5 text-center">
+            <div className="flex items-center gap-2">
+              <Glyph name="wifi" size={15} color="var(--muted-foreground)" />
+              <span className="text-sm font-semibold text-foreground">
+                {isNative
+                  ? `No ${plat === 'ios' ? 'iOS' : 'Android'} devices found`
+                  : 'Disposabl for Mac required for direct Wi-Fi / USB install'}
+              </span>
             </div>
-            {selectedDevice ? (
-              <button
-                type="button"
-                className="ds-btn ds-primary-pill ds-pill-md"
-                disabled={busy}
-                onClick={() => void handleInstall()}
-                style={{ padding: '0 16px' }}
+            <span className="text-xs leading-relaxed text-muted-foreground">
+              {isNative
+                ? plat === 'ios'
+                  ? 'Connect via USB or join the same Wi-Fi network with Developer Mode enabled.'
+                  : 'Enable USB or Wireless Debugging on Android, then rescan or pair over Wi-Fi.'
+                : 'Download Disposabl for Mac to discover nearby devices, sign locally, and install in one click.'}
+            </span>
+            {scan?.nativeAvailable && plat === 'android' ? (
+              <ActionBtn
+                className="min-h-11 sm:min-h-8"
+                onClick={() => setWifi((w) => ({ ...w, open: !w.open }))}
               >
-                {busy ? <DisposablInlineLoader /> : <Glyph name="device-install" size={14} />}
-                <span>
-                  {busy
-                    ? phase === 'signing'
-                      ? 'Signing…'
-                      : 'Installing…'
-                    : platform === 'ios'
-                      ? 'Sign & install'
-                      : `Install to ${selectedDevice.name}`}
-                </span>
-              </button>
-            ) : !scan?.nativeAvailable && currentPlatform !== 'macos' ? (
-              <button
-                type="button"
-                className="ds-btn ds-primary-pill ds-pill-md"
-                onClick={() => void openExternalUrl('https://www.disposabl.dev/downloads')}
-              >
-                <PlatformIcon platform="macos" size={14} />
-                <span>Get Mac app</span>
-              </button>
+                <Glyph name="wifi" size={13} />
+                Pair over Wi-Fi
+              </ActionBtn>
             ) : null}
           </div>
-        </Dialog.Popup>
-      </Dialog.Viewport>
-    </Dialog.Root>
+        ) : (
+          <div className="flex flex-col divide-y divide-border border-t border-border">
+            {devices.map((dev) => {
+              const on = dev.id === deviceId
+              return (
+                <PickRow
+                  key={dev.id}
+                  selected={on}
+                  onClick={() => {
+                    hapticSelection()
+                    setDeviceId(dev.id)
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={cn(
+                        'h-2 w-2 shrink-0 rounded-full',
+                        dev.paired ? 'bg-success' : 'bg-warning',
+                      )}
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-foreground">
+                        {dev.name}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {dev.model}
+                        {dev.osVersion ? ` · ${dev.osVersion}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge variant={dev.transport === 'wifi' ? 'success' : 'secondary'}>
+                      <Glyph name={dev.transport === 'wifi' ? 'wifi' : 'usb'} size={11} />
+                      {dev.transport === 'wifi' ? 'Wi-Fi' : 'USB'}
+                    </Badge>
+                    {on ? <Glyph name="check" size={14} /> : null}
+                  </div>
+                </PickRow>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {wifi.open && plat === 'android' ? (
+        <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted p-3">
+          <div className="flex items-center gap-2">
+            <Input
+              aria-label="Android Wi-Fi IP and port"
+              placeholder="192.168.1.42:37123"
+              value={wifi.addr}
+              onValueChange={(addr) => setWifi((w) => ({ ...w, addr }))}
+              className="min-h-9 font-mono text-xs"
+            />
+            <Input
+              aria-label="6-digit pairing code"
+              placeholder="123456"
+              value={wifi.code}
+              onValueChange={(code) => setWifi((w) => ({ ...w, code }))}
+              className="min-h-9 w-28 shrink-0 font-mono text-xs"
+            />
+          </div>
+          <div className="flex items-center justify-end gap-1.5">
+            <ActionBtn
+              className="min-h-11 sm:min-h-8"
+              onClick={() => setWifi((w) => ({ ...w, open: false }))}
+            >
+              Cancel
+            </ActionBtn>
+            <ActionBtn
+              variant="default"
+              className="min-h-11 sm:min-h-8"
+              disabled={wifi.busy || !wifi.addr.trim() || !wifi.code.trim()}
+              onClick={() => void pairAndroid()}
+            >
+              {wifi.busy ? 'Pairing…' : 'Pair'}
+            </ActionBtn>
+          </div>
+        </div>
+      ) : null}
+
+      {plat === 'ios' && scan?.nativeAvailable ? (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">Signing</span>
+          {ids.length > 0 ? (
+            <div className="flex max-h-40 flex-col divide-y divide-border overflow-y-auto border-t border-border">
+              {ids.map((id) => (
+                <PickRow
+                  key={id.id}
+                  compact
+                  selected={id.id === identityId}
+                  onClick={() => setIdentityId(id.id)}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Glyph name="shield" size={14} color="var(--muted-foreground)" />
+                    <span className="truncate text-xs font-medium text-foreground">{id.label}</span>
+                  </div>
+                  {id.id === identityId ? <Glyph name="check" size={13} /> : null}
+                </PickRow>
+              ))}
+            </div>
+          ) : (
+            <p className="m-0 px-0.5 py-1.5 text-xs leading-relaxed text-muted-foreground">
+              No Apple Development certificate detected in Keychain. Open Xcode → Settings →
+              Accounts to sign locally.
+            </p>
+          )}
+        </div>
+      ) : null}
+
+      {msg ? (
+        <div
+          role={phase === 'error' ? 'alert' : 'status'}
+          className={cn(
+            'flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs leading-snug',
+            phase === 'error'
+              ? 'border-destructive/30 bg-destructive/10 text-destructive'
+              : phase === 'done'
+                ? 'border-transparent bg-success/12 text-success'
+                : 'border-border bg-muted text-muted-foreground',
+          )}
+        >
+          {busy ? <DisposablInlineLoader /> : null}
+          <span>{msg}</span>
+        </div>
+      ) : null}
+    </ModalShell>
   )
 }
