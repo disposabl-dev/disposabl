@@ -1,420 +1,233 @@
 import { useMutation, useQuery } from 'convex/react'
-import { Dialog, SafeArea, Scroll } from 'one/ui'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
-import { copyText, hapticSelection } from '../../lib/native'
-import type { AppItem, AppMemberItem, AppMemberRole, AppVisibility } from '../../lib/types'
+import { hapticSelection } from '../../lib/native'
+import type { AppItem, AppMemberRole, AppVisibility } from '../../lib/types'
 import { appShareUrl } from '../../lib/urlSync'
-import { canUseLiveConvex } from '../../lib/workspaceData'
+import { cn } from '../../lib/utils'
 import { Glyph } from '../design/Icons'
-import { useWorkspace } from '../shell/WorkspaceContext'
-import { ModalClose } from '../ui/modal-close'
+import { ModalShell } from '../shared/ModalShell'
+import {
+  CopyRow,
+  IconBtn,
+  radioDotCls,
+  useBusyTask,
+  useCopyToast,
+  useIsLiveApp,
+} from '../shared/SettingRow'
+import { useWorkspaceActions } from '../shell/WorkspaceContext'
+import { Button } from '../ui/button'
 import { Segmented } from '../ui/segmented'
 
-const VISIBILITY_OPTIONS: ReadonlyArray<{
-  value: AppVisibility
-  label: string
-  description: string
-}> = [
-  { value: 'private', label: 'Private', description: 'Only you and people you invite' },
-  { value: 'unlisted', label: 'Unlisted', description: 'Anyone with this link can view' },
-  { value: 'public', label: 'Public', description: 'Listed on Showcase and open to everyone' },
+const VIS: ReadonlyArray<readonly [AppVisibility, string, string, string]> = [
+  ['private', 'Private', 'Only you and people you invite', 'App set to private'],
+  ['unlisted', 'Unlisted', 'Anyone with this link can view', 'Unlisted link enabled'],
+  ['public', 'Public', 'Listed on Showcase and open to everyone', 'Listed on Showcase'],
 ]
 
-function errorText(err: unknown, fallback: string): string {
-  if (err && typeof err === 'object' && 'data' in err && typeof err.data === 'string' && err.data) {
-    return err.data
-  }
-  if (err instanceof Error && err.message) {
-    return err.message.replace(/^Uncaught ConvexError:\s*/i, '').trim() || fallback
-  }
-  return fallback
-}
-
-function ShareAppModalContent({
-  app,
-  members,
-  membersLoading,
-  onInvite,
-  onRemove,
-  onChangeVisibility,
-  onClose,
-}: {
-  app: AppItem
-  members: readonly AppMemberItem[]
-  membersLoading: boolean
-  onInvite: (email: string, role: AppMemberRole) => Promise<void>
-  onRemove: (memberId: string) => Promise<void>
-  onChangeVisibility: (visibility: AppVisibility) => Promise<void>
-  onClose: () => void
-}) {
-  const { showToast } = useWorkspace()
-  const [visibility, setVisibility] = useState<AppVisibility>(app.visibility)
-  const [savingVisibility, setSavingVisibility] = useState(false)
+function LiveShareBody({ app }: { app: AppItem }) {
+  const { updateAppVisibility, showToast } = useWorkspaceActions()
+  const copy = useCopyToast()
+  const { isBusy, errs, run } = useBusyTask<'main'>()
+  const appId = app._id as Id<'apps'>
+  const members = useQuery(api.apps.index.listMembers, { appId })
+  const invite = useMutation(api.apps.index.inviteMember)
+  const remove = useMutation(api.apps.index.removeMember)
+  const [vis, setVis] = useState<AppVisibility>(app.visibility)
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<AppMemberRole>('read')
-  const [inviting, setInviting] = useState(false)
-  const [removingId, setRemovingId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    setVisibility(app.visibility)
-  }, [app.visibility])
-
-  const currentVisibility = visibility
+  useEffect(() => setVis(app.visibility), [app.visibility])
   const shareUrl = useMemo(() => appShareUrl(app._id), [app._id])
 
-  const handleVisibilitySelect = async (next: AppVisibility) => {
-    if (savingVisibility || next === currentVisibility) return
-    hapticSelection()
-    const previous = currentVisibility
-    setError(null)
-    setVisibility(next)
-    setSavingVisibility(true)
-    try {
-      await onChangeVisibility(next)
-      showToast(
-        next === 'public'
-          ? 'Listed on Showcase'
-          : next === 'unlisted'
-            ? 'Unlisted link enabled'
-            : 'App set to private',
-        'success',
-      )
-    } catch (err) {
-      setVisibility(previous)
-      setError(errorText(err, 'Could not update visibility.'))
-    } finally {
-      setSavingVisibility(false)
-    }
+  const pickVis = (next: AppVisibility, toast: string) => {
+    if (isBusy('vis') || next === vis) return
+    const prev = vis
+    void run(
+      'vis',
+      async () => {
+        hapticSelection()
+        setVis(next)
+        await updateAppVisibility(app._id, next)
+        showToast(toast, 'success')
+      },
+      { slot: 'main', fallback: 'Could not update visibility.', onError: () => setVis(prev) },
+    )
   }
 
-  const handleInviteSubmit = async (e: { preventDefault: () => void }) => {
+  const submitInvite = (e: { preventDefault: () => void }) => {
     e.preventDefault()
     const clean = email.trim()
-    if (!clean || inviting) return
-    hapticSelection()
-    setError(null)
-    setInviting(true)
-    try {
-      await onInvite(clean, role)
-      setEmail('')
-      showToast(`Invited ${clean}`, 'success')
-    } catch (err) {
-      setError(errorText(err, 'Could not send invite.'))
-    } finally {
-      setInviting(false)
-    }
-  }
-
-  const handleRemove = async (member: AppMemberItem) => {
-    if (removingId) return
-    hapticSelection()
-    setError(null)
-    setRemovingId(member.memberId)
-    try {
-      await onRemove(member.memberId)
-      showToast(`Removed ${member.email}`, 'neutral')
-    } catch (err) {
-      setError(errorText(err, 'Could not remove member.'))
-    } finally {
-      setRemovingId(null)
-    }
-  }
-
-  const handleCopyLink = async () => {
-    hapticSelection()
-    await copyText(shareUrl)
-    showToast('Link copied', 'success')
+    if (!clean) return
+    void run(
+      'inv',
+      async () => {
+        hapticSelection()
+        await invite({ appId, email: clean, role })
+        setEmail('')
+        showToast(`Invited ${clean}`, 'success')
+      },
+      { slot: 'main', fallback: 'Could not send invite.' },
+    )
   }
 
   return (
-    <SafeArea.View
-      edges={['left', 'right', 'bottom']}
-      style={{
-        flex: 1,
-        minHeight: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-      }}
-    >
-      <div className="ds-row-between" style={{ padding: '16px 20px 12px', flexShrink: 0 }}>
-        <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-          <Glyph name="share" size={16} color="var(--ds-ink-secondary)" />
-          <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
-            <Dialog.Title className="ds-modal-title">Share</Dialog.Title>
-            <span
-              className="ds-truncate"
-              style={{ fontSize: 12, color: 'var(--ds-ink-muted)', maxWidth: 260 }}
-            >
-              {app.name}
-            </span>
-          </div>
+    <div className="flex flex-col gap-5">
+      {errs.main ? (
+        <div
+          role="alert"
+          className="rounded-xl bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
+        >
+          {errs.main}
         </div>
-        <ModalClose onClose={onClose} label="Close share dialog" />
-      </div>
+      ) : null}
 
-      <Scroll style={{ flex: 1, minHeight: 0 }} keyboardDismissMode="interactive">
-        <div className="ds-col" style={{ padding: '0 20px 24px', gap: 20 }}>
-          {error ? (
-            <div role="alert" className="ds-modal-alert">
-              {error}
-            </div>
-          ) : null}
-
-          <section aria-label="App visibility" className="ds-col" style={{ gap: 8 }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ds-ink)' }}>
-              Visibility
-            </span>
-            <div role="radiogroup" aria-label="App visibility" className="ds-row-list">
-              {VISIBILITY_OPTIONS.map((opt) => {
-                const selected = currentVisibility === opt.value
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    disabled={savingVisibility}
-                    className="ds-btn ds-share-option"
-                    data-selected={selected ? 'true' : undefined}
-                    onClick={() => void handleVisibilitySelect(opt.value)}
-                  >
-                    <span
-                      className={`ds-radio-dot${selected ? ' is-checked' : ''}`}
-                      aria-hidden="true"
-                    />
-                    <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                      <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--ds-ink)' }}>
-                        {opt.label}
-                      </span>
-                      <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
-                        {opt.description}
-                      </span>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-
-          <section aria-label="App link" className="ds-col" style={{ gap: 8 }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ds-ink)' }}>App link</span>
-            <div className="ds-share-link-row">
-              <span
-                className="ds-mono ds-truncate"
-                style={{ fontSize: 12, color: 'var(--ds-ink-secondary)', flex: 1, minWidth: 0 }}
-              >
-                {shareUrl}
-              </span>
+      <section aria-label="App visibility" className="flex flex-col gap-2">
+        <span className="text-xs font-semibold text-foreground">Visibility</span>
+        <div
+          role="radiogroup"
+          aria-label="App visibility"
+          className="flex flex-col border-t border-border"
+        >
+          {VIS.map(([val, lbl, desc, toast]) => {
+            const on = vis === val
+            return (
               <button
+                key={val}
                 type="button"
-                className="ds-btn ds-secondary-pill"
-                aria-label="Copy app link"
-                onClick={() => void handleCopyLink()}
-                style={{ minHeight: 44, padding: '0 14px', flexShrink: 0 }}
+                role="radio"
+                aria-checked={on}
+                disabled={isBusy('vis')}
+                data-selected={on ? 'true' : undefined}
+                onClick={() => pickVis(val, toast)}
+                className={cn(
+                  'flex min-h-[52px] w-full cursor-pointer items-center gap-3 border-0 border-b border-border px-2 py-3 text-left hover:bg-accent disabled:opacity-50',
+                  on ? 'bg-muted' : 'bg-transparent',
+                )}
               >
-                <Glyph name="copy" size={13} />
-                <span>Copy</span>
+                <span aria-hidden="true" className={radioDotCls(on)} />
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="text-sm font-medium text-foreground">{lbl}</span>
+                  <span className="text-xs text-muted-foreground">{desc}</span>
+                </div>
               </button>
-            </div>
-          </section>
-
-          <section aria-label="Invite people" className="ds-col" style={{ gap: 10 }}>
-            <div className="ds-col" style={{ gap: 2 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ds-ink)' }}>
-                Invite people
-              </span>
-              <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
-                Read only shows the app and downloads. Write adds previews and deployments.
-              </span>
-            </div>
-
-            <form
-              onSubmit={(e) => void handleInviteSubmit(e)}
-              className="ds-col"
-              style={{ gap: 8 }}
-            >
-              <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <input
-                  type="email"
-                  required
-                  aria-label="Email address"
-                  placeholder="name@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  disabled={inviting}
-                  className="ds-share-email-input"
-                />
-                <button
-                  type="submit"
-                  className="ds-btn ds-primary-pill"
-                  disabled={inviting || !email.trim()}
-                  style={{ minHeight: 44, padding: '0 18px' }}
-                >
-                  {inviting ? 'Inviting…' : 'Invite'}
-                </button>
-              </div>
-              <Segmented
-                aria-label="Invite permission"
-                value={role}
-                options={[
-                  { value: 'read', label: 'Read only' },
-                  { value: 'write', label: 'Write' },
-                ]}
-                onChange={(next) => setRole(next)}
-              />
-            </form>
-
-            {membersLoading ? (
-              <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)', paddingBlock: 8 }}>
-                Loading people…
-              </span>
-            ) : members.length > 0 ? (
-              <div className="ds-row-list">
-                {members.map((m) => (
-                  <div key={m.memberId} className="ds-share-member-row">
-                    <div className="ds-col" style={{ minWidth: 0, flex: 1, gap: 2 }}>
-                      <span
-                        className="ds-truncate"
-                        style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--ds-ink)' }}
-                      >
-                        {m.email}
-                      </span>
-                      <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
-                        {m.role === 'write' ? 'Write · Previews & deployments' : 'Read only'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="ds-btn ds-ghost-icon"
-                      aria-label={`Remove ${m.email}`}
-                      disabled={removingId === m.memberId}
-                      onClick={() => void handleRemove(m)}
-                      style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
-                    >
-                      <Glyph name="close" size={14} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </section>
+            )
+          })}
         </div>
-      </Scroll>
-    </SafeArea.View>
+      </section>
+
+      <section aria-label="App link" className="flex flex-col gap-2">
+        <span className="text-xs font-semibold text-foreground">App link</span>
+        <CopyRow
+          value={shareUrl}
+          copyLabel="Copy app link"
+          onCopy={(v) => copy(v, 'Link copied')}
+        />
+      </section>
+
+      <section aria-label="Invite people" className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-xs font-semibold text-foreground">Invite people</span>
+          <span className="text-xs text-muted-foreground">
+            Read only shows the app and downloads. Write adds previews and deployments.
+          </span>
+        </div>
+        <form onSubmit={submitInvite} className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="email"
+              required
+              aria-label="Email address"
+              placeholder="name@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={isBusy('inv')}
+              className="min-h-11 min-w-0 flex-[1_1_200px] rounded-lg border border-input bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none disabled:opacity-50"
+            />
+            <Button
+              type="submit"
+              className="min-h-11 px-4 sm:min-h-11"
+              disabled={isBusy('inv') || !email.trim()}
+            >
+              {isBusy('inv') ? 'Inviting…' : 'Invite'}
+            </Button>
+          </div>
+          <Segmented
+            aria-label="Invite permission"
+            value={role}
+            options={[
+              { value: 'read', label: 'Read only' },
+              { value: 'write', label: 'Write' },
+            ]}
+            onChange={setRole}
+          />
+        </form>
+        {members === undefined ? (
+          <span className="py-2 text-xs text-muted-foreground">Loading people…</span>
+        ) : members.length > 0 ? (
+          <div className="flex flex-col border-t border-border">
+            {members.map((m) => (
+              <div
+                key={String(m.memberId)}
+                className="flex items-center justify-between gap-3 border-b border-border px-1 py-2.5"
+              >
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate text-sm font-medium text-foreground">{m.email}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {m.role === 'write' ? 'Write · Previews & deployments' : 'Read only'}
+                  </span>
+                </div>
+                <IconBtn
+                  icon="close"
+                  label={`Remove ${m.email}`}
+                  disabled={isBusy(`rm:${m.memberId}`)}
+                  onClick={() => {
+                    void run(
+                      `rm:${m.memberId}`,
+                      async () => {
+                        hapticSelection()
+                        await remove({ appId, memberId: m.memberId })
+                        showToast(`Removed ${m.email}`, 'neutral')
+                      },
+                      { slot: 'main', fallback: 'Could not remove member.' },
+                    )
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    </div>
   )
 }
 
-function LiveShareAppModalBody({ app, onClose }: { app: AppItem; onClose: () => void }) {
-  const { updateAppVisibility } = useWorkspace()
-  const appId = app._id as Id<'apps'>
-  const rawMembers = useQuery(api.apps.index.listMembers, { appId })
-  const inviteMutation = useMutation(api.apps.index.inviteMember)
-  const removeMutation = useMutation(api.apps.index.removeMember)
-
-  const members: AppMemberItem[] = useMemo(
-    () =>
-      (rawMembers ?? []).map((m) => ({
-        memberId: String(m.memberId),
-        appId: String(m.appId),
-        email: m.email,
-        role: m.role,
-        invitedAt: m.invitedAt,
-      })),
-    [rawMembers],
-  )
-
-  return (
-    <ShareAppModalContent
-      app={app}
-      members={members}
-      membersLoading={rawMembers === undefined}
-      onInvite={async (email, role) => {
-        await inviteMutation({ appId, email, role })
-      }}
-      onRemove={async (memberId) => {
-        await removeMutation({ appId, memberId: memberId as Id<'appMembers'> })
-      }}
-      onChangeVisibility={(visibility) => updateAppVisibility(app._id, visibility)}
-      onClose={onClose}
-    />
-  )
-}
-
-function DemoShareAppModalBody({ app, onClose }: { app: AppItem; onClose: () => void }) {
-  const [members, setMembers] = useState<AppMemberItem[]>([])
-  return (
-    <ShareAppModalContent
-      app={app}
-      members={members}
-      membersLoading={false}
-      onInvite={async (email, role) => {
-        const clean = email.trim().toLowerCase()
-        setMembers((prev) => {
-          const rest = prev.filter((m) => m.email !== clean)
-          return [
-            {
-              memberId: `demo_${clean}`,
-              appId: app._id,
-              email: clean,
-              role,
-              invitedAt: Date.now(),
-            },
-            ...rest,
-          ]
-        })
-      }}
-      onRemove={async (memberId) => {
-        setMembers((prev) => prev.filter((m) => m.memberId !== memberId))
-      }}
-      onChangeVisibility={async () => {}}
-      onClose={onClose}
-    />
-  )
-}
-
-export function ShareAppModal({
-  open,
-  onOpenChange,
-  app,
-}: {
+export function ShareAppModal(p: {
   open: boolean
-  onOpenChange: (open: boolean) => void
+  onOpenChange: (o: boolean) => void
   app: AppItem
 }) {
-  const { isDemo, isAuthenticated } = useWorkspace()
-  const isLive =
-    !isDemo &&
-    isAuthenticated &&
-    canUseLiveConvex() &&
-    !app._id.startsWith('sample_') &&
-    !app._id.startsWith('local_')
-
+  const live = useIsLiveApp(p.app)
   return (
-    <Dialog.Root open={open} presentation="adaptive" onOpenChange={onOpenChange}>
-      <Dialog.Viewport>
-        <Dialog.Backdrop className="ds-dialog-backdrop" />
-        <Dialog.Popup
-          className="ds-dialog-popup"
-          aria-label={`Share ${app.name}`}
-          style={{
-            maxWidth: 480,
-            maxHeight: '86vh',
-            padding: 0,
-            gap: 0,
-            overflow: 'hidden',
-          }}
-        >
-          {isLive ? (
-            <LiveShareAppModalBody app={app} onClose={() => onOpenChange(false)} />
-          ) : (
-            <DemoShareAppModalBody app={app} onClose={() => onOpenChange(false)} />
-          )}
-        </Dialog.Popup>
-      </Dialog.Viewport>
-    </Dialog.Root>
+    <ModalShell
+      open={p.open}
+      onOpenChange={p.onOpenChange}
+      ariaLabel={`Share ${p.app.name}`}
+      title="Share"
+      subtitle={p.app.name}
+      leading={<Glyph name="share" size={16} color="var(--muted-foreground)" />}
+      closeLabel="Close share dialog"
+      size="sm"
+      scrollable
+    >
+      {live ? (
+        <LiveShareBody app={p.app} />
+      ) : (
+        <span className="text-sm text-muted-foreground">
+          Sign in to change app visibility and invite collaborators.
+        </span>
+      )}
+    </ModalShell>
   )
 }

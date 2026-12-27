@@ -1,5 +1,3 @@
-import type { AppItem } from './types'
-
 export type SecretTarget = 'github' | 'convex' | 'both'
 export type SecretCategory = 'auth' | 'system' | 'custom'
 
@@ -42,81 +40,10 @@ export function classifyAppSecret(name: string): SecretCategory {
   return 'custom'
 }
 
-export type AppSettingsSecretItem = {
-  _id: string
-  name: string
-  target: SecretTarget
-  category: SecretCategory
-}
-
-export type AppSettingsPayload = {
-  app: {
-    _id: string
-    name: string
-    slug: string
-    packageName: string
-    githubOwner: string
-    githubRepoName: string
-    platforms: string[]
-    hasAuthentication: boolean
-    convexSiteUrl?: string
-    oauthOrigin: string
-    usesConvexSiteCallback: boolean
-  }
-  callbacks: {
-    appleDomain: string
-    appleReturnUrl: string
-    googleRedirectUri: string
-  }
-  accountConnections: {
-    apple: {
-      teamId: string
-      keyId: string
-      defaultServicesId?: string
-    } | null
-    google: { clientId: string } | null
-    appleStore: boolean
-    playStore: boolean
-  }
-  auth: {
-    apple: {
-      enabled: boolean
-      servicesId?: string
-      usesAccountDefault: boolean
-      hasAppKey?: boolean
-      ready: boolean
-      missingReason?: string
-    }
-    google: {
-      enabled: boolean
-      mode: 'account' | 'custom'
-      clientId?: string
-      hasSecret: boolean
-      ready: boolean
-      missingReason?: string
-    }
-  }
-  secrets: AppSettingsSecretItem[]
-}
-
-export type AccountAuthDetails = {
-  appleAuth: {
-    teamId: string
-    keyId: string
-    defaultServicesId?: string
-    updatedAt: number
-  } | null
-  googleAuth: {
-    clientId: string
-    updatedAt: number
-  } | null
-}
-
 export function extractAppleKeyIdFromFilename(fileName?: string): string | null {
   if (!fileName) return null
   const base = fileName.trim().split(/[/\\]/).pop() ?? ''
-  const match = /^AuthKey_([A-Z0-9]{10})\.p8$/i.exec(base)
-  return match?.[1]?.toUpperCase() ?? null
+  return /^AuthKey_([A-Z0-9]{10})\.p8$/i.exec(base)?.[1]?.toUpperCase() ?? null
 }
 
 export function extractGoogleFromJson(
@@ -134,72 +61,27 @@ export function extractGoogleFromJson(
       parsed
     const clientId = typeof block?.client_id === 'string' ? block.client_id.trim() : ''
     const clientSecret = typeof block?.client_secret === 'string' ? block.client_secret.trim() : ''
-    if (clientId.length >= 8 && clientSecret.length >= 8) {
-      return { clientId, clientSecret }
-    }
-    return null
+    return clientId.length >= 8 && clientSecret.length >= 8 ? { clientId, clientSecret } : null
   } catch {
     return null
   }
 }
 
-export function settingsErrorMessage(err: unknown): string {
+export function settingsErrorMessage(
+  err: unknown,
+  fallback = 'Could not save settings. Please try again.',
+): string {
   if (typeof err === 'object' && err !== null && 'data' in err) {
     const d = (err as { data: unknown }).data
     if (typeof d === 'string' && d.trim()) return d.trim()
   }
-  if (err instanceof Error && err.message) return err.message
-  return 'Could not save settings. Please try again.'
+  if (err instanceof Error && err.message) {
+    return err.message.replace(/^Uncaught ConvexError:\s*/i, '').trim() || fallback
+  }
+  return fallback
 }
 
 export function maskClientId(id: string): string {
   const clean = id.trim()
-  if (clean.length <= 24) return clean
-  return `${clean.slice(0, 12)}…${clean.slice(-10)}`
-}
-
-export function getDemoAppSettingsPayload(app: AppItem): AppSettingsPayload {
-  const origin = `https://${app.slug}.disposabl.xyz`
-  return {
-    app: {
-      _id: app._id,
-      name: app.name,
-      slug: app.slug,
-      packageName: app.packageName ?? `com.disposabl.${app.slug.replace(/[^a-z0-9]/gi, '')}`,
-      githubOwner: app.githubOwner ?? '',
-      githubRepoName: app.githubRepoName ?? app.slug,
-      platforms: app.platforms,
-      hasAuthentication: true,
-      oauthOrigin: origin,
-      usesConvexSiteCallback: false,
-    },
-    callbacks: {
-      appleDomain: `${app.slug}.disposabl.xyz`,
-      appleReturnUrl: `${origin}/oauth/apple/callback`,
-      googleRedirectUri: `${origin}/oauth/google/callback`,
-    },
-    accountConnections: {
-      apple: null,
-      google: null,
-      appleStore: false,
-      playStore: false,
-    },
-    auth: {
-      apple: {
-        enabled: false,
-        usesAccountDefault: false,
-        ready: false,
-        missingReason: 'Connect Sign in with Apple in Account Connections first.',
-      },
-      google: {
-        enabled: false,
-        mode: 'account',
-        hasSecret: false,
-        ready: false,
-        missingReason:
-          'Connect Google OAuth in Account Connections or switch to an app-specific client.',
-      },
-    },
-    secrets: [],
-  }
+  return clean.length <= 24 ? clean : `${clean.slice(0, 12)}…${clean.slice(-10)}`
 }
