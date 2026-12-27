@@ -814,6 +814,23 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       ).toBe("stale");
       await flush();
       expect(reconciledSecret).toBe(true);
+
+      // 6. Custom GOOGLE_SERVICES_JSON in appSecrets takes priority over generated config in reconcileAndroidSecret.
+      await t.run(async (ctx) => {
+        await ctx.db.insert("appSecrets", {
+          appId,
+          name: "GOOGLE_SERVICES_JSON",
+          value: await sealSecret(userId, SCOPES.appSecret(appId, "GOOGLE_SERVICES_JSON"), JSON.stringify({ custom: true })),
+          target: "github",
+        });
+      });
+      let customOverwritten = false;
+      globalThis.fetch = vi.fn(async () => {
+        customOverwritten = true;
+        throw new Error("Should not call GitHub when custom GOOGLE_SERVICES_JSON exists");
+      }) as typeof fetch;
+      await t.action(internal.notifications.internal.reconcileAndroidSecret, { providerId: readyJob.providerId, opSeq: readyJob.opSeq });
+      expect(customOverwritten).toBe(false);
     } finally {
       vi.useRealTimers();
     }

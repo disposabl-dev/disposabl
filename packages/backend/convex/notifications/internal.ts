@@ -24,7 +24,7 @@ const APNS_MISSING_MSG = "Save your Apple Team ID, APNs Key ID, and team-scoped 
 
 const mobileProvider = v.union(v.literal("androidPush"), v.literal("applePush"));
 const manifestSourceVal = v.union(v.literal("local_manifest"), v.literal("github_manifest"), v.literal("app_record"));
-const bundleFields = { app: schema.doc("apps"), account: v.union(schema.doc("connections"), v.null()), appConn: v.union(schema.doc("appConnections"), v.null()) };
+const bundleFields = { app: schema.doc("apps"), account: v.union(schema.doc("connections"), v.null()), appConn: v.union(schema.doc("appConnections"), v.null()), hasCustomGoogleServices: v.boolean() };
 
 export const notificationErrorView = v.object({
   code: pushErrorCode, platform: v.union(v.literal("android"), v.literal("ios")), title: v.string(), message: v.string(),
@@ -48,12 +48,13 @@ const appGithubOwner = (app: Doc<"apps">) => ("githubOwner" in app.state ? app.s
 async function loadBundle(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
   const app = await ctx.db.get("apps", appId);
   if (app?.userId !== userId) return null;
-  const [account, appConn, rows] = await Promise.all([
+  const [account, appConn, rows, customGs] = await Promise.all([
     readAccount(ctx, userId),
     ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
     ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", appId)).collect(),
+    ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId).eq("name", "GOOGLE_SERVICES_JSON")).unique(),
   ]);
-  return { app, account, appConn, rows };
+  return { app, account, appConn, rows, hasCustomGoogleServices: Boolean(customGs && customGs.target !== "convex") };
 }
 
 function summarize(required: boolean, row?: ProviderRow): Infer<typeof providerSummary> {
@@ -120,12 +121,11 @@ export const getContext = internalQuery({
 });
 
 export const getJobContext = internalQuery({
-  args: { providerId: v.id("notificationProviders") },
-  returns: v.union(v.object({ row: schema.doc("notificationProviders"), ...bundleFields }), v.null()),
+  args: { providerId: v.id("notificationProviders") }, returns: v.union(v.object({ row: schema.doc("notificationProviders"), ...bundleFields }), v.null()),
   handler: async (ctx, { providerId }) => {
     const row = await ctx.db.get("notificationProviders", providerId);
     const b = row ? await loadBundle(ctx, row.userId, row.appId) : null;
-    return row && b && b.app.state.kind !== "deleting" ? { row, app: b.app, account: b.account, appConn: b.appConn } : null;
+    return row && b && b.app.state.kind !== "deleting" ? { row, app: b.app, account: b.account, appConn: b.appConn, hasCustomGoogleServices: b.hasCustomGoogleServices } : null;
   },
 });
 
@@ -232,7 +232,7 @@ export const resumeAwaiting = internalMutation({
   },
 });
 
-async function executeProvision(ctx: ActionCtx, j: { userId: Id<"users">; app: Doc<"apps">; account: Doc<"connections"> | null; appConn: Doc<"appConnections"> | null; provider: MobileProvider; providerId: Id<"notificationProviders">; opSeq: number; targetId: string; checkpoint?: PushCheckpoint }) {
+async function executeProvision(ctx: ActionCtx, j: { userId: Id<"users">; app: Doc<"apps">; account: Doc<"connections"> | null; appConn: Doc<"appConnections"> | null; hasCustomGoogleServices: boolean; provider: MobileProvider; providerId: Id<"notificationProviders">; opSeq: number; targetId: string; checkpoint?: PushCheckpoint }) {
   const onCheckpoint = (checkpoint: PushCheckpoint) => ctx.runMutation(internal.notifications.internal.checkpointProvision, { providerId: j.providerId, opSeq: j.opSeq, checkpoint });
   const finish = (result: { ok: true; targetId: string; syncedGithub?: boolean; androidPush?: NonNullable<Doc<"appConnections">["androidPush"]>; applePush?: NonNullable<Doc<"appConnections">["applePush"]> } | { ok: false; retryable: boolean; errorCode: PushErrorCode; errorMessage: string }) =>
     ctx.runMutation(internal.notifications.internal.finishProvision, { providerId: j.providerId, opSeq: j.opSeq, result });
@@ -246,12 +246,13 @@ async function executeProvision(ctx: ActionCtx, j: { userId: Id<"users">; app: D
         onRefreshTokens: async (upd) => { if (await ctx.runMutation(internal.connections.internal.updateGoogleCloudTokens, { userId: j.userId, subject: gc!.subject, expectedAccessToken: gc!.accessToken, ...upd })) gc = { ...gc!, ...upd }; },
       });
       if (!res.ok) return void (await finish({ ok: false, retryable: res.retryable, errorCode: res.code, errorMessage: res.message }));
+      const shouldSyncGh = j.app.state.kind === "ready" && !j.hasCustomGoogleServices;
       for (let pass = 0; pass < 3; pass++) {
-        if (j.app.state.kind === "ready") {
+        if (shouldSyncGh) {
           if (!(await onCheckpoint({ accountKey: gc.subject, projectId: res.androidPush.projectId, projectNumber: res.androidPush.projectNumber, androidAppId: res.androidPush.androidAppId }))) return;
           await syncGithubSecrets(ctx, j.app, j.account, [{ name: "GOOGLE_SERVICES_JSON", value: res.plainGoogleServicesJson }]);
         }
-        if ((await finish({ ok: true, targetId: res.androidPush.packageName, syncedGithub: j.app.state.kind === "ready", androidPush: res.androidPush })) !== "resync") return;
+        if ((await finish({ ok: true, targetId: res.androidPush.packageName, syncedGithub: shouldSyncGh || j.hasCustomGoogleServices, androidPush: res.androidPush })) !== "resync") return;
       }
       return void (await finish({ ok: false, retryable: true, errorCode: "android_push_transient", errorMessage: "Concurrent Android secret updates collided. Retrying automatically." }));
     }
@@ -270,7 +271,7 @@ export const reconcileAndroidSecret = internalAction({
   args: { providerId: v.id("notificationProviders"), opSeq: v.number() }, returns: v.null(),
   handler: async (ctx, { providerId, opSeq }) => {
     const job = await ctx.runQuery(internal.notifications.internal.getJobContext, { providerId });
-    const sealed = job?.row.state.kind === "ready" && job.row.state.opSeq === opSeq && job.app.state.kind === "ready" ? job.appConn?.androidPush?.googleServicesJson : undefined;
+    const sealed = job && !job.hasCustomGoogleServices && job.row.state.kind === "ready" && job.row.state.opSeq === opSeq && job.app.state.kind === "ready" ? job.appConn?.androidPush?.googleServicesJson : undefined;
     const plain = sealed && job ? await unsealSecret(job.row.userId, SCOPES.appAndroidPush(job.app._id), sealed) : null;
     if (!plain || !job) return null;
     try { await syncGithubSecrets(ctx, job.app, job.account, [{ name: "GOOGLE_SERVICES_JSON", value: plain }]); }
@@ -283,12 +284,11 @@ export const reconcileAndroidSecret = internalAction({
 });
 
 export const runProvisionJob = internalAction({
-  args: { providerId: v.id("notificationProviders"), opSeq: v.number() },
-  returns: v.null(),
+  args: { providerId: v.id("notificationProviders"), opSeq: v.number() }, returns: v.null(),
   handler: async (ctx, { providerId, opSeq }) => {
     const job = await ctx.runQuery(internal.notifications.internal.getJobContext, { providerId });
     if (!job || job.row.provider === "web" || job.row.state.kind !== "provisioning" || job.row.state.opSeq !== opSeq) return null;
-    await executeProvision(ctx, { userId: job.row.userId, app: job.app, account: job.account, appConn: job.appConn, provider: job.row.provider, providerId, opSeq, targetId: job.row.state.targetId, checkpoint: job.row.state.checkpoint });
+    await executeProvision(ctx, { userId: job.row.userId, app: job.app, account: job.account, appConn: job.appConn, hasCustomGoogleServices: job.hasCustomGoogleServices, provider: job.row.provider, providerId, opSeq, targetId: job.row.state.targetId, checkpoint: job.row.state.checkpoint });
     return null;
   },
 });
@@ -338,7 +338,7 @@ export const enable = platform.internalAction({
     }
 
     const jobs = await ctx.runMutation(internal.notifications.internal.prepareEnable, { userId, appId, platforms, webOnly: !needsAndroid && !needsIos, waiting, start });
-    if (jobs.length) await Promise.all(jobs.map((job) => executeProvision(ctx, { userId, app: data.app, account: data.account, appConn: data.appConn, ...job })));
+    if (jobs.length) await Promise.all(jobs.map((job) => executeProvision(ctx, { userId, app: data.app, account: data.account, appConn: data.appConn, hasCustomGoogleServices: data.hasCustomGoogleServices, ...job })));
     const fresh = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
     ensure(fresh, "App not found.", 404);
     return assembleStatus({ ...fresh, platformsOverride: platforms, manifestSource, connectUrl, connectUrlError });
