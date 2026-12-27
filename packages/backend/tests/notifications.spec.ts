@@ -447,6 +447,20 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       { iap: false, clearUnconfiguredAuth: false, clearRemovedKeystore: false },
     );
     expect(staleSecrets.gh).toContainEqual(["GOOGLE_SERVICES_JSON", null]);
+
+    // Removing the last APNs key immediately moves applePush out of ready -> awaiting_connection and flips enabled -> false!
+    await authed.mutation(api.connections.index.disconnect, { slot: "apnsProduction" });
+    const afterRemoveApns = await authed.query(api.notifications.index.status, { appId });
+    expect(afterRemoveApns?.enabled).toBe(false);
+    expect(afterRemoveApns?.status).toBe("disabled");
+    expect(afterRemoveApns?.providers.applePush.state).toBe("awaiting_connection");
+    expect(afterRemoveApns?.errors.map((e) => e.code)).toContain("apns_not_connected");
+
+    // Disconnecting Google Cloud immediately moves androidPush out of ready -> awaiting_connection too!
+    await authed.mutation(api.connections.index.disconnect, { slot: "googleCloud" });
+    const afterRemoveGc = await authed.query(api.notifications.index.status, { appId });
+    expect(afterRemoveGc?.providers.androidPush.state).toBe("awaiting_connection");
+    expect(afterRemoveGc?.errors.map((e) => e.code)).toEqual(["google_cloud_not_connected", "apns_not_connected"]);
   });
 
   test("per-platform identifier validation isolates failures and Apple 409 rejects false conflicts", async () => {

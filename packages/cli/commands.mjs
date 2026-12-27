@@ -309,7 +309,7 @@ export async function runCli({ manifest: rawManifest, pkg, pkgDir, entryPath, ar
       bin: manifest.bin,
       tail,
       showHelp,
-      callApi: (path, method, args) => callOperation(origin, { path, method }, args, authOpts),
+      callApi: (path, method, args, timeoutMs = 150_000) => callOperation(origin, { path, method }, args, authOpts, timeoutMs),
       output,
     });
   }
@@ -328,7 +328,7 @@ export async function runCli({ manifest: rawManifest, pkg, pkgDir, entryPath, ar
       bin: manifest.bin,
       tail,
       showHelp,
-      callApi: (path, method, args) => callOperation(origin, { path, method }, args, authOpts),
+      callApi: (path, method, args, timeoutMs = 150_000) => callOperation(origin, { path, method }, args, authOpts, timeoutMs),
       output,
     });
   }

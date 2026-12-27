@@ -99,7 +99,7 @@ function assembleStatus(input: { app: Doc<"apps">; account: Doc<"connections"> |
     else if (!c.ok) errors.push(buildError(c.plat, c.missingCode, c.missingMsg, c.oauth));
   }
 
-  const enabled = web.state === "ready" && (!needsAndroid || androidPush.state === "ready") && (!needsIos || applePush.state === "ready");
+  const enabled = web.state === "ready" && (!needsAndroid || (androidPush.state === "ready" && gcOk)) && (!needsIos || (applePush.state === "ready" && apnsOk));
   return {
     appId: input.app._id, status: enabled ? "enabled" : "disabled", enabled, platforms, manifestSource: input.manifestSource,
     account: { googleCloudConnected: gcOk, ...(input.account?.googleCloud?.email ? { googleCloudEmail: input.account.googleCloud.email } : {}), apnsConnected: apnsOk, ...(input.account?.apns?.teamId ? { apnsTeamId: input.account.apns.teamId } : {}), appleStoreConnected: ascOk },
@@ -199,6 +199,19 @@ export const finishProvision = internalMutation({
       if ([...req].every((p) => states.get(p) === "ready")) await sendOrCreate(ctx, row.userId, row.appId, "web", { type: "MARK_READY", targetId: "web" });
     }
     return "done";
+  },
+});
+
+export const pauseMissingCredentials = internalMutation({
+  args: { userId: v.id("users"), provider: mobileProvider }, returns: v.null(),
+  handler: async (ctx, { userId, provider }) => {
+    const errorCode: PushErrorCode = provider === "androidPush" ? "google_cloud_not_connected" : "apns_not_connected";
+    const errorMessage = provider === "androidPush" ? GC_MISSING_MSG : APNS_MISSING_MSG;
+    for (const kind of ["ready", "provisioning", "retry_wait", "needs_attention"] as const) {
+      const rows = await ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId).eq("state.kind", kind)).collect();
+      for (const r of rows) if (r.provider === provider) await notificationProviderMachine.trySend(ctx, r._id, { type: "AWAIT_CONNECTION", ...(r.state.targetId ? { targetId: r.state.targetId } : {}), errorCode, errorMessage });
+    }
+    return null;
   },
 });
 

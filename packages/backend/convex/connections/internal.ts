@@ -431,14 +431,7 @@ export const createFlow = internalMutation({
   returns: v.id("connectionFlows"),
   handler: async (ctx, { userId, provider, stateHash, expected }) => {
     const account = await readAccount(ctx, userId);
-    const current =
-      provider === "github"
-        ? githubConnectionKey(account?.github)
-        : provider === "convex"
-          ? convexConnectionKey(account?.convex)
-          : provider === "cloudflare"
-            ? cloudflareConnectionKey(account?.cloudflare)
-            : googleCloudConnectionKey(account?.googleCloud);
+    const current = provider === "github" ? githubConnectionKey(account?.github) : provider === "convex" ? convexConnectionKey(account?.convex) : provider === "cloudflare" ? cloudflareConnectionKey(account?.cloudflare) : googleCloudConnectionKey(account?.googleCloud);
     ensure(current === expected, "Connections changed. Retry connection.");
     await supersedeFlows(ctx, userId, provider);
     return (await connectionFlowMachine.create(ctx, { userId, provider }, { type: "START", stateHash })).id;
@@ -469,14 +462,7 @@ export const saveFlow = internalMutation({
   returns: v.null(),
   handler: async (ctx, { flowId, connection }) => {
     const flow = await ctx.db.get("connectionFlows", flowId);
-    const provider: OAuthProvider =
-      "github" in connection
-        ? "github"
-        : "convex" in connection
-          ? "convex"
-          : "cloudflare" in connection
-            ? "cloudflare"
-            : "googleCloud";
+    const provider: OAuthProvider = "github" in connection ? "github" : "convex" in connection ? "convex" : "cloudflare" in connection ? "cloudflare" : "googleCloud";
     ensure(flow && flow.provider === provider && flow.state.kind === "claimed" && (await ctx.db.get("users", flow.userId)), EXPIRED_MSG);
     ensure((await connectionFlowMachine.trySend(ctx, flowId, { type: "COMPLETE", connection })).status === "done", EXPIRED_MSG);
     return null;
@@ -534,23 +520,10 @@ export const startFlow = platform.internalAction({
   returns: v.object({ url: v.string(), fallbackUrl: v.optional(v.string()) }),
   handler: async (ctx, { userId, provider }) => {
     const account = await ctx.runQuery(internal.connections.internal.getAccountRow, { userId });
-    const expected =
-      provider === "github"
-        ? githubConnectionKey(account?.github)
-        : provider === "convex"
-          ? convexConnectionKey(account?.convex)
-          : provider === "cloudflare"
-            ? cloudflareConnectionKey(account?.cloudflare)
-            : googleCloudConnectionKey(account?.googleCloud);
+    const expected = provider === "github" ? githubConnectionKey(account?.github) : provider === "convex" ? convexConnectionKey(account?.convex) : provider === "cloudflare" ? cloudflareConnectionKey(account?.cloudflare) : googleCloudConnectionKey(account?.googleCloud);
     const state = crypto.randomUUID();
     await ctx.runMutation(internal.connections.internal.createFlow, { userId, provider, stateHash: await hashState(state), expected });
-    return provider === "convex"
-      ? convexFlowUrl(state)
-      : provider === "cloudflare"
-        ? cloudflareFlowUrl(state)
-        : provider === "googleCloud"
-          ? googleCloudFlowUrl(state)
-          : githubFlowUrls(state);
+    return provider === "convex" ? convexFlowUrl(state) : provider === "cloudflare" ? cloudflareFlowUrl(state) : provider === "googleCloud" ? googleCloudFlowUrl(state) : githubFlowUrls(state);
   },
 });
 
@@ -596,16 +569,20 @@ export const disconnect = platform.internalMutation({
     }
     if (!saved) return null;
     const certKey = slot === "appleIosCert" ? "iosCert" : slot === "appleMacosCert" ? "macosCert" : null;
-    if (certKey) {
-      if (saved.apple?.[certKey]) await ctx.db.patch("connections", saved._id, { apple: { ...saved.apple, [certKey]: undefined } });
-    } else if (slot === "apnsProduction" || slot === "apnsSandbox") {
+    let clearedApns = false;
+    if (certKey) { if (saved.apple?.[certKey]) await ctx.db.patch("connections", saved._id, { apple: { ...saved.apple, [certKey]: undefined } }); }
+    else if (slot === "apnsProduction" || slot === "apnsSandbox") {
       if (saved.apns) {
         const next = { ...saved.apns, [slot === "apnsProduction" ? "production" : "sandbox"]: undefined };
-        await ctx.db.patch("connections", saved._id, { apns: next.production || next.sandbox ? next : undefined });
+        clearedApns = !next.production && !next.sandbox;
+        await ctx.db.patch("connections", saved._id, { apns: clearedApns ? undefined : next });
       }
     } else {
+      clearedApns = slot === "apns";
       await ctx.db.patch("connections", saved._id, { [slot]: undefined });
     }
+    if (slot === "googleCloud") await ctx.runMutation(internal.notifications.internal.pauseMissingCredentials, { userId, provider: "androidPush" });
+    else if (clearedApns) await ctx.runMutation(internal.notifications.internal.pauseMissingCredentials, { userId, provider: "applePush" });
     return null;
   },
 });
