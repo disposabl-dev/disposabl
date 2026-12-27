@@ -438,6 +438,7 @@ export async function recordUsageEvent(ctx: MutationCtx, event: UsageEventInput)
   if (!requestId || !Number.isFinite(event.costNanos) || event.costNanos <= 0 || !Number.isFinite(event.finishedAt)) {
     return false;
   }
+  if (!(await ctx.db.get("users", event.userId))) return false;
   const existing = await ctx.db
     .query("usageEvents")
     .withIndex("by_requestId", (q) => q.eq("requestId", requestId))

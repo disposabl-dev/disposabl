@@ -648,5 +648,24 @@ describe("api.usage.breakdown persistence, deduplication, retention, and GDPR de
     );
     expect(victimRows).toEqual([]);
     expect(otherRows.map((r) => r.requestId)).toEqual(["other-usage-1"]);
+
+    // In-flight sandbox.tick / billing.settle arriving after purgeAccount must not recreate rows for a deleted user
+    const lateInsert = await t.mutation(internal.usage.recordEvent, {
+      userId: victimId,
+      requestId: "victim-late-compute-after-delete",
+      kind: "compute",
+      costNanos: 50_000_000,
+      model: "cubicle/sandbox-compute",
+      actionName: "agent.v2.sandbox",
+      finishedAt: Date.now(),
+    });
+    expect(lateInsert).toBe(false);
+    const victimRowsAfterLate = await t.run((ctx) =>
+      ctx.db
+        .query("usageEvents")
+        .withIndex("by_userId_and_finishedAt", (q) => q.eq("userId", victimId))
+        .collect(),
+    );
+    expect(victimRowsAfterLate).toEqual([]);
   });
 });
