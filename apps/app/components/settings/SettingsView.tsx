@@ -431,7 +431,7 @@ function LiveSettingsBody({
                     ) : null}
                   </div>
                   <textarea
-                    className="ds-settings-textarea ds-mono"
+                    className="ds-settings-textarea ds-mono resize-none"
                     rows={3}
                     placeholder="-----BEGIN PRIVATE KEY-----"
                     value={applePrivateKey}
@@ -516,7 +516,7 @@ function LiveSettingsBody({
                     ) : null}
                   </div>
                   <textarea
-                    className="ds-settings-textarea ds-mono"
+                    className="ds-settings-textarea ds-mono resize-none"
                     rows={2}
                     placeholder="Paste client_secret_*.json to auto-fill Client ID & Secret"
                     value={googleJson}

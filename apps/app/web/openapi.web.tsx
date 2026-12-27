@@ -1,4 +1,3 @@
-import '../components/design/tokens.css'
 import { OpenApiPage } from '@disposabl/kit/client/openapi'
 import { parseOpenApiSpec } from '@disposabl/kit/client/openapi/helpers'
 import { collectDocs } from '@disposabl/kit/scripts/docs-build'

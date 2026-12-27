@@ -8,7 +8,7 @@ import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
 import { encodeQrVector } from '../../lib/qr'
 import type { AppItem } from '../../lib/types'
 import { Glyph, PlatformIcon } from '../design/Icons'
-import { useWorkspace } from '../shell/WorkspaceContext'
+import { useWorkspaceActions } from '../shell/WorkspaceContext'
 
 const IS_STORE_MOBILE = platform === 'ios' || platform === 'android'
 const IS_MACOS = platform === 'macos'
@@ -137,7 +137,7 @@ function MobileInstallModal({
   previewMode?: boolean
   onOpenNearby?: () => void
 }) {
-  const { showToast } = useWorkspace()
+  const { showToast } = useWorkspaceActions()
   const isIos = kind === 'ios'
   const storeUrl = resolveStoreUrl(app, kind, downloadUrl)
   const binaryUrl = resolveBinaryArtifactUrl(app, kind, downloadUrl)
@@ -383,7 +383,7 @@ export function QrShareModal({
   onOpenChange: (open: boolean) => void
   app: AppItem
 }) {
-  const { showToast } = useWorkspace()
+  const { showToast } = useWorkspaceActions()
   const [target, setTarget] = useState<'web' | 'ios' | 'android'>('web')
   const effectiveTarget = IS_STORE_MOBILE ? 'web' : target
   const targetUrl = useMemo(() => {

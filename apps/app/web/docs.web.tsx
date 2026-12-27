@@ -1,4 +1,3 @@
-import '../components/design/tokens.css'
 import { DocsPage } from '@disposabl/kit/client/docs'
 import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
 import { collectDocs, resolveDocByPath } from '@disposabl/kit/scripts/docs-build'

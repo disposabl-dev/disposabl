@@ -1,5 +1,6 @@
 import { One } from 'one'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { hapticImpact, hapticNotification, hapticSelection } from './native'
 import { useDictationEscape } from './useDictationEscape'
 
 export type DictationPhase = 'idle' | 'requesting' | 'listening' | 'finishing'
@@ -8,6 +9,14 @@ type SpeechSessionHandle = ReturnType<typeof One.Speech.start>
 type DraftUpdater = (next: string | ((prev: string) => string)) => void
 
 const FINISHING_TIMEOUT_MS = 2500
+
+function isSpeechAvailable(): boolean {
+  try {
+    return typeof One.Speech?.isAvailable === 'function' && Boolean(One.Speech.isAvailable())
+  } catch {
+    return false
+  }
+}
 
 function deniedMessage(): string {
   switch (One.platform) {
@@ -82,7 +91,7 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
     latestRef.current = ''
     setTranscript('')
     setPhase('idle')
-    if (wasActive) One.Haptics.selection()
+    if (wasActive) hapticSelection()
   }, [clearFinishTimer, setPhase])
 
   // Synchronously abort an active session and return any captured speech so
@@ -108,12 +117,15 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
       cancel()
       return
     }
-    const unsubscribe = One.AppState.subscribe((state) => {
-      // Only cancel an active recording session on backgrounding — never cancel
-      // while awaiting the OS permission prompt (Android's permission dialog
-      // briefly backgrounds the host activity before resolving).
-      if (state === 'background' && sessionRef.current) cancel()
-    })
+    const unsubscribe =
+      typeof One.AppState?.subscribe === 'function'
+        ? One.AppState.subscribe((state) => {
+            // Only cancel an active recording session on backgrounding — never cancel
+            // while awaiting the OS permission prompt (Android's permission dialog
+            // briefly backgrounds the host activity before resolving).
+            if (state === 'background' && sessionRef.current) cancel()
+          })
+        : () => {}
     return () => {
       unsubscribe()
       clearFinishTimer()
@@ -137,11 +149,15 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
 
       if (text) {
         setDraft((draft) => joinSpeech(draft, text))
-        One.Haptics.notification('success')
+        hapticNotification('success')
       }
 
-      if (errCode) {
-        One.Haptics.notification('warning')
+      if (errCode && errCode !== 'aborted') {
+        if (errCode === 'no-speech') {
+          if (!text) setError('No speech detected. Try again.')
+          return
+        }
+        hapticNotification('warning')
         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
           setError(deniedMessage())
         } else if (errCode === 'network') {
@@ -155,7 +171,7 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
         } else {
           setError('Dictation stopped. Try again or type your message.')
         }
-      } else if (!text) {
+      } else if (!text && errCode !== 'aborted') {
         setError('No speech detected. Try again.')
       }
     },
@@ -165,7 +181,7 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
   const toggle = useCallback(async () => {
     if (sessionRef.current) {
       if (phaseRef.current === 'finishing') return
-      One.Haptics.selection()
+      hapticSelection()
       setPhase('finishing')
       const stopId = generationRef.current
       clearFinishTimer()
@@ -185,8 +201,8 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
     setTranscript('')
 
     try {
-      if (!One.Speech?.isAvailable()) {
-        One.Haptics.notification('warning')
+      if (!isSpeechAvailable()) {
+        hapticNotification('warning')
         setError(unavailableMessage())
         return
       }
@@ -205,7 +221,7 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
       }
 
       if (!permissions.granted) {
-        One.Haptics.notification('warning')
+        hapticNotification('warning')
         setError(
           permissions.restricted
             ? 'Voice dictation is restricted on this device.'
@@ -220,7 +236,7 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
         if (phaseRef.current === 'finishing') return
         if (!startedHapticFired) {
           startedHapticFired = true
-          One.Haptics.impact('light')
+          hapticImpact('light')
         }
         if (phaseRef.current !== 'listening') setPhase('listening')
       }
@@ -250,7 +266,7 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
     } catch (err) {
       if (generationRef.current === id) {
         cancel()
-        One.Haptics.notification('warning')
+        hapticNotification('warning')
         setError(startFailureMessage(err))
       }
     }

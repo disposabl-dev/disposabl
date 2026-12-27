@@ -34,7 +34,12 @@ import { Glyph, PlatformIcon } from '../design/Icons'
 import { PLATFORM_LABELS, PlatformTargetsDropdown } from '../design/PlatformSelector'
 import { ScrollEdgeFade } from '../design/ScrollEdgeFade'
 import { WorkspaceOfflineError } from '../../lib/workspaceData'
-import { useChatDraft, useChatMessages, useWorkspace } from '../shell/WorkspaceContext'
+import {
+  useChatDraft,
+  useChatMessages,
+  useWorkspaceActions,
+  useWorkspaceApps,
+} from '../shell/WorkspaceContext'
 import { AttachTrigger } from './AttachTrigger'
 import { ChatBillingCard, ChatConnectionsCard, parseChatGate } from './ChatOnboardingCards'
 import { DictationButton } from './DictationControls'
@@ -43,27 +48,41 @@ import { MessageMarkdown } from './MessageMarkdown'
 const CONSUMER_KEYS = ['web', 'ios', 'android', 'macos'] as const
 
 /** Match an app card ONLY when the message actually performed build/preview work referencing that app. */
+const BUILD_RESULT_WORK_RE = /(preview|updated|built|deployed|shipped|pushed|ota|verified)/i
+
+type CompiledAppMatcher = {
+  app: AppItem
+  slugRe: RegExp | null
+  nameRe: RegExp | null
+}
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function matchBuildResultApp(msg: ChatMessageItem, apps: AppItem[]): AppItem | null {
+function compileAppMatchers(apps: readonly AppItem[]): CompiledAppMatcher[] {
+  return apps.map((app) => {
+    const slug = app.slug.trim()
+    const name = app.name.trim()
+    return {
+      app,
+      slugRe: slug.length >= 3 ? new RegExp(`\\b${escapeRegExp(slug)}\\b`, 'i') : null,
+      nameRe: name.length >= 4 ? new RegExp(`\\b${escapeRegExp(name)}\\b`, 'i') : null,
+    }
+  })
+}
+
+function matchBuildResultApp(
+  msg: ChatMessageItem,
+  matchers: readonly CompiledAppMatcher[],
+): AppItem | null {
   if (msg.working || msg.toolSteps.length === 0) return null
-  if (!/(preview|updated|built|deployed|shipped|pushed|ota|verified)/i.test(msg.text)) return null
-  const lower = msg.text.toLowerCase()
-  return (
-    apps.find((a) => {
-      const slug = a.slug.toLowerCase()
-      const name = a.name.toLowerCase()
-      const slugRe = new RegExp(`\\b${escapeRegExp(slug)}\\b`, 'i')
-      if (slug.length >= 3 && slugRe.test(lower)) return true
-      if (name.length >= 4) {
-        const nameRe = new RegExp(`\\b${escapeRegExp(name)}\\b`, 'i')
-        if (nameRe.test(lower)) return true
-      }
-      return false
-    }) ?? null
-  )
+  if (!BUILD_RESULT_WORK_RE.test(msg.text)) return null
+  for (const { app, slugRe, nameRe } of matchers) {
+    if (slugRe?.test(msg.text)) return app
+    if (nameRe?.test(msg.text)) return app
+  }
+  return null
 }
 
 function ActiveBuildDivider({ startedAt }: { startedAt?: number }) {
@@ -205,8 +224,8 @@ function ChatComposer({
   onScrollBottom: () => void
   onFocusInput?: () => void
 }) {
-  const { chatActive, isDemo, sendChatMessage, stopChatMessage, generateUploadUrl, showToast } =
-    useWorkspace()
+  const { chatActive, isDemo } = useWorkspaceApps()
+  const { sendChatMessage, stopChatMessage, generateUploadUrl, showToast } = useWorkspaceActions()
   const { chatDraft, setChatDraft } = useChatDraft()
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
   const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
@@ -411,7 +430,7 @@ function ChatComposer({
             onFocusInput?.()
           }}
           onBlur={() => setFocused(false)}
-          className={`ds-chat-textarea ds-cc-input${expanded ? ' is-expanded' : ''}`}
+          className={`ds-chat-textarea ds-cc-input resize-none${expanded ? ' is-expanded' : ''}`}
         />
 
         <div className="ds-cc-trailing">
@@ -511,8 +530,10 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
     loadEarlierMessages,
     chatLoading,
   } = useChatMessages()
-  const { chatActive, sendChatMessage, reportContent, apps, selectApp, startNewApp, showToast } =
-    useWorkspace()
+  const { chatActive, apps } = useWorkspaceApps()
+  const { sendChatMessage, reportContent, selectApp, startNewApp, showToast } =
+    useWorkspaceActions()
+  const appMatchers = useMemo(() => compileAppMatchers(apps), [apps])
   const listRef = useRef<VirtualListHandle>(null)
   const [showScrollBottom, setShowScrollBottom] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -694,7 +715,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
         )
       }
 
-      const mentionedApp = matchBuildResultApp(msg, apps)
+      const mentionedApp = matchBuildResultApp(msg, appMatchers)
       const workedSec = workedSecondsById.get(msg.id)
       const useContextMenu =
         (platform === 'ios' || platform === 'android' || platform === 'macos') && !msg.working
@@ -809,7 +830,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
       )
     },
     [
-      apps,
+      appMatchers,
       compact,
       copiedId,
       handleContinueAfterGate,

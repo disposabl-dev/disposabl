@@ -169,7 +169,7 @@ export function NewAppSheet() {
                           }
                         : undefined
                     }
-                    className="ds-new-app-textarea"
+                    className="ds-new-app-textarea resize-none"
                   />
 
                   <div className="ds-row-between">

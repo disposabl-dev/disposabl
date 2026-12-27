@@ -1,15 +1,25 @@
 import '../theme.css'
-import { platform, Slot, Tabs, useCommand, usePathname, useRouter, useSystemScheme } from 'one'
+import {
+  loadWithRetry,
+  platform,
+  Slot,
+  Tabs,
+  useCommand,
+  usePathname,
+  useRouter,
+  useSystemScheme,
+} from 'one'
 import { SafeArea, Scroll, Sheet } from 'one/ui'
 import {
+  Component,
   createContext,
   lazy,
   Suspense,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useState,
+  type ComponentProps,
+  type ComponentType,
   type ReactNode,
 } from 'react'
 import type { AppItem, TabId } from '../../lib/types'
@@ -18,21 +28,12 @@ import { extractAppIdFromPath } from '../../lib/urlSync'
 import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
-import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
-import { NewAppSheet } from '../apps/NewAppSheet'
-import { ShareAppModal } from '../apps/ShareAppModal'
-import { SharedAppPage } from '../apps/SharedAppView'
 import { DisposablLoader } from '../design/Brand'
 import { PublicPageShell } from '../home/PublicPageShell'
-import { DomainsModal } from '../domains/DomainsModal'
-import { AccountConnectionsModal } from '../settings/AccountConnectionsModal'
-import { AppSettingsModal } from '../settings/AppSettingsModal'
-import { SettingsView } from '../settings/SettingsView'
 import { Glyph } from '../design/Icons'
 import { DuoContainer } from '../duo/DuoContainer'
 import { DuoRootProvider } from '../duo/DuoRootProvider'
 import { useDuoLayout, useWidthAtLeast, type DuoLayoutState } from '../duo/useDuoLayout'
-import { WorkspaceRightPanel } from '../duo/WorkspaceRightPanel'
 import { GUIDE_STORIES } from '../guides/catalog'
 import { LandingPage } from '../home/LandingPage'
 import { getAndroidTabBarColors } from './androidTabBar'
@@ -43,15 +44,111 @@ import {
   TopChromeBar,
   WebFlushTabBar,
 } from './NavChrome'
-import { PlansModal } from './PlansModal'
-import { WorkspaceProvider, useWorkspace } from './WorkspaceContext'
+import {
+  WorkspaceProvider,
+  useWorkspaceActions,
+  useWorkspaceApps,
+  useWorkspaceBilling,
+  useWorkspaceToast,
+  useWorkspaceUI,
+} from './WorkspaceContext'
 
-const LazyStoryPlayer = lazy(() =>
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function recoverableLazy<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  const make = () =>
+    lazy(
+      () =>
+        loadWithRetry(load).catch((err) => {
+          Comp = make()
+          throw err
+        }) as Promise<{ default: T }>,
+    )
+  let Comp = make()
+  return function LazyView(props: ComponentProps<T>) {
+    const Current = Comp
+    return <Current {...props} />
+  }
+}
+
+const LazyStoryPlayer = recoverableLazy(() =>
   import('../guides/StoryPlayer').then((m) => ({ default: m.StoryPlayer })),
 )
-const LazyNearbyInstallModal = lazy(() =>
+const LazyNearbyInstallModal = recoverableLazy(() =>
   import('../apps/NearbyInstallModal').then((m) => ({ default: m.NearbyInstallModal })),
 )
+const LazyIosInstallModal = recoverableLazy(() =>
+  import('../apps/InstallModals').then((m) => ({ default: m.IosInstallModal })),
+)
+const LazyAndroidInstallModal = recoverableLazy(() =>
+  import('../apps/InstallModals').then((m) => ({ default: m.AndroidInstallModal })),
+)
+const LazyNewAppSheet = recoverableLazy(() =>
+  import('../apps/NewAppSheet').then((m) => ({ default: m.NewAppSheet })),
+)
+const LazyShareAppModal = recoverableLazy(() =>
+  import('../apps/ShareAppModal').then((m) => ({ default: m.ShareAppModal })),
+)
+const LazySharedAppPage = recoverableLazy(() =>
+  import('../apps/SharedAppView').then((m) => ({ default: m.SharedAppPage })),
+)
+const LazyDomainsModal = recoverableLazy(() =>
+  import('../domains/DomainsModal').then((m) => ({ default: m.DomainsModal })),
+)
+const LazyAccountConnectionsModal = recoverableLazy(() =>
+  import('../settings/AccountConnectionsModal').then((m) => ({
+    default: m.AccountConnectionsModal,
+  })),
+)
+const LazyAppSettingsModal = recoverableLazy(() =>
+  import('../settings/AppSettingsModal').then((m) => ({ default: m.AppSettingsModal })),
+)
+const LazySettingsView = recoverableLazy(() =>
+  import('../settings/SettingsView').then((m) => ({ default: m.SettingsView })),
+)
+const LazyWorkspaceRightPanel = recoverableLazy(() =>
+  import('../duo/WorkspaceRightPanel').then((m) => ({ default: m.WorkspaceRightPanel })),
+)
+const LazyPlansModal = recoverableLazy(() =>
+  import('./PlansModal').then((m) => ({ default: m.PlansModal })),
+)
+
+class LazySlot extends Component<
+  { fallback?: ReactNode; onErrorDismiss?: () => void; children: ReactNode },
+  { failed: boolean; attempt: number }
+> {
+  state = { failed: false, attempt: 0 }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch() {
+    this.props.onErrorDismiss?.()
+  }
+  render() {
+    if (this.state.failed) {
+      if (this.props.onErrorDismiss) return null
+      return (
+        <div
+          role="alert"
+          className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-ds-ink-secondary"
+        >
+          <span>Could not load view.</span>
+          <button
+            type="button"
+            className="min-h-11 rounded-lg border border-ds-border-strong bg-ds-surface px-4 text-sm font-medium text-ds-ink cursor-pointer"
+            onClick={() => this.setState((s) => ({ failed: false, attempt: s.attempt + 1 }))}
+          >
+            Retry
+          </button>
+        </div>
+      )
+    }
+    return (
+      <Suspense key={this.state.attempt} fallback={this.props.fallback ?? null}>
+        {this.props.children}
+      </Suspense>
+    )
+  }
+}
 
 const DuoStateContext = createContext<DuoLayoutState | null>(null)
 
@@ -111,33 +208,78 @@ function GuidesTabIcon({ color, size = 22, focused }: IconProps) {
   )
 }
 
+function ToastViewport() {
+  const { toast } = useWorkspaceToast()
+  if (!toast) return null
+  return (
+    <div className="ds-toast-viewport" role="status" aria-live="polite">
+      <div className="ds-toast-item">
+        {toast.tone === 'success' ? (
+          <Glyph name="check" size={14} color="var(--ds-emerald)" />
+        ) : toast.tone === 'error' ? (
+          <Glyph name="alert" size={14} color="var(--ds-error)" />
+        ) : null}
+        <span>{toast.text}</span>
+      </div>
+    </div>
+  )
+}
+
+function ShareAppModalHost({
+  app,
+  onClose,
+  onErrorDismiss,
+}: {
+  app: AppItem
+  onClose: () => void
+  onErrorDismiss: () => void
+}) {
+  const { apps } = useWorkspaceApps()
+  const liveShareApp = apps.find((a) => a._id === app._id) ?? app
+  return (
+    <LazySlot onErrorDismiss={onErrorDismiss}>
+      <LazyShareAppModal
+        open
+        onOpenChange={(open) => {
+          if (!open) onClose()
+        }}
+        app={liveShareApp}
+      />
+    </LazySlot>
+  )
+}
+
 function SharedOverlays() {
   const {
-    apps,
     activeStoryId,
     newAppSheetOpen,
     plansModalOpen,
     installSheet,
-    closeInstallSheet,
     domainsSheet,
-    closeDomainsSheet,
     appSettingsSheet,
-    closeAppSettingsSheet,
     shareSheet,
-    closeShareSheet,
     connectionsModal,
-    closeConnectionsModal,
     nearbySheet,
+    previewSheetOpen,
+  } = useWorkspaceUI()
+  const {
+    openStory,
+    setNewAppSheetOpen,
+    setPlansModalOpen,
+    closeInstallSheet,
+    closeDomainsSheet,
+    closeAppSettingsSheet,
+    closeShareSheet,
+    closeConnectionsModal,
     openNearbySheet,
     closeNearbySheet,
-    previewSheetOpen,
     setPreviewSheetOpen,
-    toast,
-  } = useWorkspace()
-
-  const liveShareApp = shareSheet
-    ? (apps.find((a) => a._id === shareSheet.app._id) ?? shareSheet.app)
-    : null
+    showToast,
+  } = useWorkspaceActions()
+  const failOverlay = (close: () => void) => () => {
+    close()
+    showToast('Could not load view. Please try again.', 'error')
+  }
 
   const handleOpenNearbyFromInstall = () => {
     if (!installSheet) return
@@ -157,41 +299,55 @@ function SharedOverlays() {
   return (
     <>
       {activeStoryId ? (
-        <Suspense fallback={null}>
+        <LazySlot onErrorDismiss={failOverlay(() => openStory(null))}>
           <LazyStoryPlayer />
-        </Suspense>
+        </LazySlot>
       ) : null}
-      {newAppSheetOpen ? <NewAppSheet /> : null}
-      {plansModalOpen ? <PlansModal /> : null}
+
+      {newAppSheetOpen ? (
+        <LazySlot onErrorDismiss={failOverlay(() => setNewAppSheetOpen(false))}>
+          <LazyNewAppSheet />
+        </LazySlot>
+      ) : null}
+
+      {plansModalOpen ? (
+        <LazySlot onErrorDismiss={failOverlay(() => setPlansModalOpen(false))}>
+          <LazyPlansModal />
+        </LazySlot>
+      ) : null}
 
       {installSheet?.platform === 'ios' ? (
-        <IosInstallModal
-          open
-          onOpenChange={(open) => {
-            if (!open) closeInstallSheet()
-          }}
-          app={installSheet.app}
-          downloadUrl={installSheet.downloadUrl}
-          previewMode={installSheet.preview}
-          onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
-        />
+        <LazySlot onErrorDismiss={failOverlay(closeInstallSheet)}>
+          <LazyIosInstallModal
+            open
+            onOpenChange={(open) => {
+              if (!open) closeInstallSheet()
+            }}
+            app={installSheet.app}
+            downloadUrl={installSheet.downloadUrl}
+            previewMode={installSheet.preview}
+            onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
+          />
+        </LazySlot>
       ) : null}
 
       {installSheet?.platform === 'android' ? (
-        <AndroidInstallModal
-          open
-          onOpenChange={(open) => {
-            if (!open) closeInstallSheet()
-          }}
-          app={installSheet.app}
-          downloadUrl={installSheet.downloadUrl}
-          previewMode={installSheet.preview}
-          onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
-        />
+        <LazySlot onErrorDismiss={failOverlay(closeInstallSheet)}>
+          <LazyAndroidInstallModal
+            open
+            onOpenChange={(open) => {
+              if (!open) closeInstallSheet()
+            }}
+            app={installSheet.app}
+            downloadUrl={installSheet.downloadUrl}
+            previewMode={installSheet.preview}
+            onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
+          />
+        </LazySlot>
       ) : null}
 
       {platform === 'macos' && nearbySheet ? (
-        <Suspense fallback={null}>
+        <LazySlot onErrorDismiss={failOverlay(closeNearbySheet)}>
           <LazyNearbyInstallModal
             open
             onOpenChange={(open) => {
@@ -203,47 +359,51 @@ function SharedOverlays() {
             androidUrl={nearbySheet.androidUrl}
             initialPlatform={nearbySheet.platform}
           />
-        </Suspense>
+        </LazySlot>
       ) : null}
 
       {domainsSheet ? (
-        <DomainsModal
-          open
-          onOpenChange={(open) => {
-            if (!open) closeDomainsSheet()
-          }}
-          app={domainsSheet.app}
-        />
+        <LazySlot onErrorDismiss={failOverlay(closeDomainsSheet)}>
+          <LazyDomainsModal
+            open
+            onOpenChange={(open) => {
+              if (!open) closeDomainsSheet()
+            }}
+            app={domainsSheet.app}
+          />
+        </LazySlot>
       ) : null}
 
       {appSettingsSheet ? (
-        <AppSettingsModal
-          open
-          onOpenChange={(open) => {
-            if (!open) closeAppSettingsSheet()
-          }}
-          app={appSettingsSheet.app}
-        />
+        <LazySlot onErrorDismiss={failOverlay(closeAppSettingsSheet)}>
+          <LazyAppSettingsModal
+            open
+            onOpenChange={(open) => {
+              if (!open) closeAppSettingsSheet()
+            }}
+            app={appSettingsSheet.app}
+          />
+        </LazySlot>
       ) : null}
 
-      {liveShareApp ? (
-        <ShareAppModal
-          open
-          onOpenChange={(open) => {
-            if (!open) closeShareSheet()
-          }}
-          app={liveShareApp}
+      {shareSheet ? (
+        <ShareAppModalHost
+          app={shareSheet.app}
+          onClose={closeShareSheet}
+          onErrorDismiss={failOverlay(closeShareSheet)}
         />
       ) : null}
 
       {connectionsModal.open ? (
-        <AccountConnectionsModal
-          open
-          initialSection={connectionsModal.section}
-          onOpenChange={(open) => {
-            if (!open) closeConnectionsModal()
-          }}
-        />
+        <LazySlot onErrorDismiss={failOverlay(closeConnectionsModal)}>
+          <LazyAccountConnectionsModal
+            open
+            initialSection={connectionsModal.section}
+            onOpenChange={(open) => {
+              if (!open) closeConnectionsModal()
+            }}
+          />
+        </LazySlot>
       ) : null}
 
       {previewSheetOpen ? (
@@ -266,31 +426,29 @@ function SharedOverlays() {
                   boxSizing: 'border-box',
                 }}
               >
-                <WorkspaceRightPanel onClose={() => setPreviewSheetOpen(false)} compact />
+                <LazySlot
+                  fallback={
+                    <div className="flex flex-1 items-center justify-center p-6">
+                      <DisposablLoader label="Loading preview" />
+                    </div>
+                  }
+                >
+                  <LazyWorkspaceRightPanel onClose={() => setPreviewSheetOpen(false)} compact />
+                </LazySlot>
               </SafeArea.View>
             </Sheet.Popup>
           </Sheet.Viewport>
         </Sheet.Root>
       ) : null}
 
-      {toast ? (
-        <div className="ds-toast-viewport" role="status" aria-live="polite">
-          <div className="ds-toast-item">
-            {toast.tone === 'success' ? (
-              <Glyph name="check" size={14} color="var(--ds-emerald)" />
-            ) : toast.tone === 'error' ? (
-              <Glyph name="alert" size={14} color="var(--ds-error)" />
-            ) : null}
-            <span>{toast.text}</span>
-          </div>
-        </div>
-      ) : null}
+      <ToastViewport />
     </>
   )
 }
 
 function NativeTabsBody() {
-  const { chatActive, activeTab, selectApp } = useWorkspace()
+  const { activeTab } = useWorkspaceUI()
+  const { selectApp } = useWorkspaceActions()
   const { value: scheme } = useAppScheme()
   const systemScheme = useSystemScheme()
   const isIos = platform === 'ios'
@@ -354,7 +512,8 @@ function NativeTabsBody() {
 }
 
 function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }) {
-  const { setActiveTab, startNewApp, focusAppsSearch, onOpenSettings } = useWorkspace()
+  const { setActiveTab, startNewApp, focusAppsSearch } = useWorkspaceActions()
+  const { onOpenSettings } = useWorkspaceUI()
   useCommand('app.new', startNewApp)
   useCommand('view.split', onToggleSplit)
   useCommand('nav.chat', () => setActiveTab('chat'))
@@ -371,26 +530,23 @@ function DesktopSidebarBody() {
   const pathname = usePathname()
   const {
     activeTab,
-    selectedAppSlug,
-    selectApp,
-    appSection,
-    openAppSection,
-    apps,
-    isDemo,
-    connections,
     watchedGuides,
-    isAuthenticated,
-    authLoading,
     demoWorkspaceOpen,
     webLandingOpen,
+    onOpenLogin,
+    settingsPageOpen,
+  } = useWorkspaceUI()
+  const { selectedAppSlug, appSection, apps, isDemo } = useWorkspaceApps()
+  const { connections, isAuthenticated, authLoading } = useWorkspaceBilling()
+  const {
+    selectApp,
+    openAppSection,
     setWebLandingOpen,
     setActiveTab,
     sendChatMessage,
     generateUploadUrl,
     setChatDraft,
-    onOpenLogin,
-    settingsPageOpen,
-  } = useWorkspace()
+  } = useWorkspaceActions()
   const isWide = useWidthAtLeast(768)
   const useSidebar = platform === 'macos' || isWide
 
@@ -422,16 +578,21 @@ function DesktopSidebarBody() {
     !webLandingOpen &&
     routeAppId
   ) {
+    const sharedLoadingFallback = (
+      <PublicPageShell activePage="showcase">
+        <div className="ds-shared-state">
+          <DisposablLoader label="Loading app" />
+        </div>
+      </PublicPageShell>
+    )
     return (
       <>
         {authLoading ? (
-          <PublicPageShell activePage="showcase">
-            <div className="ds-shared-state">
-              <DisposablLoader label="Loading app" />
-            </div>
-          </PublicPageShell>
+          sharedLoadingFallback
         ) : (
-          <SharedAppPage appId={routeAppId} />
+          <LazySlot fallback={sharedLoadingFallback}>
+            <LazySharedAppPage appId={routeAppId} />
+          </LazySlot>
         )}
         <SharedOverlays />
       </>
@@ -502,15 +663,22 @@ function DesktopSidebarBody() {
             unreadGuidesCount={unreadGuidesCount}
           />
           <div
-            className="ds-main-column"
-            style={
-              fixedStage ? { height: '100vh', maxHeight: '100vh', overflow: 'hidden' } : undefined
+            className={
+              fixedStage ? 'ds-main-column h-dvh max-h-dvh overflow-hidden' : 'ds-main-column'
             }
           >
             {!duo.isSplit && !showDetailBack ? <DesktopTopBar title={topTitle} /> : null}
             {settingsPageOpen ? (
               <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
-                <SettingsView embeddedPage />
+                <LazySlot
+                  fallback={
+                    <div className="flex flex-1 items-center justify-center p-6">
+                      <DisposablLoader label="Loading settings" />
+                    </div>
+                  }
+                >
+                  <LazySettingsView embeddedPage />
+                </LazySlot>
               </Scroll>
             ) : (
               <DuoContainer
@@ -579,10 +747,18 @@ function DesktopSidebarBody() {
                 }
                 secondary={
                   duo.isSplit ? (
-                    <WorkspaceRightPanel
-                      onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
-                      compact={duo.posture === 'duo-tabletop'}
-                    />
+                    <LazySlot
+                      fallback={
+                        <div className="flex flex-1 items-center justify-center p-6">
+                          <DisposablLoader label="Loading preview" />
+                        </div>
+                      }
+                    >
+                      <LazyWorkspaceRightPanel
+                        onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
+                        compact={duo.posture === 'duo-tabletop'}
+                      />
+                    </LazySlot>
                   ) : null
                 }
               />
@@ -633,7 +809,19 @@ function DesktopSidebarBody() {
             overflow: !isSettingsActive && activeTab === 'chat' ? 'hidden' : 'auto',
           }}
         >
-          {settingsPageOpen && pathname !== '/settings' ? <SettingsView embeddedPage /> : <Slot />}
+          {settingsPageOpen && pathname !== '/settings' ? (
+            <LazySlot
+              fallback={
+                <div className="flex flex-1 items-center justify-center p-6">
+                  <DisposablLoader label="Loading settings" />
+                </div>
+              }
+            >
+              <LazySettingsView embeddedPage />
+            </LazySlot>
+          ) : (
+            <Slot />
+          )}
         </div>
         <WebFlushTabBar unreadGuidesCount={unreadGuidesCount} />
       </div>
@@ -750,8 +938,9 @@ export function DesktopSidebarLayoutShell(props: {
  */
 export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) {
   const duo = useDuoState()
-  const { activeTab, isDemo, selectedAppSlug, selectApp, appSection, openAppSection, apps } =
-    useWorkspace()
+  const { activeTab } = useWorkspaceUI()
+  const { isDemo, selectedAppSlug, appSection, apps } = useWorkspaceApps()
+  const { selectApp, openAppSection } = useWorkspaceActions()
   const isNativeTabs = platform === 'ios' || platform === 'android'
 
   const screenNode =
@@ -851,11 +1040,19 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
         fullHeight
         primary={primaryPane}
         secondary={
-          <WorkspaceRightPanel
-            onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
-            compact={duo.posture === 'duo-tabletop'}
-            safeTop={duo.posture !== 'duo-book' || platform === 'android'}
-          />
+          <LazySlot
+            fallback={
+              <div className="flex flex-1 items-center justify-center p-6">
+                <DisposablLoader label="Loading preview" />
+              </div>
+            }
+          >
+            <LazyWorkspaceRightPanel
+              onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
+              compact={duo.posture === 'duo-tabletop'}
+              safeTop={duo.posture !== 'duo-book' || platform === 'android'}
+            />
+          </LazySlot>
         }
       />
     )

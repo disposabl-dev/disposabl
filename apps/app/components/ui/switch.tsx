@@ -25,7 +25,7 @@ export function Switch({ className, children, ...props }: SwitchProps) {
       {...props}
     >
       {children ?? (
-        <OneSwitch.Thumb className="pointer-events-none block h-5 w-5 rounded-full bg-background shadow-sm transition-transform data-[checked]:translate-x-5 [[dir=rtl]_&]:data-[checked]:-translate-x-5 motion-reduce:transition-none" />
+        <OneSwitch.Thumb className="pointer-events-none block h-5 w-5 rounded-full bg-background shadow-sm transition-transform data-[checked]:translate-x-[calc(var(--dir,1)*1.25rem)] motion-reduce:transition-none" />
       )}
     </OneSwitch.Root>
   )

@@ -537,7 +537,7 @@ function AppSettingsContent({
                       ) : null}
                     </div>
                     <textarea
-                      className="ds-settings-textarea ds-mono"
+                      className="ds-settings-textarea ds-mono resize-none"
                       rows={2}
                       placeholder="Paste client_secret_*.json to auto-fill"
                       value={googleJson}
