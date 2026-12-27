@@ -441,9 +441,7 @@ async function enableProviders(ctx: ActionCtx, { userId, appId, manifestPlatform
       ...(automatic ? { snapshotPlatforms: data.app.platforms } : {}),
     });
     if (jobs.length) {
-      const startedSet = new Set(start.map((s) => s.provider));
-      const needsFreshContext = jobs.some((job) => !startedSet.has(job.provider));
-      const live = needsFreshContext ? await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId }) : data;
+      const live = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
       if (live && live.app.state.kind !== "deleting") {
         await Promise.all(jobs.map((job) => executeProvision(ctx, { userId, app: live.app, account: live.account, appConn: live.appConn, hasCustomGoogleServices: live.hasCustomGoogleServices, ...job })));
       }
