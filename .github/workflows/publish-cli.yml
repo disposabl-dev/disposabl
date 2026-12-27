@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           published=$(npm view @disposabl/cli@latest --prefer-online --json 2>/dev/null || true)
-          version=$(printf '%s' "$published" | node ../../node_modules/@disposabl/kit/scripts/semver.mjs --allow-unrelated --paths :(top)packages/cli :(top)packages/backend/platforms.generated.json)
+          version=$(printf '%s' "$published" | node ../../node_modules/@disposabl/kit/scripts/semver.mjs --allow-unrelated --paths ':(top)packages/cli' ':(top)packages/backend/platforms.generated.json')
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Pack the CLI
         id: pack
@@ -73,10 +73,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/cli-smoke"
+          rm -rf "$RUNNER_TEMP/cli-smoke" "$RUNNER_TEMP/cli-smoke-cwd"
+          mkdir -p "$RUNNER_TEMP/cli-smoke" "$RUNNER_TEMP/cli-smoke-cwd"
           tar -xzf "$RUNNER_TEMP"/disposabl-cli-*.tgz -C "$RUNNER_TEMP/cli-smoke"
-          node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --version
-          node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --help
+          (
+            cd "$RUNNER_TEMP/cli-smoke-cwd"
+            node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --version </dev/null
+            node "$RUNNER_TEMP/cli-smoke/package/dist/index.mjs" --help </dev/null
+          )
+          test -z "$(ls -A "$RUNNER_TEMP/cli-smoke-cwd")"
 
   publish:
     needs: package

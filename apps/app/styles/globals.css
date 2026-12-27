@@ -10,7 +10,6 @@
  */
 :root {
   color-scheme: light dark;
-  --dir: 1;
   --app-logo-dark-filter: none;
 
   /* Typography */
@@ -261,6 +260,7 @@
 
 @layer base {
   html {
+    --dir: 1;
     margin: 0;
     padding: 0;
     background-color: var(--background);

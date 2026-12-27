@@ -1,16 +1,17 @@
 #!/usr/bin/env node
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCliMain } from "@disposabl/kit/cli";
+import { extractGlobalFlags, loadManifest, maybeSelfUpdate, runCli } from "@disposabl/kit/cli";
 import { runAuthSetupCommand } from "./auth-setup.mjs";
 import { runCanvasCommand } from "./canvas.mjs";
 import { runNotificationsCommand } from "./notifications.mjs";
 
-const selfDir = dirname(fileURLToPath(import.meta.url));
-const pkgRoot = existsSync(join(selfDir, "package.json")) ? selfDir : resolve(selfDir, "..");
+const entryPath = fileURLToPath(import.meta.url);
+const selfDir = dirname(entryPath);
+const pkgDir = existsSync(join(selfDir, "package.json")) ? selfDir : resolve(selfDir, "..");
 
-await runCliMain(join(pkgRoot, "package.json"), {
+const cliOptions = {
   passwordAuth: "email",
   commands: {
     auth: {
@@ -38,4 +39,19 @@ await runCliMain(join(pkgRoot, "package.json"), {
         runNotificationsCommand({ bin, tail, showHelp, callApi, output }),
     },
   },
-});
+};
+
+try {
+  const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
+  const manifest = loadManifest(pkgDir);
+  const argv = process.argv.slice(2);
+  const flags = extractGlobalFlags(argv);
+  if (!flags.version && !flags.help && flags.rest[0] !== "update" && flags.rest[0] !== "help") {
+    const update = await maybeSelfUpdate({ pkg, pkgDir, entryPath, bin: manifest.bin, argv, flags });
+    if (update.updated) process.exit(update.exitCode ?? 0);
+  }
+  await runCli({ manifest, pkg, pkgDir, entryPath, argv, ...cliOptions });
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exitCode = 1;
+}

@@ -30,11 +30,11 @@
     "@disposabl/kit": "^1.19.0"
   },
   "scripts": {
-    "build": "bun build index.mjs --target node --format esm --outfile dist/index.mjs && chmod +x dist/index.mjs",
+    "build": "bun build.mjs",
     "prepack": "bun run build && node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.copyFileSync('../backend/platforms.generated.json','platforms.generated.json')\"",
     "postpack": "node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.rmSync('platforms.generated.json',{force:true})\"",
     "dev": "bun run build && bun -e \"import { runCliDev } from '@disposabl/kit/cli/dev'; runCliDev(process.cwd());\"",
-    "check": "node --check index.mjs auth-setup.mjs canvas.mjs notifications.mjs",
-    "lint": "node --check index.mjs auth-setup.mjs canvas.mjs notifications.mjs"
+    "check": "node --check build.mjs index.mjs auth-setup.mjs canvas.mjs notifications.mjs",
+    "lint": "node --check build.mjs index.mjs auth-setup.mjs canvas.mjs notifications.mjs"
   }
 }
