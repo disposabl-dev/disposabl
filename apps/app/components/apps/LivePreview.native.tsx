@@ -154,7 +154,7 @@ export function LivePreview({
               border: edgeToEdge ? 'none' : '1px solid var(--ds-border-strong)',
             }}
           >
-            <DemoAppCanvas app={app} url={url} compact={compact || isMobilePreset} />
+            <DemoAppCanvas app={app} url={safeUrl} compact={compact || isMobilePreset} />
           </div>
         )}
       </div>

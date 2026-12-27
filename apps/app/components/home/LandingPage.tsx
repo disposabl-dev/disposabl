@@ -156,7 +156,7 @@ export function LandingPage({
             </div>
           ) : null}
           <textarea
-            className="w-full min-h-16 max-h-[180px] border-0 outline-none focus:outline-none focus-visible:outline-none bg-transparent text-ds-ink text-base leading-normal font-sans placeholder:text-ds-ink-muted"
+            className="w-full min-h-16 max-h-[180px] resize-none border-0 outline-none focus:outline-none focus-visible:outline-none bg-transparent text-ds-ink text-base leading-normal font-sans placeholder:text-ds-ink-muted"
             aria-label="Describe what you want to build"
             placeholder={
               voice.phase === 'listening' ? 'Listening…' : 'Describe what you want to build'

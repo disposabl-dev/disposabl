@@ -13,7 +13,7 @@ export const PUB_H1_CLASS =
 export const PUB_SUBTITLE_CLASS =
   'm-0 text-[clamp(16px,1.9vw,18px)] leading-[1.55] font-normal text-ds-ink-secondary max-w-[48ch] text-balance'
 export const PUB_ACCENT_CTA_CLASS =
-  'inline-flex flex-row items-center justify-center gap-2 min-h-11 px-5 rounded-[10px] border-0 bg-ds-accent text-ds-accent-ink font-sans text-[15px] font-medium no-underline whitespace-nowrap cursor-pointer transition-transform duration-[140ms] ease-ds hover:bg-ds-accent-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+  'inline-flex flex-row items-center justify-center gap-2 min-h-11 px-5 rounded-[10px] border-0 bg-ds-accent text-ds-accent-ink font-sans text-[15px] font-medium no-underline whitespace-nowrap cursor-pointer transition-colors duration-[140ms] ease-ds hover:bg-ds-accent-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 export const PUB_SECONDARY_CTA_CLASS =
   'inline-flex flex-row items-center justify-center gap-2 min-h-11 px-5 rounded-[10px] border border-ds-border-strong bg-transparent text-ds-ink font-sans text-[15px] font-medium no-underline whitespace-nowrap cursor-pointer transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 export const PUB_NAV_LINK_CLASS =
