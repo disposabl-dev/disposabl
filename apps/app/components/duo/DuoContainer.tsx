@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { readStorage, writeStorage } from '../../lib/native'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import type { DuoLayoutState } from './useDuoLayout'
 
 const SPLIT_KEY = 'disposabl.split.leftWidth'

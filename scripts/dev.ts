@@ -3,10 +3,13 @@ import "../disposabl.json";
 
 // Trigger a throttled (every 6h), non-blocking background One CLI upgrade check.
 try {
-  const bg = Bun.spawn([process.execPath, `${import.meta.dir}/install-one.ts`, "--background"], {
-    stdio: ["ignore", "ignore", "ignore"],
-    detached: true,
-  });
+  const bg = Bun.spawn(
+    [`${import.meta.dir}/../node_modules/.bin/disposabl-kit`, "install-one", "--background"],
+    {
+      stdio: ["ignore", "ignore", "ignore"],
+      detached: true,
+    },
+  );
   bg.unref();
 } catch {
   // Ignore best-effort upgrade check errors.

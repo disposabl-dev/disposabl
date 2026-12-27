@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCanvasCommand, validateSlotSelector } from '../packages/cli/canvas.mjs'
-import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '../packages/cli/commands.mjs'
+import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
 import { resolveSlotSelection, SLOTS, validateSimArgs } from '../scripts/disposabl-canvas'
 
 const makeJwt = (exp: number) =>

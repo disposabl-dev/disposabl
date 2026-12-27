@@ -1,5 +1,5 @@
 import type { AppItem } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablLoader } from '../design/Brand'
 import { DemoAppCanvas } from './DemoAppCanvas'
 import type { PreviewAppearance, PreviewViewportPreset } from './previewAnnotation'

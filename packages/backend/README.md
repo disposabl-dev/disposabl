@@ -294,7 +294,7 @@ The current PR pipeline builds web only. macOS uses a native DMG and Sparkle.
 
 Set `B2_BUCKET`, `B2_ENDPOINT`, `B2_ACCESS_KEY_ID` and `B2_SECRET_ACCESS_KEY`
 on the same Disposabl backend. Use a private bucket and its regional HTTPS
-S3 endpoint. The [native upload script](../../.github/scripts/upload-native.mjs)
+S3 endpoint. The native upload command (`disposabl-kit upload-native`)
 uses the Disposabl backend that owns the deployment records. Generated apps
 need no upload URL, storage credentials or extra repository variables.
 

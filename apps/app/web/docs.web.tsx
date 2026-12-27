@@ -1,7 +1,7 @@
-import { DocsPage } from '@disposabl/kit/client/docs'
+import { DocsRoute } from '@disposabl/kit/client/content/DocsRoute'
 import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
 import { collectDocs, resolveDocByPath } from '@disposabl/kit/scripts/docs-build'
-import { Head, useLoader, watchFile, type LoaderProps } from 'one'
+import { useLoader, watchFile, type LoaderProps } from 'one'
 import { renderMarkdown } from 'one/markdown'
 import { version as kitVersion } from '../../../node_modules/@disposabl/kit/package.json'
 import { DisposablMark } from '../components/design/Brand'
@@ -51,24 +51,8 @@ export async function loader({ path }: LoaderProps) {
   }
 }
 
-export default function DocsRoute() {
-  const { site, page, searchIndex } = useLoader(loader)
-  const title = `${page.title} · Docs · ${project.name}`
-  const description = page.description || `${page.title} documentation for ${project.name}.`
+export default function Route() {
   return (
-    <>
-      <Head>
-        <title>{title}</title>
-        <meta name="description" content={description} />
-        <link rel="alternate" type="text/markdown" href={page.mdHref} />
-        <link rel="alternate" type="text/plain" href="/llms.txt" />
-      </Head>
-      <DocsPage
-        site={site}
-        page={page}
-        logo={<DisposablMark size={24} />}
-        initialSearchIndex={searchIndex}
-      />
-    </>
+    <DocsRoute data={useLoader(loader)} appName={project.name} logo={<DisposablMark size={24} />} />
   )
 }

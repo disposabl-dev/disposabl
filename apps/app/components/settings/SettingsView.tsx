@@ -20,7 +20,7 @@ import {
 } from '../shared/AuthProviderEditor'
 import { ActionBtn, SettingRow, SettingSection, useBusyTask } from '../shared/SettingRow'
 import { useWorkspace } from '../shell/WorkspaceContext'
-import { Badge } from '../ui/badge'
+import { Badge } from '@disposabl/kit/client/ui'
 import { ApnsCredentialsForm } from './ApnsCredentialsForm'
 
 export type SettingsFocusSection = 'overview' | 'apple' | 'google' | 'googleCloud' | 'apns'

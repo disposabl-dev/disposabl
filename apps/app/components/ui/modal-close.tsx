@@ -1,4 +1,4 @@
-import { Button } from './button'
+import { Button } from '@disposabl/kit/client/ui'
 
 export function ModalClose({ onClose, label = 'Close' }: { onClose: () => void; label?: string }) {
   return (

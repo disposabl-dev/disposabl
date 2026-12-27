@@ -8,8 +8,7 @@ import type { AppItem } from '../../lib/types'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { SettingGroup, SettingRow } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Badge } from '../ui/badge'
-import { Button } from '../ui/button'
+import { Badge, Button } from '@disposabl/kit/client/ui'
 import { ApnsCredentialsForm } from './ApnsCredentialsForm'
 
 const BADGE = {

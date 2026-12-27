@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { inferAttachmentKind, type PendingAttachment } from '../../lib/attachments'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph } from '../design/Icons'
 
 /**

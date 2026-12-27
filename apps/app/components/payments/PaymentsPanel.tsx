@@ -13,10 +13,7 @@ import { catalog, isSubscription, plans, topups, type Product } from '../../../.
 import { createStore } from '../../generated/store'
 import { useRefreshOnSpend } from '../../lib/workspaceData'
 import { DisposablMark } from '../design/Brand'
-import { Badge } from '../ui/badge'
-import { Button } from '../ui/button'
-import { RollingNumber } from '../ui/rolling-number'
-
+import { Badge, Button, RollingNumber } from '@disposabl/kit/client/ui'
 export { usePaymentsSession, usePaymentStatus }
 
 export const disposablStore = createStore(catalog)

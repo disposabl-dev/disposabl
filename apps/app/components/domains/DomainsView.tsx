@@ -8,7 +8,7 @@ import {
   type DomainSearchResponse,
 } from '../../lib/domainsData'
 import { settingsErrorMessage } from '../../lib/settingsData'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { Glyph } from '../design/Icons'
 
 type Actions = {

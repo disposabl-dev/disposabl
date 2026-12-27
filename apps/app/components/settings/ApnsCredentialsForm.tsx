@@ -4,11 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { hapticNotification, hapticSelection } from '../../lib/native'
 import { extractAppleKeyIdFromFilename, settingsErrorMessage } from '../../lib/settingsData'
-import { Button } from '../ui/button'
-import { Input } from '../ui/input'
+import { Button, Input, Textarea } from '@disposabl/kit/client/ui'
 import { Segmented } from '../ui/segmented'
-import { Textarea } from '../ui/textarea'
-
 export type SavedApnsSummary = {
   teamId: string
   production?: { keyId: string }
@@ -199,7 +196,7 @@ export function ApnsCredentialsForm({
           ) : null}
         </div>
         <Textarea
-          className="min-h-20 font-mono text-xs"
+          className="min-h-20 resize-none font-mono text-xs"
           placeholder="-----BEGIN PRIVATE KEY-----"
           value={pem}
           onValueChange={setPem}

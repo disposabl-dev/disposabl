@@ -6,7 +6,7 @@ import { hapticImpact, hapticSelection, revokePreviewUri } from '../../lib/nativ
 import { STARTER_IDEAS } from '../../lib/starters'
 import type { PlatformKey } from '../../lib/types'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { WorkspaceOfflineError } from '../../lib/workspaceData'
 import { AttachTrigger } from '../chat/AttachTrigger'
 import { DictationButton } from '../chat/DictationControls'

@@ -10,9 +10,8 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '../ui/alert-dialog'
-import { Button } from '../ui/button'
-
+  Button,
+} from '@disposabl/kit/client/ui'
 export function AccountActions({
   api,
   onSignedOut,

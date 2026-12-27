@@ -1,5 +1,5 @@
 import type { DictationPhase } from '../../lib/useDictation'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 

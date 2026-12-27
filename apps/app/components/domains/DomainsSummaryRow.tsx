@@ -7,7 +7,7 @@ import {
   type AppDomainsListPayload,
 } from '../../lib/domainsData'
 import type { AppItem } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph } from '../design/Icons'
 

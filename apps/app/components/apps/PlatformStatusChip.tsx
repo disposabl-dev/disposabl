@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
 import { hapticSelection } from '../../lib/native'
 import type { AppDeployment, PlatformKey } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
 

@@ -31,9 +31,8 @@ import {
   useIsLiveApp,
 } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
-import { Badge } from '../ui/badge'
+import { Badge, Switch } from '@disposabl/kit/client/ui'
 import { Segmented } from '../ui/segmented'
-import { Switch } from '../ui/switch'
 import { AppNotificationsTab } from './AppNotificationsTab'
 
 type Tab = 'secrets' | 'auth' | 'notifications' | 'general'

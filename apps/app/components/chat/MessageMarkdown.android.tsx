@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { isDirectMobileDownloadUrl, sanitizeMobileMarkdownLinks } from '../../lib/appDistribution'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { MaterialSurface } from '../design/MaterialSurface'
 
 function isHttpUrl(url: string): boolean {

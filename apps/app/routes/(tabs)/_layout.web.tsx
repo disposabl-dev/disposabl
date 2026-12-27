@@ -2,7 +2,7 @@ import { useWebAuth } from '@disposabl/kit/client/auth/web'
 import { useConvexAuth } from 'convex/react'
 import { Head, Link } from 'one'
 import { DesktopSidebarLayoutShell } from '../../components/shell/WorkspaceShell'
-import { buttonVariants } from '../../components/ui/button'
+import { buttonVariants } from '@disposabl/kit/client/ui'
 import { authenticationEnabled, project } from '../../lib/features'
 
 const SEO_TITLE = `${project.name} — Describe it. Build it everywhere.`

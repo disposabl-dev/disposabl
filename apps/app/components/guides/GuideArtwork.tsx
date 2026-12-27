@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import type { GuideArtKind } from './catalog'
 
 const T: Record<string, string> = Object.fromEntries(

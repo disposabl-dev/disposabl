@@ -12,7 +12,7 @@ bun create disposabl-app my-app
 
 | Path | Role |
 | --- | --- |
-| [`apps/app`](apps/app) | Unified One app targeting Web, iOS, Android, macOS, and iPhone Duo (Tailwind v4, app-owned `components/ui/*`, Apple StoreKit 2 + Google Play Billing + Autumn Stripe payments, static docs/blog/changelog export, and MCP Apps). |
+| [`apps/app`](apps/app) | Unified One app targeting Web, iOS, Android, macOS, and iPhone Duo (Tailwind v4, `@disposabl/kit/client/ui`, Apple StoreKit 2 + Google Play Billing + Autumn Stripe payments, static docs/blog/changelog export, and MCP Apps). |
 | [`packages/backend`](packages/backend) | Convex backend (`@convex-dev/auth`, `@convex-dev/state-machines`, `@convex-dev/agent`, `@convex-dev/workflow`, `@disposabl/kit`) powering accounts, GitHub/Convex/Apple/Google connections, app provisioning, sandbox agent turns, domains, notifications, billing, and feedback triage. |
 | [`packages/cli`](packages/cli) | `@disposabl/cli` (`disposabl`) — zero-dependency CLI generated from `packages/backend/platforms.generated.json` with built-in `auth`, `canvas`, `notifications`, `keys`, and session commands. |
 | [`docs`](docs) | Public documentation site (`docs/agent` symlinks directly to version-locked `node_modules/@disposabl/kit/docs`). |
@@ -20,7 +20,7 @@ bun create disposabl-app my-app
 
 ## Development
 
-Requires [Bun](https://bun.com) (`1.5.0+`). `bun install` installs workspace dependencies and provisions the `one` CLI into `~/.local/bin` via `scripts/install-one.ts` (ensure `~/.local/bin` is on your `PATH` on fresh setups).
+Requires [Bun](https://bun.com) (`1.5.0+`). `bun install` installs workspace dependencies and provisions the `one` CLI into `~/.local/bin` via `disposabl-kit install-one` (ensure `~/.local/bin` is on your `PATH` on fresh setups).
 
 ```sh
 bun install

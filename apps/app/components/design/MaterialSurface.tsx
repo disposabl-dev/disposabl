@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { cn, type HostProps } from '../../lib/utils'
+import { cn, type HostProps } from '@disposabl/kit/client/ui/utils'
 
 const LEVEL = {
   low: 'bg-secondary',

@@ -2,7 +2,7 @@ import { platform } from 'one'
 import { Glass } from 'one/ui'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useAppScheme } from '../../lib/useScheme'
-import { cn, type HostProps } from '../../lib/utils'
+import { cn, type HostProps } from '@disposabl/kit/client/ui/utils'
 import { MaterialSurface } from './MaterialSurface'
 
 const MARK_D =

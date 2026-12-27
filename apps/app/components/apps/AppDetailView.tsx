@@ -16,21 +16,21 @@ import {
   type PlatformKey,
 } from '../../lib/types'
 import { appShareUrl as buildAppShareUrl } from '../../lib/urlSync'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon, PreviewStatusIcon } from '../design/Icons'
 import { DomainsSummaryRow } from '../domains/DomainsSummaryRow'
 import { ActionBtn, ChipGroup, DeleteAppDialog, IconBtn, useCopyToast } from '../shared/SettingRow'
 import { useWorkspace } from '../shell/WorkspaceContext'
-import { Badge } from '../ui/badge'
 import {
+  Badge,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuItemIcon,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '../ui/dropdown-menu'
+} from '@disposabl/kit/client/ui'
 import { LivePreview } from './LivePreview'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'

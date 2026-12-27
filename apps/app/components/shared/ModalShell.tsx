@@ -1,6 +1,6 @@
 import { Dialog, SafeArea, Scroll } from 'one/ui'
 import type { ReactNode } from 'react'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { ModalClose } from '../ui/modal-close'
 
 const SCROLL = { flex: 1, minHeight: 0 } as const

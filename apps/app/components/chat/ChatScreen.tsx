@@ -23,7 +23,7 @@ import {
   type PlatformKey,
 } from '../../lib/types'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
-import { cn } from '../../lib/utils'
+import { cn } from '@disposabl/kit/client/ui/utils'
 import {
   AppGlyphTile,
   DisposablInlineLoader,

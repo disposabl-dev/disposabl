@@ -1,6 +1,5 @@
+import { cn, ToggleGroup, ToggleGroupItem, type HostProps } from '@disposabl/kit/client/ui'
 import { hapticSelection } from '../../lib/native'
-import { cn, type HostProps } from '../../lib/utils'
-import { ToggleGroup, ToggleGroupItem } from './toggle-group'
 
 export interface SegmentedOption<T extends string = string> {
   value: T

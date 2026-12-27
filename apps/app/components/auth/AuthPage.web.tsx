@@ -20,11 +20,16 @@ import {
 } from 'react'
 import { authenticationEnabled, project } from '../../lib/features'
 import { DisposablMark } from '../design/Brand'
-import { Badge } from '../ui/badge'
-import { buttonVariants } from '../ui/button'
-import { Card } from '../ui/card'
-import { Field, FieldLabel, Form, FormSubmit } from '../ui/field'
-import { Spinner } from '../ui/spinner'
+import {
+  Badge,
+  buttonVariants,
+  Card,
+  Field,
+  FieldLabel,
+  Form,
+  FormSubmit,
+  Spinner,
+} from '@disposabl/kit/client/ui'
 import {
   AccountPanel,
   ConfirmEmailChangeView,
