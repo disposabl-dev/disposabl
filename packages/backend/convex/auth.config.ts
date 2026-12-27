@@ -1,11 +1,14 @@
-import auth from "@disposabl/kit/server/auth/config";
+import { createAuthConfig } from "@disposabl/kit/server/auth/config";
 import type { AuthConfig } from "convex/server";
 import { env } from "./_generated/server";
 import { GITHUB_ACTIONS_ISSUER } from "./constants";
+import { authenticationEnabled } from "./features";
+
+const base = createAuthConfig(authenticationEnabled);
 
 export default {
   providers: [
-    ...auth.providers,
+    ...base.providers,
     {
       type: "customJwt",
       issuer: GITHUB_ACTIONS_ISSUER,

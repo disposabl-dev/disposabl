@@ -2,6 +2,7 @@ import { register as registerAgent } from "@convex-dev/agent/test";
 import { registerAppleOauth } from "@convex-dev/auth/components/apple/test";
 import { registerEmail, registerResendStub, sentEmails, stubEmailSender } from "@convex-dev/auth/components/email/test";
 import { registerGoogleOauth } from "@convex-dev/auth/components/google/test";
+import { registerPassword } from "@convex-dev/auth/components/password/test";
 import { registerUsername } from "@convex-dev/auth/components/username/test";
 import { registerCore, sessionIdentity } from "@convex-dev/auth/test";
 import { register as registerMcp } from "@convex-dev/mcp/test";
@@ -34,6 +35,7 @@ function setupTest() {
   const t = convexTest(schema, modules);
   const fileOwners = new Map<string, string>();
   registerCore(t);
+  registerPassword(t);
   registerEmail(t);
   registerResendStub(t);
   registerGoogleOauth(t);
@@ -188,7 +190,10 @@ describe("auth and security invariants", () => {
 
     expect(await t.query(api.apps.index.getPublic, { appId: privateApp })).toBeNull();
     await owner.mutation(api.apps.index.inviteMember, { appId: privateApp, email: "reader@example.com", role: "read" });
-    expect(await t.query(api.apps.index.getPublic, { appId: privateApp })).toEqual({ kind: "invite_gate", appId: privateApp, name: "vault", visibility: "private" });
+    const gate = await t.query(api.apps.index.getPublic, { appId: privateApp });
+    expect(gate).toEqual({ kind: "invite_gate", appId: privateApp, visibility: "private" });
+    expect("name" in (gate as Record<string, unknown>)).toBe(false);
+    expect("iconUrl" in (gate as Record<string, unknown>)).toBe(false);
     expect(await stranger.query(api.apps.index.getPublic, { appId: privateApp })).toBeNull();
 
     const unlistedView = await t.query(api.apps.index.getPublic, { appId: unlistedApp });
@@ -214,6 +219,10 @@ describe("auth and security invariants", () => {
     const { t } = setupTest();
     const [victimId, otherId] = await t.run(async (ctx) => [await ctx.db.insert("users", {}), await ctx.db.insert("users", {})]);
     const [victim, other] = await Promise.all([signIn(t, victimId), signIn(t, otherId)]);
+    await t.runInComponent("authPassword", async (ctx) => {
+      await ctx.db.insert("passwords", { userId: victimId, passwordHashPHC: "$argon2id$v=19$m=19456,t=2,p=1$v$h" });
+      await ctx.db.insert("passwords", { userId: otherId, passwordHashPHC: "$argon2id$v=19$m=19456,t=2,p=1$o$h" });
+    });
     await t.mutation(components.mcp.grants.createApiKey, { userId: victimId, name: "V", hash: "h-v", resource: `${SITE_URL}/mcp`, scopes: ["apps:read"] });
     await t.mutation(components.mcp.grants.createApiKey, { userId: otherId, name: "O", hash: "h-o", resource: `${SITE_URL}/mcp`, scopes: ["apps:read"] });
     const iconId = await t.run((ctx) => ctx.storage.store(new Blob([PNG_BYTES], { type: "image/png" })));
@@ -232,6 +241,8 @@ describe("auth and security invariants", () => {
     expect(await t.run((ctx) => ctx.db.get("apps", victimApp))).toBeNull();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", iconId))).toBeNull();
     expect(await t.query(components.auth.public.listSessions, { userId: victimId })).toEqual([]);
+    const remainingPasswords = await t.runInComponent("authPassword", (ctx) => ctx.db.query("passwords").collect());
+    expect(remainingPasswords.map((p: { userId: string }) => p.userId)).toEqual([otherId]);
     expect(await t.query(components.mcp.grants.list, { userId: victimId })).toEqual([]);
     await expect(
       t.mutation(internal.connections.internal.saveFlow, { flowId, connection: { convex: { teamId: 1, teamSlug: "acme", accessToken: "sealed" } } }),
@@ -258,6 +269,20 @@ describe("auth and security invariants", () => {
     expect(() => sanitizeSvgIcon('<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>')).toThrow(/cannot contain scripts/i);
     expect(() => sanitizeSvgIcon('<svg viewBox="0 0 10 10" onload="alert(1)"></svg>')).toThrow(/cannot contain scripts/i);
     expect(() => sanitizeSvgIcon('<svg viewBox="0 0 10 10"><image href="https://evil.test/x.png"/></svg>')).toThrow(/cannot contain scripts/i);
+    for (const bad of [
+      '<svg viewBox="0 0 10 10"><use href="#x"/></svg>',
+      '<svg viewBox="0 0 10 10"><animate attributeName="x" from="0" to="1"/></svg>',
+      '<svg viewBox="0 0 10 10"><set attributeName="fill" to="red"/></svg>',
+      '<svg viewBox="0 0 10 10"><foreignObject width="5" height="5"></foreignObject></svg>',
+      '<?xml-stylesheet type="text/xsl" href="e.xsl"?><svg viewBox="0 0 10 10"></svg>',
+      '<!DOCTYPE svg [<!ENTITY x "y">]><svg viewBox="0 0 10 10"></svg>',
+      '<svg viewBox="0 0 10 10"><rect fill="url(https://evil.test/x)"/></svg>',
+      '<svg viewBox="0 0 10 10"><rect fill="&#x6a;avascript:alert(1)"/></svg>',
+    ]) {
+      expect(() => sanitizeSvgIcon(bad)).toThrow(/cannot contain scripts/i);
+    }
+    const gradSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0%" stop-color="#f00"/></linearGradient></defs><rect fill="url(#g)"/></svg>';
+    expect(sanitizeSvgIcon(gradSvg)).toBe(gradSvg);
     expect(parseIconDataUrl(toDataUrl("image/png", PNG_BYTES)).contentType).toBe("image/png");
     expect(parseIconDataUrl(toDataUrl("image/jpeg", JPEG_BYTES)).contentType).toBe("image/jpeg");
     expect(parseIconDataUrl(toDataUrl("image/webp", WEBP_BYTES)).contentType).toBe("image/webp");

@@ -75,3 +75,43 @@
   */
 -export const DEFAULT_MIN_PASSWORD_LENGTH = 10;
 +export const DEFAULT_MIN_PASSWORD_LENGTH = 8;
+--- a/dist/components/password/public.js
++++ b/dist/components/password/public.js
+@@ -124,4 +124,14 @@
+     },
+ });
++export const deleteUser = mutation({
++  args: { userId: v.string() },
++  returns: v.null(),
++  handler: async (ctx, { userId }) => {
++    const row = await passwordByUserId(ctx, userId);
++    if (row) await ctx.db.delete("passwords", row._id);
++    return null;
++  },
++});
++
+ function passwordByUserId(ctx, userId) {
+     return ctx.db
+--- a/src/components/password/public.ts
++++ b/src/components/password/public.ts
+@@ -163,2 +163,12 @@
++export const deleteUser = mutation({
++  args: { userId: v.string() },
++  returns: v.null(),
++  handler: async (ctx, { userId }) => {
++    const row = await passwordByUserId(ctx, userId);
++    if (row) await ctx.db.delete("passwords", row._id);
++    return null;
++  },
++});
++
+ function passwordByUserId(
+   ctx: QueryCtx,
+--- a/dist/components/password/_generated/component.d.ts
++++ b/dist/components/password/_generated/component.d.ts
+@@ -21,4 +21,5 @@
+ export type ComponentApi<Name extends string | undefined = string | undefined> = {
+     public: {
++        deleteUser: FunctionReference<"mutation", "internal", { userId: string }, null, Name>;
+         _internal_dangerous_setPassword: FunctionReference<"mutation", "internal", {
+             minimumLength: number;

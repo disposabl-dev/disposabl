@@ -6,6 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, query, type ActionCtx } from "./_generated/server";
 
 export const CREDIT = 10_000_000; // $0.01 in nanodollars
+export const MAX_RETRY_DEDUCT_ATTEMPTS = 12;
 export const OUT_OF_CREDITS_MESSAGE = "Out of credits. Add credits to continue.";
 export const budget = new AIBudget(components.aiBudget);
 
@@ -48,7 +49,14 @@ export const retryDeduct = internalAction({
         idempotencyKey: `v2:${userId}:${key}`,
         properties: { kind },
       });
-    } catch {
+    } catch (err) {
+      if (attempt + 1 >= MAX_RETRY_DEDUCT_ATTEMPTS) {
+        console.error(
+          `[billing] retryDeduct permanently failed after ${attempt + 1} attempts (userId=${userId}, key=${key}, kind=${kind}, credits=${credits}):`,
+          err,
+        );
+        return;
+      }
       await ctx.scheduler.runAfter(Math.min(3_600_000, 2_000 * 2 ** attempt), internal.billing.retryDeduct, {
         userId,
         credits,

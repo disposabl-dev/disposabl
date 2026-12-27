@@ -7,10 +7,9 @@ import { brandDeployment, ensure, HttpError } from "../lib/core";
 import { previewMachine } from "../machines";
 import schema from "../schema";
 import { resolveAppAccess } from "../apps/access";
-import { findAppByRepo, latestDeployments, deploymentView } from "../deployments/internal";
-import { readAccount } from "../lib/account";
+import { authorizeWebhookApp, deploymentView, latestDeployments } from "../deployments/internal";
 import { appConvex, pauseConvexDeployment, unpauseConvexDeployment } from "../lib/convex";
-import { appGithub, verifyGithubBranchDeleted } from "../lib/github";
+import { verifyGithubBranchDeleted } from "../lib/github";
 
 export const PREVIEW_DELETE_VERIFY_RETRY_DELAYS_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000] as const;
 
@@ -155,21 +154,16 @@ export const recordPauseResult = internalMutation({
   },
 });
 
-async function authorizeWebhookApp(ctx: QueryCtx, repositoryId: number, installationId: string) {
-  const app = await findAppByRepo(ctx, repositoryId);
-  if (!app || app.state.kind === "deleting") return null;
-  const gh = appGithub(app);
-  if (!gh) return null;
-  if (gh.installationId !== installationId) {
-    const accountGh = (await readAccount(ctx, app.userId))?.github;
-    if (accountGh?.owner.toLowerCase() !== gh.owner.toLowerCase() || accountGh.installationId !== installationId) return null;
+export async function closedPreviewBranches(ctx: QueryCtx, appId: Id<"apps">): Promise<Set<string>> {
+  const closures = await ctx.db
+    .query("previewClosures")
+    .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId))
+    .collect();
+  const closed = new Set<string>();
+  for (const c of closures) {
+    if (c.reopenedAt === undefined || c.reopenedAt <= c.closedAt) closed.add(c.branch);
   }
-  return { app, gh };
-}
-
-export async function isPreviewBranchClosed(ctx: QueryCtx, appId: Id<"apps">, branch: string): Promise<boolean> {
-  const c = await ctx.db.query("previewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", branch)).unique();
-  return c !== null && (c.reopenedAt === undefined || c.reopenedAt <= c.closedAt);
+  return closed;
 }
 
 export const enqueueBranchDeleteArchive = internalMutation({
@@ -177,7 +171,7 @@ export const enqueueBranchDeleteArchive = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, { repositoryId, installationId, branchName, repoName, repoOwner }) => {
     const auth = await authorizeWebhookApp(ctx, repositoryId, installationId);
-    if (!auth) return false;
+    if (auth.status !== "ok") return false;
     const owner = repoOwner && repoOwner.toLowerCase() === auth.gh.owner.toLowerCase() ? repoOwner : auth.gh.owner;
     await ctx.scheduler.runAfter(0, internal.previews.internal.verifyAndArchiveDeletedBranch, {
       repositoryId, installationId, owner, repoName: repoName ?? auth.gh.repoName, branchName, attempt: 0,
@@ -213,7 +207,7 @@ export const archiveByBranch = internalMutation({
   returns: v.number(),
   handler: async (ctx, { repositoryId, installationId, branch, closedAt }) => {
     const auth = await authorizeWebhookApp(ctx, repositoryId, installationId);
-    if (!auth) return 0;
+    if (auth.status !== "ok") return 0;
     const { app } = auth;
     const existing = await ctx.db.query("previewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch)).unique();
     if (existing) {
@@ -296,8 +290,8 @@ export const list = platform.internalQuery({
       ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archiving")).order("desc").take(50),
       ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archived")).order("desc").take(50),
     ]);
-    const activePending = (await Promise.all(pending.map(async (p) => ((await isPreviewBranchClosed(ctx, appId, p.branch)) ? null : p))))
-      .filter((p): p is Doc<"previews"> => p !== null);
+    const closedBranches = pending.length ? await closedPreviewBranches(ctx, appId) : null;
+    const activePending = closedBranches ? pending.filter((p) => !closedBranches.has(p.branch)) : pending;
     const previews = [...activePending, ...published, ...archiving, ...archived].sort((a, b) => b._creationTime - a._creationTime).slice(0, 50);
     return Promise.all(previews.map((p) => resolvePreview(ctx, p, access.kind === "owner")));
   },

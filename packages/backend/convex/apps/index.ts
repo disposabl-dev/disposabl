@@ -105,12 +105,9 @@ export const getPublic = query({
     const access = await resolveAppAccess(ctx, app, userId);
     if (access.kind === "none") return null;
     if (access.kind === "invite_gate") {
-      const iconUrl = app.iconStorageId ? ((await ctx.storage.getUrl(app.iconStorageId)) ?? undefined) : undefined;
       return {
         kind: "invite_gate",
         appId: app._id,
-        name: app.name,
-        ...(iconUrl ? { iconUrl } : {}),
         visibility: "private",
       };
     }

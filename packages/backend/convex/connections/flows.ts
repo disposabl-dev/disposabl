@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 import { internal } from "../_generated/api";
 import { env, httpAction } from "../_generated/server";
+import { EXPIRED_MSG } from "./internal";
 import { verifyTeam } from "../lib/convex";
 import { ensure, hashState, HttpError, providers, type Provider } from "../lib/core";
 import {
@@ -12,8 +13,6 @@ import {
 } from "../lib/github";
 import { verifyCloudflareCode } from "../lib/cloudflare";
 import { verifyGoogleCloudCode } from "../lib/googleCloud";
-
-const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 
 const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
 const htmlHeaders = {

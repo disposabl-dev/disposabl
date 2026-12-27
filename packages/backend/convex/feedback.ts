@@ -20,7 +20,8 @@ export const { uploadUrl, submit, process, get, markForwarded, recordFailure, si
 
 export const createUploadUrlForAgent = platform.internalMutation({
   platforms: true,
-  description: "Get a one-time upload URL for attaching a file to a bug or feedback report.",
+  description:
+    "Get a one-time upload URL (max 10 MB) for attaching screenshots, logs, or files to a bug or feedback report.",
   args: { userId: v.id("users") },
   returns: uploadUrlResult,
   handler: (ctx): Promise<UploadUrlResult> => createUploadUrl(ctx),
@@ -28,7 +29,8 @@ export const createUploadUrlForAgent = platform.internalMutation({
 
 export const report = platform.internalMutation({
   platforms: true,
-  description: "Submit a bug report or feedback with optional attachments.",
+  description:
+    "Submit a bug report, product feedback, or [RFC] / [Proposal] with optional title, structured JSON context, deduplication fingerprint, and attachments. Reports are saved to the database first and forwarded to /api/feedback for triage and GitHub issue creation.",
   args: { userId: v.id("users"), ...feedbackArgs },
   returns: feedbackResult,
   handler: (ctx, { userId: _userId, ...args }): Promise<FeedbackResult> =>

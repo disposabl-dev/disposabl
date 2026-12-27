@@ -1,13 +1,12 @@
 "use node";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { generateImage } from "ai";
 import { ConvexError } from "convex/values";
 import type { FxHostTool } from "libfx";
 import { posix } from "node:path";
 import { env, type ActionCtx } from "../_generated/server";
 import { reserve } from "../billing";
 import { STOPPED_TEXT } from "../components/agent/constants";
-import { detectImageMime, type SandboxFileBridge } from "./sandbox";
+import { detectImageMime, redactSecrets } from "../lib/core";
+import type { SandboxFileBridge } from "./sandbox";
 
 // Google Nano Banana 3 — OpenRouter /api/v1/images ZDR Google Vertex endpoint (~$0.03–$0.04/1K image).
 export const IMAGE_GEN_MODEL_ID = "google/gemini-nano-banana-3";
@@ -59,16 +58,6 @@ const pickEnum = <T extends string>(val: unknown, allowed: readonly T[], fallbac
     throw new Error(`Unsupported ${label}. Use one of: ${allowed.join(", ")}.`);
   }
   return chosen as T;
-};
-
-const redactKey = (text: string, apiKey: string) => {
-  const secret = apiKey.trim();
-  if (!secret) return text;
-  let clean = text;
-  for (const token of [secret, Buffer.from(secret, "utf8").toString("base64")]) {
-    if (token && clean.includes(token)) clean = clean.split(token).join("[REDACTED]");
-  }
-  return clean;
 };
 
 export const resolveOutputFormat = (outputPath: string, explicit?: unknown) => {
@@ -164,7 +153,7 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
         if (res.status >= 300 && res.status < 400) throw new Error(`OpenRouter image generation rejected redirect (${res.status}).`);
         if (!res.ok) {
           const detail = (await res.text().catch(() => "")).trim().slice(0, 300);
-          throw new Error(redactKey(detail ? `OpenRouter image generation failed (${res.status}): ${detail}` : `OpenRouter image generation failed (${res.status})`, apiKey));
+          throw new Error(redactSecrets(detail ? `OpenRouter image generation failed (${res.status}): ${detail}` : `OpenRouter image generation failed (${res.status})`, [apiKey]));
         }
         const u = ((await res.clone().json().catch(() => null)) as { usage?: { cost?: unknown; prompt_tokens?: unknown; completion_tokens?: unknown } } | null)?.usage;
         if (typeof u?.cost === "number" && Number.isFinite(u.cost) && u.cost >= 0) costUsd = u.cost;
@@ -173,6 +162,10 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
         return res;
       };
 
+      const [{ createOpenRouter }, { generateImage }] = await Promise.all([
+        import("@openrouter/ai-sdk-provider"),
+        import("ai"),
+      ]);
       const openrouter = createOpenRouter({ apiKey, headers: { "HTTP-Referer": referer, "X-Title": "Disposabl" }, fetch: trackedFetch });
       let bytes: Uint8Array, mimeType: string;
       try {
@@ -197,7 +190,7 @@ export function createImageGenerationTool(options: ImageGenToolOptions): FxHostT
         completionTokens ??= usage.outputTokens;
       } catch (err) {
         if (signal.aborted) { await settleOnce({ error: STOPPED_TEXT }).catch(() => {}); throw new ConvexError(STOPPED_TEXT); }
-        const safeMsg = redactKey(timeout.aborted ? `Image generation timed out after ${IMAGE_GEN_TIMEOUT_MS / 1_000}s.` : err instanceof Error ? err.message : String(err), apiKey);
+        const safeMsg = redactSecrets(timeout.aborted ? `Image generation timed out after ${IMAGE_GEN_TIMEOUT_MS / 1_000}s.` : err instanceof Error ? err.message : String(err), [apiKey]);
         await settleOnce({ error: safeMsg }).catch(() => {});
         throw new Error(safeMsg, { cause: err });
       }

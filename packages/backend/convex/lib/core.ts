@@ -38,9 +38,50 @@ export function credentials(provider: Provider) {
 }
 
 const enc = new TextEncoder();
+const dec = new TextDecoder();
 export const SECRET_NAME_RE = /^[A-Z][A-Z0-9_]{1,127}$/;
 export const hashState = async (state: string) =>
   btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(state)))));
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+export function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+export const encodeUtf8Base64 = (input: string): string => bytesToBase64(enc.encode(input));
+
+export const trimOutput = (s: string, max = 12_000, head = 8_000, tail = 4_000) =>
+  s.length <= max ? s : `${s.slice(0, head)}\n…[truncated]…\n${s.slice(-tail)}`;
+
+export function expandSecrets(rawSecrets: readonly (string | undefined)[]): string[] {
+  const seen = new Set<string>();
+  for (const raw of rawSecrets) {
+    const secret = raw?.trim();
+    if (!secret) continue;
+    seen.add(secret);
+    seen.add(encodeUtf8Base64(secret));
+  }
+  return Array.from(seen).sort((a, b) => b.length - a.length);
+}
+
+export function redactSecrets(text: string, secrets: readonly (string | undefined)[], preExpanded = false): string {
+  const list = preExpanded ? (secrets as readonly string[]) : expandSecrets(secrets);
+  let clean = text;
+  for (const secret of list) {
+    if (secret && clean.includes(secret)) clean = clean.split(secret).join("[REDACTED]");
+  }
+  return clean;
+}
 
 export function keyBytes() {
   const key = env.CONNECTIONS_ENCRYPTION_KEY;
@@ -66,7 +107,7 @@ export async function unsealSecret(userId: Id<"users">, scope: string, sealed: s
   const data = base64url.decode(sealed);
   if (data.length <= 12) return null;
   const raw = await crypto.subtle.decrypt(cipher(userId, scope, data.slice(0, 12)), await aesKey(), data.slice(12)).catch(() => null);
-  return raw ? new TextDecoder().decode(raw) : null;
+  return raw ? dec.decode(raw) : null;
 }
 
 const SUFFIX = ".disposabl.xyz";
@@ -162,29 +203,74 @@ export function contentDispositionAttachment(filename: string): string {
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
-const UNSAFE_SVG_RE =
-  /<\s*(?:script|foreignObject|iframe|object|embed|audio|video)\b|\bon[a-z]+\s*=|javascript\s*:|data\s*:\s*text\/html|(?:xlink:)?href\s*=\s*["']\s*(?:https?:|\/\/)/i;
+const SVG_REJECT_MSG = "App icon SVG cannot contain scripts, event handlers, or external links.";
+const UNSAFE_SVG_PATTERN_RE =
+  /<\s*[?!]|&#|@import\b|\bon[a-z]+\s*=|(?:javascript|vbscript|data)\s*:|expression\s*\(|url\s*\(\s*(?!#[a-zA-Z_][a-zA-Z0-9_-]*\s*\))/i;
+const ALLOWED_SVG_TAGS = new Set([
+  "svg", "g", "defs", "lineargradient", "radialgradient", "stop", "clippath", "mask", "pattern",
+  "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "title", "desc", "text", "tspan",
+  "filter", "fegaussianblur", "feoffset", "feblend", "fecolormatrix", "feflood", "fecomposite",
+  "femerge", "femergenode", "fedropshadow",
+]);
+const ALLOWED_SVG_ATTRS = new Set([
+  "xmlns", "viewbox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
+  "dx", "dy", "d", "points", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width",
+  "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+  "stroke-opacity", "opacity", "transform", "id", "class", "clip-path", "clip-rule", "mask", "filter",
+  "offset", "stop-color", "stop-opacity", "gradientunits", "gradienttransform", "spreadmethod",
+  "fx", "fy", "fr", "patternunits", "patterntransform", "maskunits", "clippathunits",
+  "preserveaspectratio", "role", "aria-label", "aria-hidden", "focusable", "font-family",
+  "font-size", "font-weight", "text-anchor", "dominant-baseline", "letter-spacing", "stddeviation",
+  "in", "in2", "result", "mode", "type", "values", "operator", "flood-color", "flood-opacity",
+  "color-interpolation-filters", "filterunits", "primitiveunits",
+]);
+const SVG_TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)([^<>]*?)(\/?)>/g;
+const SVG_ATTR_RE = /^\s+([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/;
 
 export function sanitizeSvgIcon(raw: string): string {
   const trimmed = raw.trim();
-  ensure(trimmed.length > 0 && new TextEncoder().encode(trimmed).byteLength <= MAX_APP_ICON_SVG_BYTES, "App icon SVG must be 64 KB or smaller.", 400);
+  ensure(trimmed.length > 0 && !trimmed.includes("\0") && enc.encode(trimmed).byteLength <= MAX_APP_ICON_SVG_BYTES, "App icon SVG must be 64 KB or smaller.", 400);
+  ensure(!/<\s*[?!]/i.test(trimmed), SVG_REJECT_MSG, 400);
   ensure(/^<svg\b[^>]*>[\s\S]*<\/svg>$/i.test(trimmed), "App icon SVG must be a valid <svg>...</svg> document.", 400);
-  ensure(!UNSAFE_SVG_RE.test(trimmed), "App icon SVG cannot contain scripts, event handlers, or external links.", 400);
+  ensure(!UNSAFE_SVG_PATTERN_RE.test(trimmed), SVG_REJECT_MSG, 400);
+
+  let consumed = 0;
+  for (const m of trimmed.matchAll(SVG_TAG_RE)) {
+    const start = m.index ?? 0;
+    const between = trimmed.slice(consumed, start);
+    ensure(!between.includes("<") && !between.includes(">"), SVG_REJECT_MSG, 400);
+    consumed = start + m[0].length;
+
+    const closing = m[1] === "/";
+    const tag = m[2].toLowerCase().replace(/^svg:/, "");
+    ensure(ALLOWED_SVG_TAGS.has(tag), SVG_REJECT_MSG, 400);
+
+    let rest = m[3];
+    if (closing) {
+      ensure(!rest.trim() && !m[4], SVG_REJECT_MSG, 400);
+      continue;
+    }
+    while (rest.trim()) {
+      const am = SVG_ATTR_RE.exec(rest);
+      ensure(am, SVG_REJECT_MSG, 400);
+      const attr = am[1].toLowerCase();
+      const val = (am[2] ?? am[3] ?? "").trim();
+      ensure(ALLOWED_SVG_ATTRS.has(attr), SVG_REJECT_MSG, 400);
+      if (attr === "xmlns") ensure(val === "http://www.w3.org/2000/svg", SVG_REJECT_MSG, 400);
+      rest = rest.slice(am[0].length);
+    }
+  }
+  ensure(consumed === trimmed.length, SVG_REJECT_MSG, 400);
   return trimmed;
 }
 
 const DATA_URL_RE = /^data:(image\/(?:png|jpeg|jpg|webp|svg\+xml));base64,([A-Za-z0-9+/=\s]+)$/i;
 
-function detectRasterMime(bytes: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | null {
-  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
-    return "image/png";
-  }
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return "image/jpeg";
-  }
-  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
-    return "image/webp";
-  }
+export function detectImageMime(b: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | "image/gif" | null {
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return "image/gif";
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
   return null;
 }
 
@@ -193,13 +279,12 @@ export function validateIconBytes(
   declaredContentType?: string,
 ): { bytes: Uint8Array<ArrayBuffer>; contentType: string } {
   ensure(bytes.byteLength > 0 && bytes.byteLength <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
-  const detected = detectRasterMime(bytes);
-  if (detected) return { bytes, contentType: detected };
+  const detected = detectImageMime(bytes);
+  if (detected && detected !== "image/gif") return { bytes, contentType: detected };
 
   const declared = declaredContentType?.split(";", 1)[0].trim().toLowerCase() ?? "";
   if (!declared || declared === "image/svg+xml") {
-    const cleanSvg = sanitizeSvgIcon(new TextDecoder().decode(bytes));
-    const encoded = new TextEncoder().encode(cleanSvg);
+    const encoded = enc.encode(sanitizeSvgIcon(dec.decode(bytes)));
     const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
     out.set(encoded);
     return { bytes: out, contentType: "image/svg+xml" };
@@ -215,13 +300,11 @@ export function parseIconDataUrl(raw: string): { bytes: Uint8Array<ArrayBuffer>;
   const cleanB64 = match[2].replace(/\s+/g, "");
   ensure(Math.floor((cleanB64.length * 3) / 4) <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
 
-  let binary: string;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
-    binary = atob(cleanB64);
+    bytes = base64ToBytes(cleanB64);
   } catch {
     throw new HttpError("App icon base64 data is invalid.", 400);
   }
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return validateIconBytes(bytes, declared);
 }

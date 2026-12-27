@@ -44,3 +44,15 @@ export const pruneOldHistory = internalMutation({
     return res;
   },
 });
+
+export const pruneOldAgentHistory = internalMutation({
+  args: {},
+  returns: v.object({ deleted: v.number(), more: v.boolean() }),
+  handler: async (ctx): Promise<{ deleted: number; more: boolean }> => {
+    const res = await ctx.runMutation(components.agent.machines.pruneOldHistory, {
+      before: Date.now() - 30 * 24 * 60 * 60 * 1000,
+    });
+    if (res.more) await ctx.scheduler.runAfter(0, internal.machines.pruneOldAgentHistory, {});
+    return res;
+  },
+});

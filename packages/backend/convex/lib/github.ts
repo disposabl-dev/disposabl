@@ -15,6 +15,9 @@ export type CreateGithubRepoResult =
   | { ok: true; repositoryId: number }
   | { ok: false; kind: "slug_taken" }
   | { ok: false; kind: "failed"; errorCode: GithubErrorCode; message: string };
+export type VerifyGithubAccessResult =
+  | { ok: true; personal: boolean; repositorySelection?: "all" | "selected"; repoClient: Octokit }
+  | { ok: false; kind: "failed"; errorCode: GithubErrorCode; message: string };
 
 type GithubConnection = NonNullable<Doc<"connections">["github"]>;
 type SaveTokens = (tokens: { userToken: string; refreshToken?: string }) => Promise<void>;
@@ -39,38 +42,28 @@ export const githubAuthorizationUrl = (state: string) => {
   const { client_id, redirect_uri } = credentials("github");
   return `https://github.com/login/oauth/authorize?${new URLSearchParams({ client_id, redirect_uri, state })}`;
 };
-
 export const githubInstallationUrl = (state: string) =>
   `https://github.com/apps/${GITHUB_APP_NAME}/installations/new?${new URLSearchParams({ state })}`;
-
 export const githubConnectionKey = (conn: Doc<"connections">["github"]) =>
   conn ? `${conn.installationId}:${conn.owner}:${conn.member.id}:${conn.member.login}` : undefined;
-
-export const githubFlowUrls = (state: string) => ({
-  url: githubAuthorizationUrl(state),
-  fallbackUrl: githubInstallationUrl(state),
-});
-
-export function appGithub(app: Doc<"apps">) {
-  return "github" in app.state ? app.state.github : undefined;
-}
+export const githubFlowUrls = (state: string) => ({ url: githubAuthorizationUrl(state), fallbackUrl: githubInstallationUrl(state) });
+export const appGithub = (app: Doc<"apps">) => ("github" in app.state ? app.state.github : undefined);
+export const appGithubOwner = (app: Pick<Doc<"apps">, "state">) =>
+  "githubOwner" in app.state ? app.state.githubOwner : app.state.github.owner;
+export const githubRepoMarker = (appId: Id<"apps">) => `Managed by Disposabl [app:${appId}]`;
 
 function isRateLimited(err: RequestError): boolean {
   const h = err.response?.headers;
   return (
     err.status === 429 ||
-    (err.status === 403 &&
-      Boolean(h?.["retry-after"] || h?.["x-ratelimit-remaining"] === "0" || /secondary rate limit/i.test(err.message)))
+    (err.status === 403 && Boolean(h?.["retry-after"] || h?.["x-ratelimit-remaining"] === "0" || /secondary rate limit/i.test(err.message)))
   );
 }
 
 function formatGithubMessage(err: RequestError): string {
   const data = err.response?.data as { message?: string; errors?: Array<{ field?: string; code?: string; message?: string }> } | undefined;
   const base = data?.message?.trim() || err.message || `HTTP ${err.status}`;
-  const details = data?.errors
-    ?.map((e) => e.message?.trim() || [e.field, e.code].filter(Boolean).join(": "))
-    .filter(Boolean)
-    .join("; ");
+  const details = data?.errors?.map((e) => e.message?.trim() || [e.field, e.code].filter(Boolean).join(": ")).filter(Boolean).join("; ");
   return details ? `${base} (${details})` : base;
 }
 
@@ -92,38 +85,19 @@ function mapGithubFailure(err: unknown, context: string): { ok: false; kind: "fa
   }
   const detail = formatGithubMessage(err);
   if (err.status === 401) {
-    return {
-      ok: false,
-      kind: "failed",
-      errorCode: "github_auth_revoked",
-      message: `GitHub authorization expired (${detail}). Reconnect GitHub via connections/startFlow.`,
-    };
+    return { ok: false, kind: "failed", errorCode: "github_auth_revoked", message: `GitHub authorization expired (${detail}). Reconnect GitHub via connections/startFlow.` };
   }
   if (err.status === 403) {
-    return {
-      ok: false,
-      kind: "failed",
-      errorCode: "github_permission_denied",
-      message: `GitHub denied ${context}: ${detail}. Verify GitHub App permissions or organization settings.`,
-    };
+    return { ok: false, kind: "failed", errorCode: "github_permission_denied", message: `GitHub denied ${context}: ${detail}. Verify GitHub App permissions or organization settings.` };
   }
-  return {
-    ok: false,
-    kind: "failed",
-    errorCode: "github_error",
-    message: `GitHub rejected ${context} (HTTP ${err.status}): ${detail}`,
-  };
+  return { ok: false, kind: "failed", errorCode: "github_error", message: `GitHub rejected ${context} (HTTP ${err.status}): ${detail}` };
 }
 
 async function exchangeGithubCode(code: string) {
   const { client_id, client_secret, redirect_uri } = credentials("github");
   const auth = await createOAuthUserAuth({
-    clientId: client_id,
-    clientSecret: client_secret,
-    redirectUrl: redirect_uri,
-    clientType: "github-app",
-    code,
-    request: new GitHub().request,
+    clientId: client_id, clientSecret: client_secret, redirectUrl: redirect_uri,
+    clientType: "github-app", code, request: new GitHub().request,
   })().catch(githubError);
   ensure(auth.token, "GitHub authorization failed. Please try again.");
   return auth;
@@ -149,9 +123,7 @@ export async function listEligibleInstallations(code: string): Promise<EligibleI
           : null;
       }
       const res = await client.rest.orgs.getMembershipForAuthenticatedUser({ org: item.account.login }).catch(deniedOrMissing);
-      return membership.safeParse(res?.data).success
-        ? { id: String(item.id), owner: item.account.login, type: "Organization" }
-        : null;
+      return membership.safeParse(res?.data).success ? { id: String(item.id), owner: item.account.login, type: "Organization" } : null;
     }),
   );
   return checked
@@ -182,9 +154,7 @@ export async function verifyInstallation(code: string, userId: Id<"users">, id?:
     const scope = `github:${account.id}`;
     const refresh = "refreshToken" in auth && typeof auth.refreshToken === "string" ? auth.refreshToken : null;
     return {
-      owner,
-      installationId,
-      member: { id: account.id, login: owner },
+      owner, installationId, member: { id: account.id, login: owner },
       userToken: await sealSecret(userId, scope, auth.token),
       ...(refresh ? { refreshToken: await sealSecret(userId, scope, refresh) } : {}),
     };
@@ -203,12 +173,7 @@ async function resolvePersonalToken(userId: Id<"users">, conn: GithubConnection,
       return data?.id === conn.member.id && data.login === conn.owner;
     } catch (e) {
       if (e instanceof RequestError && !isRateLimited(e) && (e.status === 401 || e.status === 403)) return false;
-      throw new HttpError(
-        e instanceof RequestError
-          ? `GitHub user verification failed (HTTP ${e.status}): ${formatGithubMessage(e)}`
-          : "GitHub user verification unavailable.",
-        502,
-      );
+      throw new HttpError(e instanceof RequestError ? `GitHub user verification failed (HTTP ${e.status}): ${formatGithubMessage(e)}` : "GitHub user verification unavailable.", 502);
     }
   };
   const current = await unsealSecret(userId, scope, conn.userToken);
@@ -220,6 +185,7 @@ async function resolvePersonalToken(userId: Id<"users">, conn: GithubConnection,
     method: "POST",
     headers: { Accept: "application/json" },
     redirect: "error",
+    signal: AbortSignal.timeout(15_000),
     body: new URLSearchParams({ client_id, client_secret, grant_type: "refresh_token", refresh_token: refresh }),
   }).catch(() => null);
   if (!res) throw new HttpError("GitHub token refresh unavailable.", 502);
@@ -259,22 +225,14 @@ export async function resolveGithubToken(userId: Id<"users">, conn: GithubConnec
   return member?.user.id === conn.member.id ? token : null;
 }
 
-export const githubRepoMarker = (appId: Id<"apps">) => `Managed by Disposabl [app:${appId}]`;
-
-export type VerifyGithubAccessResult =
-  | {
-      ok: true;
-      personal: boolean;
-      repositorySelection?: "all" | "selected";
-      repoClient: Octokit;
-    }
-  | { ok: false; kind: "failed"; errorCode: GithubErrorCode; message: string };
-
-export async function verifyGithubAccess(
+async function resolveGithubRepoAccess(
   userId: Id<"users">,
   conn: GithubConnection,
   saveTokens: SaveTokens,
-): Promise<VerifyGithubAccessResult> {
+): Promise<
+  | { ok: true; personal: boolean; repositorySelection?: "all" | "selected"; installClient: Octokit; repoClient: Octokit; personalToken: string | null }
+  | { ok: false; kind: "failed"; errorCode: GithubErrorCode; message: string }
+> {
   const apps = await createGithubAppAppsClient();
   const installation_id = Number(conn.installationId);
   let instData: unknown;
@@ -282,33 +240,18 @@ export async function verifyGithubAccess(
     instData = (await apps.getInstallation({ installation_id })).data;
   } catch (err) {
     if (err instanceof RequestError && err.status === 404) {
-      return {
-        ok: false,
-        kind: "failed",
-        errorCode: "github_auth_revoked",
-        message: `GitHub App installation for ${conn.owner} was removed or suspended. Reconnect GitHub via connections/startFlow.`,
-      };
+      return { ok: false, kind: "failed", errorCode: "github_auth_revoked", message: `GitHub App installation for ${conn.owner} was removed or suspended. Reconnect GitHub via connections/startFlow.` };
     }
     return mapGithubFailure(err, "checking GitHub installation");
   }
 
   const current = installation.safeParse(instData).data;
   if (!current || String(current.id) !== conn.installationId || current.account.login !== conn.owner) {
-    return {
-      ok: false,
-      kind: "failed",
-      errorCode: "github_auth_revoked",
-      message: `GitHub App installation for ${conn.owner} is no longer active. Reconnect GitHub via connections/startFlow.`,
-    };
+    return { ok: false, kind: "failed", errorCode: "github_auth_revoked", message: `GitHub App installation for ${conn.owner} is no longer active. Reconnect GitHub via connections/startFlow.` };
   }
   const personal = current.account.type === "User";
   if (current.account.type === "User" && (current.account.id !== conn.member.id || conn.owner !== conn.member.login)) {
-    return {
-      ok: false,
-      kind: "failed",
-      errorCode: "github_auth_revoked",
-      message: `GitHub account ${conn.owner} no longer matches installation owner. Reconnect GitHub via connections/startFlow.`,
-    };
+    return { ok: false, kind: "failed", errorCode: "github_auth_revoked", message: `GitHub account ${conn.owner} no longer matches installation owner. Reconnect GitHub via connections/startFlow.` };
   }
 
   let installToken: string | undefined;
@@ -317,9 +260,7 @@ export async function verifyGithubAccess(
   } catch (err) {
     if (err instanceof RequestError && err.status === 422) {
       return {
-        ok: false,
-        kind: "failed",
-        errorCode: "github_permission_denied",
+        ok: false, kind: "failed", errorCode: "github_permission_denied",
         message: personal
           ? "Approve repository administration (write) and secrets (write) permissions on the GitHub App, then retry."
           : `Ask an owner of ${conn.owner} to approve repository administration (write), secrets (write), and organization members (read) on the GitHub App, then retry.`,
@@ -331,49 +272,38 @@ export async function verifyGithubAccess(
 
   const installClient = new GitHub({ auth: installToken });
   let repoClient = installClient;
+  let personalToken: string | null = null;
   if (personal) {
-    const token = await resolvePersonalToken(userId, conn, saveTokens);
-    if (!token) {
-      return {
-        ok: false,
-        kind: "failed",
-        errorCode: "github_auth_revoked",
-        message: `GitHub user authorization for ${conn.owner} expired. Reconnect GitHub via connections/startFlow.`,
-      };
+    personalToken = await resolvePersonalToken(userId, conn, saveTokens);
+    if (!personalToken) {
+      return { ok: false, kind: "failed", errorCode: "github_auth_revoked", message: `GitHub user authorization for ${conn.owner} expired. Reconnect GitHub via connections/startFlow.` };
     }
-    repoClient = new GitHub({ auth: token });
+    repoClient = new GitHub({ auth: personalToken });
   } else {
     try {
       const member = await installClient.rest.orgs.getMembershipForUser({ org: conn.owner, username: conn.member.login });
       if (membership.safeParse(member.data).data?.user.id !== conn.member.id) {
-        return {
-          ok: false,
-          kind: "failed",
-          errorCode: "github_permission_denied",
-          message: `GitHub user ${conn.member.login} is no longer an active admin of organization ${conn.owner}. Reconnect GitHub via connections/startFlow.`,
-        };
+        return { ok: false, kind: "failed", errorCode: "github_permission_denied", message: `GitHub user ${conn.member.login} is no longer an active admin of organization ${conn.owner}. Reconnect GitHub via connections/startFlow.` };
       }
     } catch (err) {
       if (err instanceof RequestError && !isRateLimited(err) && (err.status === 403 || err.status === 404)) {
-        return {
-          ok: false,
-          kind: "failed",
-          errorCode: "github_permission_denied",
-          message: `GitHub user ${conn.member.login} does not have admin membership in ${conn.owner}. Reconnect GitHub via connections/startFlow.`,
-        };
+        return { ok: false, kind: "failed", errorCode: "github_permission_denied", message: `GitHub user ${conn.member.login} does not have admin membership in ${conn.owner}. Reconnect GitHub via connections/startFlow.` };
       }
       return mapGithubFailure(err, `verifying admin membership in ${conn.owner}`);
     }
   }
 
-  return { ok: true, personal, repositorySelection: current.repository_selection, repoClient };
+  return { ok: true, personal, repositorySelection: current.repository_selection, installClient, repoClient, personalToken };
+}
+
+export async function verifyGithubAccess(userId: Id<"users">, conn: GithubConnection, saveTokens: SaveTokens): Promise<VerifyGithubAccessResult> {
+  const res = await resolveGithubRepoAccess(userId, conn, saveTokens);
+  if (!res.ok) return res;
+  return { ok: true, personal: res.personal, repositorySelection: res.repositorySelection, repoClient: res.repoClient };
 }
 
 export async function verifyGithubBranchDeleted(
-  installationId: number,
-  owner: string,
-  repo: string,
-  branch: string,
+  installationId: number, owner: string, repo: string, branch: string,
 ): Promise<{ deleted: true; checkedAt: number } | { deleted: false }> {
   const apps = await createGithubAppAppsClient();
   let token: string | undefined;
@@ -401,34 +331,22 @@ export async function verifyGithubBranchDeleted(
   }
 }
 
-export async function checkGithubRepoExists(
-  repoClient: Octokit,
-  owner: string,
-  repo: string,
-  reliableNotFound: boolean,
-): Promise<boolean | undefined> {
+export async function checkGithubRepoExists(repoClient: Octokit, owner: string, repo: string, reliableNotFound: boolean): Promise<boolean | undefined> {
   try {
     await repoClient.rest.repos.get({ owner, repo });
     return true;
   } catch (err) {
-    if (err instanceof RequestError && err.status === 404) {
-      return reliableNotFound ? false : undefined;
-    }
-    return undefined;
+    return err instanceof RequestError && err.status === 404 ? (reliableNotFound ? false : undefined) : undefined;
   }
 }
 
 export async function createGithubRepo(
-  userId: Id<"users">,
-  conn: GithubConnection,
-  slug: string,
-  saveTokens: SaveTokens,
+  userId: Id<"users">, conn: GithubConnection, slug: string, saveTokens: SaveTokens,
   recovery: { appId: Id<"apps">; excludeRepositoryIds: ReadonlySet<number> },
 ): Promise<CreateGithubRepoResult> {
   const verified = await verifyGithubAccess(userId, conn, saveTokens);
   if (!verified.ok) return verified;
   const { personal, repoClient } = verified;
-
   const description = githubRepoMarker(recovery.appId);
   try {
     const res = personal
@@ -446,14 +364,7 @@ export async function createGithubRepo(
         try {
           const { data: existing } = await repoClient.rest.repos.get({ owner: conn.owner, repo: slug });
           const existingId = positiveId.safeParse(existing.id).data;
-          if (
-            existingId &&
-            !recovery.excludeRepositoryIds.has(existingId) &&
-            existing.private === true &&
-            existing.name === slug &&
-            existing.owner?.login === conn.owner &&
-            existing.description === description
-          ) {
+          if (existingId && !recovery.excludeRepositoryIds.has(existingId) && existing.private === true && existing.name === slug && existing.owner?.login === conn.owner && existing.description === description) {
             return { ok: true, repositoryId: existingId };
           }
         } catch (getErr) {
@@ -469,56 +380,12 @@ export async function createGithubRepo(
 }
 
 export async function deleteGithubRepo(
-  userId: Id<"users">,
-  conn: GithubConnection,
-  repoName: string,
-  repositoryId: number,
-  saveTokens: SaveTokens,
+  userId: Id<"users">, conn: GithubConnection, repoName: string, repositoryId: number, saveTokens: SaveTokens,
   hooks?: { beforeDelete?: () => Promise<void>; onAmbiguous?: () => Promise<void> },
 ): Promise<boolean> {
-  const apps = await createGithubAppAppsClient();
-  const installation_id = Number(conn.installationId);
-  let instData: unknown;
-  try {
-    instData = (await apps.getInstallation({ installation_id })).data;
-  } catch (err) {
-    if (err instanceof RequestError && err.status === 404) {
-      throw new ConvexError(`GitHub App installation for ${conn.owner} was removed or suspended. Reconnect GitHub via connections/startFlow.`);
-    }
-    const mapped = mapGithubFailure(err, "checking GitHub installation");
-    throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
-  }
-  const current = installation.safeParse(instData).data;
-  ensure(current && String(current.id) === conn.installationId && current.account.login === conn.owner, `Reconnect GitHub for ${conn.owner} via connections/startFlow.`);
-  const personal = current.account.type === "User";
-  if (current.account.type === "User" && (current.account.id !== conn.member.id || conn.owner !== conn.member.login)) {
-    throw new ConvexError(`GitHub account ${conn.owner} no longer matches installation owner. Reconnect GitHub via connections/startFlow.`);
-  }
-
-  let installToken: string | undefined;
-  try {
-    installToken = (await apps.createInstallationAccessToken({ installation_id, permissions: repoPermissions[current.account.type] })).data?.token;
-  } catch (err) {
-    const mapped = mapGithubFailure(err, "minting GitHub installation token");
-    throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
-  }
-  if (!installToken) throw new HttpError("GitHub did not issue an installation access token.", 502);
-
-  const installClient = new GitHub({ auth: installToken });
-  let personalToken: string | null = null;
-  if (personal) {
-    personalToken = await resolvePersonalToken(userId, conn, saveTokens);
-    ensure(personalToken, `GitHub user authorization for ${conn.owner} expired. Reconnect GitHub via connections/startFlow.`);
-  } else {
-    try {
-      const member = await installClient.rest.orgs.getMembershipForUser({ org: conn.owner, username: conn.member.login });
-      ensure(membership.safeParse(member.data).data?.user.id === conn.member.id, `GitHub user ${conn.member.login} is no longer an active admin of ${conn.owner}.`);
-    } catch (err) {
-      if (err instanceof ConvexError) throw err;
-      const mapped = mapGithubFailure(err, `verifying admin membership in ${conn.owner}`);
-      throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
-    }
-  }
+  const access = await resolveGithubRepoAccess(userId, conn, saveTokens);
+  if (!access.ok) throw new ConvexError(`[${access.errorCode}] ${access.message}`);
+  const { installClient, personalToken, repositorySelection } = access;
 
   const verifyAbsentOrThrow = async (): Promise<false> => {
     if (personalToken) {
@@ -529,22 +396,16 @@ export async function deleteGithubRepo(
         const mapped = mapGithubFailure(userErr, `verifying deletion of ${conn.owner}/${repoName}`);
         throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
       }
-      throw new ConvexError(
-        `GitHub App installation for ${conn.owner} no longer has access to ${conn.owner}/${repoName}. Re-grant access in GitHub App settings or reconnect via connections/startFlow, then retry delete.`,
-      );
+      throw new ConvexError(`GitHub App installation for ${conn.owner} no longer has access to ${conn.owner}/${repoName}. Re-grant access in GitHub App settings or reconnect via connections/startFlow, then retry delete.`);
     }
-    if (current.repository_selection === "all") return false;
-    throw new ConvexError(
-      `GitHub App installation for ${conn.owner} cannot access ${conn.owner}/${repoName} under selected-repositories scope. Re-grant access to the repository in GitHub App settings or reconnect via connections/startFlow, then retry delete.`,
-    );
+    if (repositorySelection === "all") return false;
+    throw new ConvexError(`GitHub App installation for ${conn.owner} cannot access ${conn.owner}/${repoName} under selected-repositories scope. Re-grant access to the repository in GitHub App settings or reconnect via connections/startFlow, then retry delete.`);
   };
 
   let lookup: { id?: number; name?: string; owner?: { login?: string } } | null;
   try {
     lookup = (await installClient.request("GET /repositories/{repository_id}", { repository_id: repositoryId })).data as {
-      id?: number;
-      name?: string;
-      owner?: { login?: string };
+      id?: number; name?: string; owner?: { login?: string };
     };
   } catch (err) {
     if (err instanceof RequestError && err.status === 404) return verifyAbsentOrThrow();
@@ -554,10 +415,7 @@ export async function deleteGithubRepo(
   if (!lookup?.id || lookup.id !== repositoryId || !lookup.name || !lookup.owner?.login) {
     throw new HttpError(`Could not verify GitHub repository ${conn.owner}/${repoName}.`, 502);
   }
-  ensure(
-    lookup.owner.login.toLowerCase() === conn.owner.toLowerCase(),
-    `${conn.owner}/${repoName} is now owned by ${lookup.owner.login}.`,
-  );
+  ensure(lookup.owner.login.toLowerCase() === conn.owner.toLowerCase(), `${conn.owner}/${repoName} is now owned by ${lookup.owner.login}.`);
 
   await hooks?.beforeDelete?.();
   try {
@@ -572,9 +430,7 @@ export async function deleteGithubRepo(
         throw verifyErr;
       }
     }
-    if (!(err instanceof RequestError) || isRateLimited(err) || err.status >= 500) {
-      await hooks?.onAmbiguous?.();
-    }
+    if (!(err instanceof RequestError) || isRateLimited(err) || err.status >= 500) await hooks?.onAmbiguous?.();
     const mapped = mapGithubFailure(err, `deleting repository ${lookup.owner.login}/${lookup.name}`);
     throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
   }
@@ -609,13 +465,9 @@ async function githubRepoSecretsClient(owner: string, installationId: string) {
       throw new ConvexError("Could not fetch GitHub Actions public key.");
     },
     putRepoSecret: (repo: string, secret_name: string, encrypted_value: string, key_id: string) =>
-      client.rest.actions
-        .createOrUpdateRepoSecret({ owner, repo, secret_name, encrypted_value, key_id })
-        .catch((e) => githubError(e, `Could not save secret ${secret_name}.`)),
+      client.rest.actions.createOrUpdateRepoSecret({ owner, repo, secret_name, encrypted_value, key_id }).catch((e) => githubError(e, `Could not save secret ${secret_name}.`)),
     deleteRepoSecret: (repo: string, secret_name: string) =>
-      client.rest.actions
-        .deleteRepoSecret({ owner, repo, secret_name })
-        .catch((e) => (e instanceof RequestError && e.status === 404 ? null : githubError(e, `Could not delete secret ${secret_name}.`))),
+      client.rest.actions.deleteRepoSecret({ owner, repo, secret_name }).catch((e) => (e instanceof RequestError && e.status === 404 ? null : githubError(e, `Could not delete secret ${secret_name}.`))),
   };
 }
 
@@ -629,14 +481,13 @@ export async function readGithubDisposablManifest(installationId: string, owner:
     const { data } = await new GitHub({ auth: token }).rest.repos.getContent({ owner, repo, path: "disposabl.json" });
     if (Array.isArray(data) || data.type !== "file" || typeof data.content !== "string") return null;
     return { raw: new TextDecoder().decode(Uint8Array.from(atob(data.content.replace(/\s+/g, "")), (c) => c.charCodeAt(0))) };
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 export async function syncGithubSecrets(
-  ctx: ActionCtx,
-  app: Doc<"apps">,
-  account: Doc<"connections"> | null,
-  changes: SecretChange[],
+  ctx: ActionCtx, app: Doc<"apps">, account: Doc<"connections"> | null, changes: SecretChange[],
 ): Promise<string[]> {
   if (!changes.length) return [];
   const ghInfo = appGithub(app);
@@ -650,7 +501,6 @@ export async function syncGithubSecrets(
   const puts = changes.flatMap((c) => (c.value === null ? [] : [{ name: c.name, value: c.value }]));
   const dels = changes.flatMap((c) => (c.value === null ? [c.name] : [])).sort();
   const synced: string[] = [];
-
   if (puts.length) {
     const pk = await gh.getRepoPublicKey(ghInfo.repoName);
     const sealed: Array<{ name: string; encryptedValue: string }> = await ctx.runAction(

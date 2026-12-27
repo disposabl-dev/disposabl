@@ -4,6 +4,7 @@ import type { FxHostTool } from "libfx";
 import { env, type ActionCtx } from "../_generated/server";
 import { reserve } from "../billing";
 import { STOPPED_TEXT } from "../components/agent/constants";
+import { redactSecrets, trimOutput } from "../lib/core";
 
 const PARALLEL_SEARCH_URL = "https://api.parallel.ai/v1/search";
 const PARALLEL_SEARCH_MODEL = "parallel/search";
@@ -15,7 +16,6 @@ const MAX_RESULTS_DEFAULT = 5;
 const MAX_RESULTS_LIMIT = 10;
 const MAX_DOMAINS = 10;
 const MAX_EXCERPT_CHARS = 1_500;
-const MAX_OUTPUT_CHARS = 12_000;
 const MAX_BUDGET_TEXT = 8_000;
 
 export const NATIVE_SEARCH_PROVIDERS = /^(openai|anthropic|google|x-ai|perplexity|meta|meta-llama)\//i;
@@ -94,19 +94,6 @@ export function normalizeDomains(raw: unknown): string[] | undefined {
     if (seen.size >= MAX_DOMAINS) break;
   }
   return seen.size > 0 ? Array.from(seen) : undefined;
-}
-
-const trimOutput = (s: string) =>
-  s.length <= MAX_OUTPUT_CHARS ? s : `${s.slice(0, 8_000)}\n…[truncated]…\n${s.slice(-4_000)}`;
-
-function redactApiKey(text: string, apiKey: string): string {
-  const secret = apiKey.trim();
-  if (!secret) return text;
-  let clean = text;
-  for (const token of [secret, Buffer.from(secret, "utf8").toString("base64")]) {
-    if (token && clean.includes(token)) clean = clean.split(token).join("[REDACTED]");
-  }
-  return clean;
 }
 
 export function createParallelWebSearchTool(options: ParallelWebSearchOptions): FxHostTool<WebSearchToolInput> {
@@ -210,7 +197,7 @@ export function createParallelWebSearchTool(options: ParallelWebSearchOptions): 
         if (!res.ok) {
           const detail = (await res.text().catch(() => "")).trim().slice(0, 300);
           const msg = detail ? `Parallel Search failed (${res.status}): ${detail}` : `Parallel Search failed (${res.status})`;
-          throw new Error(redactApiKey(msg, apiKey));
+          throw new Error(redactSecrets(msg, [apiKey]));
         }
 
         payload = (await res.json()) as ParallelApiResponse;
@@ -224,7 +211,7 @@ export function createParallelWebSearchTool(options: ParallelWebSearchOptions): 
           : err instanceof Error
             ? err.message
             : String(err);
-        const safeMsg = redactApiKey(rawMsg, apiKey);
+        const safeMsg = redactSecrets(rawMsg, [apiKey]);
         await settleOnce({ error: safeMsg }).catch(() => {});
         throw new Error(safeMsg, { cause: err });
       }
