@@ -1,6 +1,6 @@
 import '../theme.css'
 import {
-  lazyWithRetry,
+  loadWithRetry,
   platform,
   Slot,
   Tabs,
@@ -13,10 +13,13 @@ import { SafeArea, Scroll, Sheet } from 'one/ui'
 import {
   Component,
   createContext,
+  lazy,
   Suspense,
   useCallback,
   useContext,
   useMemo,
+  type ComponentProps,
+  type ComponentType,
   type ReactNode,
 } from 'react'
 import type { AppItem, TabId } from '../../lib/types'
@@ -50,58 +53,79 @@ import {
   useWorkspaceUI,
 } from './WorkspaceContext'
 
-const LazyStoryPlayer = lazyWithRetry(() =>
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function recoverableLazy<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  const make = () =>
+    lazy(
+      () =>
+        loadWithRetry(load).catch((err) => {
+          Comp = make()
+          throw err
+        }) as Promise<{ default: T }>,
+    )
+  let Comp = make()
+  return function LazyView(props: ComponentProps<T>) {
+    const Current = Comp
+    return <Current {...props} />
+  }
+}
+
+const LazyStoryPlayer = recoverableLazy(() =>
   import('../guides/StoryPlayer').then((m) => ({ default: m.StoryPlayer })),
 )
-const LazyNearbyInstallModal = lazyWithRetry(() =>
+const LazyNearbyInstallModal = recoverableLazy(() =>
   import('../apps/NearbyInstallModal').then((m) => ({ default: m.NearbyInstallModal })),
 )
-const LazyIosInstallModal = lazyWithRetry(() =>
+const LazyIosInstallModal = recoverableLazy(() =>
   import('../apps/InstallModals').then((m) => ({ default: m.IosInstallModal })),
 )
-const LazyAndroidInstallModal = lazyWithRetry(() =>
+const LazyAndroidInstallModal = recoverableLazy(() =>
   import('../apps/InstallModals').then((m) => ({ default: m.AndroidInstallModal })),
 )
-const LazyNewAppSheet = lazyWithRetry(() =>
+const LazyNewAppSheet = recoverableLazy(() =>
   import('../apps/NewAppSheet').then((m) => ({ default: m.NewAppSheet })),
 )
-const LazyShareAppModal = lazyWithRetry(() =>
+const LazyShareAppModal = recoverableLazy(() =>
   import('../apps/ShareAppModal').then((m) => ({ default: m.ShareAppModal })),
 )
-const LazySharedAppPage = lazyWithRetry(() =>
+const LazySharedAppPage = recoverableLazy(() =>
   import('../apps/SharedAppView').then((m) => ({ default: m.SharedAppPage })),
 )
-const LazyDomainsModal = lazyWithRetry(() =>
+const LazyDomainsModal = recoverableLazy(() =>
   import('../domains/DomainsModal').then((m) => ({ default: m.DomainsModal })),
 )
-const LazyAccountConnectionsModal = lazyWithRetry(() =>
+const LazyAccountConnectionsModal = recoverableLazy(() =>
   import('../settings/AccountConnectionsModal').then((m) => ({
     default: m.AccountConnectionsModal,
   })),
 )
-const LazyAppSettingsModal = lazyWithRetry(() =>
+const LazyAppSettingsModal = recoverableLazy(() =>
   import('../settings/AppSettingsModal').then((m) => ({ default: m.AppSettingsModal })),
 )
-const LazySettingsView = lazyWithRetry(() =>
+const LazySettingsView = recoverableLazy(() =>
   import('../settings/SettingsView').then((m) => ({ default: m.SettingsView })),
 )
-const LazyWorkspaceRightPanel = lazyWithRetry(() =>
+const LazyWorkspaceRightPanel = recoverableLazy(() =>
   import('../duo/WorkspaceRightPanel').then((m) => ({ default: m.WorkspaceRightPanel })),
 )
-const LazyPlansModal = lazyWithRetry(() =>
+const LazyPlansModal = recoverableLazy(() =>
   import('./PlansModal').then((m) => ({ default: m.PlansModal })),
 )
 
 class LazySlot extends Component<
-  { fallback?: ReactNode; children: ReactNode },
+  { fallback?: ReactNode; onErrorDismiss?: () => void; children: ReactNode },
   { failed: boolean; attempt: number }
 > {
   state = { failed: false, attempt: 0 }
   static getDerivedStateFromError() {
     return { failed: true }
   }
+  componentDidCatch() {
+    this.props.onErrorDismiss?.()
+  }
   render() {
     if (this.state.failed) {
+      if (this.props.onErrorDismiss) return null
       return (
         <div
           role="alert"
@@ -110,7 +134,7 @@ class LazySlot extends Component<
           <span>Could not load view.</span>
           <button
             type="button"
-            className="min-h-9 rounded-lg border border-ds-border-strong bg-ds-surface px-3 text-sm font-medium text-ds-ink cursor-pointer"
+            className="min-h-11 rounded-lg border border-ds-border-strong bg-ds-surface px-4 text-sm font-medium text-ds-ink cursor-pointer"
             onClick={() => this.setState((s) => ({ failed: false, attempt: s.attempt + 1 }))}
           >
             Retry
@@ -201,11 +225,19 @@ function ToastViewport() {
   )
 }
 
-function ShareAppModalHost({ app, onClose }: { app: AppItem; onClose: () => void }) {
+function ShareAppModalHost({
+  app,
+  onClose,
+  onErrorDismiss,
+}: {
+  app: AppItem
+  onClose: () => void
+  onErrorDismiss: () => void
+}) {
   const { apps } = useWorkspaceApps()
   const liveShareApp = apps.find((a) => a._id === app._id) ?? app
   return (
-    <LazySlot>
+    <LazySlot onErrorDismiss={onErrorDismiss}>
       <LazyShareAppModal
         open
         onOpenChange={(open) => {
@@ -231,6 +263,9 @@ function SharedOverlays() {
     previewSheetOpen,
   } = useWorkspaceUI()
   const {
+    openStory,
+    setNewAppSheetOpen,
+    setPlansModalOpen,
     closeInstallSheet,
     closeDomainsSheet,
     closeAppSettingsSheet,
@@ -239,7 +274,12 @@ function SharedOverlays() {
     openNearbySheet,
     closeNearbySheet,
     setPreviewSheetOpen,
+    showToast,
   } = useWorkspaceActions()
+  const failOverlay = (close: () => void) => () => {
+    close()
+    showToast('Could not load view. Please try again.', 'error')
+  }
 
   const handleOpenNearbyFromInstall = () => {
     if (!installSheet) return
@@ -259,25 +299,25 @@ function SharedOverlays() {
   return (
     <>
       {activeStoryId ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(() => openStory(null))}>
           <LazyStoryPlayer />
         </LazySlot>
       ) : null}
 
       {newAppSheetOpen ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(() => setNewAppSheetOpen(false))}>
           <LazyNewAppSheet />
         </LazySlot>
       ) : null}
 
       {plansModalOpen ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(() => setPlansModalOpen(false))}>
           <LazyPlansModal />
         </LazySlot>
       ) : null}
 
       {installSheet?.platform === 'ios' ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(closeInstallSheet)}>
           <LazyIosInstallModal
             open
             onOpenChange={(open) => {
@@ -292,7 +332,7 @@ function SharedOverlays() {
       ) : null}
 
       {installSheet?.platform === 'android' ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(closeInstallSheet)}>
           <LazyAndroidInstallModal
             open
             onOpenChange={(open) => {
@@ -307,7 +347,7 @@ function SharedOverlays() {
       ) : null}
 
       {platform === 'macos' && nearbySheet ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(closeNearbySheet)}>
           <LazyNearbyInstallModal
             open
             onOpenChange={(open) => {
@@ -323,7 +363,7 @@ function SharedOverlays() {
       ) : null}
 
       {domainsSheet ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(closeDomainsSheet)}>
           <LazyDomainsModal
             open
             onOpenChange={(open) => {
@@ -335,7 +375,7 @@ function SharedOverlays() {
       ) : null}
 
       {appSettingsSheet ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(closeAppSettingsSheet)}>
           <LazyAppSettingsModal
             open
             onOpenChange={(open) => {
@@ -346,10 +386,16 @@ function SharedOverlays() {
         </LazySlot>
       ) : null}
 
-      {shareSheet ? <ShareAppModalHost app={shareSheet.app} onClose={closeShareSheet} /> : null}
+      {shareSheet ? (
+        <ShareAppModalHost
+          app={shareSheet.app}
+          onClose={closeShareSheet}
+          onErrorDismiss={failOverlay(closeShareSheet)}
+        />
+      ) : null}
 
       {connectionsModal.open ? (
-        <LazySlot>
+        <LazySlot onErrorDismiss={failOverlay(closeConnectionsModal)}>
           <LazyAccountConnectionsModal
             open
             initialSection={connectionsModal.section}

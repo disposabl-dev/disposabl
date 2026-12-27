@@ -430,7 +430,7 @@ function ChatComposer({
             onFocusInput?.()
           }}
           onBlur={() => setFocused(false)}
-          className={`ds-chat-textarea ds-cc-input${expanded ? ' is-expanded' : ''}`}
+          className={`ds-chat-textarea ds-cc-input resize-none${expanded ? ' is-expanded' : ''}`}
         />
 
         <div className="ds-cc-trailing">
