@@ -93,7 +93,7 @@ function ConsentCardBody({
           <strong className="font-semibold text-foreground">
             <bdi>{consent.clientName}</bdi>
           </strong>{' '}
-          to access your account.
+          (unverified client) to access your account.
         </p>
       </div>
 

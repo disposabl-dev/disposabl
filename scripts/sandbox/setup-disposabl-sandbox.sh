@@ -290,7 +290,7 @@ chmod 0755 /usr/local/bin/disposabl-canvas
 systemctl disable --now peach-canvas.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/peach-canvas.service /usr/local/bin/peach-canvas /usr/local/lib/peach-canvas.ts
 
-# 11. Install isolated peach-bridge-run & peach-bridge-bootstrap
+# 12. Install isolated peach-bridge-run & peach-bridge-bootstrap
 cat > /usr/local/sbin/peach-bridge-run <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -391,7 +391,7 @@ systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true
 EOF
 chmod 0755 /usr/local/sbin/peach-bridge-bootstrap
 
-# 12. Install systemd units (provider-agnostic; no Boat-only ascii-agent dependency)
+# 13. Install systemd units (provider-agnostic; no Boat-only ascii-agent dependency)
 cat > /etc/systemd/system/peach-bridge.service <<EOF
 [Unit]
 Description=Peach Simulator Bridge Daemon (isolated peachd user)
@@ -442,7 +442,7 @@ EOF
 systemctl daemon-reload 2>/dev/null || true
 systemctl enable peach-bridge.service disposabl-canvas.service 2>/dev/null || true
 
-# 13. Clean up caches & secrets before snapshotting
+# 14. Clean up caches & secrets before snapshotting
 apt-get clean -qq || true
 rm -rf /var/lib/apt/lists/* /var/lib/peachd/.init.key /dev/shm/disposabl-env.sh
 rm -f "$SB_HOME/.bash_history" /root/.bash_history

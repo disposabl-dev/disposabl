@@ -105,7 +105,7 @@ function ConnectedNativeHomeShell({
     }
     if (open) {
       // Dismiss the native iOS/Android auth sheet before swapping Welcome -> Tabs
-      // so Peach never retires root layers while a native modal sheet is presented.
+      // so the native runtime never retires root layers while a native modal sheet is presented.
       setClosingForAuth(true)
       setPendingFlow(null)
       setOpen(false)

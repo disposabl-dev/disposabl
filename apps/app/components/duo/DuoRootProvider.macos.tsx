@@ -7,7 +7,7 @@ export function DuoRootProvider({ children }: { children: ReactNode }) {
         flex: 1,
         display: 'flex',
         flexDirection: 'column',
-        minHeight: '100vh',
+        minHeight: '100dvh',
       }}
     >
       {children}
