@@ -334,4 +334,56 @@ describe("auth and security invariants", () => {
     expect((await t.fetch("/webhooks/connections/github?code=gh-code&state=not-a-uuid")).status).toBe(400);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  test("getActiveStreams enforces thread ownership and includeStreams: false returns empty deltas", async () => {
+    const { t } = setupTest();
+    const ownerId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const otherId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const owner = await signIn(t, ownerId);
+    const other = await signIn(t, otherId);
+    const { threadId, streamId } = await t.runInComponent("agent/agent", async (ctx) => {
+      const threadId = await ctx.db.insert("threads", { userId: ownerId, status: "active" });
+      const streamId = await ctx.db.insert("streamingMessages", {
+        threadId,
+        userId: ownerId,
+        order: 0,
+        stepOrder: 0,
+        format: "UIMessageChunk",
+        state: { kind: "streaming", lastHeartbeat: Date.now() },
+      });
+      await ctx.db.insert("streamDeltas", {
+        streamId,
+        start: 0,
+        end: 1,
+        parts: [{ type: "text-delta", id: "t0", delta: "secret-token" }],
+      });
+      return { threadId: String(threadId), streamId: String(streamId) };
+    });
+
+    expect(
+      await t.query(api.agent.index.getActiveStreams, { threadId, streamArgs: { kind: "list", startOrder: 0 } }),
+    ).toEqual({ kind: "list", messages: [] });
+    expect(
+      await other.query(api.agent.index.getActiveStreams, { threadId, streamArgs: { kind: "list", startOrder: 0 } }),
+    ).toEqual({ kind: "list", messages: [] });
+    expect(
+      await other.query(api.agent.index.getActiveStreams, { threadId, streamArgs: { kind: "deltas", cursors: [{ streamId, cursor: 0 }] } }),
+    ).toEqual({ kind: "deltas", deltas: [] });
+
+    const ownerList = await owner.query(api.agent.index.getActiveStreams, { threadId, streamArgs: { kind: "list", startOrder: 0 } });
+    expect(ownerList.kind).toBe("list");
+    expect(ownerList.kind === "list" && ownerList.messages.map((m) => m.streamId)).toEqual([streamId]);
+
+    const ownerDeltas = await owner.query(api.agent.index.getActiveStreams, { threadId, streamArgs: { kind: "deltas", cursors: [{ streamId, cursor: 0 }] } });
+    expect(ownerDeltas.kind).toBe("deltas");
+    expect(ownerDeltas.kind === "deltas" && ownerDeltas.deltas).toHaveLength(1);
+
+    const history = await owner.query(api.agent.index.getMessages, {
+      threadId,
+      paginationOpts: { numItems: 10, cursor: null },
+      streamArgs: { kind: "list", startOrder: 0 },
+      includeStreams: false,
+    });
+    expect(history.streams).toEqual({ kind: "deltas", deltas: [] });
+  });
 });

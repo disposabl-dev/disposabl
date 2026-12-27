@@ -43,20 +43,8 @@ export const notificationStatusView = v.object({
 });
 export type NotificationStatusView = Infer<typeof notificationStatusView>;
 
-type NotificationBundle = {
-  app: Doc<"apps">;
-  account: Doc<"connections"> | null;
-  appConn: Doc<"appConnections"> | null;
-  rows: ProviderRow[];
-  hasCustomGoogleServices: boolean;
-};
-type ProvisionJob = {
-  provider: MobileProvider;
-  providerId: Id<"notificationProviders">;
-  opSeq: number;
-  targetId: string;
-  checkpoint?: PushCheckpoint;
-};
+type NotificationBundle = { app: Doc<"apps">; account: Doc<"connections"> | null; appConn: Doc<"appConnections"> | null; rows: ProviderRow[]; hasCustomGoogleServices: boolean };
+type ProvisionJob = { provider: MobileProvider; providerId: Id<"notificationProviders">; opSeq: number; targetId: string; checkpoint?: PushCheckpoint };
 
 async function loadBundle(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">): Promise<NotificationBundle | null> {
   const app = await ctx.db.get("apps", appId);
@@ -74,14 +62,14 @@ function summarize(required: boolean, row?: ProviderRow): Infer<typeof providerS
   if (!row) return { required, state: "disabled" };
   const s = row.state;
   return {
-    required, state: s.kind, ...("targetId" in s && s.targetId ? { targetId: s.targetId } : {}),
-    ...("errorCode" in s ? { errorCode: s.errorCode, errorMessage: s.errorMessage } : {}),
-    ...(s.kind === "retry_wait" ? { nextRetryAt: s.nextRetryAt } : {}), ...(s.kind === "ready" ? { verifiedAt: s.verifiedAt } : {}),
+    required, state: s.kind, ...("targetId" in s && s.targetId && { targetId: s.targetId }),
+    ...("errorCode" in s && { errorCode: s.errorCode, errorMessage: s.errorMessage }),
+    ...(s.kind === "retry_wait" && { nextRetryAt: s.nextRetryAt }), ...(s.kind === "ready" && { verifiedAt: s.verifiedAt }),
   };
 }
 
 function buildError(platform: "android" | "ios", code: PushErrorCode, message: string, extra?: { retryable?: boolean; connectUrl?: string; connectUrlError?: string }): Infer<typeof notificationErrorView> {
-  if (code === "google_cloud_not_connected") return { code, platform, title: "Google Cloud OAuth required for Android", message, action: "connect_google_cloud", retryable: false, ...(extra?.connectUrl ? { connectUrl: extra.connectUrl } : {}), ...(extra?.connectUrlError ? { connectUrlError: extra.connectUrlError } : {}), cliCommand: "disposabl notifications connect-google" };
+  if (code === "google_cloud_not_connected") return { code, platform, title: "Google Cloud OAuth required for Android", message, action: "connect_google_cloud", retryable: false, ...(extra?.connectUrl && { connectUrl: extra.connectUrl }), ...(extra?.connectUrlError && { connectUrlError: extra.connectUrlError }), cliCommand: "disposabl notifications connect-google" };
   if (code === "apns_not_connected") return { code, platform, title: "Apple Push Notifications (APNs) credentials required for iOS", message, action: "configure_apns", retryable: false, cliCommand: "disposabl notifications connect-apns --team <TEAM_ID> --key <AuthKey_*.p8>", requiredFields: ["teamId", "keyId", "privateKey"] };
   return { code, platform, title: `${platform === "android" ? "Android" : "Apple"} push provisioning needs attention`, message, action: "retry", retryable: Boolean(extra?.retryable) };
 }
@@ -93,15 +81,9 @@ function assembleStatus(input: { app: Doc<"apps">; account: Doc<"connections"> |
     if (byKind.get("androidPush")?.state.kind && byKind.get("androidPush")!.state.kind !== "disabled") active.add("android");
     if (byKind.get("applePush")?.state.kind && byKind.get("applePush")!.state.kind !== "disabled") active.add("ios");
   }
-  const platforms = [...active];
-  const needsAndroid = platforms.includes("android");
-  const needsIos = platforms.includes("ios");
-  const web = summarize(true, byKind.get("web"));
-  const androidPush = summarize(needsAndroid, byKind.get("androidPush"));
-  const applePush = summarize(needsIos, byKind.get("applePush"));
-  const gcOk = Boolean(input.account?.googleCloud);
-  const apnsOk = hasApnsCredentials(input.account?.apns);
-  const ascOk = Boolean(input.account?.apple);
+  const platforms = [...active], needsAndroid = platforms.includes("android"), needsIos = platforms.includes("ios");
+  const web = summarize(true, byKind.get("web")), androidPush = summarize(needsAndroid, byKind.get("androidPush")), applePush = summarize(needsIos, byKind.get("applePush"));
+  const gcOk = Boolean(input.account?.googleCloud), apnsOk = hasApnsCredentials(input.account?.apns), ascOk = Boolean(input.account?.apple);
 
   const errors: Infer<typeof notificationErrorView>[] = [];
   for (const c of [
@@ -112,11 +94,10 @@ function assembleStatus(input: { app: Doc<"apps">; account: Doc<"connections"> |
     if (c.sum.errorCode && c.sum.errorMessage && !c.stale) errors.push(buildError(c.plat, c.sum.errorCode, c.sum.errorMessage, { retryable: c.sum.state === "retry_wait", ...(c.sum.errorCode === "google_cloud_not_connected" ? c.oauth : {}) }));
     else if (!c.ok) errors.push(buildError(c.plat, c.missingCode, c.missingMsg, c.oauth));
   }
-
   const enabled = web.state === "ready" && (!needsAndroid || (androidPush.state === "ready" && gcOk)) && (!needsIos || (applePush.state === "ready" && apnsOk));
   return {
     appId: input.app._id, status: enabled ? "enabled" : "disabled", enabled, platforms, manifestSource: input.manifestSource,
-    account: { googleCloudConnected: gcOk, ...(input.account?.googleCloud?.email ? { googleCloudEmail: input.account.googleCloud.email } : {}), apnsConnected: apnsOk, ...(input.account?.apns?.teamId ? { apnsTeamId: input.account.apns.teamId } : {}), appleStoreConnected: ascOk },
+    account: { googleCloudConnected: gcOk, ...(input.account?.googleCloud?.email && { googleCloudEmail: input.account.googleCloud.email }), apnsConnected: apnsOk, ...(input.account?.apns?.teamId && { apnsTeamId: input.account.apns.teamId }), appleStoreConnected: ascOk },
     providers: { web, androidPush, applePush }, androidPush: presentAndroidPush(input.appConn?.androidPush), applePush: input.appConn?.applePush ?? null, errors,
   };
 }
@@ -128,26 +109,20 @@ async function sendOrCreate(ctx: MachineCtx, userId: Id<"users">, appId: Id<"app
 }
 
 export const getContext = internalQuery({
-  args: { userId: v.id("users"), appId: v.id("apps") },
-  returns: v.union(v.object({ ...bundleFields, rows: v.array(schema.doc("notificationProviders")) }), v.null()),
+  args: { userId: v.id("users"), appId: v.id("apps") }, returns: v.union(v.object({ ...bundleFields, rows: v.array(schema.doc("notificationProviders")) }), v.null()),
   handler: (ctx, { userId, appId }): Promise<NotificationBundle | null> => loadBundle(ctx, userId, appId),
 });
 
 export const getJobContext = internalQuery({
   args: { providerId: v.id("notificationProviders") }, returns: v.union(v.object({ row: schema.doc("notificationProviders"), ...bundleFields }), v.null()),
   handler: async (ctx, { providerId }) => {
-    const row = await ctx.db.get("notificationProviders", providerId);
-    const b = row ? await loadBundle(ctx, row.userId, row.appId) : null;
+    const row = await ctx.db.get("notificationProviders", providerId), b = row ? await loadBundle(ctx, row.userId, row.appId) : null;
     return row && b && b.app.state.kind !== "deleting" ? { row, app: b.app, account: b.account, appConn: b.appConn, hasCustomGoogleServices: b.hasCustomGoogleServices } : null;
   },
 });
 
-const platformsMatch = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((item, i) => item === b[i]);
-
 export async function bumpNotificationConfigSeq(ctx: Pick<MachineCtx, "db">, appId: Id<"apps">): Promise<number> {
-  const app = await ctx.db.get("apps", appId);
-  const next = (app?.notificationConfigSeq ?? 0) + 1;
+  const app = await ctx.db.get("apps", appId), next = (app?.notificationConfigSeq ?? 0) + 1;
   if (app) await ctx.db.patch("apps", appId, { notificationConfigSeq: next });
   return next;
 }
@@ -169,50 +144,38 @@ export const prepareEnable = internalMutation({
       ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
       ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", appId)).collect(),
     ]);
-    // Fence delayed automatic setup jobs so an older job cannot restore removed platforms or overwrite a newer manual/automatic update.
     if (automatic) {
       if (expectedConfigSeq !== undefined && (app.notificationConfigSeq ?? 0) !== expectedConfigSeq) return [];
-      if (expectedConfigSeq === undefined && snapshotPlatforms && !platformsMatch(app.platforms, snapshotPlatforms)) return [];
+      if (expectedConfigSeq === undefined && snapshotPlatforms && (app.platforms.length !== snapshotPlatforms.length || app.platforms.some((p, i) => p !== snapshotPlatforms[i]))) return [];
     }
-    const appPatch: Partial<Pick<Doc<"apps">, "features" | "notificationConfigSeq">> = {};
-    if (!app.features.includes("notifications")) appPatch.features = [...app.features, "notifications"];
-    if (!automatic) appPatch.notificationConfigSeq = (app.notificationConfigSeq ?? 0) + 1;
+    const appPatch: Partial<Pick<Doc<"apps">, "features" | "notificationConfigSeq">> = {
+      ...(!app.features.includes("notifications") && { features: [...app.features, "notifications"] }),
+      ...(!automatic && { notificationConfigSeq: (app.notificationConfigSeq ?? 0) + 1 }),
+    };
     if (Object.keys(appPatch).length) await ctx.db.patch("apps", appId, appPatch);
     if (appConn) await ctx.db.patch("appConnections", appConn._id, { notificationPlatforms: platforms });
     else await ctx.db.insert("appConnections", { appId, notificationPlatforms: platforms });
     for (const r of existing) if ((r.provider === "androidPush" && !platforms.includes("android")) || (r.provider === "applePush" && !platforms.includes("ios"))) await notificationProviderMachine.trySend(ctx, r._id, { type: "DISABLE" });
 
-    // Re-check live account credentials atomically so a stale waiting decision never downgrades a newly connected provider.
-    const liveWaiting: typeof waiting = [];
-    const effectiveStart = [...start];
+    const liveWaiting: typeof waiting = [], effectiveStart = [...start];
     for (const w of waiting) {
-      const connected = w.provider === "androidPush" ? Boolean(account?.googleCloud) : hasApnsCredentials(account?.apns);
-      if (connected) effectiveStart.push({ provider: w.provider, targetId: w.targetId });
+      if (w.provider === "androidPush" ? Boolean(account?.googleCloud) : hasApnsCredentials(account?.apns)) effectiveStart.push({ provider: w.provider, targetId: w.targetId });
       else liveWaiting.push(w);
     }
     for (const { provider, ...payload } of liveWaiting) await sendOrCreate(ctx, userId, appId, provider, { type: "AWAIT_CONNECTION", ...payload });
 
-    const byKind = new Map(existing.map((r) => [r.provider, r]));
-    const started: Array<{ provider: MobileProvider; providerId: Id<"notificationProviders">; opSeq: number; targetId: string; checkpoint?: PushCheckpoint }> = [];
+    const byKind = new Map(existing.map((r) => [r.provider, r])), started: ProvisionJob[] = [];
     for (const s of effectiveStart) {
-      const existingRow = byKind.get(s.provider);
-      if (existingRow?.state.kind === "provisioning" && existingRow.state.targetId === s.targetId) continue;
-      if (automatic && existingRow?.state.kind === "ready" && existingRow.state.targetId === s.targetId) continue;
+      const ex = byKind.get(s.provider);
+      if (ex?.state.kind === "provisioning" && ex.state.targetId === s.targetId) continue;
+      if (automatic && ex?.state.kind === "ready" && ex.state.targetId === s.targetId) continue;
       const providerId = await sendOrCreate(ctx, userId, appId, s.provider, { type: "BEGIN_PROVISION", targetId: s.targetId });
       const row = await ctx.db.get("notificationProviders", providerId);
       ensure(row?.state.kind === "provisioning", "Failed to start push provisioning.", 500);
-      started.push({ provider: s.provider, providerId, opSeq: row.state.opSeq, targetId: s.targetId, ...(row.state.checkpoint ? { checkpoint: row.state.checkpoint } : {}) });
+      started.push({ provider: s.provider, providerId, opSeq: row.state.opSeq, targetId: s.targetId, ...(row.state.checkpoint && { checkpoint: row.state.checkpoint }) });
     }
-
-    const reqMobile: MobileProvider[] = [
-      ...(platforms.includes("android") ? (["androidPush"] as const) : []),
-      ...(platforms.includes("ios") ? (["applePush"] as const) : []),
-    ];
-    const allMobileAlreadyReady =
-      liveWaiting.length === 0 &&
-      started.length === 0 &&
-      reqMobile.every((p) => byKind.get(p)?.state.kind === "ready");
-    if (webOnly || allMobileAlreadyReady) {
+    const reqMobile: MobileProvider[] = [...(platforms.includes("android") ? (["androidPush"] as const) : []), ...(platforms.includes("ios") ? (["applePush"] as const) : [])];
+    if (webOnly || (!liveWaiting.length && !started.length && reqMobile.every((p) => byKind.get(p)?.state.kind === "ready"))) {
       await sendOrCreate(ctx, userId, appId, "web", { type: "MARK_READY", targetId: "web" });
     }
     return started;
@@ -220,8 +183,7 @@ export const prepareEnable = internalMutation({
 });
 
 export const checkpointProvision = internalMutation({
-  args: { providerId: v.id("notificationProviders"), opSeq: v.number(), checkpoint: pushCheckpoint },
-  returns: v.boolean(),
+  args: { providerId: v.id("notificationProviders"), opSeq: v.number(), checkpoint: pushCheckpoint }, returns: v.boolean(),
   handler: async (ctx, { providerId, opSeq, checkpoint }) => (await notificationProviderMachine.trySend(ctx, providerId, { type: "CHECKPOINT", opSeq, checkpoint })).status === "done",
 });
 
@@ -251,11 +213,10 @@ export const finishProvision = internalMutation({
     }
     if (result.ok) {
       const [app, appConn, siblings] = await Promise.all([ctx.db.get("apps", row.appId), ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", row.appId)).unique(), ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", row.appId)).collect()]);
-      const connPatch = { ...(result.androidPush ? { androidPush: result.androidPush } : {}), ...(result.applePush ? { applePush: result.applePush } : {}) };
+      const connPatch = { ...(result.androidPush && { androidPush: result.androidPush }), ...(result.applePush && { applePush: result.applePush }) };
       if (Object.keys(connPatch).length) await (appConn ? ctx.db.patch("appConnections", appConn._id, connPatch) : ctx.db.insert("appConnections", { appId: row.appId, ...connPatch }));
       if (row.provider === "androidPush" && !result.syncedGithub && app?.state.kind === "ready") await ctx.scheduler.runAfter(0, internal.notifications.internal.reconcileAndroidSecret, { providerId, opSeq });
-      const eff = appConn?.notificationPlatforms ?? app?.platforms ?? [];
-      const states = new Map(siblings.map((s) => [s.provider, s.state.kind]));
+      const eff = appConn?.notificationPlatforms ?? app?.platforms ?? [], states = new Map(siblings.map((s) => [s.provider, s.state.kind]));
       const req = new Set<MobileProvider>([...(eff.includes("android") ? (["androidPush"] as const) : []), ...(eff.includes("ios") ? (["applePush"] as const) : []), ...(!appConn?.notificationPlatforms ? siblings.filter((s): s is ProviderRow & { provider: MobileProvider } => s.provider !== "web" && s.state.kind !== "disabled").map((s) => s.provider) : [])]);
       if ([...req].every((p) => states.get(p) === "ready")) await sendOrCreate(ctx, row.userId, row.appId, "web", { type: "MARK_READY", targetId: "web" });
     }
@@ -268,37 +229,22 @@ export const pauseMissingCredentials = internalMutation({
   handler: async (ctx, { userId, provider }) => {
     const errorCode: PushErrorCode = provider === "androidPush" ? "google_cloud_not_connected" : "apns_not_connected";
     const errorMessage = provider === "androidPush" ? GC_MISSING_MSG : APNS_MISSING_MSG;
-    const activeKinds = ["ready", "provisioning", "retry_wait", "needs_attention"] as const;
-    const batches = await Promise.all(
-      activeKinds.map((kind) =>
-        ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId).eq("state.kind", kind)).collect(),
-      ),
-    );
-    for (const r of batches.flat()) {
-      if (r.provider !== provider) continue;
-      await notificationProviderMachine.trySend(ctx, r._id, {
-        type: "AWAIT_CONNECTION",
-        ...(r.state.targetId ? { targetId: r.state.targetId } : {}),
-        errorCode,
-        errorMessage,
-      });
-    }
+    const batches = await Promise.all((["ready", "provisioning", "retry_wait", "needs_attention"] as const).map((kind) =>
+      ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId).eq("state.kind", kind)).collect(),
+    ));
+    for (const r of batches.flat()) if (r.provider === provider) await notificationProviderMachine.trySend(ctx, r._id, { type: "AWAIT_CONNECTION", ...(r.state.targetId && { targetId: r.state.targetId }), errorCode, errorMessage });
     return null;
   },
 });
 
 export const resumeAwaiting = internalMutation({
-  args: { userId: v.id("users"), provider: mobileProvider },
-  returns: v.number(),
+  args: { userId: v.id("users"), provider: mobileProvider }, returns: v.number(),
   handler: async (ctx, { userId, provider }) => {
-    const waiting = (
-      await ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId).eq("state.kind", "awaiting_connection")).collect()
-    ).filter((row) => row.provider === provider);
-    const apps = await Promise.all(waiting.map((row) => ctx.db.get("apps", row.appId)));
+    const waiting = (await ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId).eq("state.kind", "awaiting_connection")).collect()).filter((r) => r.provider === provider);
+    const apps = await Promise.all(waiting.map((r) => ctx.db.get("apps", r.appId)));
     let resumed = 0;
     for (let i = 0; i < waiting.length; i++) {
-      const row = waiting[i];
-      const app = apps[i];
+      const row = waiting[i], app = apps[i];
       if (!app || app.state.kind === "deleting") continue;
       const targetId = (row.state.kind === "awaiting_connection" ? row.state.targetId : undefined) ?? defaultPackageName(appGithubOwner(app), app.state.slug);
       if ((await notificationProviderMachine.trySend(ctx, row._id, { type: "SCHEDULE_PROVISION", targetId })).status === "done") resumed++;
@@ -349,8 +295,7 @@ export const reconcileAndroidSecret = internalAction({
     const sealed = job && !job.hasCustomGoogleServices && job.row.state.kind === "ready" && job.row.state.opSeq === opSeq && job.app.state.kind === "ready" ? job.appConn?.androidPush?.googleServicesJson : undefined;
     const plain = sealed && job ? await unsealSecret(job.row.userId, SCOPES.appAndroidPush(job.app._id), sealed) : null;
     if (!plain || !job) return null;
-    try { await syncGithubSecrets(ctx, job.app, job.account, [{ name: "GOOGLE_SERVICES_JSON", value: plain }]); }
-    catch (err) {
+    try { await syncGithubSecrets(ctx, job.app, job.account, [{ name: "GOOGLE_SERVICES_JSON", value: plain }]); } catch (err) {
       const retryable = err instanceof HttpError && (err.status === 429 || err.status >= 500);
       await ctx.runMutation(internal.notifications.internal.finishProvision, { providerId, opSeq, result: { ok: false, retryable, errorCode: retryable ? "android_push_transient" : "android_push_error", errorMessage: err instanceof ConvexError && typeof err.data === "string" ? err.data : "Could not reconcile GOOGLE_SERVICES_JSON in GitHub." } });
     }
@@ -377,79 +322,55 @@ export const status = platform.internalQuery({
 export const enable = platform.internalAction({
   platforms: true, description: "Enable push notifications for an app: checks disposabl.json platforms, verifies Google Cloud OAuth (Android) and APNs (iOS) returning actionable errors + OAuth links when missing, and provisions appConnections.androidPush / applePush via state machines when connected.",
   args: { userId: v.id("users"), appId: v.id("apps"), manifestPlatforms: v.optional(v.array(platformValidator)), bundleId: v.optional(v.string()), packageName: v.optional(v.string()) }, returns: notificationStatusView,
-  handler: async (ctx, args): Promise<NotificationStatusView> => {
-    const out = await enableProviders(ctx, args, false);
-    ensure(out, "App not found.", 404);
-    return out;
-  },
+  handler: async (ctx, args): Promise<NotificationStatusView> => { const out = await enableProviders(ctx, args, false); ensure(out, "App not found.", 404); return out; },
 });
 
-// Opted-in generated apps can provision before a store release. Read the same
-// manifest and drive the same state machines as the dashboard and CLI.
 export const configureGeneratedApp = internalAction({
   args: { userId: v.id("users"), appId: v.id("apps"), configSeq: v.optional(v.number()) }, returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
-    await enableProviders(ctx, args, true);
-    return null;
-  },
+  handler: async (ctx, args): Promise<null> => { await enableProviders(ctx, args, true); return null; },
 });
 
-async function enableProviders(ctx: ActionCtx, { userId, appId, manifestPlatforms, bundleId, packageName, configSeq }: {
-  userId: Id<"users">; appId: Id<"apps">; manifestPlatforms?: AppPlatform[]; bundleId?: string; packageName?: string; configSeq?: number;
-}, automatic: boolean): Promise<NotificationStatusView | null> {
-    const data = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
-    if (automatic) {
-      if (!data || data.app.state.kind !== "ready" || !data.app.features.includes("notifications")) return null;
-      if (configSeq !== undefined && (data.app.notificationConfigSeq ?? 0) !== configSeq) return null;
-    }
-    ensure(data, "App not found.", 404);
-    ensure(data.app.state.kind !== "deleting", "Cannot enable notifications while an app is being deleted.", 409);
+async function enableProviders(ctx: ActionCtx, { userId, appId, manifestPlatforms, bundleId, packageName, configSeq }: { userId: Id<"users">; appId: Id<"apps">; manifestPlatforms?: AppPlatform[]; bundleId?: string; packageName?: string; configSeq?: number }, automatic: boolean): Promise<NotificationStatusView | null> {
+  const data = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
+  if (automatic && (!data || data.app.state.kind !== "ready" || !data.app.features.includes("notifications") || (configSeq !== undefined && (data.app.notificationConfigSeq ?? 0) !== configSeq))) return null;
+  ensure(data, "App not found.", 404);
+  ensure(data.app.state.kind !== "deleting", "Cannot enable notifications while an app is being deleted.", 409);
 
-    const localPlatforms = normalizePlatforms(manifestPlatforms);
-    const gh = !localPlatforms ? appGithub(data.app) : null;
-    const installId = (gh && data.account?.github?.owner.toLowerCase() === gh.owner.toLowerCase() ? data.account.github.installationId : undefined) || gh?.installationId;
-    const fetched = gh && installId ? await readGithubDisposablManifest(installId, gh.owner, gh.repoName) : null;
-    const ghManifest = fetched ? parseDisposablManifest(fetched.raw) : null;
-    const manifestSource: Infer<typeof manifestSourceVal> = localPlatforms ? "local_manifest" : ghManifest?.platforms ? "github_manifest" : "app_record";
+  const localPlatforms = normalizePlatforms(manifestPlatforms), gh = !localPlatforms ? appGithub(data.app) : null;
+  const installId = (gh && data.account?.github?.owner.toLowerCase() === gh.owner.toLowerCase() ? data.account.github.installationId : undefined) || gh?.installationId;
+  const fetched = gh && installId ? await readGithubDisposablManifest(installId, gh.owner, gh.repoName) : null;
+  const ghManifest = fetched ? parseDisposablManifest(fetched.raw) : null;
+  const manifestSource: Infer<typeof manifestSourceVal> = localPlatforms ? "local_manifest" : ghManifest?.platforms ? "github_manifest" : "app_record";
+  const platforms = localPlatforms ?? ghManifest?.platforms ?? data.app.platforms, needsAndroid = platforms.includes("android"), needsIos = platforms.includes("ios");
+  const defaultPkg = defaultPackageName(appGithubOwner(data.app), data.app.state.slug);
+  const waiting: Array<{ provider: MobileProvider; targetId: string; errorCode: PushErrorCode; errorMessage: string }> = [], start: Array<{ provider: MobileProvider; targetId: string }> = [];
+  let connectUrl: string | undefined, connectUrlError: string | undefined;
 
-    const platforms = localPlatforms ?? ghManifest?.platforms ?? data.app.platforms;
-    const needsAndroid = platforms.includes("android");
-    const needsIos = platforms.includes("ios");
-    const defaultPkg = defaultPackageName(appGithubOwner(data.app), data.app.state.slug);
-    const waiting: Array<{ provider: MobileProvider; targetId: string; errorCode: PushErrorCode; errorMessage: string }> = [];
-    const start: Array<{ provider: MobileProvider; targetId: string }> = [];
-    let connectUrl: string | undefined;
-    let connectUrlError: string | undefined;
+  if (needsAndroid) {
+    const targetId = packageName ?? ghManifest?.packageName ?? bundleId ?? ghManifest?.bundleId ?? defaultPkg;
+    if (!data.account?.googleCloud) {
+      if (!automatic) try { connectUrl = (await ctx.runAction(internal.connections.internal.startFlow, { userId, provider: "googleCloud" })).url; } catch (err) { connectUrlError = err instanceof ConvexError && typeof err.data === "string" ? err.data : "Google Cloud OAuth connection link could not be generated."; }
+      waiting.push({ provider: "androidPush", targetId, errorCode: "google_cloud_not_connected", errorMessage: GC_MISSING_MSG });
+    } else start.push({ provider: "androidPush", targetId });
+  }
+  if (needsIos) {
+    const targetId = bundleId ?? ghManifest?.bundleId ?? defaultPkg;
+    if (!hasApnsCredentials(data.account?.apns)) waiting.push({ provider: "applePush", targetId, errorCode: "apns_not_connected", errorMessage: APNS_MISSING_MSG });
+    else start.push({ provider: "applePush", targetId });
+  }
 
-    if (needsAndroid) {
-      const targetId = packageName ?? ghManifest?.packageName ?? bundleId ?? ghManifest?.bundleId ?? defaultPkg;
-      if (!data.account?.googleCloud) {
-        if (!automatic) try { connectUrl = (await ctx.runAction(internal.connections.internal.startFlow, { userId, provider: "googleCloud" })).url; }
-        catch (err) { connectUrlError = err instanceof ConvexError && typeof err.data === "string" ? err.data : "Google Cloud OAuth connection link could not be generated."; }
-        waiting.push({ provider: "androidPush", targetId, errorCode: "google_cloud_not_connected", errorMessage: GC_MISSING_MSG });
-      } else start.push({ provider: "androidPush", targetId });
-    }
-    if (needsIos) {
-      const targetId = bundleId ?? ghManifest?.bundleId ?? defaultPkg;
-      if (!hasApnsCredentials(data.account?.apns)) waiting.push({ provider: "applePush", targetId, errorCode: "apns_not_connected", errorMessage: APNS_MISSING_MSG });
-      else start.push({ provider: "applePush", targetId });
-    }
-
-    const jobs = await ctx.runMutation(internal.notifications.internal.prepareEnable, {
-      userId, appId, platforms, automatic, webOnly: !needsAndroid && !needsIos, waiting, start,
-      ...(configSeq !== undefined ? { expectedConfigSeq: configSeq } : {}),
-      ...(automatic ? { snapshotPlatforms: data.app.platforms } : {}),
-    });
-    if (jobs.length) {
-      const live = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
-      if (live && live.app.state.kind !== "deleting") {
-        await Promise.all(jobs.map((job) => executeProvision(ctx, { userId, app: live.app, account: live.account, appConn: live.appConn, hasCustomGoogleServices: live.hasCustomGoogleServices, ...job })));
-      }
-    }
-    if (automatic) return null;
-    const fresh = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
-    ensure(fresh, "App not found.", 404);
-    return assembleStatus({ ...fresh, platformsOverride: platforms, manifestSource, connectUrl, connectUrlError });
+  const jobs = await ctx.runMutation(internal.notifications.internal.prepareEnable, {
+    userId, appId, platforms, automatic, webOnly: !needsAndroid && !needsIos, waiting, start,
+    ...(configSeq !== undefined && { expectedConfigSeq: configSeq }), ...(automatic && { snapshotPlatforms: data.app.platforms }),
+  });
+  if (jobs.length) {
+    const live = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
+    if (live && live.app.state.kind !== "deleting") await Promise.all(jobs.map((job) => executeProvision(ctx, { userId, app: live.app, account: live.account, appConn: live.appConn, hasCustomGoogleServices: live.hasCustomGoogleServices, ...job })));
+  }
+  if (automatic) return null;
+  const fresh = await ctx.runQuery(internal.notifications.internal.getContext, { userId, appId });
+  ensure(fresh, "App not found.", 404);
+  return assembleStatus({ ...fresh, platformsOverride: platforms, manifestSource, connectUrl, connectUrlError });
 }
 
 export const disable = platform.internalMutation({
@@ -460,13 +381,9 @@ export const disable = platform.internalMutation({
     ensure(before, "App not found.", 404);
     ensure(before.app.state.kind !== "deleting", "Cannot update notifications while an app is being deleted.", 409);
     await bumpNotificationConfigSeq(ctx, appId);
-    const nextFeatures = before.app.features.includes("notifications")
-      ? before.app.features.filter((f) => f !== "notifications")
-      : before.app.features;
+    const nextFeatures = before.app.features.includes("notifications") ? before.app.features.filter((f) => f !== "notifications") : before.app.features;
     if (nextFeatures !== before.app.features) await ctx.db.patch("apps", appId, { features: nextFeatures });
-    for (const row of before.rows) {
-      await notificationProviderMachine.trySend(ctx, row._id, { type: "DISABLE" });
-    }
+    for (const row of before.rows) await notificationProviderMachine.trySend(ctx, row._id, { type: "DISABLE" });
     const rows = await ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", appId)).collect();
     return assembleStatus({ ...before, app: { ...before.app, features: nextFeatures }, rows, manifestSource: "app_record" });
   },

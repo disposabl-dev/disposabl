@@ -1,5 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
-import { credentials, ensure, HttpError, keyBytes, sealSecret, unsealSecret } from "./core";
+import { credentials, ensure, HttpError, keyBytes, sealSecret } from "./core";
+import { postOAuthToken, resolveOAuthAccessToken, type OAuthTokensUpdate } from "./oauth";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -9,7 +10,7 @@ export const REQUIRED_GOOGLE_CLOUD_SCOPE = "https://www.googleapis.com/auth/clou
 export const GOOGLE_CLOUD_OAUTH_SCOPES = ["openid", "email", REQUIRED_GOOGLE_CLOUD_SCOPE] as const;
 
 export type GoogleCloudConn = NonNullable<Doc<"connections">["googleCloud"]>;
-export type GoogleCloudTokensUpdate = { accessToken: string; refreshToken?: string; expiresAt?: number };
+export type GoogleCloudTokensUpdate = OAuthTokensUpdate;
 export type GoogleApiResponse<T> = { ok: true; data: T } | { ok: false; status: number; code?: string; message: string };
 export type GoogleOperation<T = unknown> = { name?: string; done?: boolean; response?: T; error?: { code?: number; status?: string; message?: string } };
 
@@ -19,31 +20,22 @@ const gcScope = (subject: string) => `googleCloud:${subject}`;
 export function googleCloudFlowUrl(state: string) {
   keyBytes();
   const { client_id, redirect_uri } = credentials("googleCloud");
-  return { url: `${AUTH_URL}?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", scope: GOOGLE_CLOUD_OAUTH_SCOPES.join(" "), access_type: "offline", prompt: "consent", include_granted_scopes: "true", state })}` };
+  return {
+    url: `${AUTH_URL}?${new URLSearchParams({
+      client_id, redirect_uri, response_type: "code", scope: GOOGLE_CLOUD_OAUTH_SCOPES.join(" "),
+      access_type: "offline", prompt: "consent", include_granted_scopes: "true", state,
+    })}`,
+  };
 }
 
-async function postGoogleToken(params: Record<string, string>) {
+function postGoogleToken(params: Record<string, string>) {
   const { client_id, client_secret } = credentials("googleCloud");
-  const res = await fetch(TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+  return postOAuthToken({
+    url: TOKEN_URL,
     body: new URLSearchParams({ client_id, client_secret, ...params }),
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  }).catch(() => null);
-  if (!res || (!res.ok && res.status !== 400 && res.status !== 401 && res.status !== 403)) {
-    throw new HttpError("Google Cloud OAuth unavailable. Retry later.", 502);
-  }
-  if (!res.ok) return null;
-  const data = (await res.json().catch(() => null)) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown } | null;
-  if (typeof data?.access_token !== "string" || !data.access_token) return null;
-  const ttl = typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in > 0 ? data.expires_in : undefined;
-  return {
-    accessToken: data.access_token,
-    refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : undefined,
-    expiresAt: ttl ? Date.now() + ttl * 1000 : undefined,
-    scopes: typeof data.scope === "string" ? data.scope.split(/\s+/).filter(Boolean) : [],
-  };
+    providerLabel: "Google Cloud",
+    timeoutMs: 10_000,
+  });
 }
 
 export async function verifyGoogleCloudCode(code: string, userId: Id<"users">): Promise<GoogleCloudConn> {
@@ -54,8 +46,7 @@ export async function verifyGoogleCloudCode(code: string, userId: Id<"users">): 
 
   const infoRes = await fetch(USERINFO_URL, {
     headers: { Authorization: `Bearer ${tokens.accessToken}`, Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    redirect: "error", signal: AbortSignal.timeout(15_000),
   }).catch(() => null);
   if (!infoRes || (!infoRes.ok && infoRes.status >= 500)) throw new HttpError("Google userinfo unavailable. Retry later.", 502);
   const info = infoRes.ok ? ((await infoRes.json().catch(() => null)) as { sub?: unknown; email?: unknown } | null) : null;
@@ -68,26 +59,20 @@ export async function verifyGoogleCloudCode(code: string, userId: Id<"users">): 
   return { email, subject, accessToken, refreshToken, ...(tokens.expiresAt !== undefined ? { expiresAt: tokens.expiresAt } : {}), scopes: tokens.scopes, connectedAt: Date.now() };
 }
 
-export async function resolveGoogleCloudAccessToken(userId: Id<"users">, conn: GoogleCloudConn, onRefresh: (update: GoogleCloudTokensUpdate) => Promise<void>, opts?: { forceRefresh?: boolean }): Promise<string | null> {
-  const scope = gcScope(conn.subject);
-  const needsRefresh = Boolean(opts?.forceRefresh) || (conn.expiresAt !== undefined && conn.expiresAt <= Date.now() + 60_000);
-  if (!needsRefresh) { const plain = await unsealSecret(userId, scope, conn.accessToken); if (plain) return plain; }
-  const plainRefresh = conn.refreshToken ? await unsealSecret(userId, scope, conn.refreshToken) : null;
-  if (!plainRefresh) return needsRefresh ? null : unsealSecret(userId, scope, conn.accessToken);
-  const refreshed = await postGoogleToken({ grant_type: "refresh_token", refresh_token: plainRefresh });
-  if (!refreshed) return null;
-  const [accessToken, refreshToken] = await Promise.all([sealSecret(userId, scope, refreshed.accessToken), refreshed.refreshToken ? sealSecret(userId, scope, refreshed.refreshToken) : Promise.resolve(conn.refreshToken)]);
-  await onRefresh({ accessToken, ...(refreshToken ? { refreshToken } : {}), ...(refreshed.expiresAt !== undefined ? { expiresAt: refreshed.expiresAt } : {}) });
-  return refreshed.accessToken;
-}
+export const resolveGoogleCloudAccessToken = (
+  userId: Id<"users">, conn: GoogleCloudConn, onRefresh: (update: GoogleCloudTokensUpdate) => Promise<void>, opts?: { forceRefresh?: boolean },
+) =>
+  resolveOAuthAccessToken({
+    userId, scope: gcScope(conn.subject), conn, onRefresh, forceRefresh: opts?.forceRefresh,
+    refresh: (refresh_token) => postGoogleToken({ grant_type: "refresh_token", refresh_token }),
+  });
 
 export async function googleApiRequest<T>(url: string, token: string, init?: { method?: "GET" | "POST"; body?: unknown }): Promise<GoogleApiResponse<T>> {
   const res = await fetch(url, {
     method: init?.method ?? "GET",
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}) },
     ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-    redirect: "error",
-    signal: AbortSignal.timeout(30_000),
+    redirect: "error", signal: AbortSignal.timeout(30_000),
   }).catch(() => null);
   if (!res) return { ok: false, status: 503, message: "Google Cloud API unavailable." };
   const json = (await res.json().catch(() => null)) as (T & { error?: { status?: string; message?: string } }) | null;

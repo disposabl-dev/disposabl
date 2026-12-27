@@ -19,6 +19,7 @@ export const statusReturn = v.object({
   activeOrder: v.union(v.number(), v.null()),
   metadata: v.optional(metadataArg),
 });
+export const streamsReturn = v.union(...vStreamUIMessagesReturnValue.fields.streams.members);
 export const messagesReturn = v.object({
   ...vStreamUIMessagesReturnValue.fields,
   threadId: v.union(v.string(), v.null()),

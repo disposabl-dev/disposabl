@@ -348,6 +348,34 @@ function mergeToolSteps(persisted: ChatToolStep[], streamed: ChatToolStep[]): Ch
   return result
 }
 
+const MAX_ACTIVE_STREAM_CURSORS = 16
+
+function buildStreamMessages(threadId: string, streams: Iterable<StreamAccum>): ChatMessageItem[] {
+  const byOrder = new Map<number, ChatMessageItem>()
+  for (const acc of [...streams].sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder)) {
+    const prev = byOrder.get(acc.order)
+    const steps = [...acc.tools.values()]
+    if (prev) {
+      prev.text = prev.text && acc.text ? `${prev.text}\n\n${acc.text}` : prev.text || acc.text
+      prev.toolSteps = [...prev.toolSteps, ...steps]
+    } else {
+      byOrder.set(acc.order, {
+        id: acc.streamId,
+        key: `${threadId}-${acc.order}-${acc.stepOrder}`,
+        order: acc.order,
+        role: 'assistant',
+        status: 'streaming',
+        text: acc.text,
+        createdAt: acc.createdAt,
+        working: true,
+        attachments: [],
+        toolSteps: steps,
+      })
+    }
+  }
+  return [...byOrder.values()]
+}
+
 export function mergeLiveChatMessages(
   base: ChatMessageItem[],
   streamMessages: ChatMessageItem[],
@@ -579,7 +607,7 @@ export function useLiveWorkspaceData(
     loadMore,
   } = usePaginatedQuery(
     api.agent.index.getMessages,
-    chatVisible ? { streamArgs: { kind: 'deltas', cursors: [] } } : 'skip',
+    chatVisible ? { includeStreams: false } : 'skip',
     { initialNumItems: HISTORY_PAGE_SIZE },
   )
   const liveHistory = useMemo(() => {
@@ -661,29 +689,51 @@ export function useLiveWorkspaceData(
       ? effectiveHistory.threadId
       : null
 
-  // O(1) incremental stream sync via agent getMessages streamArgs.
-  const streamListPage = useQuery(
-    api.agent.index.getMessages,
+  // Lightweight active-stream subscriptions (never re-runs getMessages on delta chunks).
+  const streamStartOrder =
+    effectiveHistory?.activeOrder != null ? Math.max(0, effectiveHistory.activeOrder - 1) : 0
+  const streamList = useQuery(
+    api.agent.index.getActiveStreams,
     activeThreadId
       ? {
           threadId: activeThreadId,
-          paginationOpts: { numItems: 1, cursor: null },
-          streamArgs: { kind: 'list', startOrder: 0 },
+          streamArgs: { kind: 'list', startOrder: streamStartOrder },
         }
       : 'skip',
   )
   const streamMeta = useMemo(() => {
-    if (!activeThreadId || streamListPage?.streams?.kind !== 'list') return undefined
-    return streamListPage.streams.messages.filter((s) => s.status === 'streaming')
-  }, [activeThreadId, streamListPage?.streams])
+    if (!activeThreadId || streamList?.kind !== 'list') return undefined
+    return streamList.messages
+      .filter((s) => s.status === 'streaming')
+      .slice(0, MAX_ACTIVE_STREAM_CURSORS)
+  }, [activeThreadId, streamList])
   const streamAccRef = useRef<Map<string, StreamAccum>>(new Map())
+  const streamThreadRef = useRef<string | null>(null)
   const [streamCursors, setStreamCursors] = useState<Array<{ streamId: string; cursor: number }>>(
     [],
   )
   const [streamMessages, setStreamMessages] = useState<ChatMessageItem[]>([])
 
   useEffect(() => {
-    if (!activeThreadId || !streamMeta?.length) {
+    if (!activeThreadId) {
+      streamThreadRef.current = null
+      if (streamAccRef.current.size > 0) {
+        streamAccRef.current.clear()
+        setStreamCursors([])
+        setStreamMessages([])
+      }
+      return
+    }
+    if (streamThreadRef.current !== activeThreadId) {
+      streamThreadRef.current = activeThreadId
+      if (streamAccRef.current.size > 0) {
+        streamAccRef.current.clear()
+        setStreamCursors([])
+        setStreamMessages([])
+      }
+    }
+    if (streamMeta === undefined) return
+    if (streamMeta.length === 0) {
       if (streamAccRef.current.size > 0) {
         streamAccRef.current.clear()
         setStreamCursors([])
@@ -692,8 +742,12 @@ export function useLiveWorkspaceData(
       return
     }
     const activeIds = new Set(streamMeta.map((s) => s.streamId))
+    let removedAny = false
     for (const id of streamAccRef.current.keys()) {
-      if (!activeIds.has(id)) streamAccRef.current.delete(id)
+      if (!activeIds.has(id)) {
+        streamAccRef.current.delete(id)
+        removedAny = true
+      }
     }
     const nextCursors: Array<{ streamId: string; cursor: number }> = []
     for (const s of streamMeta) {
@@ -712,6 +766,9 @@ export function useLiveWorkspaceData(
       }
       nextCursors.push({ streamId: s.streamId, cursor: acc.cursor })
     }
+    if (removedAny) {
+      setStreamMessages(buildStreamMessages(activeThreadId, streamAccRef.current.values()))
+    }
     setStreamCursors((prev) =>
       prev.length === nextCursors.length &&
       prev.every(
@@ -722,20 +779,19 @@ export function useLiveWorkspaceData(
     )
   }, [activeThreadId, streamMeta])
 
-  const deltaPage = useQuery(
-    api.agent.index.getMessages,
+  const deltaResult = useQuery(
+    api.agent.index.getActiveStreams,
     activeThreadId && streamCursors.length > 0
       ? {
           threadId: activeThreadId,
-          paginationOpts: { numItems: 1, cursor: null },
           streamArgs: { kind: 'deltas', cursors: streamCursors },
         }
       : 'skip',
   )
-  const deltaBatch = deltaPage?.streams?.kind === 'deltas' ? deltaPage.streams.deltas : undefined
+  const deltaBatch = deltaResult?.kind === 'deltas' ? deltaResult.deltas : undefined
 
   useEffect(() => {
-    if (!deltaBatch?.length) return
+    if (!activeThreadId || !deltaBatch?.length) return
     let changed = false
     for (const d of deltaBatch) {
       const acc = streamAccRef.current.get(d.streamId)
@@ -745,34 +801,11 @@ export function useLiveWorkspaceData(
       changed = true
     }
     if (!changed) return
-    const nextCursors: Array<{ streamId: string; cursor: number }> = []
-    const byOrder = new Map<number, ChatMessageItem>()
-    for (const acc of [...streamAccRef.current.values()].sort(
+    const ordered = [...streamAccRef.current.values()].sort(
       (a, b) => a.order - b.order || a.stepOrder - b.stepOrder,
-    )) {
-      nextCursors.push({ streamId: acc.streamId, cursor: acc.cursor })
-      const prev = byOrder.get(acc.order)
-      const steps = [...acc.tools.values()]
-      if (prev) {
-        prev.text = prev.text && acc.text ? `${prev.text}\n\n${acc.text}` : prev.text || acc.text
-        prev.toolSteps = [...prev.toolSteps, ...steps]
-      } else {
-        byOrder.set(acc.order, {
-          id: acc.streamId,
-          key: `${activeThreadId}-${acc.order}-${acc.stepOrder}`,
-          order: acc.order,
-          role: 'assistant',
-          status: 'streaming',
-          text: acc.text,
-          createdAt: acc.createdAt,
-          working: true,
-          attachments: [],
-          toolSteps: steps,
-        })
-      }
-    }
-    setStreamMessages([...byOrder.values()])
-    setStreamCursors(nextCursors)
+    )
+    setStreamMessages(buildStreamMessages(activeThreadId, ordered))
+    setStreamCursors(ordered.map((acc) => ({ streamId: acc.streamId, cursor: acc.cursor })))
   }, [activeThreadId, deltaBatch])
 
   const sendMutation = useMutation(api.agent.index.sendMessage)

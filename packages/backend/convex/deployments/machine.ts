@@ -7,30 +7,17 @@ import schema from "../schema";
 import { deploymentArtifact } from "../states";
 
 export const DEPLOYMENT_STALE_TIMEOUT_MS = 2 * 60 * 60_000;
-
 const startArgs = { runId: v.number(), updatedAt: v.number() };
 const jobArgs = { runId: v.number(), createdAt: v.number(), updatedAt: v.number() };
-
 const meta = ({ runId, updatedAt }: { runId: number; updatedAt: number }) => ({ runId, updatedAt });
-const isNewerJob = (state: { runId: number; updatedAt: number }, event: { runId: number; createdAt: number }) =>
-  event.runId > state.runId || (event.runId === state.runId && event.createdAt > state.updatedAt);
-const isFreshOrNewer = (
-  state: { runId: number; updatedAt: number },
-  event: { runId: number; createdAt: number; updatedAt: number },
-) => isNewerJob(state, event) || (event.runId === state.runId && event.updatedAt >= state.updatedAt);
+const isNewerJob = (s: { runId: number; updatedAt: number }, e: { runId: number; createdAt: number }) => e.runId > s.runId || (e.runId === s.runId && e.createdAt > s.updatedAt);
+const isFreshOrNewer = (s: { runId: number; updatedAt: number }, e: { runId: number; createdAt: number; updatedAt: number }) => isNewerJob(s, e) || (e.runId === s.runId && e.updatedAt >= s.updatedAt);
 
 async function dropArtifacts(
-  ctx: {
-    db: { get: (table: "apps", id: Id<"apps">) => Promise<{ userId: string } | null> };
-    scheduler: { runAfter: (delayMs: number, fn: typeof components.files.lib.deleteFiles, args: { fileIds: string[]; userId: string }) => Promise<unknown> };
-  },
-  appId: Id<"apps">,
-  state: unknown,
+  ctx: { db: { get: (table: "apps", id: Id<"apps">) => Promise<{ userId: string } | null> }; scheduler: { runAfter: (delayMs: number, fn: typeof components.files.lib.deleteFiles, args: { fileIds: string[]; userId: string }) => Promise<unknown> } },
+  appId: Id<"apps">, state: unknown,
 ) {
-  const artifacts =
-    state && typeof state === "object" && "artifacts" in state
-      ? (state as { artifacts?: Array<{ fileId: string }> }).artifacts
-      : undefined;
+  const artifacts = state && typeof state === "object" && "artifacts" in state ? (state as { artifacts?: Array<{ fileId: string }> }).artifacts : undefined;
   if (!artifacts?.length) return;
   const app = await ctx.db.get("apps", appId);
   if (app) await ctx.scheduler.runAfter(0, components.files.lib.deleteFiles, { fileIds: artifacts.map((a) => a.fileId), userId: app.userId });
@@ -41,28 +28,14 @@ export const deploymentMachine = defineMachine(
   {
     name: "deployment",
     table: "deployments",
-    description:
-      "A platform build or OTA deployment for an app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.",
-    callers: {
-      githubActions: "A GitHub Actions OIDC token is required to attach native build artifacts.",
-    },
+    description: "A platform build or OTA deployment for an app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.",
+    callers: { githubActions: "A GitHub Actions OIDC token is required to attach native build artifacts." },
     events: {
-      githubActions: {
-        REGISTER_ARTIFACTS: {
-          runId: v.number(),
-          artifacts: v.array(deploymentArtifact),
-        },
-      },
+      githubActions: { REGISTER_ARTIFACTS: { runId: v.number(), artifacts: v.array(deploymentArtifact) } },
       server: {
-        START_PENDING: startArgs,
-        START_BUILDING: startArgs,
-        START_SUCCEEDED: { ...startArgs, url: v.optional(v.string()) },
-        START_ERRORED: { ...startArgs, errorMessage: v.string() },
-        START_SKIPPED: startArgs,
-        JOB_PROGRESS: jobArgs,
-        JOB_SUCCEEDED: { ...jobArgs, url: v.optional(v.string()) },
-        JOB_ERRORED: { ...jobArgs, errorMessage: v.string() },
-        JOB_SKIPPED: jobArgs,
+        START_PENDING: startArgs, START_BUILDING: startArgs, START_SUCCEEDED: { ...startArgs, url: v.optional(v.string()) },
+        START_ERRORED: { ...startArgs, errorMessage: v.string() }, START_SKIPPED: startArgs,
+        JOB_PROGRESS: jobArgs, JOB_SUCCEEDED: { ...jobArgs, url: v.optional(v.string()) }, JOB_ERRORED: { ...jobArgs, errorMessage: v.string() }, JOB_SKIPPED: jobArgs,
       },
     },
     guards: {
@@ -133,12 +106,7 @@ export const deploymentMachine = defineMachine(
     },
   },
   {
-    callers: {
-      githubActions: async (ctx) => {
-        const identity = await ctx.auth.getUserIdentity();
-        return identity?.issuer === GITHUB_ACTIONS_ISSUER;
-      },
-    },
+    callers: { githubActions: async (ctx) => (await ctx.auth.getUserIdentity())?.issuer === GITHUB_ACTIONS_ISSUER },
     guards: {
       isFreshOrNewer: (_ctx, { state, event }) => isFreshOrNewer(state, event),
       isNewerJob: (_ctx, { state, event }) => isNewerJob(state, event),
@@ -146,64 +114,20 @@ export const deploymentMachine = defineMachine(
       noArtifactsYet: (_ctx, { state }) => !state.artifacts?.length,
     },
     effects: {
-      enterPending: async (_ctx, { event }) => ({
-        kind: "pending",
-        ...meta(event),
-        staleAt: Date.now() + DEPLOYMENT_STALE_TIMEOUT_MS,
-      }),
-      enterBuilding: async (ctx, { row, state, event }) => {
-        if (state) await dropArtifacts(ctx, row.appId, state);
-        return {
-          kind: "building",
-          ...meta(event),
-          staleAt: Date.now() + DEPLOYMENT_STALE_TIMEOUT_MS,
-        };
-      },
+      enterPending: async (_ctx, { event }) => ({ kind: "pending", ...meta(event), staleAt: Date.now() + DEPLOYMENT_STALE_TIMEOUT_MS }),
+      enterBuilding: async (ctx, { row, state, event }) => { if (state) await dropArtifacts(ctx, row.appId, state); return { kind: "building", ...meta(event), staleAt: Date.now() + DEPLOYMENT_STALE_TIMEOUT_MS }; },
       registerArtifacts: async (_ctx, { state, event }) => ({ ...state, artifacts: event.artifacts }),
       succeedFromBuilding: async (ctx, { row, state, event }) => {
         const newer = isNewerJob(state, event);
         if (newer) await dropArtifacts(ctx, row.appId, state);
         const artifacts = newer ? undefined : state.artifacts;
-        return {
-          kind: "success",
-          ...meta(event),
-          ...(event.url !== undefined ? { url: event.url } : {}),
-          ...(artifacts?.length ? { artifacts } : {}),
-        };
+        return { kind: "success", ...meta(event), ...(event.url !== undefined && { url: event.url }), ...(artifacts?.length && { artifacts }) };
       },
-      enterSuccess: async (ctx, { row, state, event }) => {
-        if (state) await dropArtifacts(ctx, row.appId, state);
-        return {
-          kind: "success",
-          ...meta(event),
-          ...(event.url !== undefined ? { url: event.url } : {}),
-        };
-      },
-      enterError: async (ctx, { row, state, event }) => {
-        if (state) await dropArtifacts(ctx, row.appId, state);
-        return {
-          kind: "error",
-          ...meta(event),
-          errorMessage: event.errorMessage,
-        };
-      },
-      enterSkipped: async (ctx, { row, state, event }) => {
-        if (state) await dropArtifacts(ctx, row.appId, state);
-        return { kind: "skipped", ...meta(event) };
-      },
-      timeoutPending: async (_ctx, { state }) => ({
-        kind: "error",
-        ...meta(state),
-        errorMessage: "Timed out waiting for GitHub Actions job to start.",
-      }),
-      timeoutBuilding: async (ctx, { row, state }) => {
-        await dropArtifacts(ctx, row.appId, state);
-        return {
-          kind: "error",
-          ...meta(state),
-          errorMessage: "Timed out waiting for GitHub Actions job to complete.",
-        };
-      },
+      enterSuccess: async (ctx, { row, state, event }) => { if (state) await dropArtifacts(ctx, row.appId, state); return { kind: "success", ...meta(event), ...(event.url !== undefined && { url: event.url }) }; },
+      enterError: async (ctx, { row, state, event }) => { if (state) await dropArtifacts(ctx, row.appId, state); return { kind: "error", ...meta(event), errorMessage: event.errorMessage }; },
+      enterSkipped: async (ctx, { row, state, event }) => { if (state) await dropArtifacts(ctx, row.appId, state); return { kind: "skipped", ...meta(event) }; },
+      timeoutPending: async (_ctx, { state }) => ({ kind: "error", ...meta(state), errorMessage: "Timed out waiting for GitHub Actions job to start." }),
+      timeoutBuilding: async (ctx, { row, state }) => { await dropArtifacts(ctx, row.appId, state); return { kind: "error", ...meta(state), errorMessage: "Timed out waiting for GitHub Actions job to complete." }; },
     },
   },
 );

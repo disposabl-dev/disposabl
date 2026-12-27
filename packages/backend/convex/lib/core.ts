@@ -5,34 +5,28 @@ import type { Id } from "../_generated/dataModel";
 import { env } from "../_generated/server";
 
 export class HttpError extends ConvexError<string> {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
+  constructor(message: string, readonly status: number) { super(message); }
 }
 
 export function ensure(condition: unknown, message: string, status?: number): asserts condition {
   if (!condition) throw status ? new HttpError(message, status) : new ConvexError(message);
 }
 
-export const providers = {
-  github: "GitHub",
-  convex: "Convex",
-  cloudflare: "Cloudflare",
-  googleCloud: "Google Cloud",
-} as const;
+export const providers = { github: "GitHub", convex: "Convex", cloudflare: "Cloudflare", googleCloud: "Google Cloud" } as const;
 export type Provider = keyof typeof providers;
 export const positiveId = z.number().check(z.int(), z.positive(), z.maximum(Number.MAX_SAFE_INTEGER));
 export const callbackPath = (provider: Provider) => `/webhooks/connections/${provider}`;
 
+const CRED_KEYS = {
+  github: ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"],
+  convex: ["CONVEX_OAUTH_CLIENT_ID", "CONVEX_OAUTH_CLIENT_SECRET"],
+  cloudflare: ["CLOUDFLARE_OAUTH_CLIENT_ID", "CLOUDFLARE_OAUTH_CLIENT_SECRET"],
+  googleCloud: ["GOOGLE_CLOUD_OAUTH_CLIENT_ID", "GOOGLE_CLOUD_OAUTH_CLIENT_SECRET"],
+} as const;
+
 export function credentials(provider: Provider) {
-  const [id, secret] =
-    provider === "github"
-      ? [env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET]
-      : provider === "convex"
-        ? [env.CONVEX_OAUTH_CLIENT_ID, env.CONVEX_OAUTH_CLIENT_SECRET]
-        : provider === "cloudflare"
-          ? [env.CLOUDFLARE_OAUTH_CLIENT_ID, env.CLOUDFLARE_OAUTH_CLIENT_SECRET]
-          : [env.GOOGLE_CLOUD_OAUTH_CLIENT_ID, env.GOOGLE_CLOUD_OAUTH_CLIENT_SECRET];
+  const [idKey, secretKey] = CRED_KEYS[provider];
+  const [id, secret] = [env[idKey], env[secretKey]];
   ensure(id && secret, `${providers[provider]} connection is not configured.`, 503);
   return { client_id: id, client_secret: secret, redirect_uri: new URL(callbackPath(provider), env.CONVEX_SITE_URL).href };
 }
@@ -45,9 +39,7 @@ export const hashState = async (state: string) =>
 
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
 }
 
@@ -59,7 +51,6 @@ export function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
 }
 
 export const encodeUtf8Base64 = (input: string): string => bytesToBase64(enc.encode(input));
-
 export const trimOutput = (s: string, max = 12_000, head = 8_000, tail = 4_000) =>
   s.length <= max ? s : `${s.slice(0, head)}\n…[truncated]…\n${s.slice(-tail)}`;
 
@@ -67,17 +58,14 @@ export function expandSecrets(rawSecrets: readonly (string | undefined)[]): stri
   const seen = new Set<string>();
   for (const raw of rawSecrets) {
     const secret = raw?.trim();
-    if (!secret) continue;
-    seen.add(secret);
-    seen.add(encodeUtf8Base64(secret));
+    if (secret) { seen.add(secret); seen.add(encodeUtf8Base64(secret)); }
   }
   return Array.from(seen).sort((a, b) => b.length - a.length);
 }
 
 export function redactSecrets(text: string, secrets: readonly (string | undefined)[], preExpanded = false): string {
-  const list = preExpanded ? (secrets as readonly string[]) : expandSecrets(secrets);
   let clean = text;
-  for (const secret of list) {
+  for (const secret of preExpanded ? (secrets as readonly string[]) : expandSecrets(secrets)) {
     if (secret && clean.includes(secret)) clean = clean.split(secret).join("[REDACTED]");
   }
   return clean;
@@ -91,9 +79,7 @@ export function keyBytes() {
 
 const aesKey = () => crypto.subtle.importKey("raw", keyBytes(), "AES-GCM", false, ["encrypt", "decrypt"]);
 const cipher = (userId: Id<"users">, scope: string, iv: Uint8Array<ArrayBuffer>) => ({
-  name: "AES-GCM" as const,
-  iv,
-  additionalData: enc.encode(`${userId}:${scope}`),
+  name: "AES-GCM" as const, iv, additionalData: enc.encode(`${userId}:${scope}`),
 });
 
 export async function sealSecret(userId: Id<"users">, scope: string, plaintext: string) {
@@ -125,12 +111,7 @@ const fnv1a = (s: string, seed: number) => {
 const seg = (v: string, fb: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || fb;
 const parseSite = (url?: string) => {
   if (!url) return undefined;
-  try {
-    const u = new URL(url);
-    return convexSitePattern.test(u.origin) ? u : undefined;
-  } catch {
-    return undefined;
-  }
+  try { const u = new URL(url); return convexSitePattern.test(u.origin) ? u : undefined; } catch { return undefined; }
 };
 
 export const appHostname = (slug: string) => `${slug}${SUFFIX}`;
@@ -139,8 +120,7 @@ export const hostnameLabel = (h: string) => hostPattern.exec(h.trim().toLowerCas
 export const convexSiteOrigin = (url?: string) => parseSite(url)?.origin;
 
 export function previewLabel(appSlug: string, previewSlug: string) {
-  const a = seg(appSlug, "app");
-  const p = seg(previewSlug, "preview");
+  const [a, p] = [seg(appSlug, "app"), seg(previewSlug, "preview")];
   if (a.length + 2 + p.length <= MAX_DNS_LABEL) return `${a}--${p}`;
   const k = `${a}\0${previewSlug}`;
   const sfx = `--${(fnv1a(k, 0x811c9dc5) + fnv1a(`v1:${k}`, 0x9e3779b1)).slice(0, 10)}`;
@@ -162,68 +142,37 @@ export const MAX_APP_ICON_BYTES = 5 * 1024 * 1024;
 export const MAX_APP_ICON_SVG_BYTES = 64 * 1024;
 export const ALLOWED_APP_ICON_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/svg+xml"]);
 
-const cleanPackageSegment = (value: string, fallback: string) => {
+const cleanPkgSeg = (value: string, fallback: string) => {
   const cleaned = value.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 48);
-  if (!cleaned) return fallback;
-  return /^[a-z]/.test(cleaned) ? cleaned : `a${cleaned}`;
+  return !cleaned ? fallback : /^[a-z]/.test(cleaned) ? cleaned : `a${cleaned}`;
 };
+export const defaultPackageName = (githubOwner: string, slug: string) =>
+  `com.${cleanPkgSeg(githubOwner, "disposabl")}.${cleanPkgSeg(slug, "app")}`;
 
-export function defaultPackageName(githubOwner: string, slug: string): string {
-  return `com.${cleanPackageSegment(githubOwner, "disposabl")}.${cleanPackageSegment(slug, "app")}`;
-}
+export const sanitizeArtifactBaseName = (appName: string, fallbackSlug: string) =>
+  appName.normalize("NFKC").replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/[/\\:*?"<>|]/g, " ")
+    .replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 80).trim() || fallbackSlug.trim() || "app";
 
-export function sanitizeArtifactBaseName(appName: string, fallbackSlug: string): string {
-  const cleaned = appName
-    .normalize("NFKC")
-    .replace(/[\p{Cc}\p{Cf}]/gu, "")
-    .replace(/[/\\:*?"<>|]/g, " ")
-    .replace(/\s+/g, " ")
-    .replace(/^[.\s]+|[.\s]+$/g, "")
-    .slice(0, 80)
-    .trim();
-  return cleaned || fallbackSlug.trim() || "app";
-}
-
-export function artifactFilename(appName: string, fallbackSlug: string, extension: string): string {
+export function artifactFilename(appName: string, fallbackSlug: string, extension: string) {
   const base = sanitizeArtifactBaseName(appName, fallbackSlug);
   return extension === "sim.zip" ? `${base} iOS Simulator.zip` : `${base}.${extension}`;
 }
 
-export function contentDispositionAttachment(filename: string): string {
-  const asciiFallback =
-    filename
-      .replace(/[^\x20-\x7e]/g, "_")
-      .replace(/["\\]/g, "")
-      .replace(/\s+/g, " ")
-      .trim() || "download";
-  const encoded = encodeURIComponent(filename).replace(
-    /['()*]/g,
-    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
+export function contentDispositionAttachment(filename: string) {
+  const asciiFallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "").replace(/\s+/g, " ").trim() || "download";
+  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
 const SVG_REJECT_MSG = "App icon SVG cannot contain scripts, event handlers, or external links.";
 const UNSAFE_SVG_PATTERN_RE =
   /<\s*[?!]|&#|@import\b|\bon[a-z]+\s*=|(?:javascript|vbscript|data)\s*:|expression\s*\(|url\s*\((?!\s*#[a-zA-Z_][a-zA-Z0-9_-]*\s*\))/i;
-const ALLOWED_SVG_TAGS = new Set([
-  "svg", "g", "defs", "lineargradient", "radialgradient", "stop", "clippath", "mask", "pattern",
-  "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "title", "desc", "text", "tspan",
-  "filter", "fegaussianblur", "feoffset", "feblend", "fecolormatrix", "feflood", "fecomposite",
-  "femerge", "femergenode", "fedropshadow",
-]);
-const ALLOWED_SVG_ATTRS = new Set([
-  "xmlns", "viewbox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
-  "dx", "dy", "d", "points", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width",
-  "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
-  "stroke-opacity", "opacity", "transform", "id", "class", "clip-path", "clip-rule", "mask", "filter",
-  "offset", "stop-color", "stop-opacity", "gradientunits", "gradienttransform", "spreadmethod",
-  "fx", "fy", "fr", "patternunits", "patterntransform", "maskunits", "clippathunits",
-  "preserveaspectratio", "role", "aria-label", "aria-hidden", "focusable", "font-family",
-  "font-size", "font-weight", "text-anchor", "dominant-baseline", "letter-spacing", "stddeviation",
-  "in", "in2", "result", "mode", "type", "values", "operator", "flood-color", "flood-opacity",
-  "color-interpolation-filters", "filterunits", "primitiveunits",
-]);
+const ALLOWED_SVG_TAGS = new Set(
+  "svg g defs lineargradient radialgradient stop clippath mask pattern path rect circle ellipse line polyline polygon title desc text tspan filter fegaussianblur feoffset feblend fecolormatrix feflood fecomposite femerge femergenode fedropshadow".split(" "),
+);
+const ALLOWED_SVG_ATTRS = new Set(
+  "xmlns viewbox width height x y x1 y1 x2 y2 cx cy r rx ry dx dy d points fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stroke-opacity opacity transform id class clip-path clip-rule mask filter offset stop-color stop-opacity gradientunits gradienttransform spreadmethod fx fy fr patternunits patterntransform maskunits clippathunits preserveaspectratio role aria-label aria-hidden focusable font-family font-size font-weight text-anchor dominant-baseline letter-spacing stddeviation in in2 result mode type values operator flood-color flood-opacity color-interpolation-filters filterunits primitiveunits".split(" "),
+);
 const SVG_TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)([^<>]*?)(\/?)>/g;
 const SVG_ATTR_RE = /^\s+([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/;
 
@@ -240,16 +189,9 @@ export function sanitizeSvgIcon(raw: string): string {
     const between = trimmed.slice(consumed, start);
     ensure(!between.includes("<") && !between.includes(">"), SVG_REJECT_MSG, 400);
     consumed = start + m[0].length;
-
-    const closing = m[1] === "/";
-    const tag = m[2].toLowerCase().replace(/^svg:/, "");
-    ensure(ALLOWED_SVG_TAGS.has(tag), SVG_REJECT_MSG, 400);
-
+    ensure(ALLOWED_SVG_TAGS.has(m[2].toLowerCase().replace(/^svg:/, "")), SVG_REJECT_MSG, 400);
     let rest = m[3];
-    if (closing) {
-      ensure(!rest.trim() && !m[4], SVG_REJECT_MSG, 400);
-      continue;
-    }
+    if (m[1] === "/") { ensure(!rest.trim() && !m[4], SVG_REJECT_MSG, 400); continue; }
     while (rest.trim()) {
       const am = SVG_ATTR_RE.exec(rest);
       ensure(am, SVG_REJECT_MSG, 400);
@@ -274,14 +216,10 @@ export function detectImageMime(b: Uint8Array): "image/png" | "image/jpeg" | "im
   return null;
 }
 
-export function validateIconBytes(
-  bytes: Uint8Array<ArrayBuffer>,
-  declaredContentType?: string,
-): { bytes: Uint8Array<ArrayBuffer>; contentType: string } {
+export function validateIconBytes(bytes: Uint8Array<ArrayBuffer>, declaredContentType?: string) {
   ensure(bytes.byteLength > 0 && bytes.byteLength <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
   const detected = detectImageMime(bytes);
   if (detected && detected !== "image/gif") return { bytes, contentType: detected };
-
   const declared = declaredContentType?.split(";", 1)[0].trim().toLowerCase() ?? "";
   if (!declared || declared === "image/svg+xml") {
     const encoded = enc.encode(sanitizeSvgIcon(dec.decode(bytes)));
@@ -289,22 +227,16 @@ export function validateIconBytes(
     out.set(encoded);
     return { bytes: out, contentType: "image/svg+xml" };
   }
-
   throw new HttpError("App icon must be a valid PNG, JPEG, WebP, or SVG image.", 400);
 }
 
-export function parseIconDataUrl(raw: string): { bytes: Uint8Array<ArrayBuffer>; contentType: string } {
+export function parseIconDataUrl(raw: string) {
   const match = DATA_URL_RE.exec(raw.trim());
   ensure(match, "App icon data URL must be a base64 PNG, JPEG, WebP, or SVG image.", 400);
   const declared = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
   const cleanB64 = match[2].replace(/\s+/g, "");
   ensure(Math.floor((cleanB64.length * 3) / 4) <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
-
   let bytes: Uint8Array<ArrayBuffer>;
-  try {
-    bytes = base64ToBytes(cleanB64);
-  } catch {
-    throw new HttpError("App icon base64 data is invalid.", 400);
-  }
+  try { bytes = base64ToBytes(cleanB64); } catch { throw new HttpError("App icon base64 data is invalid.", 400); }
   return validateIconBytes(bytes, declared);
 }
