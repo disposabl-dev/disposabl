@@ -262,6 +262,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     GOOGLE_PLAY_SERVICE_ACCOUNT: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT,
     DISPOSABL_SITE_URL: process.env.DISPOSABL_SITE_URL,
     CONVEX_SITE_URL: process.env.CONVEX_SITE_URL,
+    DISPOSABL_SANDBOX_PROVIDER: process.env.DISPOSABL_SANDBOX_PROVIDER,
   };
 
   afterEach(() => {
@@ -651,6 +652,68 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
 
       const afterTopup = await authed.action(api.payments.current, {});
       expect(afterTopup.credits).toBe(10_500);
+    } finally {
+      restoreAutumn();
+    }
+  });
+
+  it("syncs realtime liveBalance on current, debits, monotonic updates, and gates Canvas heartbeat on zero credits", async () => {
+    process.env.AUTUMN_SECRET_KEY = "am_sk_test_disposabl_realtime";
+    process.env.DISPOSABL_SITE_URL = "https://www.disposabl.dev";
+    process.env.DISPOSABL_SANDBOX_PROVIDER = "cubicle";
+
+    const state = {
+      subscriptions: [
+        { id: "web_sub_1", plan_id: "disposabl_monthly", status: "active", past_due: false, expires_at: null },
+      ],
+      credits: 488.997241,
+    };
+    const restoreAutumn = mockAutumn(state);
+    try {
+      const t = setupConvexPaymentsTest();
+      const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+      const authed = t.withIdentity({ subject: userId });
+
+      // Initially no cached snapshot exists
+      expect(await authed.query(api.billing.liveBalance, {})).toBeNull();
+
+      // billing.current hydrates liveBalances and returns rounded integer credits
+      const current = await authed.action(api.billing.current, {});
+      expect(current.credits).toBe(489);
+      expect(current.plan).toBe("credits_500_monthly");
+
+      const live1 = await authed.query(api.billing.liveBalance, {});
+      expect(live1).toMatchObject({
+        credits: 489,
+        plan: "credits_500_monthly",
+        source: "web",
+      });
+
+      // Debit via retryDeduct immediately pushes the rounded post-debit balance to liveBalance
+      await t.action(internal.billing.retryDeduct, {
+        userId,
+        credits: 2.476172,
+        key: "req-live-1",
+        kind: "ai",
+      });
+      const live2 = await authed.query(api.billing.liveBalance, {});
+      expect(live2?.credits).toBe(487); // Math.round(486.521069) = 487
+      expect(live2?.plan).toBe("credits_500_monthly");
+
+      // Monotonic guard: an older observedAt never overwrites a newer debit
+      await t.mutation(internal.billing.recordBalance, {
+        userId,
+        credits: 500,
+        observedAt: (live2?.updatedAt ?? Date.now()) - 10_000,
+      });
+      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(487);
+
+      // Canvas heartbeat rejects fail-closed when credits reach 0
+      state.credits = 0;
+      await expect(
+        t.action(internal.agent.sandbox.canvasHeartbeat, { userId, ttlSeconds: 600 }),
+      ).rejects.toThrow("Out of credits. Add credits to continue.");
+      expect((await authed.query(api.billing.liveBalance, {}))?.credits).toBe(0);
     } finally {
       restoreAutumn();
     }

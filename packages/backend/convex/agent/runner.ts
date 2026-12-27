@@ -327,7 +327,7 @@ export const runStep = internalAction({
 
     const output = collectOutput(streamer, stepIndex);
     let activeOrder = order;
-    let handedOff = false;
+    let yieldRequested = false;
     let lastPoll = Date.now();
     const pollControl = async () => {
       const state = await ctx.runQuery(components.agent.workflow.getTurnContext, { threadId, assistantMessageId, afterOrder: activeOrder });
@@ -357,7 +357,12 @@ export const runStep = internalAction({
         if (ev.type === "tool_end") {
           lastPoll = Date.now();
           if (ctrl.signal.aborted || (await pollControl())) { fxTurn.cancel(); ctrl.abort(STOPPED_TEXT); break; }
-          if (Date.now() >= yieldAt) { handedOff = true; fxTurn.cancel({ reason: "handoff" }); break; }
+          // Request a cooperative libfx yield instead of cancel({ reason: "handoff" }) + break,
+          // which aborted in-flight requests and counted toward libfx's 3-crash circuit breaker.
+          if (!yieldRequested && Date.now() >= yieldAt) {
+            yieldRequested = true;
+            void fxTurn.yield().catch(() => {});
+          }
         }
         if (ctrl.signal.aborted || (Date.now() - lastPoll >= HALT_POLL_MS && ((lastPoll = Date.now()), await pollControl()))) {
           fxTurn.cancel();
@@ -373,11 +378,8 @@ export const runStep = internalAction({
         return failStream(STOPPED_TEXT);
       }
 
-      const res = await fxTurn.result.catch((err) => {
-        if (handedOff) return { stopReason: "yielded" as const, usage: {} };
-        throw err;
-      });
-      if (!handedOff && res.stopReason === "cancelled") return failStream(STOPPED_TEXT);
+      const res = await fxTurn.result;
+      if (res.stopReason === "cancelled") return failStream(STOPPED_TEXT);
 
       await streamer.finish().catch(() => {});
       const { parts, toolResults } = output;
@@ -396,7 +398,7 @@ export const runStep = internalAction({
         return done;
       }
 
-      const shouldYield = handedOff || res.stopReason === "yielded";
+      const shouldYield = res.stopReason === "yielded";
       const shouldContinueOutput = res.stopReason === "max_output_tokens" && outputContinuations < MAX_OUTPUT_CONTINUATIONS;
       if (shouldYield || shouldContinueOutput) {
         const committed = await commit({

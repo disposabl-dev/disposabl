@@ -3,7 +3,8 @@ import { platform, useCommand, useCommandShortcut, usePathname, useSafeAreaInset
 import { Menu, Tooltip } from 'one/ui'
 import { useState, type ReactNode } from 'react'
 import { hapticImpact, hapticSelection, readStorage, writeStorage } from '../../lib/native'
-import { appHealth, type AppItem, type TabId } from '../../lib/types'
+import { appHealth, formatCredits, roundCredits, type AppItem, type TabId } from '../../lib/types'
+import { RollingNumber } from '../ui/rolling-number'
 import type { AppSection } from '../../lib/urlSync'
 import { useAppScheme } from '../../lib/useScheme'
 import { AppGlyphTile, DisposablInlineLoader, DisposablMark } from '../design/Brand'
@@ -443,11 +444,7 @@ export function DesktopRail({
 
           <RailActionButton
             expanded={expanded}
-            tooltip={
-              credits !== null
-                ? `${Math.floor(credits).toLocaleString()} credits`
-                : 'Plans & credits'
-            }
+            tooltip={credits !== null ? `${formatCredits(credits)} credits` : 'Plans & credits'}
             className="ds-btn ds-rail-tab"
             ariaLabel="Plans and credits"
             onClick={openPlans}
@@ -463,7 +460,15 @@ export function DesktopRail({
             </span>
             {expanded ? (
               <span className="ds-tabular" style={{ flex: 1, textAlign: 'left', fontSize: 13 }}>
-                {credits !== null ? `${credits.toLocaleString()} credits` : 'Plans & credits'}
+                {credits !== null ? (
+                  <RollingNumber
+                    value={roundCredits(credits)}
+                    format={(v) => v.toLocaleString()}
+                    suffix=" credits"
+                  />
+                ) : (
+                  'Plans & credits'
+                )}
               </span>
             ) : null}
           </RailActionButton>

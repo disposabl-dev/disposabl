@@ -7,6 +7,8 @@ import {
 import type { FeedbackApi } from '@disposabl/kit/client/feedback'
 import { usePaymentStatus } from '@disposabl/kit/client/payments'
 import { useQuery } from 'convex/react'
+import { api as convexApi } from '../../../../packages/backend/convex/_generated/api'
+import { formatCredits } from '../../lib/types'
 import { One, platform, useWindowSize } from 'one'
 import { Scroll } from 'one/ui'
 import { useEffect, useState } from 'react'
@@ -158,10 +160,22 @@ function ProfileCard({
 
 function BillingRow({ onOpen }: { onOpen: () => void }) {
   const status = usePaymentStatus()
-  const activePlan = plans.find((p) => p.id === status?.plan) ?? null
-  const summary = status
-    ? `${activePlan ? `${activePlan.name} · ` : ''}${Math.floor(status.credits).toLocaleString()} cr`
-    : 'Manage'
+  const reactive = useQuery(convexApi.billing.liveBalance, {})
+  const credits =
+    reactive !== undefined && reactive !== null
+      ? reactive.credits
+      : status
+        ? status.credits
+        : null
+  const planId =
+    reactive !== undefined && reactive !== null && reactive.plan !== undefined
+      ? reactive.plan
+      : (status?.plan ?? null)
+  const activePlan = plans.find((p) => p.id === planId) ?? null
+  const summary =
+    credits !== null
+      ? `${activePlan ? `${activePlan.name} · ` : ''}${formatCredits(credits)} cr`
+      : 'Manage'
 
   return (
     <Button

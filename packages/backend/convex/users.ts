@@ -152,8 +152,8 @@ export const purgeAccount = internalMutation({
       }
     }
 
-    // Delete desktop approval links, credentials, leftover domains, rate limits, and users doc (which atomically clears storeToken).
-    const [userDesktopRequests, conns, leftoverDomains, notifProviders] = await Promise.all([
+    // Delete desktop approval links, credentials, leftover domains, rate limits, live balance cache, and users doc (which atomically clears storeToken).
+    const [userDesktopRequests, conns, leftoverDomains, notifProviders, liveBalances] = await Promise.all([
       ctx.db
         .query("desktopRequests")
         .withIndex("by_user", (q) => q.eq("state.userId", userId))
@@ -161,6 +161,7 @@ export const purgeAccount = internalMutation({
       ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("domains").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("notificationProviders").withIndex("by_user_and_state", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("liveBalances").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
     ]);
     for (const req of userDesktopRequests) {
       await desktopRequest.purge(ctx, req._id, { force: true });
@@ -172,7 +173,10 @@ export const purgeAccount = internalMutation({
       await notificationProviderMachine.purge(ctx, np._id, { force: true });
     }
     await resetUserDomainSearchLimit(ctx, userId);
-    await Promise.all(conns.map((r) => ctx.db.delete("connections", r._id)));
+    await Promise.all([
+      ...conns.map((r) => ctx.db.delete("connections", r._id)),
+      ...liveBalances.map((r) => ctx.db.delete("liveBalances", r._id)),
+    ]);
     if (await ctx.db.get("users", userId)) await ctx.db.delete("users", userId);
 
     return { deleted: true as const, revokedSessions, revokedGrants: revoked.filter(Boolean).length };

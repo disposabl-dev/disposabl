@@ -11,6 +11,7 @@ import {
   settingsErrorMessage,
 } from '../../lib/settingsData'
 import { useAppScheme } from '../../lib/useScheme'
+import { formatCredits } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
@@ -751,7 +752,7 @@ function LiveSettingsBody({
                   <span className="ds-settings-row-title">Plans & credits</span>
                   <span className="ds-settings-row-sub ds-tabular">
                     {credits !== null
-                      ? `${activePlanName ? `${activePlanName} · ` : ''}${Math.floor(credits).toLocaleString()} credits`
+                      ? `${activePlanName ? `${activePlanName} · ` : ''}${formatCredits(credits)} credits`
                       : 'Manage subscription and top-ups'}
                   </span>
                 </div>
@@ -1026,7 +1027,7 @@ export function SettingsView({
                     <span className="ds-settings-row-title">Plans & credits</span>
                     <span className="ds-settings-row-sub ds-tabular">
                       {credits !== null
-                        ? `${activePlanName ? `${activePlanName} · ` : ''}${Math.floor(credits).toLocaleString()} credits`
+                        ? `${activePlanName ? `${activePlanName} · ` : ''}${formatCredits(credits)} credits`
                         : 'Manage subscription and top-ups'}
                     </span>
                   </div>

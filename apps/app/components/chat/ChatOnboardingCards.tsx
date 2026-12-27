@@ -3,6 +3,7 @@ import { isSubscription, plans, topups, type Product } from '../../../../payment
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { hapticImpact, openExternalUrl } from '../../lib/native'
+import { formatCredits, roundCredits } from '../../lib/types'
 import { DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
@@ -262,8 +263,13 @@ export function ChatBillingCard({
   const [pendingProductId, setPendingProductId] = useState<string | null>(null)
   const [awaitingWebCheckout, setAwaitingWebCheckout] = useState(false)
 
-  const effectiveCredits = storeSession?.status?.credits ?? credits
-  const effectivePlanId = storeSession?.status?.plan ?? activePlan
+  const effectiveCredits =
+    credits !== null
+      ? roundCredits(credits)
+      : storeSession?.status
+        ? roundCredits(storeSession.status.credits)
+        : null
+  const effectivePlanId = activePlan ?? storeSession?.status?.plan ?? null
   const paymentComplete = effectiveCredits !== null && effectiveCredits > 0
 
   // On Web & macOS, sync live balance when returning from Stripe checkout (focus/active/poll)
@@ -393,8 +399,8 @@ export function ChatBillingCard({
             </span>
             <span style={{ fontSize: 13.5, fontWeight: 560, color: 'var(--ds-ink)' }}>
               {autoStartedRef.current
-                ? `Payment complete · ${Math.floor(effectiveCredits).toLocaleString()} credits ready · Starting…`
-                : `Payment complete · ${Math.floor(effectiveCredits).toLocaleString()} credits ready`}
+                ? `Payment complete · ${formatCredits(effectiveCredits)} credits ready · Starting…`
+                : `Payment complete · ${formatCredits(effectiveCredits)} credits ready`}
             </span>
           </div>
         </div>

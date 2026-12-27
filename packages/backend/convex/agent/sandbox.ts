@@ -44,7 +44,7 @@ import {
 } from "./toolchainSync";
 import { resolveConvexToken } from "../lib/convex";
 import { resolveGithubToken } from "../lib/github";
-import { budget, checkCredits, CREDIT, toCredits } from "../billing";
+import { budget, checkCredits, CREDIT, OUT_OF_CREDITS_MESSAGE, toCredits } from "../billing";
 
 export { getSandboxProvider, type SandboxProvider };
 export type SandboxExecResult = { exitCode: number; timedOut: boolean; stdout: string; stderr: string };
@@ -638,6 +638,7 @@ export const tick = internalAction({
           outOfCredits = true;
         } else {
           await budget.settle(ctx, { requestId: admission.requestId, costNanos });
+          const observedAt = Date.now();
           const deducted = await ctx.runAction(internal.payments.deductCredits, {
             userId,
             credits: toCredits(costNanos),
@@ -645,6 +646,13 @@ export const tick = internalAction({
             properties: { kind: "compute" },
           });
           if (deducted.enabled && deducted.balance !== null) {
+            await ctx
+              .runMutation(internal.billing.recordBalance, {
+                userId,
+                credits: deducted.balance,
+                observedAt,
+              })
+              .catch(() => {});
             checkedBalance = true;
             if (deducted.balance <= 0) outOfCredits = true;
           }
@@ -657,7 +665,18 @@ export const tick = internalAction({
       }
 
       if (!outOfCredits && !checkedBalance) {
+        const observedAt = Date.now();
         const balance = await ctx.runAction(internal.payments.checkCredits, { userId, required: 1e-6 });
+        if (balance.enabled) {
+          await ctx
+            .runMutation(internal.billing.recordBalance, {
+              userId,
+              credits: balance.balance,
+              ...(!balance.allowed ? { plan: balance.plan } : {}),
+              observedAt,
+            })
+            .catch(() => {});
+        }
         if (balance.enabled && !balance.allowed && balance.balance <= 0) outOfCredits = true;
       }
 
@@ -1403,6 +1422,14 @@ export async function heartbeatCanvasSandbox(ctx: ActionCtx, userId: Id<"users">
   const ttlSeconds = clampCanvasTtl(rawTtl);
   const provider = getSandboxProvider();
   const ref = sandboxRefFor(userId);
+  try {
+    await checkCredits(ctx, userId);
+  } catch (err) {
+    if (err instanceof ConvexError && err.data === OUT_OF_CREDITS_MESSAGE) {
+      await ctx.scheduler.runAfter(0, internal.agent.sandbox.stop, { userId, provider }).catch(() => {});
+    }
+    throw err;
+  }
   if (provider === "cubicle") {
     const box = await getCubicle(ref);
     if (!box || box.state !== "running") return { ok: false, ttlSeconds };

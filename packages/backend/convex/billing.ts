@@ -1,19 +1,142 @@
 import { AIBudget } from "@convex-dev/ai-budget";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
+import { status as paymentStatus, type Status as PaymentStatus } from "@disposabl/kit/server/payments/config";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, type ActionCtx } from "./_generated/server";
+import { action, internalAction, internalMutation, query, type ActionCtx } from "./_generated/server";
 
 export const CREDIT = 10_000_000; // $0.01 in nanodollars
+export const OUT_OF_CREDITS_MESSAGE = "Out of credits. Add credits to continue.";
 export const budget = new AIBudget(components.aiBudget);
 
 export const toCredits = (nanos: number) =>
   nanos > 0 ? Math.max(1e-6, Math.round((nanos / CREDIT) * 1e6) / 1e6) : 0;
 
+export const roundCredits = (credits: number) =>
+  Number.isFinite(credits) && credits > 0 ? Math.round(credits) : 0;
+
+const balanceSource = v.union(v.literal("apple"), v.literal("google"), v.literal("web"), v.null());
+
+export const recordBalance = internalMutation({
+  args: {
+    userId: v.id("users"),
+    credits: v.number(),
+    plan: v.optional(v.union(v.string(), v.null())),
+    source: v.optional(balanceSource),
+    observedAt: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, credits, plan, source, observedAt }) => {
+    if (!Number.isFinite(credits)) return null;
+    const clamped = Math.max(0, credits);
+    const existing = await ctx.db
+      .query("liveBalances")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    if (!existing) {
+      await ctx.db.insert("liveBalances", {
+        userId,
+        credits: clamped,
+        ...(plan !== undefined ? { plan } : {}),
+        ...(source !== undefined ? { source } : {}),
+        updatedAt: observedAt,
+      });
+      return null;
+    }
+    const patch: {
+      credits?: number;
+      plan?: string | null;
+      source?: "apple" | "google" | "web" | null;
+      updatedAt?: number;
+    } = {};
+    if (observedAt >= existing.updatedAt) {
+      patch.credits = clamped;
+      patch.updatedAt = observedAt;
+      if (plan !== undefined) patch.plan = plan;
+      if (source !== undefined) patch.source = source;
+    } else {
+      if (existing.plan === undefined && plan !== undefined) patch.plan = plan;
+      if (existing.source === undefined && source !== undefined) patch.source = source;
+    }
+    if (Object.keys(patch).length > 0) {
+      await ctx.db.patch("liveBalances", existing._id, patch);
+    }
+    return null;
+  },
+});
+
+export const liveBalance = query({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      credits: v.number(),
+      plan: v.optional(v.union(v.string(), v.null())),
+      source: v.optional(balanceSource),
+      updatedAt: v.number(),
+    }),
+  ),
+  handler: async (ctx) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return null;
+    const row = await ctx.db
+      .query("liveBalances")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    if (!row) return null;
+    return {
+      credits: roundCredits(row.credits),
+      ...(row.plan !== undefined ? { plan: row.plan } : {}),
+      ...(row.source !== undefined ? { source: row.source } : {}),
+      updatedAt: row.updatedAt,
+    };
+  },
+});
+
+export const current = action({
+  args: {},
+  returns: paymentStatus,
+  handler: async (ctx): Promise<PaymentStatus> => {
+    const userId = await requireUserId(ctx);
+    const observedAt = Date.now();
+    const res = await ctx.runAction(internal.payments.balance, { userId });
+    await ctx
+      .runMutation(internal.billing.recordBalance, {
+        userId,
+        credits: res.credits,
+        plan: res.plan,
+        source: res.source,
+        observedAt,
+      })
+      .catch(() => {});
+    return {
+      credits: roundCredits(res.credits),
+      plan: res.plan,
+      source: res.source,
+      sandbox: res.sandbox,
+      apple: res.apple,
+      google: res.google,
+    };
+  },
+});
+
 export async function checkCredits(ctx: ActionCtx, userId: Id<"users">) {
+  const observedAt = Date.now();
   const balance = await ctx.runAction(internal.payments.checkCredits, { userId, required: 1e-6 });
+  if (balance.enabled) {
+    await ctx
+      .runMutation(internal.billing.recordBalance, {
+        userId,
+        credits: balance.balance,
+        ...(!balance.allowed ? { plan: balance.plan } : {}),
+        observedAt,
+      })
+      .catch(() => {});
+  }
   if (balance.enabled && !balance.allowed && balance.balance <= 0)
-    throw new ConvexError("Out of credits. Add credits to continue.");
+    throw new ConvexError(OUT_OF_CREDITS_MESSAGE);
   return balance;
 }
 
@@ -27,12 +150,22 @@ export const retryDeduct = internalAction({
   },
   handler: async (ctx, { userId, credits, key, kind, attempt = 0 }): Promise<void> => {
     try {
-      await ctx.runAction(internal.payments.deductCredits, {
+      const observedAt = Date.now();
+      const deducted = await ctx.runAction(internal.payments.deductCredits, {
         userId,
         credits,
         idempotencyKey: `v2:${userId}:${key}`,
         properties: { kind },
       });
+      if (deducted.enabled && deducted.balance !== null) {
+        await ctx
+          .runMutation(internal.billing.recordBalance, {
+            userId,
+            credits: deducted.balance,
+            observedAt,
+          })
+          .catch(() => {});
+      }
     } catch {
       await ctx.scheduler.runAfter(Math.min(3_600_000, 2_000 * 2 ** attempt), internal.billing.retryDeduct, {
         userId,
@@ -124,12 +257,22 @@ export async function reserve(
       const credits = toCredits(costNanos);
       if (!credits) return;
       try {
-        await ctx.runAction(internal.payments.deductCredits, {
+        const observedAt = Date.now();
+        const deducted = await ctx.runAction(internal.payments.deductCredits, {
           userId,
           credits,
           idempotencyKey: `v2:${userId}:${admission.requestId}`,
           properties: { kind: "ai" },
         });
+        if (deducted.enabled && deducted.balance !== null) {
+          await ctx
+            .runMutation(internal.billing.recordBalance, {
+              userId,
+              credits: deducted.balance,
+              observedAt,
+            })
+            .catch(() => {});
+        }
       } catch {
         // Usage is already durably settled and retryDeduct is scheduled; callers that still need to
         // deliver an already-paid artifact (e.g. saving a generated image) can opt into deferred debit.

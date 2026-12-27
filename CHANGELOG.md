@@ -2,6 +2,15 @@
 
 ## 2026-12-27
 
+### Live credit updates, whole-number balances, and continuous build progress
+Platforms: Web, iOS, Android, Mac
+
+Credits now update live while your app is building without refreshing the page, always display as whole numbers, and longer builds keep their step count and elapsed timer continuous from start to finish.
+
+- Synced live credit deductions to the sidebar, plans sheet, and settings immediately as AI and sandbox work runs, rounded cleanly to whole numbers everywhere.
+- Fixed longer multi-stage builds so step counts and elapsed timers stay continuous instead of resetting mid-build, and fixed long builds stopping prematurely after repeated time-slice handoffs.
+- Enforced credit checks when extending active cloud Canvas sessions so compute pauses automatically once credits reach zero.
+
 ### Native iOS and Android controls polish
 Platforms: Web, iOS, Android, Mac
 
