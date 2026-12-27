@@ -1,5 +1,5 @@
 import { useAction, useQuery } from 'convex/react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
 import { hapticNotification, hapticSelection } from '../../lib/native'
@@ -7,7 +7,13 @@ import { classifyAppSecret, maskClientId, type SecretTarget } from '../../lib/se
 import type { AppItem } from '../../lib/types'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
-import { AuthProviderEditor } from '../shared/AuthProviderEditor'
+import {
+  AuthProviderEditor,
+  buildGooglePayload,
+  clearGoogleSecret,
+  emptyGoogleDraft,
+  type GoogleAuthDraft,
+} from '../shared/AuthProviderEditor'
 import { ModalShell } from '../shared/ModalShell'
 import {
   ActionBtn,
@@ -78,7 +84,7 @@ function AppSettingsContent(p: {
 }) {
   const { openConnectionsModal, openDomainsSheet, showToast } = useWorkspaceActions()
   const copy = useCopyToast()
-  const { busy, errs, setErr, run } = useBusyTask<'apple' | 'google' | 'secret'>()
+  const { isBusy, errs, setErr, run } = useBusyTask<'apple' | 'google' | 'secret'>()
   const { app, live } = p
   const appId = app._id as Id<'apps'>
   const liveMode = Boolean(live)
@@ -115,14 +121,13 @@ function AppSettingsContent(p: {
   const [gMode, setGMode] = useState<'account' | 'custom'>(
     googleCfg?.source === 'app' ? 'custom' : 'account',
   )
+  const [googleDraft, setGoogleDraft] = useState<GoogleAuthDraft>(() =>
+    emptyGoogleDraft(googleCfg?.source === 'app' ? (googleCfg.clientId ?? '') : ''),
+  )
   const [sName, setSName] = useState('')
   const [sVal, setSVal] = useState('')
   const [sTarget, setSTarget] = useState<SecretTarget>('convex')
   const [showSys, setShowSys] = useState(false)
-  const googleDraftRef = useRef<{
-    get: () => Record<string, string | undefined>
-    clear: () => void
-  } | null>(null)
 
   const runLive = (k: string, fn: () => Promise<void>, slot?: 'apple' | 'google' | 'secret') =>
     live ? run(k, fn, { slot }) : Promise.resolve(false)
@@ -153,12 +158,12 @@ function AppSettingsContent(p: {
       'apple',
     )
 
-  const toggleGoogle = (enabled: boolean, draft?: Record<string, string | undefined>) =>
+  const toggleGoogle = (enabled: boolean) =>
     runLive(
       'google',
       async () => {
-        const activeDraft =
-          draft ?? (gMode === 'custom' ? googleDraftRef.current?.get() : undefined)
+        setGoogleDraft((d) => (d.parseErr ? { ...d, parseErr: null } : d))
+        const activeDraft = gMode === 'custom' ? buildGooglePayload(googleDraft) : undefined
         const patch = enabled
           ? buildGooglePatch(gMode, Boolean(googleAcct), googleCfg, activeDraft)
           : {}
@@ -168,7 +173,7 @@ function AppSettingsContent(p: {
           ...patch,
           sync: true,
         })
-        if (enabled && !draft) googleDraftRef.current?.clear()
+        if (enabled) setGoogleDraft(clearGoogleSecret)
         hapticNotification('success')
         showToast(
           enabled
@@ -235,7 +240,7 @@ function AppSettingsContent(p: {
                 <Switch
                   aria-label="Enable Sign in with Apple"
                   disabled={
-                    !liveMode || busy === 'apple' || (!appleAcct && appleCfg?.source !== 'app')
+                    !liveMode || isBusy('apple') || (!appleAcct && appleCfg?.source !== 'app')
                   }
                   checked={Boolean(appleCfg?.ready)}
                   onCheckedChange={toggleApple}
@@ -273,10 +278,10 @@ function AppSettingsContent(p: {
                       />
                       <ActionBtn
                         variant="default"
-                        disabled={!liveMode || busy === 'apple'}
+                        disabled={!liveMode || isBusy('apple')}
                         onClick={() => toggleApple(true)}
                       >
-                        {busy === 'apple' ? 'Syncing…' : 'Sync'}
+                        {isBusy('apple') ? 'Syncing…' : 'Sync'}
                       </ActionBtn>
                     </div>
                   </div>
@@ -308,7 +313,7 @@ function AppSettingsContent(p: {
               trailing={
                 <Switch
                   aria-label="Enable Sign in with Google"
-                  disabled={!liveMode || busy === 'google'}
+                  disabled={!liveMode || isBusy('google')}
                   checked={Boolean(googleCfg?.ready)}
                   onCheckedChange={(n) => void toggleGoogle(n)}
                 />
@@ -335,7 +340,7 @@ function AppSettingsContent(p: {
                   </span>
                   <ActionBtn
                     variant="default"
-                    disabled={Boolean(googleAcct) && (!liveMode || busy === 'google')}
+                    disabled={Boolean(googleAcct) && (!liveMode || isBusy('google'))}
                     onClick={() => {
                       if (googleAcct) void toggleGoogle(true)
                       else {
@@ -344,23 +349,23 @@ function AppSettingsContent(p: {
                       }
                     }}
                   >
-                    {googleAcct ? (busy === 'google' ? 'Syncing…' : 'Sync') : 'Connect Google'}
+                    {googleAcct ? (isBusy('google') ? 'Syncing…' : 'Sync') : 'Connect Google'}
                   </ActionBtn>
                 </div>
               ) : (
                 <AuthProviderEditor
                   provider="google"
-                  initialClientId={googleCfg?.source === 'app' ? (googleCfg.clientId ?? '') : ''}
+                  draft={googleDraft}
+                  onDraftChange={setGoogleDraft}
                   secretPlaceholder={
                     googleCfg?.source === 'app' ? 'Saved — enter to replace' : 'GOCSPX-…'
                   }
                   saveLabel="Save & Sync Google"
                   savingLabel="Syncing…"
                   disabled={!liveMode}
-                  busy={busy === 'google'}
+                  busy={isBusy('google')}
                   error={errs.google}
-                  draftRef={googleDraftRef}
-                  onSave={(d) => toggleGoogle(true, d)}
+                  onSave={() => toggleGoogle(true)}
                 />
               )}
               <CopyRow
@@ -381,7 +386,7 @@ function AppSettingsContent(p: {
               Encrypted at rest with per-app keys and synced automatically.
             </span>
             <ActionBtn
-              disabled={!liveMode || busy === 'sync'}
+              disabled={!liveMode || isBusy('sync')}
               onClick={() =>
                 void runLive('sync', async () => {
                   hapticSelection()
@@ -396,7 +401,7 @@ function AppSettingsContent(p: {
               }
             >
               <Glyph name="refresh" size={13} />
-              {busy === 'sync' ? 'Syncing…' : 'Sync all'}
+              {isBusy('sync') ? 'Syncing…' : 'Sync all'}
             </ActionBtn>
           </div>
           <SettingGroup className="bg-muted p-3.5">
@@ -427,10 +432,10 @@ function AppSettingsContent(p: {
                 />
                 <ActionBtn
                   variant="default"
-                  disabled={!liveMode || busy === 'secret' || !sName.trim() || !sVal}
+                  disabled={!liveMode || isBusy('secret') || !sName.trim() || !sVal}
                   onClick={addSecret}
                 >
-                  {busy === 'secret' ? 'Saving…' : 'Save & Sync'}
+                  {isBusy('secret') ? 'Saving…' : 'Save & Sync'}
                 </ActionBtn>
               </div>
               <ErrorText error={errs.secret} />
@@ -449,7 +454,7 @@ function AppSettingsContent(p: {
                       icon="trash"
                       danger
                       label={`Remove ${s.name}`}
-                      disabled={!liveMode || busy === 'secret'}
+                      disabled={!liveMode || isBusy('secret')}
                       onClick={() =>
                         void runLive(
                           'secret',

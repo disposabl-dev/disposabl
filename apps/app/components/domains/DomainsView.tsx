@@ -12,9 +12,9 @@ import { cn } from '../../lib/utils'
 import { Glyph } from '../design/Icons'
 
 type Actions = {
-  search: (q: string) => Promise<DomainSearchResponse>
-  link: (d: string) => Promise<AppDomainItem>
-  remove: (id: string, d: string) => Promise<unknown>
+  search?: (q: string) => Promise<DomainSearchResponse>
+  link?: (d: string) => Promise<AppDomainItem>
+  remove?: (id: string, d: string) => Promise<unknown>
   copyText?: (t: string) => Promise<void> | void
   openUrl?: (u: string) => Promise<void> | void
   notify?: (m: string, tone?: 'success' | 'neutral' | 'error') => void
@@ -35,7 +35,7 @@ const DOT = {
 const BTN = {
   p: 'inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-primary px-3 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-default disabled:opacity-45 sm:min-h-8',
   s: 'inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-muted px-2.5 text-xs font-medium text-foreground hover:bg-accent disabled:cursor-default disabled:opacity-45 sm:min-h-8',
-  i: 'inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45 sm:h-7 sm:w-7',
+  i: 'inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45 sm:h-7 sm:w-7',
 } as const
 
 const Dot = (p: { tone: keyof typeof DOT; label?: string }) => (
@@ -202,7 +202,7 @@ export function DomainsView(p: DomainsViewProps) {
     if (!q) return
     if (override !== undefined) setInput(override)
     run('search', async () => {
-      if (p.actions) setSearchRes(await p.actions.search(q))
+      if (p.actions?.search) setSearchRes(await p.actions.search(q))
       else if (mcp) await mcp.callTool('domains_search', { query: q })
       else setNotice({ tone: 'amber', text: 'Sign in to manage custom domains.' })
     })
@@ -212,7 +212,7 @@ export function DomainsView(p: DomainsViewProps) {
     const t = raw.trim()
     if (!t) return
     run(check ? `check:${t}` : `link:${t}`, async () => {
-      if (p.actions) {
+      if (p.actions?.link) {
         const res = await p.actions.link(t)
         applyDomain(res, !check)
         p.actions.notify?.(
@@ -228,11 +228,12 @@ export function DomainsView(p: DomainsViewProps) {
 
   const remove = (id: string, host: string) =>
     run(`rm:${id}`, async () => {
-      if (p.actions) {
+      if (p.actions?.remove) {
         await p.actions.remove(id, host)
         setLiveRecs((prev) => patchRecs(prev, host, null))
         p.actions.notify?.(`Removed ${host}`, 'neutral')
       } else if (mcp && appId) await mcp.callTool('domains_remove', { appId, domain: host })
+      else setNotice({ tone: 'amber', text: 'Sign in to manage custom domains.' })
     })
 
   const submit = () => {
@@ -281,7 +282,7 @@ export function DomainsView(p: DomainsViewProps) {
         ) : null}
         <DomBtn
           k="p"
-          cls="min-h-9 px-3.5 sm:min-h-[34px]"
+          cls="min-h-11 px-3.5 sm:min-h-[34px]"
           label={
             directLink && typed.hostname ? `Link ${typed.hostname}` : 'Check domain availability'
           }
@@ -318,7 +319,7 @@ export function DomainsView(p: DomainsViewProps) {
       ) : !searchRes && base && !directLink ? (
         <button
           type="button"
-          className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent px-0.5 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-45"
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 self-start border-0 bg-transparent px-0.5 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-45 sm:min-h-7"
           disabled={busy !== null}
           onClick={() => search(base)}
         >
@@ -414,7 +415,7 @@ export function DomainsView(p: DomainsViewProps) {
                     <div className="flex min-h-12 items-center justify-between gap-2.5 px-0.5 py-1.5">
                       <button
                         type="button"
-                        className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left"
+                        className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent p-0 text-left sm:min-h-9"
                         aria-expanded={open}
                         onClick={() =>
                           setExpandedId((c) => (c === dom.domainId ? null : dom.domainId))
@@ -490,7 +491,7 @@ export function DomainsView(p: DomainsViewProps) {
                             </span>
                             <button
                               type="button"
-                              className="min-h-9 cursor-pointer border-0 bg-transparent px-2 text-xs font-medium text-destructive hover:underline disabled:opacity-45 sm:min-h-7 sm:px-0"
+                              className="min-h-11 cursor-pointer border-0 bg-transparent px-2 text-xs font-medium text-destructive hover:underline disabled:opacity-45 sm:min-h-7 sm:px-0"
                               aria-label={`Remove ${dom.domain}`}
                               disabled={busy !== null}
                               onClick={() => remove(dom.domainId, dom.domain)}

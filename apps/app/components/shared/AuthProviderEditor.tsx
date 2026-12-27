@@ -1,11 +1,69 @@
 import { platform } from 'one'
-import { useEffect, useState, type MutableRefObject } from 'react'
 import { extractAppleKeyIdFromFilename, extractGoogleFromJson } from '../../lib/settingsData'
 import { cn } from '../../lib/utils'
 import { ActionBtn, ErrorText, INPUT_CLS, TextField } from './SettingRow'
 
 const FILE_CLS =
   'inline-flex cursor-pointer items-center gap-1 rounded-md border border-input bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-accent'
+
+export type AppleAuthDraft = {
+  teamId: string
+  keyId: string
+  privateKey: string
+  fileName: string
+}
+
+export type GoogleAuthDraft = {
+  clientId: string
+  clientSecret: string
+  json: string
+  parseErr: string | null
+}
+
+export const emptyAppleDraft = (
+  saved?: { teamId: string; keyId: string } | null,
+): AppleAuthDraft => ({
+  teamId: saved?.teamId ?? '',
+  keyId: saved?.keyId ?? '',
+  privateKey: '',
+  fileName: '',
+})
+
+export const emptyGoogleDraft = (clientId = ''): GoogleAuthDraft => ({
+  clientId,
+  clientSecret: '',
+  json: '',
+  parseErr: null,
+})
+
+export const clearAppleSecret = (d: AppleAuthDraft): AppleAuthDraft => ({
+  ...d,
+  privateKey: '',
+  fileName: '',
+})
+
+export const clearGoogleSecret = (d: GoogleAuthDraft): GoogleAuthDraft => ({
+  ...d,
+  clientSecret: '',
+  json: '',
+  parseErr: null,
+})
+
+export const buildApplePayload = (
+  d: AppleAuthDraft,
+  saved?: { teamId: string; keyId: string } | null,
+) => ({
+  teamId: (d.teamId || saved?.teamId || '').trim() || undefined,
+  keyId: (d.keyId || saved?.keyId || '').trim() || undefined,
+  privateKey: d.privateKey.trim() || undefined,
+  fileName: d.fileName || undefined,
+})
+
+export const buildGooglePayload = (d: GoogleAuthDraft) => ({
+  clientId: d.clientId.trim() || undefined,
+  clientSecret: d.clientSecret.trim() || undefined,
+  clientSecretJson: d.json.trim() || undefined,
+})
 
 async function pickFile(e: { target: unknown }) {
   const el = e.target as { files?: ArrayLike<File>; value?: string } | null
@@ -78,169 +136,164 @@ function Footer(p: {
   )
 }
 
-export function AuthProviderEditor(p: {
-  provider: 'apple' | 'google'
-  saved?: { teamId: string; keyId: string } | null
-  initialClientId?: string
-  hasSaved?: boolean
-  secretPlaceholder?: string
+type CommonProps = {
   saveLabel: string
   savingLabel?: string
   disabled?: boolean
   demoNote?: string
   busy?: boolean
   error?: string | null
-  draftRef?: MutableRefObject<{
-    get: () => Record<string, string | undefined>
-    clear: () => void
-  } | null>
-  onSave?: (d: Record<string, string | undefined>) => Promise<boolean | void>
+  onSave?: () => Promise<boolean | void> | void
   onRemove?: () => Promise<void>
-}) {
-  const isApple = p.provider === 'apple'
-  const [f1, setF1] = useState(isApple ? (p.saved?.teamId ?? '') : (p.initialClientId ?? ''))
-  const [f2, setF2] = useState(isApple ? (p.saved?.keyId ?? '') : '')
-  const [blob, setBlob] = useState('')
-  const [fileName, setFileName] = useState('')
-  const [parseErr, setParseErr] = useState<string | null>(null)
+}
 
-  const buildDraft = () =>
-    isApple
-      ? {
-          teamId: (f1 || p.saved?.teamId || '').trim() || undefined,
-          keyId: (f2 || p.saved?.keyId || '').trim() || undefined,
-          privateKey: blob.trim() || undefined,
-          fileName: fileName || undefined,
-        }
-      : {
-          clientId: f1.trim() || undefined,
-          clientSecret: f2.trim() || undefined,
-          clientSecretJson: blob.trim() || undefined,
-        }
-
-  const clearDraft = () => {
-    setBlob('')
-    setFileName('')
-    if (!isApple) setF2('')
-  }
-
-  if (p.draftRef) p.draftRef.current = { get: buildDraft, clear: clearDraft }
-  useEffect(
-    () => () => {
-      if (p.draftRef) p.draftRef.current = null
-    },
-    [p.draftRef],
+export type AuthProviderEditorProps = CommonProps &
+  (
+    | {
+        provider: 'apple'
+        saved?: { teamId: string; keyId: string } | null
+        draft: AppleAuthDraft
+        onDraftChange: (updater: (prev: AppleAuthDraft) => AppleAuthDraft) => void
+      }
+    | {
+        provider: 'google'
+        hasSaved?: boolean
+        secretPlaceholder?: string
+        draft: GoogleAuthDraft
+        onDraftChange: (updater: (prev: GoogleAuthDraft) => GoogleAuthDraft) => void
+      }
   )
 
-  useEffect(() => {
-    if (isApple && p.saved) {
-      setF1((v) => v || p.saved!.teamId)
-      setF2((v) => v || p.saved!.keyId)
-    } else if (!isApple && p.initialClientId) setF1((v) => v || p.initialClientId!)
-  }, [isApple, p.initialClientId, p.saved])
-
-  const applyJson = (raw: string, strict: boolean) => {
-    setBlob(raw)
-    const parsed = extractGoogleFromJson(raw)
-    if (parsed) {
-      setF1(parsed.clientId)
-      setF2(parsed.clientSecret)
-      setParseErr(null)
-    } else if (strict)
-      setParseErr('Could not find web.client_id and web.client_secret in this JSON file.')
-  }
-
-  const save = async () => {
-    if (!p.onSave || p.busy || p.disabled) return
-    setParseErr(null)
-    if ((await p.onSave(buildDraft())) !== false) clearDraft()
-  }
-
-  if (p.demoNote && !isApple)
+export function AuthProviderEditor(p: AuthProviderEditorProps) {
+  if (p.demoNote && p.provider === 'google')
     return <span className="text-xs text-muted-foreground">{p.demoNote}</span>
 
-  return (
-    <>
-      {isApple ? (
+  const save = () => {
+    if (!p.onSave || p.busy || p.disabled) return
+    if (p.provider === 'google' && p.draft.parseErr)
+      p.onDraftChange((d) => ({ ...d, parseErr: null }))
+    void p.onSave()
+  }
+
+  if (p.provider === 'apple') {
+    return (
+      <>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <TextField
             label="Team ID"
             placeholder="XP9JVYA69J"
             upper
             disabled={p.disabled}
-            value={f1}
-            onChange={setF1}
+            value={p.draft.teamId}
+            onChange={(teamId) => p.onDraftChange((d) => ({ ...d, teamId }))}
           />
           <TextField
             label="Key ID"
             placeholder="Auto from .p8 file"
             upper
             disabled={p.disabled}
-            value={f2}
-            onChange={setF2}
+            value={p.draft.keyId}
+            onChange={(keyId) => p.onDraftChange((d) => ({ ...d, keyId }))}
           />
         </div>
-      ) : null}
-      {p.demoNote ? (
-        <span className="text-xs text-muted-foreground">{p.demoNote}</span>
-      ) : (
-        <>
-          <FileArea
-            label={
-              isApple
-                ? p.saved
-                  ? 'Replace .p8 private key (optional)'
-                  : '.p8 Private key'
-                : 'Google Cloud OAuth JSON (optional)'
-            }
-            btn={isApple ? fileName || 'Upload .p8' : 'Upload JSON'}
-            accept={isApple ? '.p8,.pem,.txt' : '.json,application/json'}
-            rows={isApple ? 3 : 2}
-            placeholder={
-              isApple
-                ? '-----BEGIN PRIVATE KEY-----'
-                : 'Paste client_secret_*.json to auto-fill Client ID & Secret'
-            }
-            value={blob}
-            onChange={(v) => (isApple ? setBlob(v) : applyJson(v, false))}
-            onPick={({ name, text }) => {
-              if (isApple) {
-                setFileName(name)
-                setBlob(text.trim())
+        {p.demoNote ? (
+          <span className="text-xs text-muted-foreground">{p.demoNote}</span>
+        ) : (
+          <>
+            <FileArea
+              label={p.saved ? 'Replace .p8 private key (optional)' : '.p8 Private key'}
+              btn={p.draft.fileName || 'Upload .p8'}
+              accept=".p8,.pem,.txt"
+              rows={3}
+              placeholder="-----BEGIN PRIVATE KEY-----"
+              value={p.draft.privateKey}
+              onChange={(privateKey) => p.onDraftChange((d) => ({ ...d, privateKey }))}
+              onPick={({ name, text }) => {
                 const kid = extractAppleKeyIdFromFilename(name)
-                if (kid) setF2(kid)
-              } else applyJson(text.trim(), true)
-            }}
-          />
-          {!isApple ? (
-            <>
-              <TextField
-                label="Client ID"
-                placeholder="1234567890-xxx.apps.googleusercontent.com"
-                value={f1}
-                onChange={setF1}
-              />
-              <TextField
-                label="Client Secret"
-                type="password"
-                placeholder={p.secretPlaceholder ?? 'GOCSPX-…'}
-                value={f2}
-                onChange={setF2}
-              />
-            </>
-          ) : null}
-          <ErrorText error={parseErr ?? p.error} />
-          <Footer
-            canRm={Boolean(isApple ? p.saved : p.hasSaved)}
-            busy={p.busy}
-            disabled={p.disabled}
-            label={p.saveLabel}
-            busyLbl={p.savingLabel}
-            onRm={p.onRemove ? () => void p.onRemove!() : undefined}
-            onSave={() => void save()}
-          />
-        </>
-      )}
+                p.onDraftChange((d) => ({
+                  ...d,
+                  fileName: name,
+                  privateKey: text.trim(),
+                  keyId: kid ?? d.keyId,
+                }))
+              }}
+            />
+            <ErrorText error={p.error} />
+            <Footer
+              canRm={Boolean(p.saved)}
+              busy={p.busy}
+              disabled={p.disabled}
+              label={p.saveLabel}
+              busyLbl={p.savingLabel}
+              onRm={p.onRemove ? () => void p.onRemove!() : undefined}
+              onSave={save}
+            />
+          </>
+        )}
+      </>
+    )
+  }
+
+  const applyJson = (raw: string, strict: boolean) => {
+    const parsed = extractGoogleFromJson(raw)
+    p.onDraftChange((d) =>
+      parsed
+        ? {
+            ...d,
+            json: raw,
+            clientId: parsed.clientId,
+            clientSecret: parsed.clientSecret,
+            parseErr: null,
+          }
+        : {
+            ...d,
+            json: raw,
+            parseErr: strict
+              ? 'Could not find web.client_id and web.client_secret in this JSON file.'
+              : !raw.trim()
+                ? null
+                : d.parseErr,
+          },
+    )
+  }
+
+  return (
+    <>
+      <FileArea
+        label="Google Cloud OAuth JSON (optional)"
+        btn="Upload JSON"
+        accept=".json,application/json"
+        rows={2}
+        placeholder="Paste client_secret_*.json to auto-fill Client ID & Secret"
+        value={p.draft.json}
+        onChange={(v) => applyJson(v, false)}
+        onPick={({ text }) => applyJson(text.trim(), true)}
+      />
+      <TextField
+        label="Client ID"
+        placeholder="1234567890-xxx.apps.googleusercontent.com"
+        value={p.draft.clientId}
+        onChange={(clientId) => p.onDraftChange((d) => ({ ...d, clientId, parseErr: null }))}
+      />
+      <TextField
+        label="Client Secret"
+        type="password"
+        placeholder={p.secretPlaceholder ?? 'GOCSPX-…'}
+        value={p.draft.clientSecret}
+        onChange={(clientSecret) =>
+          p.onDraftChange((d) => ({ ...d, clientSecret, parseErr: null }))
+        }
+      />
+      <ErrorText error={p.error ?? p.draft.parseErr} />
+      <Footer
+        canRm={Boolean(p.hasSaved)}
+        busy={p.busy}
+        disabled={p.disabled}
+        label={p.saveLabel}
+        busyLbl={p.savingLabel}
+        onRm={p.onRemove ? () => void p.onRemove!() : undefined}
+        onSave={save}
+      />
     </>
   )
 }

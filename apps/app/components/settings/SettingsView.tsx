@@ -1,5 +1,5 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { plans } from '../../../../payments'
 import { hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
@@ -7,7 +7,17 @@ import { maskClientId } from '../../lib/settingsData'
 import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, PlatformIcon } from '../design/Icons'
-import { AuthProviderEditor } from '../shared/AuthProviderEditor'
+import {
+  AuthProviderEditor,
+  buildApplePayload,
+  buildGooglePayload,
+  clearAppleSecret,
+  clearGoogleSecret,
+  emptyAppleDraft,
+  emptyGoogleDraft,
+  type AppleAuthDraft,
+  type GoogleAuthDraft,
+} from '../shared/AuthProviderEditor'
 import { ActionBtn, SettingRow, SettingSection, useBusyTask } from '../shared/SettingRow'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { Badge } from '../ui/badge'
@@ -29,13 +39,14 @@ function SettingsContent(p: {
 }) {
   const ws = useWorkspace()
   const { value: scheme, set: setScheme, canToggle } = useAppScheme()
-  const { busy, errs, setErr, run } = useBusyTask<'apple' | 'google'>()
+  const { isBusy, errs, setErr, run } = useBusyTask<'apple' | 'google'>()
   const [openEd, setOpenEd] = useState<EdKey | null>(
     p.initialSection === 'apple' || p.initialSection === 'google' || p.initialSection === 'apns'
       ? p.initialSection
       : null,
   )
   const [pendingGc, setPendingGc] = useState<{ url: string; prev?: number } | null>(null)
+  const [gcOp, setGcOp] = useState<'connect' | 'disconnect' | null>(null)
 
   const planName = ws.activePlan
     ? (plans.find((x) => x.id === ws.activePlan)?.name ?? ws.activePlan)
@@ -45,19 +56,45 @@ function SettingsContent(p: {
   const gc = p.conn?.googleCloud ?? null
   const apns = p.conn?.apns ?? null
 
+  const [appleDraft, setAppleDraft] = useState<AppleAuthDraft>(() => emptyAppleDraft(apple))
+  const [googleDraft, setGoogleDraft] = useState<GoogleAuthDraft>(() =>
+    emptyGoogleDraft(google?.clientId),
+  )
+
+  const appleTeamId = apple?.teamId
+  const appleKeyId = apple?.keyId
+  useEffect(() => {
+    if (!appleTeamId && !appleKeyId) return
+    setAppleDraft((d) =>
+      d.teamId && d.keyId
+        ? d
+        : { ...d, teamId: d.teamId || appleTeamId || '', keyId: d.keyId || appleKeyId || '' },
+    )
+  }, [appleTeamId, appleKeyId])
+
+  useEffect(() => {
+    if (!google?.clientId) return
+    setGoogleDraft((d) => (d.clientId ? d : { ...d, clientId: google.clientId }))
+  }, [google?.clientId])
+
   const connect = (prov: 'github' | 'convex' | 'googleCloud') =>
     p.liveMode &&
-    void run(`c:${prov}`, async () => {
-      hapticSelection()
-      const flow = await ws.connectProvider(prov)
-      if (flow?.url) {
-        if (prov === 'googleCloud') setPendingGc({ url: flow.url, prev: gc?.connectedAt })
-        await openExternalUrl(flow.url)
-      } else
-        ws.showToast(
-          `Sign in first to connect ${prov === 'github' ? 'GitHub' : prov === 'convex' ? 'Convex' : 'Google Cloud'}`,
-          'neutral',
-        )
+    void run(prov, async () => {
+      if (prov === 'googleCloud') setGcOp('connect')
+      try {
+        hapticSelection()
+        const flow = await ws.connectProvider(prov)
+        if (flow?.url) {
+          if (prov === 'googleCloud') setPendingGc({ url: flow.url, prev: gc?.connectedAt })
+          await openExternalUrl(flow.url)
+        } else
+          ws.showToast(
+            `Sign in first to connect ${prov === 'github' ? 'GitHub' : prov === 'convex' ? 'Convex' : 'Google Cloud'}`,
+            'neutral',
+          )
+      } finally {
+        if (prov === 'googleCloud') setGcOp(null)
+      }
     })
 
   const disconnect = (
@@ -67,23 +104,38 @@ function SettingsContent(p: {
   ) =>
     p.disc &&
     run(
-      `d:${slot}`,
+      errSlot ?? slot,
       async () => {
-        hapticSelection()
-        await p.disc!({ slot })
-        if (slot === 'googleCloud') setPendingGc(null)
-        if (errSlot) setOpenEd(null)
-        ws.showToast(`${lbl} disconnected`, 'neutral')
+        if (slot === 'googleCloud') setGcOp('disconnect')
+        try {
+          hapticSelection()
+          await p.disc!({ slot })
+          if (slot === 'googleCloud') setPendingGc(null)
+          if (slot === 'appleAuth') setAppleDraft(emptyAppleDraft(null))
+          if (slot === 'googleAuth') setGoogleDraft(emptyGoogleDraft())
+          if (errSlot) setOpenEd(null)
+          ws.showToast(`${lbl} disconnected`, 'neutral')
+        } finally {
+          if (slot === 'googleCloud') setGcOp(null)
+        }
       },
       { slot: errSlot },
     )
 
-  const saveAuth = (slot: 'apple' | 'google', draft: Record<string, string | undefined>) =>
+  const saveAuth = (slot: 'apple' | 'google') =>
     p.save
       ? run(
-          `s:${slot}`,
+          slot,
           async () => {
-            await p.save!(slot === 'apple' ? { appleAuth: draft } : { googleAuth: draft })
+            if (slot === 'google')
+              setGoogleDraft((d) => (d.parseErr ? { ...d, parseErr: null } : d))
+            await p.save!(
+              slot === 'apple'
+                ? { appleAuth: buildApplePayload(appleDraft, apple) }
+                : { googleAuth: buildGooglePayload(googleDraft) },
+            )
+            if (slot === 'apple') setAppleDraft(clearAppleSecret)
+            else setGoogleDraft(clearGoogleSecret)
             hapticNotification('success')
             setOpenEd(null)
             ws.showToast(
@@ -170,10 +222,10 @@ function SettingsContent(p: {
               p.liveMode ? (
                 <ActionBtn
                   variant={ok ? 'outline' : 'default'}
-                  disabled={busy === `c:${k}`}
+                  disabled={isBusy(k)}
                   onClick={() => connect(k)}
                 >
-                  {busy === `c:${k}` ? 'Opening…' : ok ? 'Reconnect' : 'Connect'}
+                  {isBusy(k) ? 'Opening…' : ok ? 'Reconnect' : 'Connect'}
                 </ActionBtn>
               ) : (
                 <Badge variant={ok ? 'success' : 'secondary'}>{ok ? 'Connected' : 'Connect'}</Badge>
@@ -189,10 +241,10 @@ function SettingsContent(p: {
             trailing={
               <ActionBtn
                 danger
-                disabled={busy === 'd:cloudflare'}
+                disabled={isBusy('cloudflare')}
                 onClick={() => void disconnect('cloudflare', 'Cloudflare')}
               >
-                {busy === 'd:cloudflare' ? 'Disconnecting…' : 'Disconnect'}
+                {isBusy('cloudflare') ? 'Disconnecting…' : 'Disconnect'}
               </ActionBtn>
             }
           />
@@ -214,6 +266,8 @@ function SettingsContent(p: {
             <AuthProviderEditor
               provider="apple"
               saved={apple}
+              draft={appleDraft}
+              onDraftChange={setAppleDraft}
               saveLabel="Save Apple connection"
               disabled={!p.liveMode}
               demoNote={
@@ -221,9 +275,9 @@ function SettingsContent(p: {
                   ? undefined
                   : 'Sign in to save encrypted Apple Sign-In defaults across your apps.'
               }
-              busy={busy === 's:apple' || busy === 'd:appleAuth'}
+              busy={isBusy('apple')}
               error={errs.apple}
-              onSave={(d) => saveAuth('apple', d)}
+              onSave={() => saveAuth('apple')}
               onRemove={async () => {
                 await disconnect('appleAuth', 'Apple Sign-In', 'apple')
               }}
@@ -243,8 +297,9 @@ function SettingsContent(p: {
           {openEd === 'google' ? (
             <AuthProviderEditor
               provider="google"
-              initialClientId={google?.clientId ?? ''}
               hasSaved={Boolean(google)}
+              draft={googleDraft}
+              onDraftChange={setGoogleDraft}
               saveLabel="Save Google connection"
               disabled={!p.liveMode}
               demoNote={
@@ -252,9 +307,9 @@ function SettingsContent(p: {
                   ? undefined
                   : 'Sign in to upload Google Cloud client_secret.json or enter Client ID & Secret.'
               }
-              busy={busy === 's:google' || busy === 'd:googleAuth'}
+              busy={isBusy('google')}
               error={errs.google}
-              onSave={(d) => saveAuth('google', d)}
+              onSave={() => saveAuth('google')}
               onRemove={async () => {
                 await disconnect('googleAuth', 'Google OAuth', 'google')
               }}
@@ -274,18 +329,24 @@ function SettingsContent(p: {
                 {gc ? (
                   <ActionBtn
                     danger
-                    disabled={busy === 'd:googleCloud'}
+                    disabled={isBusy('googleCloud')}
                     onClick={() => void disconnect('googleCloud', 'Google Cloud')}
                   >
-                    {busy === 'd:googleCloud' ? 'Disconnecting…' : 'Disconnect'}
+                    {isBusy('googleCloud') && gcOp === 'disconnect'
+                      ? 'Disconnecting…'
+                      : 'Disconnect'}
                   </ActionBtn>
                 ) : null}
                 <ActionBtn
                   variant={gc ? 'outline' : 'default'}
-                  disabled={busy === 'c:googleCloud'}
+                  disabled={isBusy('googleCloud')}
                   onClick={() => connect('googleCloud')}
                 >
-                  {busy === 'c:googleCloud' ? 'Opening…' : gc ? 'Reconnect' : 'Connect'}
+                  {isBusy('googleCloud') && gcOp === 'connect'
+                    ? 'Opening…'
+                    : gc
+                      ? 'Reconnect'
+                      : 'Connect'}
                 </ActionBtn>
               </>
             }
@@ -370,9 +431,13 @@ function SettingsContent(p: {
             icon={<Glyph name="credit" size={18} color="var(--muted-foreground)" />}
             title="Plans & credits"
             subtitle={
-              ws.credits !== null
-                ? `${planName ? `${planName} · ` : ''}${Math.floor(ws.credits).toLocaleString()} credits`
-                : 'Manage subscription and top-ups'
+              ws.credits !== null ? (
+                <span className="tabular-nums">
+                  {`${planName ? `${planName} · ` : ''}${Math.floor(ws.credits).toLocaleString()} credits`}
+                </span>
+              ) : (
+                'Manage subscription and top-ups'
+              )
             }
             trailing={<ActionBtn onClick={ws.openPlans}>Manage</ActionBtn>}
           />

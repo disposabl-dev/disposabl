@@ -703,7 +703,7 @@ export function AppDetailView(p: {
               ['archived', 'Archived'],
             ]}
             onChange={setFilter}
-            className="min-h-7"
+            className="sm:min-h-7"
           />
         </div>
       ) : null}

@@ -10,7 +10,7 @@ const W = {
   lg: 'w-[min(560px,calc(100%-2rem))]',
 } as const
 const POPUP =
-  'relative z-61 flex max-h-[88dvh] flex-col rounded-2xl border border-input bg-card text-card-foreground shadow-xl outline-none data-[presentation=sheet]:h-auto data-[presentation=sheet]:max-h-[90dvh] data-[presentation=sheet]:w-full data-[presentation=sheet]:max-w-[560px] data-[presentation=sheet]:rounded-t-3xl data-[presentation=sheet]:rounded-b-none data-[presentation=sheet]:border-x-0 data-[presentation=sheet]:border-b-0'
+  'relative z-61 flex max-h-[88dvh] flex-col rounded-2xl border border-input bg-card text-card-foreground shadow-xl outline-none data-[presentation=sheet]:max-h-[90dvh] data-[presentation=sheet]:w-full data-[presentation=sheet]:max-w-[560px] data-[presentation=sheet]:rounded-t-3xl data-[presentation=sheet]:rounded-b-none data-[presentation=sheet]:border-x-0 data-[presentation=sheet]:border-b-0'
 
 export function ModalShell(p: {
   open: boolean
@@ -56,7 +56,10 @@ export function ModalShell(p: {
     POPUP,
     W[p.size ?? 'md'],
     p.scrollable
-      ? cn('overflow-hidden p-0', p.tall && 'h-[min(700px,88dvh)]')
+      ? cn(
+          'overflow-hidden p-0',
+          p.tall && 'h-[min(700px,88dvh)] data-[presentation=sheet]:h-[min(700px,90dvh)]',
+        )
       : 'gap-4 overflow-y-auto p-5 data-[presentation=sheet]:pb-[calc(24px+env(safe-area-inset-bottom,0px))]',
   )
   return (

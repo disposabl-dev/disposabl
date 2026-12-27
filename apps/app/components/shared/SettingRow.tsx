@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { copyText, hapticNotification, hapticSelection } from '../../lib/native'
 import { settingsErrorMessage } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
@@ -53,16 +53,19 @@ export function useCopyToast() {
 
 export function useBusyTask<S extends string = string>() {
   const { showToast } = useWorkspaceActions()
-  const [busy, setBusy] = useState<string | null>(null)
+  const activeRef = useRef(new Set<string>())
+  const [active, setActive] = useState<ReadonlySet<string>>(() => new Set())
   const [errs, setErrs] = useState<Partial<Record<S, string | null>>>({})
   const setErr = (slot: S, msg: string | null) => setErrs((e) => ({ ...e, [slot]: msg }))
+  const isBusy = (key: string) => active.has(key)
   const run = async (
     key: string,
     fn: () => Promise<void>,
     opts?: { slot?: S; fallback?: string; onError?: () => void },
   ) => {
-    if (busy) return false
-    setBusy(key)
+    if (activeRef.current.has(key)) return false
+    activeRef.current.add(key)
+    setActive(new Set(activeRef.current))
     if (opts?.slot) setErr(opts.slot, null)
     try {
       await fn()
@@ -76,10 +79,11 @@ export function useBusyTask<S extends string = string>() {
       } else showToast(msg, 'error')
       return false
     } finally {
-      setBusy(null)
+      activeRef.current.delete(key)
+      setActive(new Set(activeRef.current))
     }
   }
-  return { busy, errs, setErr, run }
+  return { isBusy, errs, setErr, run }
 }
 
 export function ActionBtn({
@@ -158,7 +162,7 @@ export function ChipGroup<T extends string>(p: {
           aria-pressed={p.value === v}
           onClick={() => p.onChange(v)}
           className={cn(
-            'inline-flex min-h-8 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
+            'inline-flex min-h-11 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors sm:min-h-8',
             p.value === v
               ? 'border-transparent bg-primary text-primary-foreground'
               : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -294,9 +298,11 @@ export function DeleteAppDialog(p: {
   adaptive?: boolean
 }) {
   const { deleteApp, selectApp, showToast } = useWorkspaceActions()
+  const busyRef = useRef(false)
   const [busy, setBusy] = useState(false)
   const confirm = async () => {
-    if (busy) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     try {
       await deleteApp(p.app._id)
@@ -306,6 +312,7 @@ export function DeleteAppDialog(p: {
     } catch {
       showToast('Could not delete app', 'error')
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -324,9 +331,15 @@ export function DeleteAppDialog(p: {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <ActionBtn variant="destructive" disabled={busy} onClick={() => void confirm()}>
+          <Button
+            variant="destructive"
+            size="sm"
+            className="min-h-11 sm:min-h-9"
+            disabled={busy}
+            onClick={() => void confirm()}
+          >
             {busy ? 'Deleting…' : 'Delete'}
-          </ActionBtn>
+          </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -11,8 +11,28 @@ import { useIsLiveApp } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
 import { DomainsView } from './DomainsView'
 
-function LiveDomainsBody({ app }: { app: AppItem }) {
+function useCommonDomainActions() {
   const { showToast } = useWorkspaceActions()
+  return useMemo(
+    () => ({
+      copyText: async (text: string) => {
+        await copyText(text)
+        hapticSelection()
+      },
+      openUrl: openExternalUrl,
+      notify: (m: string, tone?: 'success' | 'neutral' | 'error') => showToast(m, tone),
+    }),
+    [showToast],
+  )
+}
+
+function LiveDomainsBody({
+  app,
+  commonActions,
+}: {
+  app: AppItem
+  commonActions: ReturnType<typeof useCommonDomainActions>
+}) {
   const appId = app._id as Id<'apps'>
   const data = useQuery(api.domains.index.list, { appId }) as
     AppDomainsListPayload | null | undefined
@@ -21,18 +41,13 @@ function LiveDomainsBody({ app }: { app: AppItem }) {
   const remove = useAction(api.domains.index.remove)
   const actions = useMemo(
     () => ({
+      ...commonActions,
       search: (query: string) => search({ query }),
       link: (domain: string) => link({ appId, domain }),
       remove: (domainId: string, domain: string) =>
         remove({ appId, domainId: domainId as Id<'domains'>, domain }),
-      copyText: async (text: string) => {
-        await copyText(text)
-        hapticSelection()
-      },
-      openUrl: openExternalUrl,
-      notify: (m: string, tone?: 'success' | 'neutral' | 'error') => showToast(m, tone),
     }),
-    [appId, link, remove, search, showToast],
+    [appId, commonActions, link, remove, search],
   )
   return <DomainsView appName={app.name} appSlug={app.slug} data={data} actions={actions} />
 }
@@ -43,6 +58,7 @@ export function DomainsModal(p: {
   app: AppItem
 }) {
   const live = useIsLiveApp(p.app)
+  const commonActions = useCommonDomainActions()
   if ((p.app.access ?? 'owner') !== 'owner') return null
   return (
     <ModalShell
@@ -58,12 +74,13 @@ export function DomainsModal(p: {
       tall
     >
       {live ? (
-        <LiveDomainsBody app={p.app} />
+        <LiveDomainsBody app={p.app} commonActions={commonActions} />
       ) : (
         <DomainsView
           appName={p.app.name}
           appSlug={p.app.slug}
           data={getDemoDomainsPayload(p.app._id, p.app.slug)}
+          actions={commonActions}
         />
       )}
     </ModalShell>

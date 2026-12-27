@@ -8,14 +8,15 @@ import type { FeedbackApi } from '@disposabl/kit/client/feedback'
 import { usePaymentStatus } from '@disposabl/kit/client/payments'
 import { useQuery } from 'convex/react'
 import { One, platform, useWindowSize } from 'one'
-import { Scroll } from 'one/ui'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Button as OneButton, Scroll } from 'one/ui'
+import { Children, Fragment, useEffect, useState, type ReactNode } from 'react'
 import { plans, topups } from '../../../../payments'
 import { paymentsEnabled, project } from '../../lib/features'
 import {
   getMobileSettingsItem,
   subscribeMobileSettingsItem,
 } from '../../lib/mobileSettingsRegistry'
+import { hapticSelection } from '../../lib/native'
 import { AccountActions } from '../auth/AccountActions'
 import { DisposablMark } from '../design/Brand'
 import { FeedbackForm } from '../FeedbackDialog'
@@ -32,7 +33,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
-import { GroupedList, ListRow } from '../ui/grouped-list'
 import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../ui/sheet'
 import { Switch } from '../ui/switch'
@@ -160,11 +160,74 @@ function ProfileCard(p: {
   )
 }
 
-function BillingRow({ onOpen }: { onOpen: () => void }) {
+function SheetList({ children }: { children: ReactNode }) {
+  const items = Children.toArray(children).filter(Boolean)
+  return (
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
+      {items.map((child, idx) => (
+        <Fragment key={idx}>
+          {idx > 0 ? <div role="none" className="h-px w-full shrink-0 bg-border" /> : null}
+          {child}
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+function SheetRow(p: {
+  title: ReactNode
+  subtitle?: ReactNode
+  trailing?: ReactNode
+  chevron?: boolean
+  haptics?: boolean
+  onClick?: () => void
+}) {
+  const inner = (
+    <>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-sm leading-snug font-medium break-words text-foreground">
+          {p.title}
+        </span>
+        {p.subtitle ? (
+          <span className="text-xs leading-snug break-words text-muted-foreground">
+            {p.subtitle}
+          </span>
+        ) : null}
+      </div>
+      {p.trailing || p.chevron ? (
+        <span className="inline-flex shrink-0 items-center gap-2 text-muted-foreground">
+          {p.trailing}
+          {p.chevron ? (
+            <span className="text-base leading-none text-muted-foreground" aria-hidden="true">
+              ›
+            </span>
+          ) : null}
+        </span>
+      ) : null}
+    </>
+  )
+  const cls =
+    'flex min-h-12 w-full min-w-0 items-center justify-between gap-3 rounded-none border-0 bg-transparent px-4 py-3 text-left text-foreground'
+  return p.onClick ? (
+    <OneButton
+      className={`${cls} cursor-pointer transition-colors hover:bg-accent/50`}
+      onClick={() => {
+        if (p.haptics) hapticSelection()
+        p.onClick!()
+      }}
+    >
+      {inner}
+    </OneButton>
+  ) : (
+    <div className={cls}>{inner}</div>
+  )
+}
+
+function BillingRow({ haptics, onOpen }: { haptics: boolean; onOpen: () => void }) {
   const s = usePaymentStatus()
   const plan = plans.find((x) => x.id === s?.plan)
   return (
-    <ListRow
+    <SheetRow
       title="Plans & credits"
       trailing={
         <span className="text-sm tabular-nums">
@@ -174,6 +237,7 @@ function BillingRow({ onOpen }: { onOpen: () => void }) {
         </span>
       }
       chevron
+      haptics={haptics}
       onClick={onOpen}
     />
   )
@@ -247,23 +311,24 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
             />
           ) : null}
           {p.signedIn && ((paymentsEnabled && p.onOpenPlans) || extra) ? (
-            <GroupedList insetDividers={false}>
+            <SheetList>
               {paymentsEnabled && p.onOpenPlans ? (
-                <BillingRow onOpen={() => after(p.onOpenPlans!)} />
+                <BillingRow haptics={p.haptics} onOpen={() => after(p.onOpenPlans!)} />
               ) : null}
               {extra ? (
-                <ListRow
+                <SheetRow
                   title={extra.label}
                   trailing={
                     extra.summary ? <span className="text-sm">{extra.summary}</span> : undefined
                   }
                   chevron
+                  haptics={p.haptics}
                   onClick={() => after(extra.onOpen)}
                 />
               ) : null}
-            </GroupedList>
+            </SheetList>
           ) : null}
-          <GroupedList insetDividers={false}>
+          <SheetList>
             <DropdownMenu>
               <DropdownMenuTrigger
                 className="flex min-h-12 w-full cursor-pointer items-center justify-between border-0 bg-transparent px-4 text-left text-sm font-medium text-foreground hover:bg-accent"
@@ -289,7 +354,7 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-            <ListRow
+            <SheetRow
               title="Haptic feedback"
               trailing={
                 <Switch
@@ -303,26 +368,42 @@ export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
               }
             />
             {p.feedback ? (
-              <ListRow title="Report bug or feedback" chevron onClick={() => setReporting(true)} />
+              <SheetRow
+                title="Report bug or feedback"
+                chevron
+                haptics={p.haptics}
+                onClick={() => setReporting(true)}
+              />
             ) : null}
-          </GroupedList>
-          <GroupedList insetDividers={false}>
+          </SheetList>
+          <SheetList>
             {legal.canOpen ? (
-              <ListRow title="Privacy Policy" trailing="↗" onClick={legal.openPrivacy} />
+              <SheetRow
+                title="Privacy Policy"
+                trailing="↗"
+                haptics={p.haptics}
+                onClick={legal.openPrivacy}
+              />
             ) : null}
             {legal.canOpen ? (
-              <ListRow title="Terms of Use" trailing="↗" onClick={legal.openTerms} />
+              <SheetRow
+                title="Terms of Use"
+                trailing="↗"
+                haptics={p.haptics}
+                onClick={legal.openTerms}
+              />
             ) : null}
-            <ListRow
+            <SheetRow
               title="Version"
               trailing={<span className="font-mono text-xs">{copied ? 'Copied' : version}</span>}
+              haptics={p.haptics}
               onClick={() =>
                 void One.Clipboard.setString(version)
                   .then((ok) => ok && setCopied(true))
                   .catch(() => {})
               }
             />
-          </GroupedList>
+          </SheetList>
           {p.api && p.signedIn && p.open ? (
             <AccountActions api={p.api} onSignedOut={() => close(false)} />
           ) : null}
@@ -374,13 +455,13 @@ export function MobilePlansSheet(p: {
               )
             })}
           </div>
-          <GroupedList insetDividers={false}>
+          <SheetList>
             {topups.map((t) => (
-              <ListRow
+              <SheetRow
                 key={t.id}
                 title={
                   <span className="inline-flex items-center gap-2">
-                    <strong>
+                    <strong className="font-semibold tabular-nums">
                       {t.credits.toLocaleString()} {t.name}
                     </strong>
                     <Badge variant="secondary">Once</Badge>
@@ -388,11 +469,13 @@ export function MobilePlansSheet(p: {
                 }
                 subtitle={t.tagline}
                 trailing={
-                  <strong className="text-sm text-foreground tabular-nums">${t.dollars}</strong>
+                  <strong className="text-sm font-semibold text-foreground tabular-nums">
+                    ${t.dollars}
+                  </strong>
                 }
               />
             ))}
-          </GroupedList>
+          </SheetList>
           {p.onOpenLogin ? (
             <Button
               size="lg"

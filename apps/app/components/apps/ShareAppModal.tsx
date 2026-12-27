@@ -29,7 +29,7 @@ const VIS: ReadonlyArray<readonly [AppVisibility, string, string, string]> = [
 function LiveShareBody({ app }: { app: AppItem }) {
   const { updateAppVisibility, showToast } = useWorkspaceActions()
   const copy = useCopyToast()
-  const { busy, errs, run } = useBusyTask<'main'>()
+  const { isBusy, errs, run } = useBusyTask<'main'>()
   const appId = app._id as Id<'apps'>
   const members = useQuery(api.apps.index.listMembers, { appId })
   const invite = useMutation(api.apps.index.inviteMember)
@@ -42,13 +42,13 @@ function LiveShareBody({ app }: { app: AppItem }) {
   const shareUrl = useMemo(() => appShareUrl(app._id), [app._id])
 
   const pickVis = (next: AppVisibility, toast: string) => {
-    if (next === vis) return
+    if (isBusy('vis') || next === vis) return
     const prev = vis
-    hapticSelection()
-    setVis(next)
     void run(
       'vis',
       async () => {
+        hapticSelection()
+        setVis(next)
         await updateAppVisibility(app._id, next)
         showToast(toast, 'success')
       },
@@ -60,10 +60,10 @@ function LiveShareBody({ app }: { app: AppItem }) {
     e.preventDefault()
     const clean = email.trim()
     if (!clean) return
-    hapticSelection()
     void run(
       'inv',
       async () => {
+        hapticSelection()
         await invite({ appId, email: clean, role })
         setEmail('')
         showToast(`Invited ${clean}`, 'success')
@@ -98,7 +98,7 @@ function LiveShareBody({ app }: { app: AppItem }) {
                 type="button"
                 role="radio"
                 aria-checked={on}
-                disabled={busy === 'vis'}
+                disabled={isBusy('vis')}
                 data-selected={on ? 'true' : undefined}
                 onClick={() => pickVis(val, toast)}
                 className={cn(
@@ -142,15 +142,15 @@ function LiveShareBody({ app }: { app: AppItem }) {
               placeholder="name@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              disabled={busy === 'inv'}
+              disabled={isBusy('inv')}
               className="min-h-11 min-w-0 flex-[1_1_200px] rounded-lg border border-input bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none disabled:opacity-50"
             />
             <Button
               type="submit"
               className="min-h-11 px-4 sm:min-h-11"
-              disabled={busy === 'inv' || !email.trim()}
+              disabled={isBusy('inv') || !email.trim()}
             >
-              {busy === 'inv' ? 'Inviting…' : 'Invite'}
+              {isBusy('inv') ? 'Inviting…' : 'Invite'}
             </Button>
           </div>
           <Segmented
@@ -181,12 +181,12 @@ function LiveShareBody({ app }: { app: AppItem }) {
                 <IconBtn
                   icon="close"
                   label={`Remove ${m.email}`}
-                  disabled={busy === String(m.memberId)}
+                  disabled={isBusy(`rm:${m.memberId}`)}
                   onClick={() => {
-                    hapticSelection()
                     void run(
-                      String(m.memberId),
+                      `rm:${m.memberId}`,
                       async () => {
+                        hapticSelection()
                         await remove({ appId, memberId: m.memberId })
                         showToast(`Removed ${m.email}`, 'neutral')
                       },
