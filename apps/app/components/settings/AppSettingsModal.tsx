@@ -128,9 +128,28 @@ function AppSettingsContent(p: {
   const [sVal, setSVal] = useState('')
   const [sTarget, setSTarget] = useState<SecretTarget>('convex')
   const [showSys, setShowSys] = useState(false)
+  const [activeOp, setActiveOp] = useState<'apple' | 'google' | 'secret' | 'sync' | null>(null)
+  const appBusy = isBusy('app')
 
-  const runLive = (k: string, fn: () => Promise<void>, slot?: 'apple' | 'google' | 'secret') =>
-    live ? run(k, fn, { slot }) : Promise.resolve(false)
+  const runLive = (
+    op: 'apple' | 'google' | 'secret' | 'sync',
+    fn: () => Promise<void>,
+    slot?: 'apple' | 'google' | 'secret',
+  ) =>
+    live
+      ? run(
+          'app',
+          async () => {
+            setActiveOp(op)
+            try {
+              await fn()
+            } finally {
+              setActiveOp(null)
+            }
+          },
+          { slot },
+        )
+      : Promise.resolve(false)
 
   const toggleApple = (enabled: boolean) =>
     void runLive(
@@ -239,9 +258,7 @@ function AppSettingsContent(p: {
               trailing={
                 <Switch
                   aria-label="Enable Sign in with Apple"
-                  disabled={
-                    !liveMode || isBusy('apple') || (!appleAcct && appleCfg?.source !== 'app')
-                  }
+                  disabled={!liveMode || appBusy || (!appleAcct && appleCfg?.source !== 'app')}
                   checked={Boolean(appleCfg?.ready)}
                   onCheckedChange={toggleApple}
                 />
@@ -278,10 +295,10 @@ function AppSettingsContent(p: {
                       />
                       <ActionBtn
                         variant="default"
-                        disabled={!liveMode || isBusy('apple')}
+                        disabled={!liveMode || appBusy}
                         onClick={() => toggleApple(true)}
                       >
-                        {isBusy('apple') ? 'Syncing…' : 'Sync'}
+                        {appBusy && activeOp === 'apple' ? 'Syncing…' : 'Sync'}
                       </ActionBtn>
                     </div>
                   </div>
@@ -313,7 +330,7 @@ function AppSettingsContent(p: {
               trailing={
                 <Switch
                   aria-label="Enable Sign in with Google"
-                  disabled={!liveMode || isBusy('google')}
+                  disabled={!liveMode || appBusy}
                   checked={Boolean(googleCfg?.ready)}
                   onCheckedChange={(n) => void toggleGoogle(n)}
                 />
@@ -340,7 +357,7 @@ function AppSettingsContent(p: {
                   </span>
                   <ActionBtn
                     variant="default"
-                    disabled={Boolean(googleAcct) && (!liveMode || isBusy('google'))}
+                    disabled={Boolean(googleAcct) && (!liveMode || appBusy)}
                     onClick={() => {
                       if (googleAcct) void toggleGoogle(true)
                       else {
@@ -349,7 +366,11 @@ function AppSettingsContent(p: {
                       }
                     }}
                   >
-                    {googleAcct ? (isBusy('google') ? 'Syncing…' : 'Sync') : 'Connect Google'}
+                    {googleAcct
+                      ? appBusy && activeOp === 'google'
+                        ? 'Syncing…'
+                        : 'Sync'
+                      : 'Connect Google'}
                   </ActionBtn>
                 </div>
               ) : (
@@ -362,8 +383,8 @@ function AppSettingsContent(p: {
                   }
                   saveLabel="Save & Sync Google"
                   savingLabel="Syncing…"
-                  disabled={!liveMode}
-                  busy={isBusy('google')}
+                  disabled={!liveMode || appBusy}
+                  busy={appBusy && activeOp === 'google'}
                   error={errs.google}
                   onSave={() => toggleGoogle(true)}
                 />
@@ -386,7 +407,7 @@ function AppSettingsContent(p: {
               Encrypted at rest with per-app keys and synced automatically.
             </span>
             <ActionBtn
-              disabled={!liveMode || isBusy('sync')}
+              disabled={!liveMode || appBusy}
               onClick={() =>
                 void runLive('sync', async () => {
                   hapticSelection()
@@ -401,7 +422,7 @@ function AppSettingsContent(p: {
               }
             >
               <Glyph name="refresh" size={13} />
-              {isBusy('sync') ? 'Syncing…' : 'Sync all'}
+              {appBusy && activeOp === 'sync' ? 'Syncing…' : 'Sync all'}
             </ActionBtn>
           </div>
           <SettingGroup className="bg-muted p-3.5">
@@ -432,10 +453,10 @@ function AppSettingsContent(p: {
                 />
                 <ActionBtn
                   variant="default"
-                  disabled={!liveMode || isBusy('secret') || !sName.trim() || !sVal}
+                  disabled={!liveMode || appBusy || !sName.trim() || !sVal}
                   onClick={addSecret}
                 >
-                  {isBusy('secret') ? 'Saving…' : 'Save & Sync'}
+                  {appBusy && activeOp === 'secret' ? 'Saving…' : 'Save & Sync'}
                 </ActionBtn>
               </div>
               <ErrorText error={errs.secret} />
@@ -454,7 +475,7 @@ function AppSettingsContent(p: {
                       icon="trash"
                       danger
                       label={`Remove ${s.name}`}
-                      disabled={!liveMode || isBusy('secret')}
+                      disabled={!liveMode || appBusy}
                       onClick={() =>
                         void runLive(
                           'secret',
