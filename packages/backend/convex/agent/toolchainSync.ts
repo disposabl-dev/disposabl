@@ -1,6 +1,6 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
-export const TOOLCHAIN_SYNC_VERSION = "v8";
+export const TOOLCHAIN_SYNC_VERSION = "v9";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -50,8 +50,27 @@ canvas_service_running() {
 canvas_is_idle() {
   canvas_service_running || return 0
   local health_json
-  health_json="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1
-  printf '%s' "$health_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if isinstance(d, dict) and d.get("ok") is True and type(d.get("clients")) is int and d["clients"] == 0 and isinstance(d.get("tunnels"), list) and len(d["tunnels"]) == 0 else 1)' >/dev/null 2>&1
+  health_json="$(curl -sf --max-time 2 -H 'Connection: close' http://127.0.0.1:7670/health 2>/dev/null)" || return 1
+  printf '%s' "$health_json" | python3 -c '
+import json, os, sys
+d = json.load(sys.stdin)
+if not (isinstance(d, dict) and d.get("ok") is True and isinstance(d.get("tunnels"), list) and len(d["tunnels"]) == 0):
+    sys.exit(1)
+if "clients" in d:
+    sys.exit(0 if type(d["clients"]) is int and d["clients"] == 0 else 1)
+checked = False
+for p in ("/proc/net/tcp", "/proc/net/tcp6"):
+    if not os.path.exists(p):
+        continue
+    checked = True
+    with open(p) as f:
+        next(f, None)
+        for line in f:
+            cols = line.split()
+            if len(cols) >= 4 and cols[1].upper().endswith(":1DF6") and cols[3] == "01":
+                sys.exit(1)
+sys.exit(0 if checked else 1)
+' >/dev/null 2>&1
 }
 reload_pending_canvas() {
   [ -f "$CANVAS_PENDING_FILE" ] || return 0
