@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCanvasCommand, validateSlotSelector } from '../packages/cli/canvas.mjs'
 import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
-import { resolveSlotSelection, SLOTS, validateSimArgs } from '../scripts/disposabl-canvas'
+import {
+  poolConcurrency,
+  resolveSlotSelection,
+  selectEvictionVictims,
+  SLOTS,
+  validateSimArgs,
+} from '../scripts/disposabl-canvas'
 
 const makeJwt = (exp: number) =>
   `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: 'u_123', exp })).toString('base64url')}.sig`
@@ -110,6 +116,29 @@ describe('Canvas slot and simulator argument guards', () => {
       await expect(runCanvasCommand({ bin: 'disposabl', tail, showHelp: false, callCanvasApi: async () => (++apiCalls, {}) })).rejects.toThrow(/Invalid --slots selector/)
       expect(apiCalls).toBe(0)
     }
+  })
+
+  test('bounds pool concurrency under maxActive and never evicts booting slots', () => {
+    expect(poolConcurrency(4, 10, 10)).toBe(2)
+    expect(poolConcurrency(2, 10, 10)).toBe(1)
+    expect(poolConcurrency(1, 10, 10)).toBe(1)
+    expect(poolConcurrency(10, 10, 10)).toBe(4)
+    expect(poolConcurrency(4, 10, 0)).toBe(0)
+
+    const slots = [
+      { slot: { id: 'ios-16' }, context: {}, status: 'booting', appTarget: null, lastUsedAt: 1 },
+      { slot: { id: 'ios-se' }, context: {}, status: 'ready', appTarget: null, lastUsedAt: 2 },
+      { slot: { id: 'ios-ipad-11' }, context: {}, status: 'ready', appTarget: '3100', lastUsedAt: 3 },
+      { slot: { id: 'and-pixel-10' }, context: {}, status: 'ready', appTarget: '3100', lastUsedAt: 4 },
+      { slot: { id: 'ios-17-pro' }, context: undefined, status: 'booting', appTarget: '3100', lastUsedAt: 5 },
+    ]
+    // Needs 1 free slot out of 4 live contexts: skips booting ios-16, evicts oldest blank ready ios-se.
+    expect(selectEvictionVictims(slots, 'ios-17-pro', 4).map((s) => s.slot.id)).toEqual(['ios-se'])
+    // Under capacity (maxActive=5): evicts nothing.
+    expect(selectEvictionVictims(slots, 'ios-17-pro', 5)).toEqual([])
+    // If all live contexts are booting, never evicts any of them.
+    const allBooting = slots.slice(0, 4).map((s) => ({ ...s, status: 'booting' }))
+    expect(selectEvictionVictims(allBooting, 'ios-17-pro', 4)).toEqual([])
   })
 })
 
