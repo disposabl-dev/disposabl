@@ -12,7 +12,7 @@ import { useAction, useConvexAuth } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { api as backendApi } from '../../../../packages/backend/convex/_generated/api'
-import { authenticationEnabled, paymentsEnabled, project } from '../../lib/features'
+import { app, authenticationEnabled, paymentsEnabled } from '../../lib/features'
 import { settingsErrorMessage } from '../../lib/settingsData'
 import { DisposablMark } from '../design/Brand'
 import { DELETE_ACCOUNT_DESCRIPTION } from './AccountActions'
@@ -41,8 +41,8 @@ function WebSignInSection({ api, mode, onMode, waiting }: SignInSectionRenderPro
   return (
     <ConnectedEmailAuthForm
       api={api as unknown as EmailAuthApi}
-      appName={project.name}
-      scheme={project.scheme}
+      appName={app.name}
+      scheme={app.scheme}
       mode={mode}
       onMode={onMode}
       waiting={waiting || social.waiting}
@@ -124,7 +124,7 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
   return (
     <div className="ds-desktop-surface">
       <KitAuthPage
-        appName={project.name}
+        appName={app.name}
         logo={<DisposablMark size={38} />}
         enabled={authenticationEnabled}
         returnTo={returnTo}
@@ -145,8 +145,8 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
         renderSignInSection={(props) => <WebSignInSection {...props} />}
         renderEmailFlow={({ flow, api, emailCode, onComplete, onRequestNewLink, onBack }) => (
           <EmailFlowView
-            appName={project.name}
-            scheme={project.scheme}
+            appName={app.name}
+            scheme={app.scheme}
             flow={flow}
             api={api as unknown as EmailAuthApi}
             emailCode={emailCode}

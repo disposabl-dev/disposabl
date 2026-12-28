@@ -1,6 +1,6 @@
 import { desktopAuth } from "@disposabl/kit/server/auth/desktop";
 import { checkProvider, setupEmailPasswordAuth } from "@disposabl/kit/server/auth/setup";
-import { authenticationEnabled, project } from "./features";
+import { app, authenticationEnabled } from "./features";
 import { components, internal } from "./_generated/api";
 import { env } from "./_generated/server";
 import { mutation, query } from "./functions";
@@ -29,7 +29,7 @@ export const {
   completeSignInWithApple,
 } = setupEmailPasswordAuth(components, internal.auth, env, {
   enabled: authenticationEnabled,
-  appName: project.name,
+  appName: app.name,
   fallbackDomain: "disposabl.dev",
 });
 export const { startDesktop, desktopStatus, approveDesktop, takeDesktop } = desktopAuth(

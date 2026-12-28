@@ -8,7 +8,7 @@ import { FeedbackForm } from '@disposabl/kit/client/feedback/ui'
 import { DialogHeader, DialogTitle, SheetHeader, SheetTitle } from '@disposabl/kit/client/ui'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { api as backendApi } from '../../../../packages/backend/convex/_generated/api'
-import { paymentsEnabled, project } from '../../lib/features'
+import { app, paymentsEnabled } from '../../lib/features'
 import { DisposablMark } from '../design/Brand'
 import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
 import { DELETE_ACCOUNT_DESCRIPTION } from './AccountActions'
@@ -50,8 +50,8 @@ function MobileAuthBody({
   return (
     <ConnectedEmailAuthForm
       api={api}
-      appName={project.name}
-      scheme={project.scheme}
+      appName={app.name}
+      scheme={app.scheme}
       mode={mode}
       onMode={setMode}
       isNative
@@ -82,7 +82,7 @@ export function NativeAuthDialog(p: DialogProps) {
       open={p.open}
       onOpenChange={handleOpenChange}
       api={p.api}
-      appName={project.name}
+      appName={app.name}
       logo={<DisposablMark size={38} />}
       isMobile={p.isMobile}
       signedIn={p.signedIn}

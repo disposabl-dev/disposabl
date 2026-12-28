@@ -9,7 +9,7 @@ import { buildBreadcrumbLd, buildWebPageLd, toAbsoluteUrl } from '@disposabl/kit
 import { resolveLegalPage } from '@disposabl/kit/routes'
 import { usePathname } from 'one'
 import { PublicPageShell } from '../components/home/PublicPageShell'
-import { developerName, features, project, supportEmail } from '../lib/features'
+import { app, developerName, features, supportEmail } from '../lib/features'
 
 export const hydrate = 'intent' as const
 
@@ -23,9 +23,9 @@ export default function LegalRoute() {
   }
   const dataRequest = pathname.includes('privacy-request') || pathname.includes('data-deletion')
   const title = page.id === 'delete-account' && dataRequest ? 'Data & Account Deletion' : page.title
-  const fullTitle = `${title} · ${project.name}`
+  const fullTitle = `${title} · ${app.name}`
   const siteUrl = features.siteUrl
-  const props = { appName: project.name, developerName, supportEmail, embedded: true }
+  const props = { appName: app.name, developerName, supportEmail, embedded: true }
 
   return (
     <>
@@ -34,7 +34,7 @@ export default function LegalRoute() {
         description={page.description}
         path={page.canonicalPath}
         siteUrl={siteUrl}
-        siteName={project.name}
+        siteName={app.name}
         jsonLd={[
           buildWebPageLd({
             name: fullTitle,
@@ -43,7 +43,7 @@ export default function LegalRoute() {
           }),
           buildBreadcrumbLd(
             [
-              { name: project.name, path: '/' },
+              { name: app.name, path: '/' },
               { name: title, path: page.canonicalPath },
             ],
             siteUrl,

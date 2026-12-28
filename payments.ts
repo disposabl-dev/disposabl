@@ -8,9 +8,9 @@ import {
 } from '@disposabl/kit/payments'
 import type { BillingConfig } from '@disposabl/kit/server/payments/autumn'
 import type { StoreConfig } from '@disposabl/kit/server/payments/stores'
-import project from './disposabl.json'
+import app from './disposabl.json'
 
-const { androidApplicationId, iosBundleId } = resolveFeatures(project)
+const { androidApplicationId, iosBundleId } = resolveFeatures(app)
 
 // Store product IDs are also the public checkout choices. Only the server maps
 // them to Autumn plans and quantities.

@@ -1,9 +1,9 @@
 import { resolveFeatures } from "@disposabl/kit/features";
-import project from "../../../disposabl.json";
+import app from "../../../disposabl.json";
 
-export { project };
+export { app };
 
-export const features = resolveFeatures(project);
+export const features = resolveFeatures(app);
 
 export const {
   apiEnabled,

@@ -4,7 +4,7 @@ import { usePathname } from 'one'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import { AuthPage, sanitizeReturnTo } from '../components/auth/AuthPage.web'
 import { McpConsentPage } from '../components/auth/McpConsentPage.web'
-import { authenticationEnabled, features, project } from '../lib/features'
+import { app, authenticationEnabled, features } from '../lib/features'
 
 const TITLES: Record<string, string> = {
   '/connect': 'Connect an agent',
@@ -19,11 +19,11 @@ export default function AccountRoute() {
   return (
     <>
       <SeoHead
-        title={label ? `${label} · ${project.name}` : `Sign in · ${project.name}`}
-        description={`Sign in or manage your ${project.name} account.`}
+        title={label ? `${label} · ${app.name}` : `Sign in · ${app.name}`}
+        description={`Sign in or manage your ${app.name} account.`}
         path={path}
         siteUrl={features.siteUrl}
-        siteName={project.name}
+        siteName={app.name}
         noindex
       />
       {path === '/connect' ? (

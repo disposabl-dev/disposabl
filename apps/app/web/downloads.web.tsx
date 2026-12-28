@@ -6,7 +6,7 @@ import {
   PublicHero,
   PublicPageShell,
 } from '../components/home/PublicPageShell'
-import { features, project } from '../lib/features'
+import { app, features } from '../lib/features'
 import { STORE_DOWNLOADS } from '../lib/storeDownloads'
 
 const DOWNLOADS_DESCRIPTION =
@@ -20,21 +20,21 @@ export default function DownloadsPage() {
   return (
     <>
       <SeoHead
-        title={`Downloads · ${project.name}`}
+        title={`Downloads · ${app.name}`}
         description={DOWNLOADS_DESCRIPTION}
         path="/downloads"
         siteUrl={siteUrl}
-        siteName={project.name}
+        siteName={app.name}
         jsonLd={[
           buildWebPageLd({
-            name: `Downloads · ${project.name}`,
+            name: `Downloads · ${app.name}`,
             description: DOWNLOADS_DESCRIPTION,
             url: toAbsoluteUrl('/downloads', siteUrl),
             image: toAbsoluteUrl('/og/downloads.png', siteUrl),
           }),
           buildBreadcrumbLd(
             [
-              { name: project.name, path: '/' },
+              { name: app.name, path: '/' },
               { name: 'Downloads', path: '/downloads' },
             ],
             siteUrl,

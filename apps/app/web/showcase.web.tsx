@@ -14,7 +14,7 @@ import {
 } from '../components/home/PublicPageShell'
 import { MetaStack, SearchBox } from '../components/shared/SettingRow'
 import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../lib/appDistribution'
-import { features, project } from '../lib/features'
+import { app, features } from '../lib/features'
 import { formatRelativeTime, type PlatformKey } from '../lib/types'
 import { canUseLiveConvex } from '../lib/workspaceData'
 
@@ -255,14 +255,14 @@ export default function ShowcasePage() {
   return (
     <>
       <SeoHead
-        title={`Showcase · ${project.name}`}
+        title={`Showcase · ${app.name}`}
         description={description}
         path="/showcase"
         siteUrl={siteUrl}
-        siteName={project.name}
+        siteName={app.name}
         jsonLd={[
           buildWebPageLd({
-            name: `Showcase · ${project.name}`,
+            name: `Showcase · ${app.name}`,
             description,
             url: toAbsoluteUrl('/showcase', siteUrl),
             image: toAbsoluteUrl('/og/showcase.png', siteUrl),
@@ -270,7 +270,7 @@ export default function ShowcasePage() {
           }),
           buildBreadcrumbLd(
             [
-              { name: project.name, path: '/' },
+              { name: app.name, path: '/' },
               { name: 'Showcase', path: '/showcase' },
             ],
             siteUrl,
