@@ -1,6 +1,6 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
-export const TOOLCHAIN_SYNC_VERSION = "v7";
+export const TOOLCHAIN_SYNC_VERSION = "v8";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -8,8 +8,8 @@ export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
 export const SANDBOX_TOOLCHAIN_SYNC_SCRIPT = `#!/usr/bin/env bash
 ${TOOLCHAIN_SYNC_MARKER}
 set -euo pipefail
-FORCE=0; NO_RESTART=0
-for arg in "$@"; do case "$arg" in --force) FORCE=1 ;; --no-restart) NO_RESTART=1 ;; esac; done
+FORCE=0; NO_RESTART=0; BYPASS_INTERVAL=0
+for arg in "$@"; do case "$arg" in --force) FORCE=1 ;; --no-restart) NO_RESTART=1 ;; --bypass-interval) BYPASS_INTERVAL=1 ;; esac; done
 
 if [ -n "\${SANDBOX_USER:-}" ] && id "$SANDBOX_USER" >/dev/null 2>&1; then SB_USER="$SANDBOX_USER"
 elif id user >/dev/null 2>&1; then SB_USER="user"
@@ -52,7 +52,7 @@ fi
 [ -x /opt/disposabl/bin/one ] && link_one
 
 SYNC_INTERVAL="\${SYNC_INTERVAL_SECONDS:-21600}"; STAMP_FILE="/var/lib/disposabl/toolchain-sync.ts"; NOW="$(date +%s)"
-if [ "$FORCE" -ne 1 ] && [ -r "$STAMP_FILE" ]; then
+if [ "$FORCE" -ne 1 ] && [ "$BYPASS_INTERVAL" -ne 1 ] && [ -r "$STAMP_FILE" ]; then
   LAST="$(cat "$STAMP_FILE" 2>/dev/null || echo 0)"
   [[ "$LAST" =~ ^[0-9]+$ ]] && [ $((NOW - LAST)) -lt "$SYNC_INTERVAL" ] && exit 0
 fi
@@ -123,8 +123,29 @@ sync_peach() {
   [ "$ok" -eq 1 ]
 }
 
+sync_canvas() {
+  local url="\${DISPOSABL_CANVAS_URL:-https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/disposabl-canvas.ts}" dest="/usr/local/lib/disposabl-canvas.ts" tmp cur="" next=""
+  tmp="$(mktemp /tmp/disposabl-canvas-sync.XXXXXX)"
+  if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 30 "$url" -o "$tmp"; then rm -f "$tmp"; log "canvas: download failed"; return 1; fi
+  if ! head -n 1 "$tmp" | grep -Fq '#!/usr/bin/env bun' || ! grep -Fq 'startCanvasServer' "$tmp"; then rm -f "$tmp"; log "canvas: unexpected payload"; return 1; fi
+  next="$(sha256sum "$tmp" | awk '{print $1}')"
+  [ -r "$dest" ] && cur="$(sha256sum "$dest" | awk '{print $1}')"
+  if [ "$cur" = "$next" ]; then rm -f "$tmp"; log "canvas: up-to-date (\${next:0:12})"; return 0; fi
+  chmod 0644 "$tmp" && chown root:root "$tmp" && mv -f "$tmp" "$dest"
+  log "canvas: updated (\${cur:0:12} -> \${next:0:12})"
+  if [ "$NO_RESTART" -eq 1 ] || ! systemctl is-active --quiet disposabl-canvas.service 2>/dev/null; then return 0; fi
+  local active_tunnels="0"
+  if curl -sf --max-time 2 http://127.0.0.1:7670/health >/tmp/.canvas-health.json 2>/dev/null; then
+    active_tunnels="$(python3 -c 'import json; d=json.load(open("/tmp/.canvas-health.json")); print(len(d.get("tunnels", [])))' 2>/dev/null || echo 1)"; rm -f /tmp/.canvas-health.json
+  fi
+  [ "$active_tunnels" != "0" ] && { log "canvas: active tunnels ($active_tunnels) present; deferring reload to next restart"; return 0; }
+  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true
+  log "canvas: reloaded idle disposabl-canvas onto latest script"
+}
+
 sync_one || ALL_OK=0
 sync_peach || ALL_OK=0
+sync_canvas || ALL_OK=0
 if [ "$ALL_OK" -eq 1 ]; then printf '%s\\n' "$(date +%s)" > "$STAMP_FILE"; elif [ "$FORCE" -eq 1 ]; then exit 1; fi
 `;
 
@@ -135,7 +156,8 @@ export function buildBackgroundToolchainSyncCommand(
   opts?: { keySourceFile?: string },
 ): string {
   const lines = [
-    `if ! grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null; then printf '%s' '${SCRIPT_B64}' | base64 -d | sudo tee '${TOOLCHAIN_SYNC_PATH}.tmp' >/dev/null && sudo chmod 0755 '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo chown root:root '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo mv -f '${TOOLCHAIN_SYNC_PATH}.tmp' '${TOOLCHAIN_SYNC_PATH}'; fi`,
+    `_SYNC_ARGS=""`,
+    `if ! grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null; then printf '%s' '${SCRIPT_B64}' | base64 -d | sudo tee '${TOOLCHAIN_SYNC_PATH}.tmp' >/dev/null && sudo chmod 0755 '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo chown root:root '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo mv -f '${TOOLCHAIN_SYNC_PATH}.tmp' '${TOOLCHAIN_SYNC_PATH}' && _SYNC_ARGS="--bypass-interval"; fi`,
   ];
   if (opts?.keySourceFile) {
     const safeSrc = opts.keySourceFile.replace(/'/g, "'\\''");
@@ -148,7 +170,7 @@ export function buildBackgroundToolchainSyncCommand(
     );
   }
   lines.push(
-    `(sudo systemd-run --quiet --no-block --collect '${TOOLCHAIN_SYNC_PATH}' >/dev/null 2>&1 || setsid sudo '${TOOLCHAIN_SYNC_PATH}' >/dev/null 2>&1 </dev/null &) || true`,
+    `(sudo systemd-run --quiet --no-block --collect '${TOOLCHAIN_SYNC_PATH}' $_SYNC_ARGS >/dev/null 2>&1 || setsid sudo '${TOOLCHAIN_SYNC_PATH}' $_SYNC_ARGS >/dev/null 2>&1 </dev/null &) || true`,
   );
   return lines.join("\n");
 }
