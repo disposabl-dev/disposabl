@@ -165,6 +165,42 @@ export function selectEvictionVictims<
     .slice(0, excess);
 }
 
+export function buildChromiumLaunchArgs(platform: string, spki?: string): string[] {
+  return [
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--hide-scrollbars",
+    "--mute-audio",
+    "--autoplay-policy=no-user-gesture-required",
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
+    "--auto-accept-this-tab-capture",
+    "--js-flags=--no-concurrent-marking",
+    ...(platform === "linux"
+      ? [
+          "--enable-unsafe-webgpu",
+          "--enable-unsafe-swiftshader",
+          "--use-gl=angle",
+          "--use-angle=swiftshader",
+          "--enable-features=CDPScreenshotNewSurface,Vulkan",
+          "--use-vulkan=swiftshader",
+          "--use-webgpu-adapter=swiftshader",
+          "--disable-vulkan-surface",
+          "--ignore-gpu-blocklist",
+          "--disable-lcd-text",
+          "--font-render-hinting=none",
+        ]
+      : [
+          "--use-angle=metal",
+          "--enable-gpu",
+          "--enable-gpu-rasterization",
+          "--ignore-gpu-blocklist",
+          "--enable-unsafe-webgpu",
+        ]),
+    ...(spki ? [`--ignore-certificate-errors-spki-list=${spki}`] : []),
+  ];
+}
+
 export function validateSimArgs(
   raw: unknown,
 ): { ok: true; args: string[] } | { ok: false; error: string } {
@@ -731,32 +767,7 @@ function startCanvasServer(rawArgv: string[]) {
       ) as { chromium: { launch: (o: Record<string, unknown>) => Promise<PwBrowser> } };
       sharedBrowser = await chromium.launch({
         headless: true,
-        args: [
-          "--no-sandbox",
-          "--disable-dev-shm-usage",
-          "--hide-scrollbars",
-          "--mute-audio",
-          "--autoplay-policy=no-user-gesture-required",
-          "--use-fake-device-for-media-stream",
-          "--use-fake-ui-for-media-stream",
-          "--auto-accept-this-tab-capture",
-          "--js-flags=--no-concurrent-marking",
-          ...(process.platform === "linux"
-            ? [
-                "--enable-unsafe-swiftshader",
-                "--disable-gpu",
-                "--disable-lcd-text",
-                "--font-render-hinting=none",
-              ]
-            : [
-                "--use-angle=metal",
-                "--enable-gpu",
-                "--enable-gpu-rasterization",
-                "--ignore-gpu-blocklist",
-                "--enable-unsafe-webgpu",
-              ]),
-          ...(bridgeMeta.spki ? [`--ignore-certificate-errors-spki-list=${bridgeMeta.spki}`] : []),
-        ],
+        args: buildChromiumLaunchArgs(process.platform, bridgeMeta.spki),
       });
     })();
     try {
