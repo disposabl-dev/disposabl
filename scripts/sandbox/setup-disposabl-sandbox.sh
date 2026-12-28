@@ -25,7 +25,7 @@ echo "[disposabl-setup] user=$SB_USER home=$SB_HOME"
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   ca-certificates curl wget gnupg git jq unzip xz-utils tar ffmpeg librsvg2-bin python3 bsdutils procps socat sudo \
-  libnss3 libgbm1 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
+  libnss3 libgbm1 libvulkan1 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 \
   libxrandr2 libpango-1.0-0 libcairo2 libgtk-3-0 libnspr4 libdbus-1-3 fonts-liberation fonts-noto-color-emoji >/dev/null
 apt-get install -y -qq --no-install-recommends libasound2t64 >/dev/null 2>&1 || apt-get install -y -qq --no-install-recommends libasound2 >/dev/null 2>&1 || true
 
@@ -106,7 +106,7 @@ PORT=$((4200 + RANDOM % 1000)); one serve --port "$PORT" >/tmp/visual-capture-se
 SRV=$!; trap "kill $SRV 2>/dev/null || true" EXIT
 for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:$PORT/" >/dev/null 2>&1 && break; sleep 0.25; done
 [ "$LANDSCAPE" = "1" ] && SPECS=("mobile-landscape:844,390" "desktop:1280,720") || SPECS=("mobile:390,844" "tablet:768,900" "desktop:1440,900")
-FLAGS=(--headless=new --no-sandbox --disable-dev-shm-usage --hide-scrollbars --enable-unsafe-webgpu --enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --ignore-gpu-blocklist --virtual-time-budget=4500)
+FLAGS=(--headless=new --no-sandbox --disable-dev-shm-usage --hide-scrollbars --enable-unsafe-webgpu --enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-webgpu-adapter=swiftshader --disable-vulkan-surface --ignore-gpu-blocklist --virtual-time-budget=4500)
 for route in "${ROUTES[@]}"; do
   slug=$(echo "$route" | sed "s#^/##; s#[^a-zA-Z0-9_-]#-#g"); [ -z "$slug" ] && slug="home"
   for spec in "${SPECS[@]}"; do file="$OUT/${slug}-${spec%%:*}.png"; google-chrome "${FLAGS[@]}" --window-size="${spec##*:}" --screenshot="$file" "http://127.0.0.1:$PORT$route" >/dev/null 2>&1 || true; [ -f "$file" ] && echo "$file"; done

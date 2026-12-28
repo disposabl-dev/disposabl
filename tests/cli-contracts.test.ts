@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { runCanvasCommand, validateSlotSelector } from '../packages/cli/canvas.mjs'
 import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
 import {
+  buildChromiumLaunchArgs,
   poolConcurrency,
   resolveSlotSelection,
   selectEvictionVictims,
@@ -139,6 +140,33 @@ describe('Canvas slot and simulator argument guards', () => {
     // If all live contexts are booting, never evicts any of them.
     const allBooting = slots.slice(0, 4).map((s) => ({ ...s, status: 'booting' }))
     expect(selectEvictionVictims(allBooting, 'ios-17-pro', 4)).toEqual([])
+  })
+
+  test('enables SwiftShader WebGPU on Linux without --disable-gpu and preserves Metal on macOS', () => {
+    const linuxArgs = buildChromiumLaunchArgs('linux', 'test-spki-pin')
+    expect(linuxArgs).not.toContain('--disable-gpu')
+    expect(linuxArgs).toEqual(
+      expect.arrayContaining([
+        '--enable-unsafe-webgpu',
+        '--enable-unsafe-swiftshader',
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-features=Vulkan',
+        '--use-vulkan=swiftshader',
+        '--use-webgpu-adapter=swiftshader',
+        '--disable-vulkan-surface',
+        '--ignore-gpu-blocklist',
+        '--ignore-certificate-errors-spki-list=test-spki-pin',
+      ]),
+    )
+
+    const darwinArgs = buildChromiumLaunchArgs('darwin')
+    expect(darwinArgs).toEqual(
+      expect.arrayContaining(['--use-angle=metal', '--enable-gpu', '--enable-unsafe-webgpu']),
+    )
+    expect(darwinArgs).not.toContain('--use-vulkan=swiftshader')
+    expect(darwinArgs).not.toContain('--use-webgpu-adapter=swiftshader')
+    expect(darwinArgs.some((a) => a.startsWith('--ignore-certificate-errors-spki-list='))).toBe(false)
   })
 })
 
