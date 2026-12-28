@@ -151,7 +151,7 @@ describe('Canvas slot and simulator argument guards', () => {
         '--enable-unsafe-swiftshader',
         '--use-gl=angle',
         '--use-angle=swiftshader',
-        '--enable-features=Vulkan',
+        '--enable-features=CDPScreenshotNewSurface,Vulkan',
         '--use-vulkan=swiftshader',
         '--use-webgpu-adapter=swiftshader',
         '--disable-vulkan-surface',
