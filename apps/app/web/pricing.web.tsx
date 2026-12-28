@@ -13,7 +13,7 @@ import {
   PublicHero,
   PublicPageShell,
 } from '../components/home/PublicPageShell'
-import { features, project } from '../lib/features'
+import { app, features } from '../lib/features'
 
 const PRICING_DESCRIPTION =
   'Simple credit plans for Disposabl: $5/mo for 750 credits, $49/mo for 10,000 credits, or $5 once for 500 extra credits across iPhone, Android, Mac, and web.'
@@ -40,28 +40,28 @@ export default function PricingPage() {
   return (
     <>
       <SeoHead
-        title={`Pricing · ${project.name}`}
+        title={`Pricing · ${app.name}`}
         description={PRICING_DESCRIPTION}
         keywords={['Disposabl pricing', 'AI app builder plans', ...features.seo.keywords]}
         path="/pricing"
         siteUrl={siteUrl}
-        siteName={project.name}
+        siteName={app.name}
         jsonLd={[
           buildWebPageLd({
-            name: `Pricing · ${project.name}`,
+            name: `Pricing · ${app.name}`,
             description: PRICING_DESCRIPTION,
             url: pricingUrl,
             image: toAbsoluteUrl('/og/pricing.png', siteUrl),
           }),
           buildBreadcrumbLd(
             [
-              { name: project.name, path: '/' },
+              { name: app.name, path: '/' },
               { name: 'Pricing', path: '/pricing' },
             ],
             siteUrl,
           ),
           buildSoftwareApplicationLd({
-            name: project.name,
+            name: app.name,
             description: features.seo.description,
             url: siteUrl,
             applicationCategory: features.seo.applicationCategory,

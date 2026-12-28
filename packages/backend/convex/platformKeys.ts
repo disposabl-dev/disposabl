@@ -3,14 +3,14 @@ import {
   DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS,
 } from "@disposabl/kit/server/lib/platforms.js";
 import { v } from "convex/values";
-import project from "../../../disposabl.json";
+import app from "../../../disposabl.json";
 import modules from "../platforms.generated";
 import { components, internal } from "./_generated/api";
 import { env, internalAction, internalMutation } from "./_generated/server";
 
 const publicOrigin = env.DISPOSABL_SITE_URL?.trim() || env.CONVEX_SITE_URL;
 const platforms = createPlatforms(components.mcp, modules, {
-  name: project.name,
+  name: app.name,
   version: "0.1.0",
   siteUrl: publicOrigin,
   consentUrl: new URL("/connect", publicOrigin).href,

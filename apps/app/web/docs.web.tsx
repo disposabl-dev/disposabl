@@ -7,7 +7,7 @@ import { renderMarkdown } from 'one/markdown'
 import { version as kitVersion } from '../../../node_modules/@disposabl/kit/package.json'
 import { DisposablMark } from '../components/design/Brand'
 import { rewriteAgentDocLinks } from '../lib/agentDocs'
-import { apiEnabled, project } from '../lib/features'
+import { apiEnabled, app } from '../lib/features'
 
 export const hydrate = 'intent' as const
 
@@ -52,5 +52,5 @@ export async function loader({ path }: LoaderProps) {
 }
 
 export default () => (
-  <DocsRoute data={useLoader(loader)} appName={project.name} logo={<DisposablMark size={24} />} />
+  <DocsRoute data={useLoader(loader)} appName={app.name} logo={<DisposablMark size={24} />} />
 )

@@ -14,7 +14,7 @@ import { One, platform, useWindowSize } from 'one'
 import { useEffect, useState } from 'react'
 import { api as backendApi } from '../../../../packages/backend/convex/_generated/api'
 import { plans, topups } from '../../../../payments'
-import { paymentsEnabled, project } from '../../lib/features'
+import { app, paymentsEnabled } from '../../lib/features'
 import {
   getMobileSettingsItem,
   subscribeMobileSettingsItem,
@@ -244,7 +244,7 @@ export function MobilePlansSheet(p: {
             </Button>
           ) : (
             <p className="m-0 pt-1 text-center text-xs text-muted-foreground">
-              Sign in with your {project.name} account to subscribe or top up credits.
+              Sign in with your {app.name} account to subscribe or top up credits.
             </p>
           )}
         </div>

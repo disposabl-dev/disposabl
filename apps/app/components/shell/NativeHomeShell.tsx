@@ -15,7 +15,7 @@ import { FeedbackDialog } from '@disposabl/kit/client/feedback/ui'
 import { One } from 'one'
 import { SafeArea } from 'one/ui'
 import { useEffect, useState, type ReactNode } from 'react'
-import { paymentsEnabled, project } from '../../lib/features'
+import { app, paymentsEnabled } from '../../lib/features'
 import { readStorage, writeStorage } from '../../lib/native'
 import { NativeAuthDialog } from '../auth/NativeAuthDialog'
 import { DisposablMark } from '../design/Brand'
@@ -123,7 +123,7 @@ function ConnectedNativeHomeShell({
   useEffect(() => {
     if (!isMobilePlatform) return
     const handleUrl = (url: string | null) => {
-      const parsed = url ? parseMobileAuthDeepLink(url, project.scheme) : null
+      const parsed = url ? parseMobileAuthDeepLink(url, app.scheme) : null
       if (!parsed) return
       setPendingFlow(parsed)
       setOpen(true)

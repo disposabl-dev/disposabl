@@ -3,11 +3,11 @@ import { loadBlogRoute } from '@disposabl/kit/client/content/load-blog'
 import { collectDocs } from '@disposabl/kit/scripts/docs-build'
 import { useLoader, type LoaderProps } from 'one'
 import { DisposablMark } from '../components/design/Brand'
-import { apiEnabled, project } from '../lib/features'
+import { apiEnabled, app } from '../lib/features'
 
 export const hydrate = 'intent' as const
 export const loader = ({ path }: LoaderProps) =>
   loadBlogRoute(path, apiEnabled, collectDocs('../..').hasDocs)
 export default () => (
-  <BlogRoute data={useLoader(loader)} appName={project.name} logo={<DisposablMark size={24} />} />
+  <BlogRoute data={useLoader(loader)} appName={app.name} logo={<DisposablMark size={24} />} />
 )

@@ -1,7 +1,7 @@
 import type { AuthApi } from '@disposabl/kit/client/auth'
 import { NativeAuthProvider } from '@disposabl/kit/client/auth/native'
 import { api } from '../../../packages/backend/convex/_generated/api'
-import { features, project } from '../lib/features'
+import { app, features } from '../lib/features'
 
 export default function Layout() {
   return (
@@ -9,7 +9,7 @@ export default function Layout() {
       auth={api.auth as unknown as AuthApi}
       deleteAccount={api.users.deleteAccount}
       features={features}
-      installMacMenu={Boolean(project.platforms?.includes('macos'))}
+      installMacMenu={Boolean(app.platforms?.includes('macos'))}
     />
   )
 }

@@ -11,7 +11,7 @@ import { useConvexAuth } from 'convex/react'
 import { Link, usePathname } from 'one'
 import { plans, topups } from '../../../../payments'
 import { DesktopSidebarLayoutShell } from '../../components/shell/WorkspaceShell'
-import { authenticationEnabled, features, project } from '../../lib/features'
+import { app, authenticationEnabled, features } from '../../lib/features'
 import { STORE_DOWNLOADS } from '../../lib/storeDownloads'
 
 const PRIVATE_TITLES: Record<string, string> = {
@@ -78,7 +78,7 @@ export default function WebTabsLayout() {
           keywords={features.seo.keywords}
           path="/"
           siteUrl={siteUrl}
-          siteName={project.name}
+          siteName={app.name}
           jsonLd={[
             buildOrganizationLd({
               name: features.developerName,
@@ -87,13 +87,13 @@ export default function WebTabsLayout() {
               email: features.supportEmail,
             }),
             buildWebSiteLd({
-              name: project.name,
+              name: app.name,
               description: features.seo.description,
               url: siteUrl,
               publisherName: features.developerName,
             }),
             buildSoftwareApplicationLd({
-              name: project.name,
+              name: app.name,
               description: features.seo.description,
               url: siteUrl,
               image: toAbsoluteUrl('/og/home.png', siteUrl),
@@ -108,11 +108,11 @@ export default function WebTabsLayout() {
         />
       ) : (
         <SeoHead
-          title={privateLabel ? `${privateLabel} · ${project.name}` : project.name}
+          title={privateLabel ? `${privateLabel} · ${app.name}` : app.name}
           description={features.seo.description}
           path={pathname}
           siteUrl={siteUrl}
-          siteName={project.name}
+          siteName={app.name}
           noindex
         />
       )}

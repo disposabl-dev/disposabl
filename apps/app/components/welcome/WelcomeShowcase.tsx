@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { project } from '../../lib/features'
+import { app } from '../../lib/features'
 import { DisposablMark } from '../design/Brand'
 import { MetaStack } from '../shared/SettingRow'
 
@@ -47,7 +47,7 @@ export const WelcomeBrandHeader = ({ className }: { className?: string }) => (
   <header className={className}>
     <div className="inline-flex flex-row items-center gap-2 text-base font-semibold text-foreground">
       <DisposablMark size={24} />
-      <strong>{project.name}</strong>
+      <strong>{app.name}</strong>
     </div>
   </header>
 )

@@ -42,7 +42,7 @@ Open your iPhone Duo like a book to tell Disposabl what to change on the left wh
 SIMPLE AS HAVING A CHAT
 • Talk or type — Change colors, add features, or tweak how a game feels just by asking.
 • Ready to share — Preview your app immediately and share it with one link.
-• Always yours — Your projects stay synced across your iPhone, iPad, Mac, and web.
+• Always yours — Your apps stay synced across your iPhone, iPad, Mac, and web.
 
 SIMPLE, HONEST PRICING
 • Lite — $5/month for 750 credits each month.
