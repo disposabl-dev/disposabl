@@ -77,6 +77,8 @@ describe('public site', () => {
     } else {
       expect(robots).toContain('User-agent: OAI-SearchBot')
       expect(robots).toContain('Disallow: /apps')
+      expect(robots).toContain('Disallow: /download$')
+      expect(robots).not.toMatch(/Disallow: \/download\r?\n/)
       expect(robots).toContain('Sitemap: https://www.disposabl.dev/sitemap.xml')
 
       const sitemap = await (await request.get('/sitemap.xml')).text()
