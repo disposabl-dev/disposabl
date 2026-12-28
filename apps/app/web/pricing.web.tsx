@@ -1,4 +1,10 @@
-import { Head } from 'one'
+import { SeoHead } from '@disposabl/kit/client/seo'
+import {
+  buildBreadcrumbLd,
+  buildSoftwareApplicationLd,
+  buildWebPageLd,
+  toAbsoluteUrl,
+} from '@disposabl/kit/client/seo/schema'
 import { plans, topups } from '../../../payments'
 import { DisposablMark } from '../components/design/Brand'
 import {
@@ -7,18 +13,63 @@ import {
   PublicHero,
   PublicPageShell,
 } from '../components/home/PublicPageShell'
+import { features, project } from '../lib/features'
+
+const PRICING_DESCRIPTION =
+  'Simple credit plans for Disposabl: $5/mo for 750 credits, $49/mo for 10,000 credits, or $5 once for 500 extra credits across iPhone, Android, Mac, and web.'
 
 export default function PricingPage() {
   const topup = topups[0]
+  const siteUrl = features.siteUrl
+  const pricingUrl = toAbsoluteUrl('/pricing', siteUrl)
+  const offers = [
+    ...plans.map((p) => ({
+      name: `${p.name} (monthly)`,
+      price: p.dollars,
+      description: p.tagline,
+      url: pricingUrl,
+    })),
+    ...topups.map((t) => ({
+      name: t.name,
+      price: t.dollars,
+      description: t.tagline,
+      url: pricingUrl,
+    })),
+  ]
+
   return (
     <>
-      <Head>
-        <title>Pricing · Disposabl</title>
-        <meta
-          name="description"
-          content="Simple credit plans for Disposabl: $5 per month for 750 credits, $49 per month for 10,000 credits, or $5 once for 500 extra credits across iPhone, Android, Mac, and the web."
-        />
-      </Head>
+      <SeoHead
+        title={`Pricing · ${project.name}`}
+        description={PRICING_DESCRIPTION}
+        keywords={['Disposabl pricing', 'AI app builder plans', ...features.seo.keywords]}
+        path="/pricing"
+        siteUrl={siteUrl}
+        siteName={project.name}
+        jsonLd={[
+          buildWebPageLd({
+            name: `Pricing · ${project.name}`,
+            description: PRICING_DESCRIPTION,
+            url: pricingUrl,
+            image: toAbsoluteUrl('/og/pricing.png', siteUrl),
+          }),
+          buildBreadcrumbLd(
+            [
+              { name: project.name, path: '/' },
+              { name: 'Pricing', path: '/pricing' },
+            ],
+            siteUrl,
+          ),
+          buildSoftwareApplicationLd({
+            name: project.name,
+            description: features.seo.description,
+            url: siteUrl,
+            applicationCategory: features.seo.applicationCategory,
+            operatingSystem: 'iOS, Android, macOS, Web',
+            offers,
+          }),
+        ]}
+      />
       <PublicPageShell activePage="pricing">
         <PublicHero
           title="Simple credit plans"

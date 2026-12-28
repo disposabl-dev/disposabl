@@ -1,5 +1,7 @@
+import { SeoHead } from '@disposabl/kit/client/seo'
+import { buildBreadcrumbLd, buildWebPageLd, toAbsoluteUrl } from '@disposabl/kit/client/seo/schema'
 import { useConvexAuth, useQuery } from 'convex/react'
-import { Head, Link, useRouter } from 'one'
+import { Link, useRouter } from 'one'
 import { useMemo, useState } from 'react'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import { AppGlyphTile } from '../components/design/Brand'
@@ -12,6 +14,7 @@ import {
 } from '../components/home/PublicPageShell'
 import { MetaStack, SearchBox } from '../components/shared/SettingRow'
 import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../lib/appDistribution'
+import { features, project } from '../lib/features'
 import { formatRelativeTime, type PlatformKey } from '../lib/types'
 import { canUseLiveConvex } from '../lib/workspaceData'
 
@@ -247,15 +250,33 @@ function LiveShowcase() {
 }
 
 export default function ShowcasePage() {
+  const siteUrl = features.siteUrl
+  const description = 'Explore public web, iOS, Android, and macOS apps built with Disposabl.'
   return (
     <>
-      <Head>
-        <title>Showcase · Disposabl</title>
-        <meta
-          name="description"
-          content="Explore public web, iOS, Android, and macOS apps built with Disposabl."
-        />
-      </Head>
+      <SeoHead
+        title={`Showcase · ${project.name}`}
+        description={description}
+        path="/showcase"
+        siteUrl={siteUrl}
+        siteName={project.name}
+        jsonLd={[
+          buildWebPageLd({
+            name: `Showcase · ${project.name}`,
+            description,
+            url: toAbsoluteUrl('/showcase', siteUrl),
+            image: toAbsoluteUrl('/og/showcase.png', siteUrl),
+            type: 'CollectionPage',
+          }),
+          buildBreadcrumbLd(
+            [
+              { name: project.name, path: '/' },
+              { name: 'Showcase', path: '/showcase' },
+            ],
+            siteUrl,
+          ),
+        ]}
+      />
       {canUseLiveConvex() ? (
         <LiveShowcase />
       ) : (

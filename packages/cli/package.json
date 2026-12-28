@@ -27,7 +27,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@disposabl/kit": "^1.22.1"
+    "@disposabl/kit": "^1.23.0"
   },
   "scripts": {
     "build": "rm -rf dist && bun build index.mjs --target node --format esm --outfile dist/index.mjs && chmod +x dist/index.mjs",

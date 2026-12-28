@@ -1,4 +1,5 @@
 import { DocsRoute } from '@disposabl/kit/client/content/DocsRoute'
+import { loadRouteSeoMeta } from '@disposabl/kit/client/content/load-seo'
 import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
 import { collectDocs, resolveDocByPath } from '@disposabl/kit/scripts/docs-build'
 import { useLoader, watchFile, type LoaderProps } from 'one'
@@ -31,6 +32,7 @@ export async function loader({ path }: LoaderProps) {
       mdHref: page.mdHref,
       title: page.title,
       description: page.description,
+      excerpt: page.excerpt,
       section: page.relPath.startsWith('agent/')
         ? `${page.sectionTitle} · Kit ${kitVersion}`
         : page.sectionTitle,
@@ -45,6 +47,7 @@ export async function loader({ path }: LoaderProps) {
       next,
     },
     searchIndex: docs.searchIndex,
+    seo: loadRouteSeoMeta('../..'),
   }
 }
 
