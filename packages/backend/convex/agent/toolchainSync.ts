@@ -40,6 +40,39 @@ fix_peach_perms() {
   chmod -R ug+rwX,o+rX "$SB_HOME/.peach"/{runtimes,cache} 2>/dev/null || true
   find "$SB_HOME/.peach"/{runtimes,cache} -type d -exec chmod g+s {} + 2>/dev/null || true
 }
+CANVAS_PENDING_FILE="/var/lib/disposabl/canvas-reload.pending"
+canvas_service_running() {
+  case "$(systemctl is-active disposabl-canvas.service 2>/dev/null || true)" in
+    active|activating|reloading) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+canvas_is_idle() {
+  canvas_service_running || return 0
+  local health_json
+  health_json="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1
+  printf '%s' "$health_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if isinstance(d, dict) and d.get("ok") is True and type(d.get("clients")) is int and d["clients"] == 0 and isinstance(d.get("tunnels"), list) and len(d["tunnels"]) == 0 else 1)' >/dev/null 2>&1
+}
+reload_pending_canvas() {
+  [ -f "$CANVAS_PENDING_FILE" ] || return 0
+  if ! canvas_service_running; then
+    rm -f "$CANVAS_PENDING_FILE"
+    return 0
+  fi
+  [ "$NO_RESTART" -eq 1 ] && return 0
+  if ! canvas_is_idle; then
+    log "canvas: active session or unverified /health; deferring reload"
+    return 0
+  fi
+  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true
+  if systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1; then
+    rm -f "$CANVAS_PENDING_FILE"
+    log "canvas: reloaded idle disposabl-canvas onto latest script"
+  else
+    log "canvas: restart failed; keeping pending reload"
+    return 1
+  fi
+}
 
 mkdir -p /var/lib/disposabl /var/lock /opt/disposabl/bin
 chown root:root /opt/disposabl /opt/disposabl/bin && chmod 0755 /opt/disposabl /opt/disposabl/bin
@@ -54,7 +87,10 @@ fi
 SYNC_INTERVAL="\${SYNC_INTERVAL_SECONDS:-21600}"; STAMP_FILE="/var/lib/disposabl/toolchain-sync.ts"; NOW="$(date +%s)"
 if [ "$FORCE" -ne 1 ] && [ "$BYPASS_INTERVAL" -ne 1 ] && [ -r "$STAMP_FILE" ]; then
   LAST="$(cat "$STAMP_FILE" 2>/dev/null || echo 0)"
-  [[ "$LAST" =~ ^[0-9]+$ ]] && [ $((NOW - LAST)) -lt "$SYNC_INTERVAL" ] && exit 0
+  if [[ "$LAST" =~ ^[0-9]+$ ]] && [ $((NOW - LAST)) -lt "$SYNC_INTERVAL" ]; then
+    reload_pending_canvas || true
+    exit 0
+  fi
 fi
 printf '%s\\n' $((NOW - SYNC_INTERVAL + 600)) > "$STAMP_FILE"
 ALL_OK=1
@@ -107,40 +143,48 @@ sync_peach() {
   if [ "$before" = "$after" ]; then log "peach: up-to-date ($after)"; [ "$ok" -eq 1 ]; return; fi
   log "peach: upgraded ($before) -> ($after)"
   if [ "$NO_RESTART" -eq 1 ] || ! systemctl is-active --quiet peach-bridge.service 2>/dev/null; then [ "$ok" -eq 1 ]; return; fi
-  local active_tunnels="0"
-  if curl -sf --max-time 2 http://127.0.0.1:7670/health >/tmp/.peach-health.json 2>/dev/null; then
-    active_tunnels="$(python3 -c 'import json; d=json.load(open("/tmp/.peach-health.json")); print(len(d.get("tunnels", [])))' 2>/dev/null || echo 1)"; rm -f /tmp/.peach-health.json
-  fi
-  [ "$active_tunnels" != "0" ] && { log "peach: active tunnels ($active_tunnels) present; deferring bridge reload to next restart"; [ "$ok" -eq 1 ]; return; }
+  if ! canvas_is_idle; then log "peach: active canvas session or unverified /health; deferring bridge reload to next restart"; [ "$ok" -eq 1 ]; return; fi
   [ -z "$PEACH_KEY" ] && { log "peach: upgraded on disk; no reload key supplied, next bootstrap will pick it up"; [ "$ok" -eq 1 ]; return; }
   mkdir -p /var/lib/peachd && chown peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd
   ( umask 077; printf '%s' "$PEACH_KEY" > /var/lib/peachd/.init.key; chown peachd:peachd /var/lib/peachd/.init.key; chmod 0600 /var/lib/peachd/.init.key )
   unset PEACH_KEY
   systemctl reset-failed peach-bridge.service >/dev/null 2>&1 || true; systemctl restart peach-bridge.service >/dev/null 2>&1 || true
   for _ in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/7668) 2>/dev/null && [ -r /run/peachd/daemon.json ] && break; sleep 0.25; done
-  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true
+  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true
+  if systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1; then rm -f "$CANVAS_PENDING_FILE"; fi
   log "peach: reloaded idle peach-bridge and disposabl-canvas onto latest runtime"
   [ "$ok" -eq 1 ]
 }
 
 sync_canvas() {
   local url="\${DISPOSABL_CANVAS_URL:-https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/disposabl-canvas.ts}" dest="/usr/local/lib/disposabl-canvas.ts" tmp cur="" next=""
-  tmp="$(mktemp /tmp/disposabl-canvas-sync.XXXXXX)"
+  if ! mkdir -p /usr/local/lib || ! tmp="$(mktemp /usr/local/lib/.disposabl-canvas.ts.XXXXXX)"; then
+    log "canvas: failed to create staging file"; return 1
+  fi
   if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 30 "$url" -o "$tmp"; then rm -f "$tmp"; log "canvas: download failed"; return 1; fi
   if ! head -n 1 "$tmp" | grep -Fq '#!/usr/bin/env bun' || ! grep -Fq 'startCanvasServer' "$tmp"; then rm -f "$tmp"; log "canvas: unexpected payload"; return 1; fi
   next="$(sha256sum "$tmp" | awk '{print $1}')"
   [ -r "$dest" ] && cur="$(sha256sum "$dest" | awk '{print $1}')"
-  if [ "$cur" = "$next" ]; then rm -f "$tmp"; log "canvas: up-to-date (\${next:0:12})"; return 0; fi
-  chmod 0644 "$tmp" && chown root:root "$tmp" && mv -f "$tmp" "$dest"
-  log "canvas: updated (\${cur:0:12} -> \${next:0:12})"
-  if [ "$NO_RESTART" -eq 1 ] || ! systemctl is-active --quiet disposabl-canvas.service 2>/dev/null; then return 0; fi
-  local active_tunnels="0"
-  if curl -sf --max-time 2 http://127.0.0.1:7670/health >/tmp/.canvas-health.json 2>/dev/null; then
-    active_tunnels="$(python3 -c 'import json; d=json.load(open("/tmp/.canvas-health.json")); print(len(d.get("tunnels", [])))' 2>/dev/null || echo 1)"; rm -f /tmp/.canvas-health.json
+  if [ "$cur" = "$next" ]; then
+    rm -f "$tmp"
+    if [ -f "$CANVAS_PENDING_FILE" ]; then
+      reload_pending_canvas
+      return $?
+    fi
+    log "canvas: up-to-date (\${next:0:12})"
+    return 0
   fi
-  [ "$active_tunnels" != "0" ] && { log "canvas: active tunnels ($active_tunnels) present; deferring reload to next restart"; return 0; }
-  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true
-  log "canvas: reloaded idle disposabl-canvas onto latest script"
+  if ! (chmod 0644 "$tmp" && chown root:root "$tmp" && mv -f "$tmp" "$dest"); then
+    rm -f "$tmp"; log "canvas: install failed"; return 1
+  fi
+  local cur_label="none"; [ -n "$cur" ] && cur_label="\${cur:0:12}"
+  log "canvas: updated ($cur_label -> \${next:0:12})"
+  if ! canvas_service_running; then
+    rm -f "$CANVAS_PENDING_FILE"
+    return 0
+  fi
+  printf '%s\\n' "$next" > "$CANVAS_PENDING_FILE"
+  reload_pending_canvas
 }
 
 sync_one || ALL_OK=0
