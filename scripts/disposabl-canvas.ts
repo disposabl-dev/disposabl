@@ -483,6 +483,7 @@ function startCanvasServer(rawArgv: string[]) {
     tunnels = new Map<number, TunnelEntry>();
   let focusedSlotId: string | null = null,
     sharedBrowser: PwBrowser | null = null,
+    browserLaunchPromise: Promise<void> | null = null,
     shuttingDown = false,
     contextGate: Promise<void> = Promise.resolve();
   const withContextGate = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -700,71 +701,83 @@ function startCanvasServer(rawArgv: string[]) {
 
   async function ensureSharedBrowser() {
     if (sharedBrowser && bridgeMeta) return;
-    for (let i = 0; i < 40 && !bridgeMeta; i++) {
-      try {
-        const meta = readBridgeMetadata();
-        if (
-          await fetch(`http://127.0.0.1:${meta.bridgePort}/`, {
-            signal: AbortSignal.timeout(1000),
-          }).catch(() => null)
-        ) {
-          bridgeMeta = meta;
-          break;
-        }
-      } catch {}
-      await Bun.sleep(500);
+    if (browserLaunchPromise) return browserLaunchPromise;
+    browserLaunchPromise = (async () => {
+      for (let i = 0; i < 40 && !bridgeMeta; i++) {
+        try {
+          const meta = readBridgeMetadata();
+          if (
+            await fetch(`http://127.0.0.1:${meta.bridgePort}/`, {
+              signal: AbortSignal.timeout(1000),
+            }).catch(() => null)
+          ) {
+            bridgeMeta = meta;
+            break;
+          }
+        } catch {}
+        await Bun.sleep(500);
+      }
+      bridgeMeta ??= readBridgeMetadata();
+      const pwBase = path.join(RUNTIME_HOME, "playwright-core"),
+        pwVer = existsSync(pwBase)
+          ? readdirSync(pwBase)
+              .filter((d) => existsSync(path.join(pwBase, d, "node_modules/playwright-core")))
+              .sort()
+              .at(-1)
+          : undefined;
+      if (!pwVer) throw new Error(`Playwright not found under ${pwBase}.`);
+      const { chromium } = createRequire(import.meta.url)(
+        path.join(pwBase, pwVer, "node_modules/playwright-core"),
+      ) as { chromium: { launch: (o: Record<string, unknown>) => Promise<PwBrowser> } };
+      sharedBrowser = await chromium.launch({
+        headless: true,
+        args: [
+          "--no-sandbox",
+          "--disable-dev-shm-usage",
+          "--hide-scrollbars",
+          "--mute-audio",
+          "--autoplay-policy=no-user-gesture-required",
+          "--use-fake-device-for-media-stream",
+          "--use-fake-ui-for-media-stream",
+          "--auto-accept-this-tab-capture",
+          "--js-flags=--no-concurrent-marking",
+          ...(process.platform === "linux"
+            ? [
+                "--enable-unsafe-swiftshader",
+                "--disable-gpu",
+                "--disable-lcd-text",
+                "--font-render-hinting=none",
+              ]
+            : [
+                "--use-angle=metal",
+                "--enable-gpu",
+                "--enable-gpu-rasterization",
+                "--ignore-gpu-blocklist",
+                "--enable-unsafe-webgpu",
+              ]),
+          ...(bridgeMeta.spki ? [`--ignore-certificate-errors-spki-list=${bridgeMeta.spki}`] : []),
+        ],
+      });
+    })();
+    try {
+      await browserLaunchPromise;
+    } finally {
+      browserLaunchPromise = null;
     }
-    bridgeMeta ??= readBridgeMetadata();
-    const pwBase = path.join(RUNTIME_HOME, "playwright-core"),
-      pwVer = existsSync(pwBase)
-        ? readdirSync(pwBase)
-            .filter((d) => existsSync(path.join(pwBase, d, "node_modules/playwright-core")))
-            .sort()
-            .at(-1)
-        : undefined;
-    if (!pwVer) throw new Error(`Playwright not found under ${pwBase}.`);
-    const { chromium } = createRequire(import.meta.url)(
-      path.join(pwBase, pwVer, "node_modules/playwright-core"),
-    ) as { chromium: { launch: (o: Record<string, unknown>) => Promise<PwBrowser> } };
-    sharedBrowser = await chromium.launch({
-      headless: true,
-      args: [
-        "--no-sandbox",
-        "--disable-dev-shm-usage",
-        "--hide-scrollbars",
-        "--mute-audio",
-        "--autoplay-policy=no-user-gesture-required",
-        "--use-fake-device-for-media-stream",
-        "--use-fake-ui-for-media-stream",
-        "--auto-accept-this-tab-capture",
-        "--js-flags=--no-concurrent-marking",
-        ...(process.platform === "linux"
-          ? [
-              "--enable-unsafe-swiftshader",
-              "--disable-gpu",
-              "--disable-lcd-text",
-              "--font-render-hinting=none",
-            ]
-          : [
-              "--use-angle=metal",
-              "--enable-gpu",
-              "--enable-gpu-rasterization",
-              "--ignore-gpu-blocklist",
-              "--enable-unsafe-webgpu",
-            ]),
-        ...(bridgeMeta.spki ? [`--ignore-certificate-errors-spki-list=${bridgeMeta.spki}`] : []),
-      ],
-    });
   }
 
   const commitFrame = (st: SlotState, bytes: Buffer): Buffer => {
+    if (!st.context) return bytes;
     const hash = Bun.hash(bytes);
+    const statusChanged = st.status !== "ready" || Boolean(st.error);
     st.status = "ready";
     st.error = undefined;
     if (hash !== st.frameHash) {
       st.frameHash = hash;
       st.frameBase64 = bytes.toString("base64");
       pushSlot(st, true);
+    } else if (statusChanged) {
+      pushSlot(st, false);
     }
     return bytes;
   };
@@ -815,9 +828,10 @@ function startCanvasServer(rawArgv: string[]) {
     try {
       if (st.context) {
         await withContextGate(async () => {
-          await st.context?.close().catch(() => {});
+          const ctx = st.context;
           st.context = st.page = undefined;
           st.simId = null;
+          await ctx?.close().catch(() => {});
         });
       }
       const acquireDeadline = Date.now() + 30_000;
@@ -829,13 +843,14 @@ function startCanvasServer(rawArgv: string[]) {
             ).length;
             const victims = selectEvictionVictims(slotStates.values(), st.slot.id, maxActive);
             for (const v of victims) {
-              await v.context?.close().catch(() => {});
+              const ctx = v.context;
               v.context = v.page = undefined;
               v.simId = null;
               if (v.status === "ready") {
                 v.status = "standby";
                 pushSlot(v, false);
               }
+              await ctx?.close().catch(() => {});
             }
             if (liveCount - victims.length >= maxActive) return false;
           }
@@ -878,9 +893,10 @@ function startCanvasServer(rawArgv: string[]) {
     } catch (err) {
       if (st.context) {
         await withContextGate(async () => {
-          await st.context?.close().catch(() => {});
+          const ctx = st.context;
           st.context = st.page = undefined;
           st.simId = null;
+          await ctx?.close().catch(() => {});
         });
       }
       st.status = "error";
@@ -934,7 +950,7 @@ const SLOTS=${JSON.stringify(SLOTS)},$=id=>document.getElementById(id),vp=$('vie
 const st={filter:'all',tx:40,ty:90,scale:.4,sel:null,act:null,pos:{},slots:{}},frames=new Map(),secs=[];let ws,pan=false,px=0,py=0,ox=0,oy=0;
 const lDims=s=>{const p=st.slots[s.id]?.posture??s.posture;return s.foldable?(p==='closed'?{ptW:466,ptH:678}:{ptW:951,ptH:669}):{ptW:s.ptW,ptH:s.ptH}},vDims=s=>{const{ptW,ptH}=lDims(s),h=s.device.startsWith('ipad')?690:s.foldable?520:660;return{w:Math.round(ptW*(h/ptH))+20,h:h+20}},visSlots=()=>st.filter==='all'?SLOTS:SLOTS.filter(d=>d.platform===st.filter),send=o=>{if(ws?.readyState===1)ws.send(JSON.stringify(o))};
 const connect=()=>{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onmessage=ev=>{const m=JSON.parse(ev.data);if(m.type==='snapshot')m.items.forEach(applySlot);else if(m.type==='slot')applySlot(m);updBoot()};ws.onclose=()=>setTimeout(connect,1200)};
-function applySlot(msg){const prev=st.slots[msg.id]||{},pc=msg.posture&&prev.posture&&msg.posture!==prev.posture,c=st.slots[msg.id]={...prev,...msg,frame:msg.frame!==undefined?msg.frame:prev.frame},e=frames.get(msg.id);if(!e)return;e.dot.className='live-dot '+c.status;e.appPill.textContent=c.appLabel||'Blank';e.appPill.className='app-pill'+(c.appLabel?' loaded':'');if(c.status==='error'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const hd=document.createElement('span');hd.style.color='#f87171';hd.style.fontWeight='600';hd.textContent='Error';const tx=document.createElement('span');tx.textContent=c.error||'';const bt=document.createElement('button');bt.className='mini-btn';bt.textContent='Retry';bt.onclick=ev=>{ev.stopPropagation();send({type:'refresh',id:e.slot.id})};e.ov.append(hd,tx,bt)}else if(c.frame){e.img.src='data:image/png;base64,'+c.frame;e.ov.classList.add('hidden')}else if(c.status==='booting'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const sp=document.createElement('div');sp.className='spinner';const lb=document.createElement('span');lb.textContent='Starting '+e.slot.name+'...';e.ov.append(sp,lb)}else if(c.status==='standby'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const lb=document.createElement('span');lb.textContent='Standby · '+e.slot.name;const bt=document.createElement('button');bt.className='mini-btn';bt.textContent='Load screen';bt.onclick=ev=>{ev.stopPropagation();send({type:'refresh',id:e.slot.id})};e.ov.append(lb,bt)}if(c.posture&&e.slot.foldable){e.hdr.querySelectorAll('[data-posture]').forEach(b=>b.classList.toggle('active',b.dataset.posture===c.posture));e.spec.textContent=(c.posture==='closed'?'466×678':'951×669')+' · '+c.posture;if(pc){const d=vDims(e.slot);e.bz.style.width=d.w+'px';e.bz.style.height=d.h+'px'}}}
+function applySlot(msg){const prev=st.slots[msg.id]||{},pc=msg.posture&&prev.posture&&msg.posture!==prev.posture,c=st.slots[msg.id]={...prev,...msg,frame:msg.frame!==undefined?msg.frame:prev.frame},e=frames.get(msg.id);if(!e)return;const mkOvBtn=(txt)=>{const bt=document.createElement('button');bt.className='mini-btn';bt.textContent=txt;for(const evName of['mousedown','mouseup','dblclick'])bt.addEventListener(evName,ev=>ev.stopPropagation());bt.onclick=ev=>{ev.stopPropagation();send({type:'refresh',id:e.slot.id})};return bt};e.dot.className='live-dot '+c.status;e.appPill.textContent=c.appLabel||'Blank';e.appPill.className='app-pill'+(c.appLabel?' loaded':'');if(c.status==='error'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const hd=document.createElement('span');hd.style.color='#f87171';hd.style.fontWeight='600';hd.textContent='Error';const tx=document.createElement('span');tx.textContent=c.error||'';e.ov.append(hd,tx,mkOvBtn('Retry'))}else if(c.frame){e.img.src='data:image/png;base64,'+c.frame;e.ov.classList.add('hidden')}else if(c.status==='booting'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const sp=document.createElement('div');sp.className='spinner';const lb=document.createElement('span');lb.textContent='Starting '+e.slot.name+'...';e.ov.append(sp,lb)}else if(c.status==='standby'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const lb=document.createElement('span');lb.textContent='Standby · '+e.slot.name;e.ov.append(lb,mkOvBtn('Load screen'))}if(c.posture&&e.slot.foldable){e.hdr.querySelectorAll('[data-posture]').forEach(b=>b.classList.toggle('active',b.dataset.posture===c.posture));e.spec.textContent=(c.posture==='closed'?'466×678':'951×669')+' · '+c.posture;if(pc){const d=vDims(e.slot);e.bz.style.width=d.w+'px';e.bz.style.height=d.h+'px'}}}
 const updBoot=()=>{const v=visSlots(),r=v.filter(s=>{const x=st.slots[s.id];return x?.status==='ready'||(x?.status==='standby'&&Boolean(x.frame))}).length,l=v.filter(s=>st.slots[s.id]?.status==='ready').length;bStat.textContent=r>=v.length?(l<r?r+'/'+v.length+' Ready ('+l+' Live)':r+'/'+v.length+' Live'):'Booting '+r+'/'+v.length+'...'},applyXf=()=>{world.style.transform='translate('+st.tx+'px,'+st.ty+'px) scale('+st.scale+')';const s=Math.max(12,24*st.scale);vp.style.backgroundSize=s+'px '+s+'px';vp.style.backgroundPosition=(st.tx%s)+'px '+(st.ty%s)+'px';zVal.textContent=Math.round(st.scale*100)+'%'},zoomAt=(f,cx,cy)=>{const p=st.scale,n=Math.max(.12,Math.min(2.4,p*f)),r=n/p;st.tx=cx-(cx-st.tx)*r;st.ty=cy-(cy-st.ty)*r;st.scale=n;applyXf()};
 function fitAll(){let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;for(const s of visSlots()){const p=st.pos[s.id];if(!p)continue;const d=vDims(s);x0=Math.min(x0,p.x-56);y0=Math.min(y0,p.y-84);x1=Math.max(x1,p.x+d.w+56);y1=Math.max(y1,p.y+d.h+72)}if(!isFinite(x0))return;const vw=innerWidth,vh=innerHeight-130,sc=Math.max(.14,Math.min(1,Math.min(vw/(x1-x0),vh/(y1-y0))*.94));st.scale=sc;st.tx=(vw-(x1-x0)*sc)/2-x0*sc;st.ty=76+(vh-(y1-y0)*sc)/2-y0*sc;applyXf()}
 function setAct(id){if(st.act&&frames.has(st.act))frames.get(st.act).el.classList.remove('interactive');st.act=id;send({type:'focus',id:id??null});if(id&&frames.has(id)){const e=frames.get(id);e.el.classList.add('interactive','selected');st.sel=id;iLbl.textContent='Live control: '+e.slot.name+' (tap, drag to scroll, type)';iBan.classList.add('show')}else iBan.classList.remove('show')}
@@ -1325,6 +1341,7 @@ buildWorld(true);fitAll();connect();</script></body></html>`;
             return;
           }
           if (msg.type === "refreshAll") {
+            if (!bridgeMeta) return;
             void runPool([...slotStates.values()], (st) =>
               enqueueSlot(st.slot.id, async (s) => {
                 if (await ensureSlotActive(s)) await captureSlotFrame(s);
