@@ -2,6 +2,21 @@
   "name": "Disposabl",
   "developerName": "Yast AI",
   "supportEmail": "support@disposabl.dev",
+  "url": "https://www.disposabl.dev",
+  "description": "Turn a plain sentence into a native app, game, or agent for iPhone, Android, Mac, and the web. Preview live and ship everywhere with simple credit plans.",
+  "keywords": [
+    "AI app builder",
+    "native mobile app maker",
+    "iOS app builder",
+    "Android app builder",
+    "macOS app builder",
+    "build native apps with AI",
+    "AI game builder",
+    "Disposabl"
+  ],
+  "icon": "./public/app-icon.png",
+  "iconDark": "./public/app-icon-dark.png",
+  "iconBackgroundColor": "#F8F5EF",
   "id": "dev.disposabl.mobile",
   "androidId": "com.yastai.disposabl",
   "macosId": "dev.disposabl.one",
@@ -18,6 +33,22 @@
     "macos",
     "api"
   ],
+  "seo": {
+    "title": "Disposabl — Describe it. Build it everywhere.",
+    "tagline": "Describe it. Build it everywhere.",
+    "themeColor": "#f8f5ef",
+    "darkThemeColor": "#0b0c0e",
+    "accentColor": "#ff6b57",
+    "applicationCategory": "DeveloperApplication",
+    "disallow": [
+      "/apps",
+      "/apps/",
+      "/guides",
+      "/settings",
+      "/chat"
+    ],
+    "llmsSummary": "Disposabl turns a plain sentence into a native iPhone, Android, Mac, and web app, game, or AI agent with live previews and simple credit plans."
+  },
   "updates": {
     "runtimeVersion": "3.1"
   }

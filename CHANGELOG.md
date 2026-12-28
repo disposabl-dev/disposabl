@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-28
+
+### Automated link previews, search discovery, and transparent light and dark icons
+Platforms: Web, iOS, Android, Mac
+
+Sharing any page on Disposabl — including What’s new, pricing, downloads, showcase, legal pages, and docs — now shows an accurate page title, summary, and freshly generated preview card instead of the homepage icon.
+
+- Added automated social preview cards for every public route, with live latest release highlights on the changelog preview.
+- Added search and AI discovery files including crawl rules, a sitemap, structured page data, an RSS feed for changelog updates, and AI-readable documentation indexes.
+- Replaced the white-backed app icon with transparent light and dark marks across web favicons, link preview cards, and native dark-mode app icons.
+
 ## 2026-12-27
 
 ### Credit breakdown for AI inference and cloud sandboxes

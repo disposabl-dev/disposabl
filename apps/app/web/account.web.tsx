@@ -1,9 +1,10 @@
 import { usePageParams } from '@disposabl/kit/client/auth/web'
-import { Head, usePathname } from 'one'
+import { SeoHead } from '@disposabl/kit/client/seo'
+import { usePathname } from 'one'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import { AuthPage, sanitizeReturnTo } from '../components/auth/AuthPage.web'
 import { McpConsentPage } from '../components/auth/McpConsentPage.web'
-import { authenticationEnabled, project } from '../lib/features'
+import { authenticationEnabled, features, project } from '../lib/features'
 
 const TITLES: Record<string, string> = {
   '/connect': 'Connect an agent',
@@ -17,9 +18,14 @@ export default function AccountRoute() {
   const label = TITLES[path]
   return (
     <>
-      <Head>
-        <title>{label ? `${label} · ${project.name}` : project.name}</title>
-      </Head>
+      <SeoHead
+        title={label ? `${label} · ${project.name}` : `Sign in · ${project.name}`}
+        description={`Sign in or manage your ${project.name} account.`}
+        path={path}
+        siteUrl={features.siteUrl}
+        siteName={project.name}
+        noindex
+      />
       {path === '/connect' ? (
         <McpConsentPage api={api.platformKeys} />
       ) : (

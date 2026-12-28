@@ -1,25 +1,46 @@
-import { Head } from 'one'
+import { SeoHead } from '@disposabl/kit/client/seo'
+import { buildBreadcrumbLd, buildWebPageLd, toAbsoluteUrl } from '@disposabl/kit/client/seo/schema'
 import { PlatformIcon } from '../components/design/Icons'
 import {
   PUB_ACCENT_CTA_CLASS,
   PublicHero,
   PublicPageShell,
 } from '../components/home/PublicPageShell'
+import { features, project } from '../lib/features'
 import { STORE_DOWNLOADS } from '../lib/storeDownloads'
+
+const DOWNLOADS_DESCRIPTION =
+  'Install Disposabl on iPhone, Android, or Mac, or open the studio right in your browser.'
 
 const ROW =
   'flex flex-row flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-ds-border px-2 py-5 text-inherit no-underline transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 
 export default function DownloadsPage() {
+  const siteUrl = features.siteUrl
   return (
     <>
-      <Head>
-        <title>Downloads · Disposabl</title>
-        <meta
-          name="description"
-          content="Install Disposabl on iPhone, Android, or Mac, or open the studio right in your browser."
-        />
-      </Head>
+      <SeoHead
+        title={`Downloads · ${project.name}`}
+        description={DOWNLOADS_DESCRIPTION}
+        path="/downloads"
+        siteUrl={siteUrl}
+        siteName={project.name}
+        jsonLd={[
+          buildWebPageLd({
+            name: `Downloads · ${project.name}`,
+            description: DOWNLOADS_DESCRIPTION,
+            url: toAbsoluteUrl('/downloads', siteUrl),
+            image: toAbsoluteUrl('/og/downloads.png', siteUrl),
+          }),
+          buildBreadcrumbLd(
+            [
+              { name: project.name, path: '/' },
+              { name: 'Downloads', path: '/downloads' },
+            ],
+            siteUrl,
+          ),
+        ]}
+      />
       <PublicPageShell activePage="downloads">
         <PublicHero
           title="Disposabl on every device"
