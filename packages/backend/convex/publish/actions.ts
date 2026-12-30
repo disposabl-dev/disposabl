@@ -863,11 +863,12 @@ export const pushDraft = internalAction({
             }
 
             if (res.appliedIds.length > 0 && !res.reviewSubmissionError) {
+              const didSubmitReview = Boolean(res.reviewSubmissionId);
               const platAppliedChanges = res.appliedIds
                 .map((id) => draft.changes[Number(id)])
                 .filter((c): c is (typeof draft.changes)[number] => Boolean(c));
               const platAutoOnly =
-                !submittedReviewForBucket &&
+                !didSubmitReview &&
                 platAppliedChanges.length > 0 &&
                 platAppliedChanges.every(
                   (c) =>
@@ -881,12 +882,12 @@ export const pushDraft = internalAction({
                   : `apple:draft:${draft._id}:${plat}`;
               const label = pushState.createNewVersionString
                 ? `${plat} ${pushState.createNewVersionString}`
-                : submittedReviewForBucket
+                : didSubmitReview
                   ? `${plat} App Store review submission`
                   : `${plat} App Store listing update`;
               platformSubmissions.push({
                 targetKey,
-                subjectType: submittedReviewForBucket ? "app_version" : "listing_update",
+                subjectType: didSubmitReview ? "app_version" : "listing_update",
                 label,
                 status: platAutoOnly ? "live" : "submitted",
                 ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
@@ -957,11 +958,14 @@ export const pushDraft = internalAction({
             source: "apple_api",
           });
         } else {
+          const submittedAnyReview = platformSubmissions.some(
+            (s) => s.subjectType === "app_version",
+          );
           await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
             draftId,
             attemptId,
             ok: true,
-            summary: `Applied ${appliedIds.length} App Store change(s)${pushState.submitForReview ? " and submitted for App Review" : ""}.`,
+            summary: `Applied ${appliedIds.length} App Store change(s)${submittedAnyReview ? " and submitted for App Review" : ""}.`,
             ...(primarySub ? { submission: primarySub } : {}),
             ...(extraSubs.length > 0 ? { extraSubmissions: extraSubs } : {}),
             source: "apple_api",

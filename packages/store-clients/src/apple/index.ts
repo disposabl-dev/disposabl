@@ -1119,11 +1119,7 @@ export async function applyAppleChanges(
 
   for (const item of params.items) {
     if (item.fieldKey === "review.submit") {
-      if (!activeVersionIsEditable) {
-        waitingForReleaseIds.push(item.changeItemId);
-      } else {
-        reviewSubmitItems.push(item);
-      }
+      reviewSubmitItems.push(item);
       continue;
     }
 
@@ -1853,112 +1849,137 @@ export async function applyAppleChanges(
   }
 
   // Optional Review Submission — isolated so a review-request error preserves already-applied
-  // metadata/media uploads, reuses any previously created reviewSubmissionId on retry, and never
-  // creates orphaned submissions when the active version is non-editable or edits are blocked.
+  // metadata/media uploads, reuses any previously created reviewSubmissionId on retry (even after
+  // a PATCH timeout moved the version to WAITING_FOR_REVIEW), and never reports silent success
+  // or creates orphaned submissions when blocked.
   let reviewSubmissionId: string | undefined;
   let reviewSubmissionError: string | undefined;
   const shouldSubmitReview = params.submitForReview || reviewSubmitItems.length > 0;
-  if (
-    shouldSubmitReview &&
-    activeVersionId &&
-    activeVersionIsEditable &&
-    failedItems.length === 0 &&
-    waitingForReleaseIds.length === 0
-  ) {
-    try {
-      let existingSubmissionId: string | undefined;
-      for (const item of reviewSubmitItems) {
-        if (item.afterValue) {
-          try {
-            const parsed = JSON.parse(item.afterValue) as { reviewSubmissionId?: string };
-            if (parsed.reviewSubmissionId) {
-              existingSubmissionId = parsed.reviewSubmissionId;
-              break;
-            }
-          } catch {
-            // ignore non-JSON afterValue
-          }
+  let existingSubmissionId: string | undefined;
+  for (const item of reviewSubmitItems) {
+    if (item.afterValue) {
+      try {
+        const parsed = JSON.parse(item.afterValue) as { reviewSubmissionId?: string };
+        if (parsed.reviewSubmissionId) {
+          existingSubmissionId = parsed.reviewSubmissionId;
+          break;
         }
+      } catch {
+        // ignore non-JSON afterValue
       }
+    }
+  }
 
-      let alreadySubmitted = false;
-      let alreadyAttached = false;
-      if (existingSubmissionId) {
-        const subCheck = assertAppleOk(
-          await client.GET("/v1/reviewSubmissions/{id}", {
-            params: {
-              path: { id: existingSubmissionId },
-              query: { include: ["app", "items", "appStoreVersionForReview"] },
-            },
-          }),
-          getLastRateLimit,
-        );
-        const ownerAppId = subCheck.data.relationships?.app?.data?.id;
-        if (ownerAppId !== params.appId) {
-          throw new AppleApiError(
-            `Review submission ${existingSubmissionId} does not belong to linked Apple app ${params.appId}.`,
-            { status: 403, code: "APP_MISMATCH" },
+  if (shouldSubmitReview) {
+    if (failedItems.length > 0 || waitingForReleaseIds.length > 0) {
+      reviewSubmissionId = existingSubmissionId;
+      reviewSubmissionError =
+        "App Review submission was skipped because some staged changes failed or require an editable version.";
+    } else {
+      let savedSubUsable = Boolean(existingSubmissionId);
+      try {
+        let alreadySubmitted = false;
+        let alreadyAttached = false;
+        if (existingSubmissionId) {
+          const subCheck = assertAppleOk(
+            await client.GET("/v1/reviewSubmissions/{id}", {
+              params: {
+                path: { id: existingSubmissionId },
+                query: { include: ["app", "items", "appStoreVersionForReview"] },
+              },
+            }),
+            getLastRateLimit,
           );
-        }
-        const subState = subCheck.data.attributes?.state;
-        if (
-          subState === "WAITING_FOR_REVIEW" ||
-          subState === "IN_REVIEW" ||
-          subState === "COMPLETING" ||
-          subState === "COMPLETE"
-        ) {
-          reviewSubmissionId = existingSubmissionId;
-          alreadySubmitted = true;
-        } else if (subState === "READY_FOR_REVIEW" || subState === "UNRESOLVED_ISSUES") {
-          reviewSubmissionId = existingSubmissionId;
-          const attachedVerId = subCheck.data.relationships?.appStoreVersionForReview?.data?.id;
-          if (attachedVerId === activeVersionId) {
-            alreadyAttached = true;
-          } else {
-            for (const inc of subCheck.included ?? []) {
-              if (
-                inc.type === "reviewSubmissionItems" &&
-                inc.relationships?.appStoreVersion?.data?.id === activeVersionId
-              ) {
-                alreadyAttached = true;
-                break;
+          const ownerAppId = subCheck.data.relationships?.app?.data?.id;
+          if (ownerAppId !== params.appId) {
+            throw new AppleApiError(
+              `Review submission ${existingSubmissionId} does not belong to linked Apple app ${params.appId}.`,
+              { status: 403, code: "APP_MISMATCH" },
+            );
+          }
+          const subState = subCheck.data.attributes?.state;
+          if (
+            subState === "WAITING_FOR_REVIEW" ||
+            subState === "IN_REVIEW" ||
+            subState === "COMPLETING" ||
+            subState === "COMPLETE"
+          ) {
+            reviewSubmissionId = existingSubmissionId;
+            alreadySubmitted = true;
+          } else if (subState === "READY_FOR_REVIEW" || subState === "UNRESOLVED_ISSUES") {
+            reviewSubmissionId = existingSubmissionId;
+            const attachedVerId = subCheck.data.relationships?.appStoreVersionForReview?.data?.id;
+            if (activeVersionId && attachedVerId === activeVersionId) {
+              alreadyAttached = true;
+            } else if (activeVersionId) {
+              for (const inc of subCheck.included ?? []) {
+                if (
+                  inc.type === "reviewSubmissionItems" &&
+                  inc.relationships?.appStoreVersion?.data?.id === activeVersionId
+                ) {
+                  alreadyAttached = true;
+                  break;
+                }
               }
             }
+          } else {
+            savedSubUsable = false;
           }
         }
-      }
 
-      if (!alreadySubmitted) {
-        if (!reviewSubmissionId) {
-          const subCreateData = assertAppleOk(
-            await client.POST("/v1/reviewSubmissions", {
+        if (!alreadySubmitted) {
+          if (!activeVersionId || !activeVersionIsEditable) {
+            throw new AppleApiError(
+              "App Review submission requires an editable App Store version (pass --new-version <x.y.z> to create one).",
+              { status: 409, code: "NO_EDITABLE_VERSION" },
+            );
+          }
+
+          if (!reviewSubmissionId) {
+            const subCreateData = assertAppleOk(
+              await client.POST("/v1/reviewSubmissions", {
+                body: {
+                  data: {
+                    type: "reviewSubmissions",
+                    attributes: { platform },
+                    relationships: {
+                      app: { data: { type: "apps", id: params.appId } },
+                    },
+                  },
+                },
+              }),
+              getLastRateLimit,
+            );
+            reviewSubmissionId = subCreateData.data.id;
+          }
+
+          if (!alreadyAttached) {
+            assertAppleOk(
+              await client.POST("/v1/reviewSubmissionItems", {
+                body: {
+                  data: {
+                    type: "reviewSubmissionItems",
+                    relationships: {
+                      reviewSubmission: {
+                        data: { type: "reviewSubmissions", id: reviewSubmissionId },
+                      },
+                      appStoreVersion: { data: { type: "appStoreVersions", id: activeVersionId } },
+                    },
+                  },
+                },
+              }),
+              getLastRateLimit,
+            );
+          }
+
+          assertAppleOk(
+            await client.PATCH("/v1/reviewSubmissions/{id}", {
+              params: { path: { id: reviewSubmissionId } },
               body: {
                 data: {
                   type: "reviewSubmissions",
-                  attributes: { platform },
-                  relationships: {
-                    app: { data: { type: "apps", id: params.appId } },
-                  },
-                },
-              },
-            }),
-            getLastRateLimit,
-          );
-          reviewSubmissionId = subCreateData.data.id;
-        }
-
-        if (!alreadyAttached) {
-          assertAppleOk(
-            await client.POST("/v1/reviewSubmissionItems", {
-              body: {
-                data: {
-                  type: "reviewSubmissionItems",
-                  relationships: {
-                    reviewSubmission: {
-                      data: { type: "reviewSubmissions", id: reviewSubmissionId },
-                    },
-                    appStoreVersion: { data: { type: "appStoreVersions", id: activeVersionId } },
-                  },
+                  id: reviewSubmissionId,
+                  attributes: { submitted: true },
                 },
               },
             }),
@@ -1966,26 +1987,17 @@ export async function applyAppleChanges(
           );
         }
 
-        assertAppleOk(
-          await client.PATCH("/v1/reviewSubmissions/{id}", {
-            params: { path: { id: reviewSubmissionId } },
-            body: {
-              data: {
-                type: "reviewSubmissions",
-                id: reviewSubmissionId,
-                attributes: { submitted: true },
-              },
-            },
-          }),
-          getLastRateLimit,
-        );
+        for (const item of reviewSubmitItems) {
+          appliedIds.push(item.changeItemId);
+        }
+      } catch (err) {
+        reviewSubmissionError = err instanceof Error ? err.message : String(err);
+        const isInvalidSavedSub =
+          err instanceof AppleApiError && (err.code === "APP_MISMATCH" || err.status === 404);
+        if (!reviewSubmissionId && savedSubUsable && existingSubmissionId && !isInvalidSavedSub) {
+          reviewSubmissionId = existingSubmissionId;
+        }
       }
-
-      for (const item of reviewSubmitItems) {
-        appliedIds.push(item.changeItemId);
-      }
-    } catch (err) {
-      reviewSubmissionError = err instanceof Error ? err.message : String(err);
     }
   }
 

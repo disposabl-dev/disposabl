@@ -614,6 +614,8 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
       items: [{ changeItemId: "promo", fieldKey: "versionLocalization.promotionalText", locale: "en-US", afterValue: "Promo text" }],
     });
     expect(liveRes.appliedIds).toEqual(["promo"]);
+    expect(liveRes.reviewSubmissionId).toBeUndefined();
+    expect(liveRes.reviewSubmissionError).toContain("requires an editable App Store version");
     expect(nonEditOps.some((o) => o === "POST /v1/reviewSubmissions")).toBe(false);
 
     // 2. Transient 503 on appScreenshotSets does NOT poison ownership cache for subsequent item
@@ -718,5 +720,93 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
     expect(reviewOps).not.toContain("POST /v1/reviewSubmissions");
     expect(reviewOps).not.toContain("POST /v1/reviewSubmissionItems");
     expect(reviewOps).toContain("PATCH /v1/reviewSubmissions/rs-saved");
+
+    // 4. Transient 503 on GET /v1/reviewSubmissions/rs-saved preserves reviewSubmissionId
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "PREPARE_FOR_SUBMISSION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersions", id: "ver-edit", attributes: { platform: "IOS", versionString: "1.3.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-edit/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-en", attributes: { locale: "en-US" } }] });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/reviewSubmissions/rs-saved") {
+        return jsonResponse({ errors: [{ status: "503", title: "Temporary outage" }] }, 503);
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const transientSubErr = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        {
+          changeItemId: "retry-sub",
+          fieldKey: "review.submit",
+          afterValue: JSON.stringify({ versionId: "ver-edit", reviewSubmissionId: "rs-saved" }),
+        },
+      ],
+    });
+    expect(transientSubErr.reviewSubmissionId).toBe("rs-saved");
+    expect(transientSubErr.reviewSubmissionError).toContain("Temporary outage");
+
+    // 5. After PATCH timeout moved version to WAITING_FOR_REVIEW (non-editable), review.submit retry still checks GET and succeeds
+    const timeoutRecoveryOps: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      timeoutRecoveryOps.push(`${req.method} ${url.pathname}`);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "WAITING_FOR_REVIEW" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersions", id: "ver-wfr", attributes: { platform: "IOS", versionString: "1.3.0", appVersionState: "WAITING_FOR_REVIEW" } }],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-wfr/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-en", attributes: { locale: "en-US" } }] });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/reviewSubmissions/rs-saved") {
+        return jsonResponse({
+          data: {
+            type: "reviewSubmissions",
+            id: "rs-saved",
+            attributes: { state: "WAITING_FOR_REVIEW" },
+            relationships: {
+              app: { data: { type: "apps", id: "6740000001" } },
+            },
+          },
+          included: [],
+        });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const recovered = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        {
+          changeItemId: "retry-sub",
+          fieldKey: "review.submit",
+          afterValue: JSON.stringify({ versionId: "ver-wfr", reviewSubmissionId: "rs-saved" }),
+        },
+      ],
+    });
+    expect(recovered.appliedIds).toEqual(["retry-sub"]);
+    expect(recovered.waitingForReleaseIds).toEqual([]);
+    expect(recovered.reviewSubmissionId).toBe("rs-saved");
+    expect(recovered.reviewSubmissionError).toBeUndefined();
+    expect(timeoutRecoveryOps).toContain("GET /v1/reviewSubmissions/rs-saved");
+    expect(timeoutRecoveryOps).not.toContain("PATCH /v1/reviewSubmissions/rs-saved");
   });
 });
