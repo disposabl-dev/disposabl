@@ -1,5 +1,8 @@
+import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { type Infer, v } from "convex/values";
+import { action } from "./_generated/server";
 import {
+  getStudioCanvasSession,
   heartbeatCanvasSandbox,
   startCanvasSandbox,
   statusCanvasSandbox,
@@ -50,10 +53,34 @@ const stopReturns = v.object({
   activeAgent: v.optional(v.boolean()),
 });
 
+const studioSessionReturns = v.object({
+  running: v.boolean(),
+  boardReady: v.boolean(),
+  boardStarting: v.boolean(),
+  studioUrl: v.union(v.string(), v.null()),
+  appId: v.union(v.string(), v.null()),
+  state: v.string(),
+  provider: providerV,
+});
+
+export const getStudioSession = action({
+  args: {
+    appSlug: v.optional(v.string()),
+    repoName: v.optional(v.string()),
+    passiveOnly: v.optional(v.boolean()),
+  },
+  returns: studioSessionReturns,
+  handler: async (
+    ctx,
+    { appSlug, repoName, passiveOnly },
+  ): Promise<Infer<typeof studioSessionReturns>> =>
+    getStudioCanvasSession(ctx, await requireUserId(ctx), { appSlug, repoName, passiveOnly }),
+});
+
 export const start = platform.internalAction({
   platforms: true,
   description:
-    "Start or resume your 10-device Disposabl Canvas sandbox and return its private hosted URL.",
+    "Start or resume your Disposabl Canvas mobile simulator sandbox and return its private hosted URL.",
   args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
   returns: startReturns,
   handler: (ctx, { userId, ttlSeconds }): Promise<Infer<typeof startReturns>> =>

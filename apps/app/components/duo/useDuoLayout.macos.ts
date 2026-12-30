@@ -10,7 +10,7 @@ export { useWidthAtLeast, type DuoLayoutState, type DuoPosture } from './useDuoL
 
 export function useDuoLayout(): DuoLayoutState {
   const canToggle = useWidthAtLeast(960)
-  const { manualSplit, actions } = useSplitActions(true)
+  const { manualSplit, actions } = useSplitActions(false)
   return useMemo(
     () => fallbackState(actions, canToggle, manualSplit),
     [actions, canToggle, manualSplit],

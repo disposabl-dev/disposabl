@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unified Disposabl sandbox setup script (Boat & Cubicle).
-# Installs build + visual QA + 10-device Disposabl Canvas stack for Boat (/home/user) & Cubicle (/home/cubicle).
+# Installs build + visual QA + Disposabl Canvas mobile simulator stack for Boat (/home/user) & Cubicle (/home/cubicle).
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -161,15 +161,28 @@ cat > /usr/local/sbin/peach-bridge-bootstrap <<'EOF'
 set -euo pipefail
 PORT="${PEACH_BRIDGE_PORT:-7668}"; KEY=""; [ ! -t 0 ] && KEY="$(cat)"
 start_canvas() { systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true; }
+restart_canvas() { systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true; }
 bridge_ready() { (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null && [ -r /run/peachd/daemon.json ]; }
-if systemctl is-active --quiet peach-bridge.service && bridge_ready; then start_canvas; exit 0; fi
+runtime_matches() {
+  [ -r /run/peachd/daemon.json ] || return 1
+  local disk_rt="" live_rt=""
+  for f in /var/lib/peachd/.peach/runtimes/active /home/*/.peach/runtimes/active; do
+    [ -r "$f" ] && { disk_rt="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"; [ -n "$disk_rt" ] && break; }
+  done
+  [ -n "$disk_rt" ] || return 0
+  live_rt="$(python3 -c 'import json,sys
+try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())
+except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"
+  [ -z "$live_rt" ] || [ "$disk_rt" = "$live_rt" ]
+}
+if systemctl is-active --quiet peach-bridge.service && bridge_ready && runtime_matches; then start_canvas; exit 0; fi
 if [ -n "$KEY" ]; then
   mkdir -p /var/lib/peachd && chown peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd
   (umask 077; printf "%s" "$KEY" > /var/lib/peachd/.init.key; chown peachd:peachd /var/lib/peachd/.init.key; chmod 0600 /var/lib/peachd/.init.key)
   unset KEY
 fi
 systemctl reset-failed peach-bridge.service >/dev/null 2>&1 || true; systemctl restart peach-bridge.service
-for _ in $(seq 1 60); do bridge_ready && { start_canvas; exit 0; }; sleep 0.25; done
+for _ in $(seq 1 60); do bridge_ready && { rm -f /var/lib/disposabl/peach-reload.pending; restart_canvas; exit 0; }; sleep 0.25; done
 echo "peach-bridge-bootstrap: bridge did not become ready on :$PORT" >&2; exit 1
 EOF
 chmod 0755 /usr/local/sbin/peach-bridge-run /usr/local/sbin/peach-bridge-bootstrap
@@ -198,7 +211,7 @@ EOF
 
 cat > /etc/systemd/system/disposabl-canvas.service <<EOF
 [Unit]
-Description=Disposabl Canvas (4 iOS + 4 Android + 2 Foldable Duos)
+Description=Disposabl Mobile Simulator Service (iOS, Android & Foldable Duo)
 After=peach-bridge.service network-online.target
 Wants=peach-bridge.service
 StartLimitIntervalSec=0

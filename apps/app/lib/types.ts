@@ -36,6 +36,7 @@ export type AppItem = {
   packageName?: string
   iconUrl?: string
   url?: string
+  customDomain?: string
   platforms: PlatformKey[]
   features?: Array<'authentication'>
   githubOwner?: string
@@ -46,6 +47,27 @@ export type AppItem = {
   deployments: AppDeployment[]
   activePreviewCount: number
   lastActivityAt: number
+}
+
+export type SandboxCanvasState = {
+  running: boolean
+  boardReady: boolean
+  boardStarting: boolean
+  studioUrl: string | null
+  appId: string | null
+  state: string
+  loading: boolean
+}
+
+export function resolveAppLiveUrl(
+  app: Pick<AppItem, 'customDomain' | 'deployments' | 'url'>,
+): string | undefined {
+  const domain = app.customDomain?.trim()
+  if (domain) return `https://${domain}`
+  const webDep =
+    app.deployments.find((d) => d.platform === 'web' && d.status === 'success' && d.url) ??
+    app.deployments.find((d) => d.platform === 'web' && d.url)
+  return webDep?.url ?? app.url
 }
 
 export type AppPreviewProof = {

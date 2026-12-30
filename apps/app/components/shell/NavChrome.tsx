@@ -36,6 +36,8 @@ const KBD =
 const BADGE_HOST = 'relative inline-flex shrink-0 items-center justify-center'
 const DOT =
   'pointer-events-none absolute -top-0.5 -end-1 h-1.5 w-1.5 rounded-full bg-ds-coral-mark shadow-[0_0_0_1.5px_var(--ds-bg)]'
+const DOT_LIVE =
+  'pointer-events-none absolute -top-0.5 -end-1 h-1.5 w-1.5 rounded-full bg-ds-emerald shadow-[0_0_0_1.5px_var(--ds-bg)]'
 const MENU_ITEM =
   'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2 text-start text-[13px] font-medium text-ds-ink box-border hover:bg-ds-hover data-[highlighted]:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 const RAIL_TAB = cn(
@@ -44,9 +46,16 @@ const RAIL_TAB = cn(
 )
 const TOPBAR =
   'sticky top-0 z-20 flex min-h-12 flex-row items-center justify-between gap-2 bg-ds-bg px-4 pt-[calc(8px+env(safe-area-inset-top,0px))] pb-2 box-border'
+const TOP_ICON_SIZE =
+  platform === 'android'
+    ? 'h-12 w-12 min-h-12 min-w-12 rounded-full'
+    : platform === 'macos'
+      ? 'h-9 w-9 min-h-9 min-w-9 rounded-lg'
+      : 'h-11 w-11 min-h-11 min-w-11 rounded-full'
 const ICON_CIRCLE = cn(
   BTN,
-  'h-11 w-11 min-h-11 min-w-11 rounded-full sm:h-9 sm:w-9 sm:min-h-9 sm:min-w-9 sm:rounded-lg border border-ds-border bg-transparent p-0 text-ds-ink-secondary hover:bg-ds-hover hover:text-ds-ink',
+  TOP_ICON_SIZE,
+  'border border-ds-border bg-transparent p-0 text-ds-ink-secondary hover:bg-ds-hover hover:text-ds-ink',
 )
 
 type RailItemSpec = {
@@ -59,6 +68,7 @@ type RailItemSpec = {
   leading?: ReactNode
   labelNode?: ReactNode
   dot?: boolean
+  dotTone?: 'coral' | 'live'
   kbd?: string
   active?: boolean
   page?: boolean
@@ -79,7 +89,7 @@ function renderRailItem(expanded: boolean, p: RailItemSpec) {
       <span className={BADGE_HOST}>
         {p.leading ??
           (p.icon ? <Glyph name={p.icon} size={16} filled={p.active} color={p.iconColor} /> : null)}
-        {p.dot && <span className={DOT} />}
+        {p.dot && <span className={p.dotTone === 'live' ? DOT_LIVE : DOT} />}
       </span>
       {expanded &&
         (p.labelNode ?? <span className="min-w-0 flex-1 truncate text-start">{p.label}</span>)}
@@ -129,7 +139,8 @@ export function DesktopRail({
   onToggleDuo: () => void
 }) {
   const { activeTab, onOpenSettings, settingsPageOpen } = useWorkspaceUI()
-  const { apps, activeApp, selectedAppSlug, appSection, chatActive } = useWorkspaceApps()
+  const { apps, activeApp, selectedAppSlug, appSection, chatActive, sandboxCanvas } =
+    useWorkspaceApps()
   const { credits, isAuthenticated, userLabel } = useWorkspaceBilling()
   const { setActiveTab, selectApp, openAppSection, startNewApp, openPlans, setSettingsPageOpen } =
     useWorkspaceActions()
@@ -176,7 +187,7 @@ export function DesktopRail({
     <Tooltip.Provider delay={400}>
       <aside
         className={cn(
-          'sticky top-0 z-[25] flex h-dvh shrink-0 flex-col gap-1 border-e border-ds-border bg-ds-sidebar pt-[calc(12px+env(safe-area-inset-top,0px))] pb-3 box-border',
+          'sticky top-0 z-[25] flex h-dvh min-h-0 shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto border-e border-ds-border bg-ds-sidebar pt-[calc(12px+env(safe-area-inset-top,0px))] pb-3 box-border',
           expanded ? 'w-[248px] items-stretch px-3' : 'w-14 items-center px-2',
         )}
         data-expanded={expanded ? 'true' : undefined}
@@ -184,11 +195,11 @@ export function DesktopRail({
       >
         <div
           className={cn(
-            'mb-1.5 flex w-full items-center gap-2',
-            expanded ? 'flex-row justify-between px-1' : 'flex-col justify-center',
+            'mb-1 flex w-full shrink-0 items-center',
+            expanded ? 'flex-row justify-between gap-2 px-1' : 'flex-col justify-center gap-1',
           )}
         >
-          <div className="inline-flex min-h-[34px] items-center gap-2 text-ds-ink">
+          <div className="inline-flex min-h-8 items-center gap-2 text-ds-ink">
             <DisposablMark size={22} />
             {expanded && (
               <span className="text-[15px] font-semibold tracking-[-0.02em]">Disposabl</span>
@@ -212,7 +223,7 @@ export function DesktopRail({
           <Menu.Trigger
             className={cn(
               BTN,
-              'mb-1.5 rounded-[10px] border border-ds-border bg-ds-surface text-[13.5px] font-semibold text-ds-ink box-border hover:border-ds-border-strong hover:bg-ds-hover',
+              'mb-1 rounded-[10px] border border-ds-border bg-ds-surface text-[13.5px] font-semibold text-ds-ink box-border hover:border-ds-border-strong hover:bg-ds-hover',
               expanded ? 'min-h-9 w-full justify-start px-2' : 'h-9 w-9 justify-center p-0',
             )}
             aria-label={activeApp ? `Switch app (${activeApp.name})` : 'Select app'}
@@ -314,7 +325,7 @@ export function DesktopRail({
           active: isChat,
           dot: chatActive,
           cls: cn(
-            'mb-2.5 min-h-9 border border-ds-border bg-ds-surface-2 font-medium text-ds-ink hover:border-ds-border-strong hover:bg-ds-hover data-[active=true]:border-ds-ink data-[active=true]:bg-ds-ink data-[active=true]:text-ds-bg',
+            'mb-2 min-h-9 border border-ds-border bg-ds-surface-2 font-medium text-ds-ink hover:border-ds-border-strong hover:bg-ds-hover data-[active=true]:border-ds-ink data-[active=true]:bg-ds-ink data-[active=true]:text-ds-bg',
             expanded ? 'w-full' : 'w-9',
           ),
           onClick: () => {
@@ -325,7 +336,7 @@ export function DesktopRail({
 
         <nav
           aria-label={activeApp ? `${activeApp.name} sections` : 'Workspace views'}
-          className="flex w-full flex-col gap-0.5"
+          className="flex w-full shrink-0 flex-col gap-0.5"
         >
           {activeApp
             ? appSections.map(([id, label, icon]) =>
@@ -354,9 +365,9 @@ export function DesktopRail({
               })}
         </nav>
 
-        <div className="my-2.5 h-px w-full bg-ds-border" role="separator" />
+        <div className="my-1 h-px w-full shrink-0 bg-ds-border" role="separator" />
 
-        <nav aria-label="Resources" className="flex w-full flex-col gap-0.5">
+        <nav aria-label="Resources" className="flex w-full shrink-0 flex-col gap-0.5">
           {item({
             icon: 'guides',
             label: 'Guides',
@@ -369,15 +380,35 @@ export function DesktopRail({
           })}
         </nav>
 
-        <div className="flex-1" />
-
-        <div className="mt-auto flex w-full flex-col gap-1 border-t border-ds-border pt-3">
+        <div className="mt-auto flex w-full shrink-0 flex-col gap-1 border-t border-ds-border pt-2">
           {canToggleDuo &&
             item({
               icon: 'split',
-              label: 'Split preview',
-              tip: duoActive ? 'Hide split preview' : 'Split preview',
-              aria: duoActive ? 'Hide split preview' : 'Show split preview',
+              label: 'Preview',
+              labelNode: sandboxCanvas.running ? (
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 text-start">
+                  <span className="truncate">Preview</span>
+                  <span className="shrink-0 rounded-full border border-ds-border-strong bg-ds-surface px-2 py-0.5 text-[11px] leading-tight font-medium text-ds-ink-secondary">
+                    Canvas
+                  </span>
+                </span>
+              ) : undefined,
+              tip: sandboxCanvas.running
+                ? duoActive
+                  ? 'Hide Canvas preview'
+                  : 'Preview (Canvas live)'
+                : duoActive
+                  ? 'Hide preview'
+                  : 'Preview live app',
+              aria: sandboxCanvas.running
+                ? duoActive
+                  ? 'Hide Canvas preview'
+                  : 'Show Canvas preview'
+                : duoActive
+                  ? 'Hide preview'
+                  : 'Show live app preview',
+              dot: sandboxCanvas.running,
+              dotTone: 'live',
               kbd: splitKbd,
               active: duoActive,
               page: false,
@@ -511,7 +542,7 @@ export function DesktopTopBar({
           className={cn(
             BTN,
             'gap-1.5 rounded-lg border-0 bg-transparent ps-1 pe-2 text-ds-ink hover:bg-ds-hover',
-            platform === 'ios' || platform === 'android' ? 'min-h-11' : 'min-h-8',
+            platform === 'android' ? 'min-h-12' : platform === 'ios' ? 'min-h-11' : 'min-h-8',
           )}
           aria-label={`Back to ${title}`}
           onClick={onBack}
@@ -591,7 +622,7 @@ export function TopChromeBar(p: {
   topPad?: number
 }) {
   const { activeTab, actions, onOpenSettings } = useWorkspaceUI()
-  const { apps } = useWorkspaceApps()
+  const { apps, sandboxCanvas } = useWorkspaceApps()
   const { credits, isAuthenticated, userLabel } = useWorkspaceBilling()
   const { setActiveTab, openPlans, setPreviewSheetOpen } = useWorkspaceActions()
   const initials = getUserInitials(userLabel)
@@ -602,9 +633,12 @@ export function TopChromeBar(p: {
   const isIpadTopTabs = platform === 'ios' && !p.duoActive && isRegularWidth
   const duoRight =
     platform === 'ios' && !p.duoActive && insets.right >= 12 ? Math.max(58, insets.right + 44) : 16
+  const mobileChatOverlayActive =
+    sandboxCanvas.running && !p.canToggleDuo && !p.duoActive && activeTab === 'chat'
   const showPreview =
     !p.appContext &&
-    apps.length > 0 &&
+    !mobileChatOverlayActive &&
+    (sandboxCanvas.running || apps.length > 0) &&
     (p.canToggleDuo || (!p.duoActive && showRail && activeTab === 'chat'))
   const lowCredits = credits !== null && credits <= 50
   const titleCls = cn(
@@ -639,7 +673,7 @@ export function TopChromeBar(p: {
             className={cn(
               BTN,
               'min-w-0 gap-1.5 rounded-full border-0 bg-transparent ps-0.5 pe-2 text-ds-ink hover:bg-ds-hover',
-              platform === 'ios' || platform === 'android' ? 'min-h-11' : 'min-h-9',
+              platform === 'android' ? 'min-h-12' : platform === 'macos' ? 'min-h-9' : 'min-h-11',
             )}
             aria-label={`Back to ${p.title}`}
             onClick={p.onBack}
@@ -666,7 +700,8 @@ export function TopChromeBar(p: {
             type="button"
             className={cn(
               BTN,
-              'min-h-8 gap-[5px] rounded-lg border border-ds-border bg-ds-surface-2 px-2.5 text-[12.5px] font-medium text-ds-ink hover:bg-ds-surface-3',
+              'gap-[5px] rounded-lg border border-ds-border bg-ds-surface-2 px-2.5 text-[12.5px] font-medium text-ds-ink hover:bg-ds-surface-3',
+              platform === 'android' ? 'min-h-12' : platform === 'macos' ? 'min-h-8' : 'min-h-11',
             )}
             aria-label="New prompt in Chat"
             onClick={() => {
@@ -688,9 +723,13 @@ export function TopChromeBar(p: {
             label={
               p.canToggleDuo
                 ? p.duoActive
-                  ? 'Close split workspace'
-                  : 'Open split workspace'
-                : 'Open live app preview'
+                  ? 'Close preview'
+                  : sandboxCanvas.running
+                    ? 'Open Canvas preview'
+                    : 'Open live app preview'
+                : sandboxCanvas.running
+                  ? 'Open Canvas preview'
+                  : 'Open live app preview'
             }
             onClick={() => {
               hapticSelection()
@@ -698,7 +737,10 @@ export function TopChromeBar(p: {
               else setPreviewSheetOpen(true)
             }}
           >
-            <Glyph name="split" size={16} filled={p.duoActive} />
+            <span className={BADGE_HOST}>
+              <Glyph name="split" size={16} filled={p.duoActive} />
+              {sandboxCanvas.running && !p.duoActive && <span className={DOT_LIVE} />}
+            </span>
           </TopIconBtn>
         )}
         {showRail && !p.appContext && !onOpenSettings && canToggleScheme && (
@@ -733,7 +775,8 @@ export function TopChromeBar(p: {
               isAuthenticated
                 ? cn(
                     BTN,
-                    'h-11 w-11 min-h-11 min-w-11 sm:h-9 sm:w-9 sm:min-h-9 sm:min-w-9 rounded-full border border-ds-border-strong bg-ds-surface-2 p-0 text-xs font-semibold text-ds-ink hover:bg-ds-hover',
+                    TOP_ICON_SIZE,
+                    'rounded-full border border-ds-border-strong bg-ds-surface-2 p-0 text-xs font-semibold text-ds-ink hover:bg-ds-hover',
                   )
                 : ICON_CIRCLE
             }

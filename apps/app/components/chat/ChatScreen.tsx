@@ -39,6 +39,7 @@ import {
   useChatMessages,
   useWorkspaceActions,
   useWorkspaceApps,
+  useWorkspaceUI,
 } from '../shell/WorkspaceContext'
 import { AttachTrigger } from './AttachTrigger'
 import { ChatBillingCard, ChatConnectionsCard, parseChatGate } from './ChatOnboardingCards'
@@ -235,11 +236,20 @@ function ChatComposer(p: {
   compact: boolean
   isFirstScreen: boolean
   showScrollBottom: boolean
+  showMobileCanvasOverlay: boolean
   onScrollBottom: () => void
   onFocusInput?: () => void
 }) {
-  const { chatActive, isDemo } = useWorkspaceApps()
-  const { sendChatMessage, stopChatMessage, generateUploadUrl, showToast } = useWorkspaceActions()
+  const { chatActive, isDemo, sandboxCanvas } = useWorkspaceApps()
+  const { isSplit } = useWorkspaceUI()
+  const {
+    sendChatMessage,
+    stopChatMessage,
+    generateUploadUrl,
+    setPreviewSheetOpen,
+    resetAppSectionToDetails,
+    showToast,
+  } = useWorkspaceActions()
   const { chatDraft, setChatDraft } = useChatDraft()
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
   const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
@@ -478,6 +488,39 @@ function ChatComposer(p: {
     </>
   )
 
+  const showCanvasPill = p.showMobileCanvasOverlay && !isSplit && sandboxCanvas.running
+  const canvasPillStarting = sandboxCanvas.boardStarting && !sandboxCanvas.boardReady
+  const canvasPillBtn = showCanvasPill ? (
+    <button
+      type="button"
+      className={cn(
+        BTN,
+        'gap-2 rounded-full border-0 bg-transparent px-4 text-[13px] font-medium text-ds-ink',
+        platform === 'android' ? 'min-h-12' : 'min-h-11',
+      )}
+      aria-label={canvasPillStarting ? 'Open Canvas preview (starting)' : 'Open Canvas preview'}
+      onClick={() => {
+        hapticSelection()
+        resetAppSectionToDetails()
+        setPreviewSheetOpen(true)
+      }}
+    >
+      {canvasPillStarting ? (
+        <DisposablInlineLoader />
+      ) : (
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ds-emerald" />
+      )}
+      <Glyph name="split" size={14} color="var(--ds-ink-secondary)" />
+      <span>Open Preview</span>
+      <span className="text-xs font-normal text-ds-ink-muted">
+        {canvasPillStarting ? 'Starting…' : 'Canvas'}
+      </span>
+      {platform !== 'android' ? (
+        <Glyph name="chevron-right" size={13} color="var(--ds-ink-muted)" />
+      ) : null}
+    </button>
+  ) : null
+
   return (
     <div
       className={cn(
@@ -514,6 +557,19 @@ function ChatComposer(p: {
           </DsGlass>
         </div>
       )}
+      {canvasPillBtn ? (
+        <div className="mb-2 flex justify-center">
+          {isNative ? (
+            <DsGlass interactive className="rounded-full">
+              {canvasPillBtn}
+            </DsGlass>
+          ) : (
+            <div className="rounded-full border border-ds-border-strong bg-ds-surface shadow-ds-sm hover:bg-ds-hover">
+              {canvasPillBtn}
+            </div>
+          )}
+        </div>
+      ) : null}
       {isNative ? (
         <DsGlass
           className={cn(
@@ -569,7 +625,14 @@ function MentionedAppCard({ app, onOpen }: { app: AppItem; onOpen: () => void })
   )
 }
 
-export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit?: () => void }) {
+export function ChatScreen({
+  compact = false,
+  showMobileCanvasOverlay = false,
+}: {
+  compact?: boolean
+  showMobileCanvasOverlay?: boolean
+  onOpenSplit?: () => void
+}) {
   const {
     messages,
     hasMoreMessages,
@@ -917,6 +980,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
         compact={compact}
         isFirstScreen={isFirstScreen}
         showScrollBottom={!isFirstScreen && showScrollBottom}
+        showMobileCanvasOverlay={showMobileCanvasOverlay}
         onScrollBottom={handleScrollBottom}
         onFocusInput={() => !isFirstScreen && listRef.current?.scrollToEnd({ animated: true })}
       />

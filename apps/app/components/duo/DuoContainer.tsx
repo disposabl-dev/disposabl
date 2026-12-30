@@ -1,10 +1,17 @@
+import { cn } from '@disposabl/kit/client/ui/utils'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { readStorage, writeStorage } from '../../lib/native'
-import { cn } from '@disposabl/kit/client/ui/utils'
+import {
+  clampSplitPercent,
+  computeDraggedSplitPercent,
+  DEFAULT_SPLIT_PCT,
+  MAX_SPLIT_PCT,
+  MIN_SPLIT_PCT,
+} from './splitMath'
 import type { DuoLayoutState } from './useDuoLayout'
 
-const SPLIT_KEY = 'disposabl.split.leftWidth'
-const clamp = (w: number) => Math.max(320, Math.min(620, Math.round(w)))
+const SPLIT_PCT_KEY = 'disposabl.split.leftPct'
+
 const PANE = 'flex min-h-0 flex-col overflow-hidden'
 const FIXED =
   'h-[calc(100dvh-54px-env(safe-area-inset-top,0px))] max-h-[calc(100dvh-54px-env(safe-area-inset-top,0px))] flex-none'
@@ -22,19 +29,23 @@ export function DuoContainer({
   secondary: ReactNode
   fullHeight?: boolean
 }) {
-  const [leftW, setLeftW] = useState(() => {
-    const n = Number(readStorage(SPLIT_KEY))
-    return Number.isFinite(n) && n > 0 ? clamp(n) : 400
+  const [leftPct, setLeftPct] = useState(() => {
+    const raw = readStorage(SPLIT_PCT_KEY)
+    const n = raw !== null ? Number(raw) : NaN
+    return Number.isFinite(n) && n > 0 ? clampSplitPercent(n) : DEFAULT_SPLIT_PCT
   })
   const [dragging, setDragging] = useState(false)
-  const origin = useRef<{ x: number; width: number } | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const origin = useRef<{ x: number; pct: number; width: number } | null>(null)
 
   useEffect(() => {
     if (!dragging || typeof window === 'undefined') return
     const onMove = (e: Event) => {
       const o = origin.current
       const x = (e as PointerEvent).clientX
-      if (o && typeof x === 'number') setLeftW(clamp(o.width + (x - o.x)))
+      if (o && typeof x === 'number') {
+        setLeftPct(computeDraggedSplitPercent(o.pct, x - o.x, o.width))
+      }
     }
     const onUp = () => {
       setDragging(false)
@@ -50,8 +61,8 @@ export function DuoContainer({
   }, [dragging])
 
   useEffect(() => {
-    if (!dragging) writeStorage(SPLIT_KEY, String(leftW))
-  }, [dragging, leftW])
+    if (!dragging) writeStorage(SPLIT_PCT_KEY, String(leftPct))
+  }, [dragging, leftPct])
 
   if (!layout.isSplit)
     return (
@@ -83,10 +94,15 @@ export function DuoContainer({
 
   const bookW = layout.posture === 'duo-book' && layout.leftWidthPx ? layout.leftWidthPx : null
   return (
-    <div className={cn(stage, 'flex-row', dragging && 'select-none')}>
+    <div ref={stageRef} className={cn(stage, 'flex-row', dragging && 'select-none')}>
       <div
-        className={cn(PANE, 'shrink-0', !bookW && 'min-w-[320px] max-w-[55%]')}
-        style={{ width: bookW ?? leftW }}
+        className={cn(
+          PANE,
+          'shrink-0',
+          !bookW && 'min-w-[280px] max-w-[55%]',
+          dragging && 'pointer-events-none',
+        )}
+        style={{ width: bookW ?? `${leftPct}%` }}
       >
         {primary}
       </div>
@@ -101,25 +117,36 @@ export function DuoContainer({
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize split panes"
-          aria-valuemin={320}
-          aria-valuemax={620}
-          aria-valuenow={leftW}
+          aria-valuemin={MIN_SPLIT_PCT}
+          aria-valuemax={MAX_SPLIT_PCT}
+          aria-valuenow={leftPct}
+          aria-valuetext={`${leftPct}% chat, ${100 - leftPct}% preview`}
           tabIndex={0}
           data-dragging={dragging ? 'true' : undefined}
           className={cn(DIVIDER, dragging && 'bg-input')}
           onPointerDown={(e) => {
-            origin.current = { x: e.clientX, width: leftW }
+            try {
+              e.currentTarget.setPointerCapture?.(e.pointerId)
+            } catch {
+              /* ignore unsupported pointer capture */
+            }
+            const width =
+              stageRef.current?.getBoundingClientRect().width ||
+              (typeof window !== 'undefined' ? window.innerWidth : 1200)
+            origin.current = { x: e.clientX, pct: leftPct, width }
             setDragging(true)
           }}
-          onDoubleClick={() => setLeftW(400)}
+          onDoubleClick={() => setLeftPct(DEFAULT_SPLIT_PCT)}
           onKeyDown={(e) => {
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
             e.preventDefault()
-            setLeftW((w) => clamp(w + (e.key === 'ArrowLeft' ? -24 : 24)))
+            setLeftPct((pct) => clampSplitPercent(pct + (e.key === 'ArrowLeft' ? -2 : 2)))
           }}
         />
       )}
-      <div className={cn(PANE, 'min-w-0 flex-1')}>{secondary}</div>
+      <div className={cn(PANE, 'min-w-0 flex-1', dragging && 'pointer-events-none')}>
+        {secondary}
+      </div>
     </div>
   )
 }
