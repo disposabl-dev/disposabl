@@ -80,11 +80,17 @@ describe("Cubicle failed-box self-healing", () => {
   test("deletes an existing failed Cubicle box and recreates a fresh running box, preserving startup compute timestamp and cleanup tracking", async () => {
     const failedBox = makeBox({ id: "box-failed", state: "failed", failure: "vm_crashed" });
     const freshBox = makeBox({ id: "box-fresh", state: "running" });
-    const { client, calls } = makeMockClient();
+    let afterDeleteMs = 0;
+    const { client, calls } = makeMockClient({
+      deleteBox: async (id, opts) => {
+        calls.push(`delete:${id}:${Boolean(opts?.wait)}`);
+        await new Promise((r) => setTimeout(r, 15));
+        afterDeleteMs = Date.now();
+      },
+    });
     const startEvents: Array<{ sid: string; opts?: { sinceMs?: number; deferTick?: boolean } }> =
       [];
     let createdCount = 0;
-    const beforeMs = Date.now();
 
     const result = await ensureCubicle(
       ref,
@@ -110,7 +116,7 @@ describe("Cubicle failed-box self-healing", () => {
     expect(result.state).toBe("running");
     // Startup is marked before deletion (so cleanup runs if anything fails mid-recovery),
     // while the usage tick is scheduled only after updateBox labels the replacement box,
-    // carrying the pre-startup `sinceMs` timestamp so setup compute is still billed.
+    // with `sinceMs` captured after the old box is deleted so deletion wait isn't billed.
     expect(calls[0]).toStartWith("markStart:");
     expect(calls[1]).toBe("delete:box-failed:true");
     const updateIdx = calls.indexOf("update:box-fresh");
@@ -120,7 +126,8 @@ describe("Cubicle failed-box self-healing", () => {
     expect(startEvents).toHaveLength(2);
     expect(startEvents[0]?.opts?.deferTick).toBe(true);
     expect(startEvents[1]?.opts?.deferTick).toBeUndefined();
-    expect(startEvents[1]?.opts?.sinceMs).toBeGreaterThanOrEqual(beforeMs);
+    expect(afterDeleteMs).toBeGreaterThan(0);
+    expect(startEvents[1]?.opts?.sinceMs).toBeGreaterThanOrEqual(afterDeleteMs);
     expect(calls).toContain("exec:box-fresh");
   });
 

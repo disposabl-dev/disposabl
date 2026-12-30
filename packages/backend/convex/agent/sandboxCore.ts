@@ -454,8 +454,8 @@ export async function ensureCubicle(
   const client = deps?.client ?? getCubicleClient(),
     existing = deps?.getExisting ? await deps.getExisting(ref) : await getCubicle(ref),
     create = deps?.create ?? createCubicle,
-    sid = crypto.randomUUID(),
-    startupAtMs = Date.now();
+    sid = crypto.randomUUID();
+  let startupAtMs = Date.now();
   if (existing && existing.labels.owner !== ref.ownerId)
     throw new ConvexError("Unexpected Cubicle owner.");
   if (!existing || existing.state !== "running" || !existing.labels.session) {
@@ -478,6 +478,7 @@ export async function ensureCubicle(
     }
     if (await halted()) throw new ConvexError("Cubicle could not start.");
     recreated = true;
+    startupAtMs = Date.now();
     return create(ref, sid);
   };
 
