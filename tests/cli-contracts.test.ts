@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
@@ -648,6 +649,70 @@ describe('Bundled CLI startup and self-update contracts', () => {
       expect(JSON.parse(currentRun.stdout)).toEqual(profile)
       expect(latestHits).toBe(2)
       expect(readdirSync(emptyDir)).toEqual([])
+
+      // Project-local node_modules/@disposabl/cli delegates --version, --help, and help
+      // to a newer managed-cache version via cacheOnly with zero registry requests.
+      const localAppDir = mkdtempSync(join(tmpdir(), 'dsp-local-cache-'))
+      try {
+        const cacheHome = join(localAppDir, 'cache')
+        const appRoot = join(localAppDir, 'app')
+        const localPkg = join(appRoot, 'node_modules/@disposabl/cli')
+        mkdirSync(join(localPkg, 'dist'), { recursive: true })
+        writeFileSync(join(appRoot, 'package.json'), JSON.stringify({ name: 'demo-app', private: true }))
+        writeFileSync(join(appRoot, 'disposabl.json'), JSON.stringify({ name: 'Demo App' }))
+        copyFileSync(join(cliDir, 'package.json'), join(localPkg, 'package.json'))
+        copyFileSync(join(repoRoot, 'packages/backend/platforms.generated.json'), join(localPkg, 'platforms.generated.json'))
+        copyFileSync(distPath, join(localPkg, 'dist/index.mjs'))
+
+        const regHash = createHash('sha256').update(origin).digest('hex').slice(0, 12)
+        const cachedPkg = join(cacheHome, 'disposabl/cli', `_disposabl_cli-${regHash}`, 'v/99.0.0/node_modules/@disposabl/cli')
+        mkdirSync(join(cachedPkg, 'dist'), { recursive: true })
+        writeFileSync(
+          join(cachedPkg, 'package.json'),
+          JSON.stringify({ name: '@disposabl/cli', version: '99.0.0', bin: { disposabl: './dist/index.mjs' } }),
+        )
+        writeFileSync(
+          join(cachedPkg, 'dist/index.mjs'),
+          '#!/usr/bin/env node\nconsole.log(`CACHED-99.0.0:${process.argv.slice(2).join(" ")}`);\n',
+        )
+
+        const runLocal = async (args: string[]) => {
+          const proc = Bun.spawn(['node', join(localPkg, 'dist/index.mjs'), ...args], {
+            cwd: appRoot,
+            stdin: 'ignore',
+            stdout: 'pipe',
+            stderr: 'pipe',
+            env: {
+              PATH: process.env.PATH || '',
+              HOME: localAppDir,
+              XDG_CACHE_HOME: cacheHome,
+              DISPOSABL_UPDATE_REGISTRY: origin,
+            },
+          })
+          const [exitCode, stdout, stderr] = await Promise.all([
+            proc.exited,
+            new Response(proc.stdout).text(),
+            new Response(proc.stderr).text(),
+          ])
+          return { exitCode, stdout, stderr }
+        }
+
+        const hitsBefore = latestHits
+        for (const args of [['--version'], ['--help'], ['help']]) {
+          const r = await runLocal(args)
+          expect(r.exitCode).toBe(0)
+          expect(r.stderr).toBe('')
+          expect(r.stdout.trim()).toBe(`CACHED-99.0.0:${args.join(' ')}`)
+        }
+        expect(latestHits).toBe(hitsBefore)
+
+        const bypassed = await runLocal(['--no-update', '--version'])
+        expect(bypassed.exitCode).toBe(0)
+        expect(bypassed.stdout.trim()).toBe(cliPkg.version)
+        expect(latestHits).toBe(hitsBefore)
+      } finally {
+        rmSync(localAppDir, { recursive: true, force: true })
+      }
     } finally {
       server.stop(true)
       rmSync(emptyDir, { recursive: true, force: true })
