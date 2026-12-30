@@ -10,7 +10,7 @@ import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { resolveAppAccess } from "../apps/access";
 import { internalMutation, internalQuery, platform } from "../functions";
-import { ensure, unsealSecret } from "../lib/core";
+import { base64ToBytes, ensure, sealSecret, unsealSecret } from "../lib/core";
 import { defined, SCOPES } from "../lib/crypto";
 import {
   publishDraftMachine,
@@ -52,6 +52,82 @@ import {
   type SyncResult,
   type UploadMediaResult,
 } from "./shared";
+
+const MAX_PUBLISH_MEDIA_BYTES = 10 * 1024 * 1024;
+
+function detectAllowedMediaMime(bytes: Uint8Array): string | null {
+  if (bytes.byteLength < 12) return null;
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = String.fromCharCode(
+      bytes[8] ?? 0,
+      bytes[9] ?? 0,
+      bytes[10] ?? 0,
+      bytes[11] ?? 0,
+    );
+    return brand === "qt  " ? "video/quicktime" : "video/mp4";
+  }
+  return null;
+}
+
+async function cleanupUnreferencedDraftMedia(
+  ctx: {
+    db: {
+      query: QueryCtx["db"]["query"];
+      system: QueryCtx["db"]["system"];
+    };
+    storage: { delete: (id: Id<"_storage">) => Promise<void> };
+  },
+  appId: Id<"apps">,
+  candidateIds: Iterable<Id<"_storage">>,
+  excludeDraftIds: Set<Id<"publishDrafts">>,
+) {
+  const candidates = [...new Set(candidateIds)];
+  if (candidates.length === 0) return;
+  const remainingDrafts = await ctx.db
+    .query("publishDrafts")
+    .withIndex("by_app_store", (q) => q.eq("appId", appId))
+    .collect();
+  const stillUsed = new Set<Id<"_storage">>();
+  for (const d of remainingDrafts) {
+    if (excludeDraftIds.has(d._id)) continue;
+    for (const c of d.changes) {
+      if (c.mediaStorageId) stillUsed.add(c.mediaStorageId);
+    }
+  }
+  for (const sid of candidates) {
+    if (stillUsed.has(sid)) continue;
+    if (await ctx.db.system.get("_storage", sid)) {
+      await ctx.storage.delete(sid);
+    }
+  }
+}
 
 function changeIdentityKey(c: {
   field: string;
@@ -319,6 +395,7 @@ export const loadContextInternal = internalQuery({
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: v.union(
     v.object({
+      accessRole: v.union(v.literal("owner"), v.literal("write")),
       app: schema.doc("apps"),
       account: v.union(schema.doc("connections"), v.null()),
       appConn: v.union(schema.doc("appConnections"), v.null()),
@@ -332,6 +409,7 @@ export const loadContextInternal = internalQuery({
     ctx,
     { userId, appId },
   ): Promise<{
+    accessRole: "owner" | "write";
     app: Doc<"apps">;
     account: Doc<"connections"> | null;
     appConn: Doc<"appConnections"> | null;
@@ -343,6 +421,7 @@ export const loadContextInternal = internalQuery({
     if (!app) return null;
     const access = await resolveAppAccess(ctx, app, userId);
     if (access.kind !== "owner" && access.kind !== "write") return null;
+    const accessRole = access.kind;
     const [account, appConn, stores, drafts, submissions] = await Promise.all([
       ctx.db
         .query("connections")
@@ -365,7 +444,7 @@ export const loadContextInternal = internalQuery({
         .withIndex("by_app_store_target", (q) => q.eq("appId", appId))
         .collect(),
     ]);
-    return { app, account, appConn, stores, drafts, submissions };
+    return { accessRole, app, account, appConn, stores, drafts, submissions };
   },
 });
 
@@ -716,6 +795,7 @@ export const recordDryRunInternal = internalMutation({
 export const recordPushOutcomeInternal = internalMutation({
   args: {
     draftId: v.id("publishDrafts"),
+    attemptId: v.string(),
     ok: v.boolean(),
     summary: v.string(),
     error: v.optional(v.string()),
@@ -741,7 +821,9 @@ export const recordPushOutcomeInternal = internalMutation({
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const draft = await ctx.db.get("publishDrafts", args.draftId);
-    if (!draft || draft.state.kind !== "pushing") return null;
+    if (!draft || draft.state.kind !== "pushing" || draft.state.attemptId !== args.attemptId) {
+      return null;
+    }
     const app = await ctx.db.get("apps", draft.appId);
     if (!app || app.state.kind === "deleting") return null;
     const now = Date.now();
@@ -977,6 +1059,24 @@ export const checkRateLimitInternal = internalMutation({
   },
 });
 
+export const checkSyncRateLimitInternal = internalMutation({
+  args: {
+    appId: v.id("apps"),
+    store: publishStoreKind,
+  },
+  returns: v.object({ ok: v.boolean(), cooldownRemainingMs: v.number() }),
+  handler: async (
+    ctx,
+    { appId, store },
+  ): Promise<{ ok: boolean; cooldownRemainingMs: number }> => {
+    const res = await storeRateLimiter.limit(ctx, "syncStore", { key: `${appId}:${store}` });
+    if (!res.ok) {
+      return { ok: false, cooldownRemainingMs: Math.max(0, Math.round(res.retryAfter ?? 0)) };
+    }
+    return { ok: true, cooldownRemainingMs: 0 };
+  },
+});
+
 // ──────────────────────────────────────────────────────────────────────────
 // Platform-exposed functions (REST API /api/publish/* + MCP /mcp + CLI)
 // ──────────────────────────────────────────────────────────────────────────
@@ -1020,18 +1120,24 @@ export const get = platform.internalQuery({
       app.iconStorageId ? ctx.storage.getUrl(app.iconStorageId) : Promise.resolve(null),
     ]);
 
+    const submissionById = new Map(submissions.map((s) => [s._id, s]));
     const pickActiveDraft = (store: StoreKind) => {
       const storeDrafts = drafts
         .filter((d) => d.store === store)
         .sort((a, b) => b.updatedAt - a.updatedAt);
-      return (
-        storeDrafts.find(
-          (d) =>
-            d.state.kind === "draft" ||
-            d.state.kind === "pushing" ||
-            d.state.kind === "failed",
-        ) ?? null
-      );
+      const active =
+        storeDrafts.find((d) => d.state.kind === "pushing") ??
+        storeDrafts.find((d) => d.state.kind === "draft") ??
+        storeDrafts.find((d) => d.state.kind === "failed");
+      if (active) return active;
+      // Keep the most recently pushed draft visible while its linked submission is still in review
+      // so `!` indicators and before -> after diffs remain on the preview until the update goes live.
+      const pendingPushed = storeDrafts.find((d) => {
+        if (d.state.kind !== "pushed" || !d.state.submissionId) return false;
+        const sub = submissionById.get(d.state.submissionId);
+        return Boolean(sub && sub.state.kind !== "live");
+      });
+      return pendingPushed ?? null;
     };
 
     const appleDraft = pickActiveDraft("apple");
@@ -1172,8 +1278,47 @@ export const uploadMedia = platform.internalAction({
     dataBase64: v.string(),
   },
   returns: uploadMediaResultView,
-  handler: async (ctx, args): Promise<UploadMediaResult> =>
-    ctx.runAction(internal.publish.actions.uploadMediaNode, args),
+  handler: async (ctx, args): Promise<UploadMediaResult> => {
+    // Runs in V8 (16 MiB action arg limit instead of Node's 5 MiB limit) so 10 MB store assets upload cleanly.
+    const data = await ctx.runQuery(internal.publish.internal.loadContextInternal, {
+      userId: args.userId,
+      appId: args.appId,
+    });
+    if (!data) throw new ConvexError("App not found or write access denied.");
+
+    const cleanB64 = args.dataBase64.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = base64ToBytes(cleanB64);
+    } catch {
+      throw new ConvexError("Invalid base64 media payload.");
+    }
+    if (bytes.byteLength === 0) {
+      throw new ConvexError("Uploaded media file is empty.");
+    }
+    if (bytes.byteLength > MAX_PUBLISH_MEDIA_BYTES) {
+      throw new ConvexError("Uploaded media file exceeds the 10 MB limit.");
+    }
+    const verifiedMime = detectAllowedMediaMime(bytes);
+    if (!verifiedMime) {
+      throw new ConvexError(
+        "Unsupported media file format. Upload a valid PNG, JPEG, WebP, MP4, or QuickTime MOV file.",
+      );
+    }
+
+    const storageId = await ctx.storage.store(new Blob([bytes], { type: verifiedMime }));
+    const mediaUploadToken = await sealSecret(
+      data.app.userId,
+      SCOPES.appPublishMedia(args.appId),
+      storageId,
+    );
+    return {
+      storageId,
+      mediaUploadToken,
+      mimeType: verifiedMime,
+      size: bytes.byteLength,
+    };
+  },
 });
 
 export const stage = platform.internalMutation({
@@ -1235,6 +1380,18 @@ export const stage = platform.internalMutation({
     if (!activeDraft) {
       const pushing = storeDrafts.find((d) => d.state.kind === "pushing");
       ensure(!pushing, "A submission push is already in progress for this store.", 409);
+      // Retire any stale failed drafts before opening a fresh draft so old failed drafts cannot resurface later.
+      const staleFailed = storeDrafts.filter((d) => d.state.kind === "failed");
+      const staleMedia: Id<"_storage">[] = [];
+      const staleIds = new Set<Id<"publishDrafts">>();
+      for (const fd of staleFailed) {
+        staleIds.add(fd._id);
+        for (const c of fd.changes) {
+          if (c.mediaStorageId) staleMedia.push(c.mediaStorageId);
+        }
+        await publishDraftMachine.purge(ctx, fd._id, { force: true });
+      }
+      await cleanupUnreferencedDraftMedia(ctx, args.appId, staleMedia, staleIds);
       const created = await publishDraftMachine.create(
         ctx,
         { appId: args.appId, store: args.store, changes: [], updatedAt: now },
@@ -1418,9 +1575,15 @@ export const submit = platform.internalMutation({
       .query("publishDrafts")
       .withIndex("by_app_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
       .collect();
-    const draft = drafts
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .find((d) => d.state.kind === "draft" || d.state.kind === "failed");
+    ensure(
+      !drafts.some((d) => d.state.kind === "pushing"),
+      "A submission push is already in progress for this store.",
+      409,
+    );
+    const sorted = drafts.sort((a, b) => b.updatedAt - a.updatedAt);
+    const draft =
+      sorted.find((d) => d.state.kind === "draft") ??
+      sorted.find((d) => d.state.kind === "failed");
     ensure(draft, "No staged publishing draft found for this store.", 404);
     ensure(draft.changes.length > 0, "Draft has no staged changes to submit.", 400);
 
@@ -1515,7 +1678,11 @@ export const discard = platform.internalMutation({
       return { ok: true, action: "reopened" };
     }
 
+    const mediaToClean = target.changes
+      .map((c) => c.mediaStorageId)
+      .filter((id): id is Id<"_storage"> => Boolean(id));
     await publishDraftMachine.purge(ctx, target._id, { force: true });
+    await cleanupUnreferencedDraftMedia(ctx, appId, mediaToClean, new Set([target._id]));
     await ctx.db.insert("publishEvents", {
       appId,
       store,

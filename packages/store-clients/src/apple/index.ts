@@ -764,21 +764,30 @@ export async function fetchFullAppleAppSnapshot(
     };
   });
 
-  // 3. Fetch ScreenshotSets & PreviewSets for the active (editable or latest live) version per platform
-  const targetVersionsByPlatform = new Map<string, AppleVersionSnapshot>();
+  // 3. Fetch ScreenshotSets & PreviewSets for BOTH the live version and editable version per platform
+  // so previews can always show live media as baseline and diff editable media against it.
+  const targetVersions = new Map<string, AppleVersionSnapshot>();
+  const seenLivePlat = new Set<string>();
+  const seenEditPlat = new Set<string>();
+  const seenFallbackPlat = new Set<string>();
   for (const v of allVersions) {
-    const existing = targetVersionsByPlatform.get(v.platform);
-    if (!existing) {
-      targetVersionsByPlatform.set(v.platform, v);
-    } else if (v.isEditable && !existing.isEditable) {
-      targetVersionsByPlatform.set(v.platform, v);
-    } else if (v.isLive && !existing.isEditable && !existing.isLive) {
-      targetVersionsByPlatform.set(v.platform, v);
+    if (v.isLive && !seenLivePlat.has(v.platform)) {
+      seenLivePlat.add(v.platform);
+      targetVersions.set(v.id, v);
+    } else if (v.isEditable && !seenEditPlat.has(v.platform)) {
+      seenEditPlat.add(v.platform);
+      targetVersions.set(v.id, v);
+    }
+  }
+  for (const v of allVersions) {
+    if (!seenLivePlat.has(v.platform) && !seenEditPlat.has(v.platform) && !seenFallbackPlat.has(v.platform)) {
+      seenFallbackPlat.add(v.platform);
+      targetVersions.set(v.id, v);
     }
   }
 
   const media: AppleMediaAssetSnapshot[] = [];
-  for (const version of targetVersionsByPlatform.values()) {
+  for (const version of targetVersions.values()) {
     for (const loc of version.localizations) {
       const [ssRes, pvRes] = await Promise.all([
         client.GET("/v1/appStoreVersionLocalizations/{id}/appScreenshotSets", {
@@ -2060,15 +2069,37 @@ export type AppleStoreDirectAction =
   | { type: "reply_review"; reviewId: string; responseBody: string };
 
 /**
- * Direct post-submit / live App Store Connect 4.6.1 actions.
+ * Direct post-submit / live App Store Connect 4.6.1 actions, verified against the linked `appId`.
  */
 export async function performAppleStoreAction(
   credentials: AppleCredentials,
+  appId: string,
   action: AppleStoreDirectAction,
 ): Promise<{ ok: true; summary: string }> {
   const { client, getLastRateLimit } = createAppleClient(credentials);
 
+  const assertVersionOwnedByApp = async (versionId: string) => {
+    const verData = assertAppleOk(
+      await client.GET("/v1/appStoreVersions/{id}", {
+        params: {
+          path: { id: versionId },
+          query: { include: ["app", "appStoreVersionPhasedRelease"] },
+        },
+      }),
+      getLastRateLimit,
+    );
+    const ownerAppId = verData.data.relationships?.app?.data?.id;
+    if (ownerAppId !== appId) {
+      throw new AppleApiError(
+        `App Store version ${versionId} does not belong to linked Apple app ${appId}.`,
+        { status: 403, code: "APP_MISMATCH" },
+      );
+    }
+    return verData.data;
+  };
+
   if (action.type === "release_now") {
+    await assertVersionOwnedByApp(action.versionId);
     assertAppleOk(
       await client.POST("/v1/appStoreVersionReleaseRequests", {
         body: {
@@ -2091,7 +2122,15 @@ export async function performAppleStoreAction(
     if (!isApplePhasedReleaseState(action.state)) {
       throw new AppleApiError(`Invalid phased release state "${action.state}".`, { status: 400 });
     }
+    const ver = await assertVersionOwnedByApp(action.versionId);
+    const linkedPrId = ver.relationships?.appStoreVersionPhasedRelease?.data?.id;
     if (action.phasedReleaseId) {
+      if (linkedPrId !== action.phasedReleaseId) {
+        throw new AppleApiError(
+          `Phased release ${action.phasedReleaseId} does not belong to App Store version ${action.versionId} on linked app ${appId}.`,
+          { status: 403, code: "APP_MISMATCH" },
+        );
+      }
       assertAppleOk(
         await client.PATCH("/v1/appStoreVersionPhasedReleases/{id}", {
           params: { path: { id: action.phasedReleaseId } },
@@ -2127,6 +2166,22 @@ export async function performAppleStoreAction(
   }
 
   if (action.type === "cancel_submission") {
+    const subData = assertAppleOk(
+      await client.GET("/v1/reviewSubmissions/{id}", {
+        params: {
+          path: { id: action.reviewSubmissionId },
+          query: { include: ["app"] },
+        },
+      }),
+      getLastRateLimit,
+    );
+    const ownerAppId = subData.data.relationships?.app?.data?.id;
+    if (ownerAppId !== appId) {
+      throw new AppleApiError(
+        `Review submission ${action.reviewSubmissionId} does not belong to linked Apple app ${appId}.`,
+        { status: 403, code: "APP_MISMATCH" },
+      );
+    }
     assertAppleOk(
       await client.PATCH("/v1/reviewSubmissions/{id}", {
         params: { path: { id: action.reviewSubmissionId } },
@@ -2141,6 +2196,44 @@ export async function performAppleStoreAction(
       getLastRateLimit,
     );
     return { ok: true, summary: `Canceled Apple review submission ${action.reviewSubmissionId}.` };
+  }
+
+  // Verify the review belongs to the linked Apple app before posting a developer reply
+  const reviewsData = assertAppleOk(
+    await client.GET("/v1/apps/{id}/customerReviews", {
+      params: {
+        path: { id: appId },
+        query: { limit: 200, "fields[customerReviews]": ["rating"] },
+      },
+    }),
+    getLastRateLimit,
+  );
+  let foundReview = (reviewsData.data ?? []).some((r) => r.id === action.reviewId);
+  let nextUrl = !foundReview ? reviewsData.links?.next : undefined;
+  let pages = 1;
+  while (!foundReview && nextUrl && pages < 5) {
+    pages++;
+    const jwt = await signAppleAscJwt({
+      issuerId: credentials.issuerId,
+      keyId: credentials.keyId,
+      privateKeyPem: normalizePemPrivateKey(credentials.privateKeyPem),
+    });
+    const pageRes = await fetch(nextUrl, {
+      headers: { Authorization: `Bearer ${jwt}`, Accept: "application/json" },
+    });
+    if (!pageRes.ok) break;
+    const pageJson = (await pageRes.json().catch(() => null)) as {
+      data?: Array<{ id?: string }>;
+      links?: { next?: string };
+    } | null;
+    foundReview = Boolean(pageJson?.data?.some((r) => r.id === action.reviewId));
+    nextUrl = !foundReview ? pageJson?.links?.next : undefined;
+  }
+  if (!foundReview) {
+    throw new AppleApiError(
+      `Customer review ${action.reviewId} does not belong to linked Apple app ${appId}.`,
+      { status: 403, code: "APP_MISMATCH" },
+    );
   }
 
   assertAppleOk(

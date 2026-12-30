@@ -519,7 +519,18 @@ export async function purgeAppRecordsBatch(ctx: PurgeCtx, userId: Id<"users">, a
     await notificationProviderMachine.purge(ctx, np._id, { force: true });
   for (const dom of domains) await domainMachine.purge(ctx, dom._id, { force: true });
   for (const ps of pubStores) await publishStoreMachine.purge(ctx, ps._id, { force: true });
-  for (const pd of pubDrafts) await publishDraftMachine.purge(ctx, pd._id, { force: true });
+  const draftMediaToDelete = new Set<Id<"_storage">>();
+  for (const pd of pubDrafts) {
+    for (const ch of pd.changes) {
+      if (ch.mediaStorageId) draftMediaToDelete.add(ch.mediaStorageId);
+    }
+    await publishDraftMachine.purge(ctx, pd._id, { force: true });
+  }
+  for (const sid of draftMediaToDelete) {
+    if (await ctx.db.system.get("_storage", sid)) {
+      await ctx.storage.delete(sid);
+    }
+  }
   for (const psub of pubSubs) await publishSubmissionMachine.purge(ctx, psub._id, { force: true });
   if (
     notifProviders.length === 25 ||

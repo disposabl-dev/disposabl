@@ -7,6 +7,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
 import {
   extractNotificationToken,
+  isTrustedStoreEmailSender,
   parseStoreNotificationEmail,
 } from "../convex/publish/mail";
 import { validateStagedChangesLocal } from "../convex/publish/shared";
@@ -317,6 +318,119 @@ describe("native publishing backend", () => {
     });
     expect(appleRejection.store).toBe("apple");
     expect(appleRejection.matchedStatus).toBe("rejected");
+
+    // Sender trust verification prevents outside emails from mutating review status
+    expect(isTrustedStoreEmailSender("apple", "App Store Connect <no_reply@email.apple.com>")).toBe(true);
+    expect(isTrustedStoreEmailSender("play", "Google Play <googleplay-developer-support@google.com>")).toBe(true);
+    expect(isTrustedStoreEmailSender("play", "Google Play <attacker@gmail.com>")).toBe(false);
+    expect(isTrustedStoreEmailSender("apple", "fake@apple.com.evil.org")).toBe(false);
+  });
+
+  test("fences push outcomes by attemptId, keeps pushed drafts visible while in review, and cleans up discarded media", async () => {
+    const t = createTestEnv();
+    const { userId, appId } = await seedApp(t);
+
+    // Connect Apple store
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "apple",
+      identifier: "dev.disposabl.orbitweather",
+      status: "connected",
+      externalId: "673999",
+      snapshotJson: JSON.stringify({
+        fetchedAt: Date.now(),
+        apiVersion: "4.6.1",
+        app: { id: "673999", name: "Orbit", bundleId: "dev.disposabl.orbitweather", sku: "O", primaryLocale: "en-US" },
+        appInfos: [],
+        versions: [{ id: "v1", platform: "IOS", versionString: "1.0", state: "READY_FOR_DISTRIBUTION", isEditable: false, isLive: true, localizations: [] }],
+        media: [],
+        builds: [],
+        reviewSubmissions: [],
+        monetizationSummary: { inAppPurchaseCount: 0, subscriptionGroupCount: 0, retentionMessageCount: 0, appEventCount: 0, customProductPageCount: 0 },
+      }),
+      source: "apple_api",
+    });
+
+    // Stage + dry-run + manually put draft in pushing with attemptId "att-new"
+    const staged = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "apple",
+      changes: [{ field: "versionLocalization.promotionalText", after: "New promo", locale: "en-US" }],
+    });
+    await t.mutation(internal.publish.internal.recordDryRunInternal, {
+      draftId: staged.draftId,
+      dryRun: {
+        revision: staged.revision,
+        ok: true,
+        checkedAt: Date.now(),
+        remoteValidated: false,
+        rateLimitOk: true,
+        cooldownRemainingMs: 0,
+        issues: [],
+      },
+      source: "cli",
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", staged.draftId, {
+        state: {
+          kind: "pushing",
+          revision: staged.revision,
+          attemptId: "att-new",
+          startedAt: Date.now(),
+          deadlineAt: Date.now() + 60_000,
+          submitForReview: false,
+        },
+      });
+    });
+
+    // 1. Second submit while pushing is rejected (409)
+    await expect(
+      t.mutation(internal.publish.internal.submit, { userId, appId, store: "apple" }),
+    ).rejects.toThrow("already in progress");
+
+    // 2. Stale attemptId cannot complete or fail the current push
+    await t.mutation(internal.publish.internal.recordPushOutcomeInternal, {
+      draftId: staged.draftId,
+      attemptId: "att-stale-old",
+      ok: false,
+      summary: "Stale timeout",
+      error: "Old attempt failed",
+      source: "apple_api",
+    });
+    const stillPushing = await t.run((ctx) => ctx.db.get("publishDrafts", staged.draftId));
+    expect(stillPushing?.state.kind).toBe("pushing");
+
+    // 3. Matching attemptId transitions draft to `pushed` with linked `submitted` submission
+    await t.mutation(internal.publish.internal.recordPushOutcomeInternal, {
+      draftId: staged.draftId,
+      attemptId: "att-new",
+      ok: true,
+      summary: "Applied 1 change",
+      submission: {
+        targetKey: "apple:version:v2",
+        subjectType: "listing_update",
+        label: "App Store listing update",
+        status: "submitted",
+      },
+      source: "apple_api",
+    });
+
+    // 4. While submission is still `submitted`, `publish.get` keeps the pushed draft visible for `!` diffs
+    const duringReview = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(duringReview.drafts.apple?.state.kind).toBe("pushed");
+
+    // Once submission goes `live`, pushed draft clears from active preview
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "apple",
+      targetKey: "apple:version:v2",
+      status: "live",
+      title: "Live",
+      source: "apple_webhook",
+    });
+    const afterLive = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterLive.drafts.apple).toBeNull();
   });
 
   test("enforces strict write access on publish.get, rejects unverified mediaStorageId, blocks cross-app comment refs, and guards deleted apps", async () => {

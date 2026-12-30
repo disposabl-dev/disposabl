@@ -814,7 +814,7 @@ invalidate prior dry-run results until
 re-validated.
   end note
   state "pushing" as pushing
-  pushing : revision, startedAt, deadlineAt, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?
+  pushing : revision, attemptId, startedAt, deadlineAt, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?
   note right of pushing
 Actively applying staged changes via the
 store API; times out cleanly if stalled.

@@ -15,6 +15,26 @@ export type ParsedStoreEmail = {
   isVerificationOrTest?: boolean;
 };
 
+export function extractSenderEmail(from: string): string | null {
+  const bracketed = from.match(/<([^>\s]+)>/)?.[1];
+  const candidate = (bracketed ?? from.trim()).toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate) ? candidate : null;
+}
+
+/**
+ * Verify that the email `From` address actually belongs to an official Apple or Google domain
+ * before permitting automated submission state transitions (prevents spoofed status changes).
+ */
+export function isTrustedStoreEmailSender(store: StoreKind, from: string): boolean {
+  const addr = extractSenderEmail(from);
+  if (!addr) return false;
+  const domain = addr.split("@")[1] ?? "";
+  if (store === "apple") {
+    return domain === "apple.com" || domain.endsWith(".apple.com");
+  }
+  return domain === "google.com" || domain.endsWith(".google.com");
+}
+
 export function extractNotificationToken(recipients: string[]): string | null {
   for (const raw of recipients) {
     const email = raw.match(/<([^>]+)>/)?.[1] ?? raw.trim();

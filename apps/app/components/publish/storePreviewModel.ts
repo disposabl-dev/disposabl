@@ -1,6 +1,10 @@
 import type { AppleFullSnapshot } from '@disposabl/store-clients/apple'
 import type { PlayFullSnapshot } from '@disposabl/store-clients/play'
-import { classifyChangePolicy, type ChangePolicy, type StoreKind } from '@disposabl/store-clients/policies'
+import {
+  classifyChangePolicy,
+  type ChangePolicy,
+  type StoreKind,
+} from '@disposabl/store-clients/policies'
 import type { PublishOverview } from '../../../../packages/backend/convex/publish/shared'
 
 export interface PendingFieldDetail {
@@ -10,7 +14,7 @@ export interface PendingFieldDetail {
   after?: string
   policy: ChangePolicy
   policyReason: string
-  draftStatus: 'draft' | 'dry_run_passed' | 'pushing' | 'failed'
+  draftStatus: 'draft' | 'dry_run_passed' | 'pushing' | 'submitted' | 'failed'
   revision?: number
   mediaFileName?: string
 }
@@ -25,6 +29,8 @@ export interface PreviewField {
 export interface PreviewMediaItem {
   id: string
   url: string
+  posterUrl?: string
+  mediaType?: 'image' | 'video'
   slotType: string
   locale: string
   kind: 'screenshot' | 'preview' | 'icon' | 'featureGraphic' | 'banner'
@@ -40,7 +46,7 @@ export interface ResolvedStorePreview {
   isConnected: boolean
   isLive: boolean
   hasDraft: boolean
-  draftStatus: 'none' | 'draft' | 'dry_run_passed' | 'pushing' | 'failed'
+  draftStatus: 'none' | 'draft' | 'dry_run_passed' | 'pushing' | 'submitted' | 'failed'
   draftError?: string
   stagedCount: number
   syncError?: string
@@ -50,6 +56,8 @@ export interface ResolvedStorePreview {
   locale: string
   locales: string[]
   iconUrl: string | null
+  iconPending?: PendingFieldDetail
+  iconDeleted?: boolean
   // Common product-page fields
   name: PreviewField
   subtitleOrShort: PreviewField
@@ -86,7 +94,13 @@ export interface ResolvedStorePreview {
   platforms: string[]
   media: PreviewMediaItem[]
   featureGraphic?: PreviewMediaItem
-  builds: Array<{ id: string; version: string; appVersion?: string; state?: string; platform?: string }>
+  builds: Array<{
+    id: string
+    version: string
+    appVersion?: string
+    state?: string
+    platform?: string
+  }>
   tracks: Array<{
     track: string
     status?: string
@@ -153,17 +167,18 @@ export function buildStorePreviewModel(
     ? 'none'
     : draft.state.kind === 'pushing'
       ? 'pushing'
-      : draft.state.kind === 'failed'
-        ? 'failed'
-        : draft.state.kind === 'draft' &&
-            draft.state.dryRun?.ok &&
-            draft.state.dryRun.revision === draft.state.revision
-          ? 'dry_run_passed'
-          : 'draft'
+      : draft.state.kind === 'pushed'
+        ? 'submitted'
+        : draft.state.kind === 'failed'
+          ? 'failed'
+          : draft.state.kind === 'draft' &&
+              draft.state.dryRun?.ok &&
+              draft.state.dryRun.revision === draft.state.revision
+            ? 'dry_run_passed'
+            : 'draft'
 
   const draftError = draft?.state.kind === 'failed' ? draft.state.error : undefined
-  const draftRevision =
-    draft && 'revision' in draft.state ? draft.state.revision : undefined
+  const draftRevision = draft && 'revision' in draft.state ? draft.state.revision : undefined
 
   const changes = draft?.changes ?? []
   const appleSnap = store === 'apple' ? safeParse<AppleFullSnapshot>(snapshotJson) : null
@@ -189,12 +204,17 @@ export function buildStorePreviewModel(
   if (localeSet.size === 0) localeSet.add('en-US')
   const locales = [...localeSet]
   const locale =
-    requestedLocale && locales.includes(requestedLocale) ? requestedLocale : locales[0] ?? 'en-US'
+    requestedLocale && locales.includes(requestedLocale) ? requestedLocale : (locales[0] ?? 'en-US')
 
   // Determine live state on this store
   const appleLiveVer = appleSnap?.versions.find((v) => v.isLive)
   const appleEditVer = appleSnap?.versions.find((v) => v.isEditable)
-  const appleActiveVer = appleEditVer ?? appleLiveVer ?? appleSnap?.versions[0]
+  // Always use the live version as baseline when live so unreleased editable-version changes
+  // are surfaced with `!` pending diffs rather than appearing already live.
+  const appleBaselineVer = appleLiveVer ?? appleEditVer ?? appleSnap?.versions[0]
+  const hasRemoteAppleDraftDiff = Boolean(
+    appleLiveVer && appleEditVer && appleEditVer.id !== appleLiveVer.id,
+  )
   const playLiveTrack = playSnap?.tracks.find(
     (t) =>
       t.track === 'production' &&
@@ -212,60 +232,134 @@ export function buildStorePreviewModel(
   const findChange = (field: string, localized: boolean) =>
     changes.find(
       (c) =>
-        c.op === 'set' &&
-        c.field === field &&
-        (!localized || !c.locale || c.locale === locale),
+        c.op === 'set' && c.field === field && (!localized || !c.locale || c.locale === locale),
     )
 
-  const makeField = (field: string, liveValue: string | undefined, localized: boolean, fallback = ''): PreviewField => {
+  const makeField = (
+    field: string,
+    liveValue: string | undefined,
+    localized: boolean,
+    fallback = '',
+    remoteDraftValue?: string,
+  ): PreviewField => {
     const ch = findChange(field, localized)
-    if (!ch) {
-      return { field, value: liveValue ?? fallback, liveValue }
-    }
-    const { policy, reason } = classifyChangePolicy({
-      store,
-      fieldKey: field,
-      appleHasEditableVersion: Boolean(appleEditVer),
-      appleVersionState: appleEditVer?.state,
-      playManagedPublishing: overview.appLinks.play?.managedPublishingDetected,
-    })
-    return {
-      field,
-      value: ch.after ?? liveValue ?? fallback,
-      liveValue,
-      pending: {
+    if (ch) {
+      const { policy, reason } = classifyChangePolicy({
+        store,
+        fieldKey: field,
+        appleHasEditableVersion: Boolean(appleEditVer),
+        appleVersionState: appleEditVer?.state,
+        playManagedPublishing: overview.appLinks.play?.managedPublishingDetected,
+      })
+      return {
         field,
-        op: ch.op,
-        before: ch.before ?? liveValue,
-        after: ch.after,
-        policy,
-        policyReason: reason,
-        draftStatus: draftStatus === 'none' ? 'draft' : draftStatus,
-        revision: draftRevision,
-      },
+        value: ch.after ?? liveValue ?? fallback,
+        liveValue,
+        pending: {
+          field,
+          op: ch.op,
+          before: ch.before ?? liveValue,
+          after: ch.after,
+          policy,
+          policyReason: reason,
+          draftStatus: draftStatus === 'none' ? 'draft' : draftStatus,
+          revision: draftRevision,
+        },
+      }
     }
+    if (
+      hasRemoteAppleDraftDiff &&
+      remoteDraftValue !== undefined &&
+      remoteDraftValue !== (liveValue ?? '')
+    ) {
+      const { policy } = classifyChangePolicy({
+        store,
+        fieldKey: field,
+        appleHasEditableVersion: true,
+        appleVersionState: appleEditVer?.state,
+      })
+      return {
+        field,
+        value: remoteDraftValue,
+        liveValue,
+        pending: {
+          field,
+          op: 'set',
+          before: liveValue ?? '',
+          after: remoteDraftValue,
+          policy,
+          policyReason: `Staged in App Store Connect version ${appleEditVer?.versionString ?? ''} (${appleEditVer?.state ?? 'draft'}) — not yet live.`,
+          draftStatus: 'draft',
+        },
+      }
+    }
+    return { field, value: liveValue ?? fallback, liveValue }
   }
 
-  // Build media list merging live snapshot media + staged media changes
+  // Build media list merging live snapshot media + remote editable media diff + staged media changes
   const media: PreviewMediaItem[] = []
   let featureGraphic: PreviewMediaItem | undefined
+  let playIconItem: PreviewMediaItem | undefined
   let stagedIconUrl: string | undefined
+  let iconPending: PendingFieldDetail | undefined
+  let iconDeleted = false
 
   if (appleSnap) {
-    for (const m of appleSnap.media) {
-      if (m.locale !== locale) continue
-      const url = m.kind === 'preview' ? (m.previewImageUrl ?? m.sourceUrl) : m.sourceUrl
-      if (!url) continue
-      media.push({
+    const localeMedia = appleSnap.media.filter((m) => m.locale === locale)
+    const baselineMedia = appleLiveVer
+      ? localeMedia.filter((m) => !m.versionId || m.versionId === appleLiveVer.id)
+      : localeMedia
+    const baselineIds = new Set(baselineMedia.map((m) => m.id))
+
+    const toAppleMediaItem = (
+      m: AppleFullSnapshot['media'][number],
+      pending?: PendingFieldDetail,
+    ): PreviewMediaItem | null => {
+      const isVideo = m.kind === 'preview'
+      const url = isVideo ? (m.sourceUrl ?? m.previewImageUrl) : m.sourceUrl
+      if (!url) return null
+      return {
         id: m.id,
         url,
+        ...(isVideo && m.previewImageUrl ? { posterUrl: m.previewImageUrl } : {}),
+        mediaType: isVideo ? 'video' : 'image',
         slotType: m.displayType,
         locale: m.locale,
         kind: m.kind,
         fileName: m.fileName,
         width: m.width,
         height: m.height,
-      })
+        ...(pending ? { pending } : {}),
+      }
+    }
+
+    for (const m of baselineMedia) {
+      const item = toAppleMediaItem(m)
+      if (item) media.push(item)
+    }
+
+    if (hasRemoteAppleDraftDiff && appleEditVer) {
+      const editMedia = localeMedia.filter(
+        (m) => m.versionId === appleEditVer.id && !baselineIds.has(m.id),
+      )
+      for (const m of editMedia) {
+        const { policy } = classifyChangePolicy({
+          store: 'apple',
+          fieldKey: m.kind === 'preview' ? 'media.preview' : 'media.screenshot',
+          appleHasEditableVersion: true,
+          appleVersionState: appleEditVer.state,
+        })
+        const item = toAppleMediaItem(m, {
+          field: m.kind === 'preview' ? 'media.preview' : 'media.screenshot',
+          op: 'upload',
+          policy,
+          policyReason: `Staged in App Store Connect version ${appleEditVer.versionString} — not yet live.`,
+          draftStatus: 'draft',
+          mediaFileName: m.fileName,
+          after: m.fileName,
+        })
+        if (item) media.push(item)
+      }
     }
   } else if (playSnap) {
     for (const m of playSnap.media) {
@@ -273,6 +367,7 @@ export function buildStorePreviewModel(
       const item: PreviewMediaItem = {
         id: m.id,
         url: m.url,
+        mediaType: 'image',
         slotType: m.imageType,
         locale: m.locale,
         kind:
@@ -286,12 +381,14 @@ export function buildStorePreviewModel(
         fileName: `${m.imageType}-${m.position + 1}.png`,
       }
       if (m.imageType === 'featureGraphic') featureGraphic = item
-      else if (m.imageType === 'icon') stagedIconUrl = m.url
-      else media.push(item)
+      else if (m.imageType === 'icon') {
+        playIconItem = item
+        stagedIconUrl = m.url
+      } else media.push(item)
     }
   }
 
-  // Apply staged media operations
+  // Apply staged media operations (including icons and feature graphics)
   for (let i = 0; i < changes.length; i++) {
     const c = changes[i]!
     if (c.op === 'set') continue
@@ -313,21 +410,45 @@ export function buildStorePreviewModel(
       mediaFileName: c.mediaFileName,
       after: c.mediaFileName ?? c.slotType,
     }
-    if (c.op === 'delete' && c.externalMediaId) {
-      const hit = media.find((m) => m.id === c.externalMediaId)
-      if (hit) {
-        hit.deleted = true
-        hit.pending = pendingDetail
+    if (c.op === 'delete') {
+      const isFeatureGraphic =
+        c.field === 'media.featureGraphic' ||
+        c.slotType === 'featureGraphic' ||
+        Boolean(c.externalMediaId && featureGraphic?.id === c.externalMediaId)
+      const isIcon =
+        c.field === 'media.icon' ||
+        c.slotType === 'icon' ||
+        Boolean(c.externalMediaId && playIconItem?.id === c.externalMediaId)
+      if (isFeatureGraphic && featureGraphic) {
+        featureGraphic = { ...featureGraphic, deleted: true, pending: pendingDetail }
+        continue
+      }
+      if (isIcon) {
+        iconDeleted = true
+        iconPending = pendingDetail
+        continue
+      }
+      if (c.externalMediaId) {
+        const hit = media.find((m) => m.id === c.externalMediaId)
+        if (hit) {
+          hit.deleted = true
+          hit.pending = pendingDetail
+        }
       }
       continue
     }
     const url = c.mediaStorageId ? overview.mediaUrls[c.mediaStorageId] : undefined
     if (!url) continue
-    const slotType =
-      c.slotType ?? (store === 'apple' ? 'APP_IPHONE_67' : 'phoneScreenshots')
+    const slotType = c.slotType ?? (store === 'apple' ? 'APP_IPHONE_67' : 'phoneScreenshots')
+    const fileName = c.mediaFileName ?? `${slotType}.png`
+    const isVideo =
+      c.field === 'media.preview' ||
+      Boolean(c.mediaMimeType?.startsWith('video/')) ||
+      /\.(mp4|mov|m4v)$/i.test(fileName)
     const stagedItem: PreviewMediaItem = {
       id: `staged-${i}-${c.mediaStorageId ?? slotType}`,
       url,
+      mediaType: isVideo ? 'video' : 'image',
       slotType,
       locale: c.locale ?? locale,
       kind:
@@ -337,15 +458,18 @@ export function buildStorePreviewModel(
             ? 'featureGraphic'
             : slotType === 'tvBanner'
               ? 'banner'
-              : c.field === 'media.preview'
+              : isVideo
                 ? 'preview'
                 : 'screenshot',
-      fileName: c.mediaFileName ?? `${slotType}.png`,
+      fileName,
       pending: pendingDetail,
     }
     if (slotType === 'featureGraphic') featureGraphic = stagedItem
-    else if (slotType === 'icon') stagedIconUrl = url
-    else if (c.op === 'replace' && c.externalMediaId) {
+    else if (slotType === 'icon' || c.field === 'media.icon') {
+      stagedIconUrl = url
+      iconPending = pendingDetail
+      iconDeleted = false
+    } else if (c.op === 'replace' && c.externalMediaId) {
       const idx = media.findIndex((m) => m.id === c.externalMediaId)
       if (idx >= 0) media[idx] = stagedItem
       else media.push(stagedItem)
@@ -357,39 +481,124 @@ export function buildStorePreviewModel(
   if (store === 'apple') {
     const appInfo = appleSnap?.appInfos[0]
     const infoLoc = appInfo?.localizations.find((l) => l.locale === locale)
-    const verLoc = appleActiveVer?.localizations.find((l) => l.locale === locale)
-    const rd = appleActiveVer?.reviewDetail
+    const liveVerLoc = appleBaselineVer?.localizations.find((l) => l.locale === locale)
+    const editVerLoc = hasRemoteAppleDraftDiff
+      ? appleEditVer?.localizations.find((l) => l.locale === locale)
+      : undefined
+    const liveRd = appleBaselineVer?.reviewDetail
+    const editRd = hasRemoteAppleDraftDiff ? appleEditVer?.reviewDetail : undefined
 
     const fields = {
-      name: makeField('appInfoLocalization.name', infoLoc?.name ?? appleSnap?.app.name, true, overview.app.name),
+      name: makeField(
+        'appInfoLocalization.name',
+        infoLoc?.name ?? appleSnap?.app.name,
+        true,
+        overview.app.name,
+      ),
       subtitleOrShort: makeField('appInfoLocalization.subtitle', infoLoc?.subtitle, true, ''),
-      promotionalText: makeField('versionLocalization.promotionalText', verLoc?.promotionalText, true, ''),
-      description: makeField('versionLocalization.description', verLoc?.description, true, ''),
-      keywords: makeField('versionLocalization.keywords', verLoc?.keywords, true, ''),
-      whatsNew: makeField('versionLocalization.whatsNew', verLoc?.whatsNew, true, ''),
-      copyright: makeField('version.copyright', appleActiveVer?.copyright, false, ''),
+      promotionalText: makeField(
+        'versionLocalization.promotionalText',
+        liveVerLoc?.promotionalText,
+        true,
+        '',
+        editVerLoc?.promotionalText,
+      ),
+      description: makeField(
+        'versionLocalization.description',
+        liveVerLoc?.description,
+        true,
+        '',
+        editVerLoc?.description,
+      ),
+      keywords: makeField(
+        'versionLocalization.keywords',
+        liveVerLoc?.keywords,
+        true,
+        '',
+        editVerLoc?.keywords,
+      ),
+      whatsNew: makeField(
+        'versionLocalization.whatsNew',
+        liveVerLoc?.whatsNew,
+        true,
+        '',
+        editVerLoc?.whatsNew,
+      ),
+      copyright: makeField(
+        'version.copyright',
+        appleBaselineVer?.copyright,
+        false,
+        '',
+        hasRemoteAppleDraftDiff ? appleEditVer?.copyright : undefined,
+      ),
       primaryCategory: makeField('appInfo.primaryCategory', appInfo?.primaryCategoryId, false, ''),
-      secondaryCategory: makeField('appInfo.secondaryCategory', appInfo?.secondaryCategoryId, false, ''),
-      releaseType: makeField('version.releaseType', appleActiveVer?.releaseType, false, ''),
-      phasedRelease: makeField('phasedRelease.state', appleActiveVer?.phasedRelease?.phasedReleaseState, false, ''),
-      contentRights: makeField('app.contentRightsDeclaration', appleSnap?.app.contentRightsDeclaration, false, ''),
-      supportUrl: makeField('versionLocalization.supportUrl', verLoc?.supportUrl, true, overview.app.siteUrl ?? ''),
-      marketingUrl: makeField('versionLocalization.marketingUrl', verLoc?.marketingUrl, true, overview.app.siteUrl ?? ''),
+      secondaryCategory: makeField(
+        'appInfo.secondaryCategory',
+        appInfo?.secondaryCategoryId,
+        false,
+        '',
+      ),
+      releaseType: makeField(
+        'version.releaseType',
+        appleBaselineVer?.releaseType,
+        false,
+        '',
+        hasRemoteAppleDraftDiff ? appleEditVer?.releaseType : undefined,
+      ),
+      phasedRelease: makeField(
+        'phasedRelease.state',
+        appleBaselineVer?.phasedRelease?.phasedReleaseState,
+        false,
+        '',
+        hasRemoteAppleDraftDiff ? appleEditVer?.phasedRelease?.phasedReleaseState : undefined,
+      ),
+      contentRights: makeField(
+        'app.contentRightsDeclaration',
+        appleSnap?.app.contentRightsDeclaration,
+        false,
+        '',
+      ),
+      supportUrl: makeField(
+        'versionLocalization.supportUrl',
+        liveVerLoc?.supportUrl,
+        true,
+        overview.app.siteUrl ?? '',
+        editVerLoc?.supportUrl,
+      ),
+      marketingUrl: makeField(
+        'versionLocalization.marketingUrl',
+        liveVerLoc?.marketingUrl,
+        true,
+        overview.app.siteUrl ?? '',
+        editVerLoc?.marketingUrl,
+      ),
       privacyPolicyUrl: makeField(
         'appInfoLocalization.privacyPolicyUrl',
         infoLoc?.privacyPolicyUrl,
         true,
         overview.app.siteUrl ? `${overview.app.siteUrl.replace(/\/+$/, '')}/privacy` : '',
       ),
-      privacyChoicesUrl: makeField('appInfoLocalization.privacyChoicesUrl', infoLoc?.privacyChoicesUrl, true, ''),
-      accessibilityUrl: makeField('app.accessibilityUrl', appleSnap?.app.accessibilityUrl, false, ''),
-      reviewNotes: makeField('reviewDetail.notes', rd?.notes, false, ''),
+      privacyChoicesUrl: makeField(
+        'appInfoLocalization.privacyChoicesUrl',
+        infoLoc?.privacyChoicesUrl,
+        true,
+        '',
+      ),
+      accessibilityUrl: makeField(
+        'app.accessibilityUrl',
+        appleSnap?.app.accessibilityUrl,
+        false,
+        '',
+      ),
+      reviewNotes: makeField('reviewDetail.notes', liveRd?.notes, false, '', editRd?.notes),
     }
 
     const pendingFieldCount =
       Object.values(fields).filter((f) => Boolean(f.pending)).length +
-      media.filter((m) => Boolean(m.pending)).length
+      media.filter((m) => Boolean(m.pending)).length +
+      (iconPending ? 1 : 0)
 
+    const rd = editRd ?? liveRd
     const reviewContact = rd
       ? [
           [rd.contactFirstName, rd.contactLastName].filter(Boolean).join(' '),
@@ -415,13 +624,15 @@ export function buildStorePreviewModel(
       locale,
       locales,
       iconUrl: stagedIconUrl ?? appleSnap?.app.iconUrl ?? overview.app.iconUrl,
+      ...(iconPending ? { iconPending } : {}),
+      ...(iconDeleted ? { iconDeleted } : {}),
       ...fields,
       reviewContact: reviewContact || undefined,
       demoAccountRequired: rd?.demoAccountRequired,
       ageRating: appInfo?.appStoreAgeRating,
       liveVersion: appleLiveVer?.versionString,
       editableVersion: appleEditVer?.versionString,
-      editableVersionState: appleActiveVer?.state,
+      editableVersionState: (appleEditVer ?? appleBaselineVer)?.state,
       platforms: appleSnap?.versions.length
         ? Array.from(new Set(appleSnap.versions.map((v) => v.platform)))
         : overview.app.platforms.includes('macos')
@@ -456,8 +667,7 @@ export function buildStorePreviewModel(
 
   // Google Play model
   const listing = playSnap?.listings.find((l) => l.language === locale)
-  const prodTrack =
-    playSnap?.tracks.find((t) => t.track === 'production') ?? playSnap?.tracks[0]
+  const prodTrack = playSnap?.tracks.find((t) => t.track === 'production') ?? playSnap?.tracks[0]
   const prodNote = prodTrack?.releases[0]?.releaseNotes.find((n) => n.language === locale)?.text
 
   const fields = {
@@ -474,13 +684,19 @@ export function buildStorePreviewModel(
       overview.app.siteUrl ?? '',
     ),
     contactPhone: makeField('details.contactPhone', playSnap?.details.contactPhone, false, ''),
-    defaultLanguage: makeField('details.defaultLanguage', playSnap?.details.defaultLanguage, false, 'en-US'),
+    defaultLanguage: makeField(
+      'details.defaultLanguage',
+      playSnap?.details.defaultLanguage,
+      false,
+      'en-US',
+    ),
   }
 
   const pendingFieldCount =
     Object.values(fields).filter((f) => Boolean(f.pending)).length +
     media.filter((m) => Boolean(m.pending)).length +
-    (featureGraphic?.pending ? 1 : 0)
+    (featureGraphic?.pending ? 1 : 0) +
+    (iconPending ? 1 : 0)
 
   return {
     store,
@@ -497,6 +713,8 @@ export function buildStorePreviewModel(
     locale,
     locales,
     iconUrl: stagedIconUrl ?? overview.app.iconUrl,
+    ...(iconPending ? { iconPending } : {}),
+    ...(iconDeleted ? { iconDeleted } : {}),
     ...fields,
     platforms: ['ANDROID'],
     media,

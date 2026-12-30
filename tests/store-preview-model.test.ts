@@ -186,4 +186,110 @@ describe("storePreviewModel", () => {
     expect(model.promotionalText?.pending?.draftStatus).toBe("dry_run_passed");
     expect(model.pendingFieldCount).toBe(1);
   });
+
+  test("diffs Apple editable next version against live version baseline and surfaces pending Play icon/feature-graphic ops", () => {
+    const dualVersionSnap = JSON.stringify({
+      fetchedAt: Date.now(),
+      apiVersion: "4.6.1",
+      app: { id: "673999", name: "Orbit", bundleId: "dev.disposabl.orbit", sku: "O", primaryLocale: "en-US" },
+      appInfos: [{ id: "ai1", localizations: [{ id: "ail1", locale: "en-US", name: "Orbit" }] }],
+      versions: [
+        {
+          id: "v-edit",
+          platform: "IOS",
+          versionString: "1.3.0",
+          state: "PREPARE_FOR_SUBMISSION",
+          isEditable: true,
+          isLive: false,
+          localizations: [{ id: "vl-edit", locale: "en-US", description: "Unreleased 1.3 copy", whatsNew: "New widgets" }],
+        },
+        {
+          id: "v-live",
+          platform: "IOS",
+          versionString: "1.2.0",
+          state: "READY_FOR_DISTRIBUTION",
+          isEditable: false,
+          isLive: true,
+          localizations: [{ id: "vl-live", locale: "en-US", description: "Live 1.2 copy", whatsNew: "Bug fixes" }],
+        },
+      ],
+      media: [
+        { id: "m-live", setId: "s1", kind: "screenshot", displayType: "APP_IPHONE_67", locale: "en-US", fileName: "live.png", position: 0, sourceUrl: "https://cdn/live.png", versionId: "v-live" },
+        { id: "m-edit", setId: "s2", kind: "screenshot", displayType: "APP_IPHONE_67", locale: "en-US", fileName: "edit.png", position: 0, sourceUrl: "https://cdn/edit.png", versionId: "v-edit" },
+      ],
+      builds: [],
+      reviewSubmissions: [],
+      monetizationSummary: { inAppPurchaseCount: 0, subscriptionGroupCount: 0, retentionMessageCount: 0, appEventCount: 0, customProductPageCount: 0 },
+    });
+
+    const appleModel = buildStorePreviewModel(
+      baseOverview({
+        stores: {
+          apple: {
+            _id: "ps_1" as never,
+            store: "apple",
+            state: { kind: "connected", identifier: "dev.disposabl.orbit", externalId: "673999", snapshotJson: dualVersionSnap, syncedAt: Date.now() },
+            updatedAt: Date.now(),
+          },
+          play: null,
+        },
+      }),
+      "apple",
+    );
+    expect(appleModel.isLive).toBe(true);
+    expect(appleModel.description.liveValue).toBe("Live 1.2 copy");
+    expect(appleModel.description.value).toBe("Unreleased 1.3 copy");
+    expect(appleModel.description.pending?.before).toBe("Live 1.2 copy");
+    expect(appleModel.media.find((m) => m.id === "m-live")?.pending).toBeUndefined();
+    expect(appleModel.media.find((m) => m.id === "m-edit")?.pending).toBeTruthy();
+
+    // Play icon replacement + featureGraphic deletion both surface pending details
+    const playSnap = JSON.stringify({
+      fetchedAt: Date.now(),
+      packageName: "dev.disposabl.orbit",
+      details: { defaultLanguage: "en-US" },
+      listings: [{ language: "en-US", title: "Orbit", shortDescription: "Short", fullDescription: "Full" }],
+      media: [
+        { id: "fg-1", imageType: "featureGraphic", locale: "en-US", url: "https://cdn/fg.png", position: 0 },
+        { id: "ic-1", imageType: "icon", locale: "en-US", url: "https://cdn/ic.png", position: 0 },
+      ],
+      tracks: [{ track: "production", releases: [{ status: "completed", versionCodes: ["10"], releaseNotes: [] }] }],
+      bundles: [],
+      monetizationSummary: { subscriptionCount: 0, inAppProductCount: 0 },
+      servingReleases: [],
+    });
+    const playModel = buildStorePreviewModel(
+      baseOverview({
+        stores: {
+          apple: null,
+          play: {
+            _id: "ps_2" as never,
+            store: "play",
+            state: { kind: "connected", identifier: "dev.disposabl.orbit", externalId: "dev.disposabl.orbit", snapshotJson: playSnap, syncedAt: Date.now() },
+            updatedAt: Date.now(),
+          },
+        },
+        drafts: {
+          apple: null,
+          play: {
+            _id: "pd_2" as never,
+            store: "play",
+            changes: [
+              { resource: "media", field: "media.icon", op: "replace", locale: "en-US", slotType: "icon", mediaStorageId: "st_icon" as never, mediaFileName: "new-icon.png" },
+              { resource: "media", field: "media.featureGraphic", op: "delete", locale: "en-US", slotType: "featureGraphic", externalMediaId: "fg-1" },
+            ],
+            state: { kind: "pushed", revision: 2, pushedAt: Date.now(), summary: "Pushed" },
+            updatedAt: Date.now(),
+          },
+        },
+        mediaUrls: { st_icon: "https://cdn/new-icon.png" },
+      }),
+      "play",
+    );
+    expect(playModel.iconUrl).toBe("https://cdn/new-icon.png");
+    expect(playModel.iconPending?.draftStatus).toBe("submitted");
+    expect(playModel.featureGraphic?.deleted).toBe(true);
+    expect(playModel.featureGraphic?.pending?.op).toBe("delete");
+    expect(playModel.pendingFieldCount).toBe(2);
+  });
 });

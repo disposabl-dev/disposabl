@@ -5,6 +5,7 @@ import {
   applyAppleChanges,
   assertAppleOk,
   fetchFullAppleAppSnapshot,
+  performAppleStoreAction,
   validateAppleCredentials,
 } from "./index";
 
@@ -472,5 +473,49 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
     const deleteIdx = ops.indexOf("DELETE /v1/appScreenshots/ss-old");
     expect(commitIdx).toBeGreaterThan(-1);
     expect(deleteIdx).toBeGreaterThan(commitIdx);
+  });
+
+  test("performAppleStoreAction rejects cross-app versionId and reviewSubmissionId before mutating", async () => {
+    const mutated: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (req.method !== "GET") mutated.push(`${req.method} ${url.pathname}`);
+      if (url.pathname === "/v1/appStoreVersions/ver-other") {
+        return jsonResponse({
+          data: {
+            type: "appStoreVersions",
+            id: "ver-other",
+            relationships: { app: { data: { type: "apps", id: "9999999999" } } },
+          },
+        });
+      }
+      if (url.pathname === "/v1/reviewSubmissions/sub-other") {
+        return jsonResponse({
+          data: {
+            type: "reviewSubmissions",
+            id: "sub-other",
+            relationships: { app: { data: { type: "apps", id: "9999999999" } } },
+          },
+        });
+      }
+      return jsonResponse({ data: [] });
+    }) as typeof fetch;
+
+    await expect(
+      performAppleStoreAction(TEST_CREDS, "6740000001", {
+        type: "release_now",
+        versionId: "ver-other",
+      }),
+    ).rejects.toThrow("does not belong to linked Apple app");
+
+    await expect(
+      performAppleStoreAction(TEST_CREDS, "6740000001", {
+        type: "cancel_submission",
+        reviewSubmissionId: "sub-other",
+      }),
+    ).rejects.toThrow("does not belong to linked Apple app");
+
+    expect(mutated).toEqual([]);
   });
 });

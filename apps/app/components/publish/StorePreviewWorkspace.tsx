@@ -49,6 +49,7 @@ import { useWorkspace } from '../shell/WorkspaceContext'
 import { Segmented } from '../ui/segmented'
 import { NoIndexHead } from './NoIndexHead'
 import { PendingBadge } from './PendingBadge'
+import { PreviewVideoTile } from './PreviewVideoTile'
 import {
   buildStorePreviewModel,
   type PreviewField,
@@ -232,6 +233,19 @@ function MediaCarousel({
   }
 
   const pendingItems = isLive ? items.filter((m) => Boolean(m.pending)) : []
+  const viewerItems: Array<{ id: string; url: string; alt: string }> = []
+  const viewerIndexById = new Map<string, number>()
+  for (const m of items) {
+    const imgSrc = m.mediaType === 'video' ? m.posterUrl : m.url
+    if (imgSrc) {
+      viewerIndexById.set(m.id, viewerItems.length)
+      viewerItems.push({
+        id: m.id,
+        url: imgSrc,
+        alt: `${SLOT_LABELS[m.slotType] ?? m.slotType} — ${m.fileName}`,
+      })
+    }
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -257,7 +271,9 @@ function MediaCarousel({
                 )}
               >
                 <span>{SLOT_LABELS[slot] ?? formatEnumLabel(slot)}</span>
-                <span className="font-mono text-[11px] tabular-nums text-ds-ink-muted">{count}</span>
+                <span className="font-mono text-[11px] tabular-nums text-ds-ink-muted">
+                  {count}
+                </span>
                 {hasPending ? (
                   <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[light-dark(rgba(245,158,11,0.2),rgba(251,191,36,0.24))] text-[10px] font-bold text-[light-dark(#92400e,#fde68a)]">
                     !
@@ -286,37 +302,46 @@ function MediaCarousel({
         </div>
       ) : null}
 
-      <MediaViewer
-        items={items.map((m) => ({
-          id: m.id,
-          url: m.url,
-          alt: `${SLOT_LABELS[m.slotType] ?? m.slotType} — ${m.fileName}`,
-        }))}
-      >
+      <MediaViewer items={viewerItems}>
         <div className="flex min-w-0 gap-3 overflow-x-auto pb-2">
-          {items.map((m, i) => {
+          {items.map((m) => {
             const isLandscape =
               m.slotType === 'APP_DESKTOP' ||
               m.slotType === 'APP_APPLE_TV' ||
               m.slotType === 'APP_APPLE_VISION_PRO' ||
               m.slotType === 'tvScreenshots' ||
               m.slotType === 'tvBanner'
+            const frameCls = cn(
+              'block overflow-hidden rounded-2xl border border-ds-border bg-ds-surface-2 p-0',
+              isLandscape ? 'h-[190px] w-[320px]' : 'h-[310px] w-[156px]',
+              m.deleted && 'opacity-45',
+            )
+            const viewerIdx = viewerIndexById.get(m.id)
+            const isVideoWithoutPoster = m.mediaType === 'video' && !m.posterUrl
             return (
               <div key={m.id} className="relative shrink-0">
-                <MediaViewer.Thumbnail
-                  index={i}
-                  className={cn(
-                    'block cursor-pointer overflow-hidden rounded-2xl border border-ds-border bg-ds-surface-2 p-0',
-                    isLandscape ? 'h-[190px] w-[320px]' : 'h-[310px] w-[156px]',
-                    m.deleted && 'opacity-45',
-                  )}
-                >
-                  <img
-                    src={m.url}
-                    alt={m.fileName}
-                    className="block h-full w-full object-cover"
-                  />
-                </MediaViewer.Thumbnail>
+                {isVideoWithoutPoster ? (
+                  <PreviewVideoTile url={m.url} fileName={m.fileName} className={frameCls} />
+                ) : viewerIdx !== undefined ? (
+                  <MediaViewer.Thumbnail
+                    index={viewerIdx}
+                    className={cn(frameCls, 'cursor-pointer')}
+                  >
+                    <img
+                      src={m.posterUrl ?? m.url}
+                      alt={m.fileName}
+                      className="block h-full w-full object-cover"
+                    />
+                  </MediaViewer.Thumbnail>
+                ) : null}
+                {m.mediaType === 'video' && m.posterUrl ? (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-2 start-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                  >
+                    Video
+                  </span>
+                ) : null}
                 {isLive && m.pending ? (
                   <span
                     aria-hidden="true"
@@ -365,7 +390,8 @@ function UnsubmittedCaution({
             This app needs to be submitted to make it live
           </div>
           <p className="mt-0.5 mb-0 text-xs leading-relaxed text-ds-ink-secondary">
-            Previewing your staged {storeName} listing below — none of this data is live on {storeName} yet.
+            Previewing your staged {storeName} listing below — none of this data is live on{' '}
+            {storeName} yet.
           </p>
         </div>
       </div>
@@ -426,7 +452,8 @@ function SubmissionGuideDialog({
         <DialogHeader>
           <DialogTitle>Submit to {isApple ? 'App Store' : 'Google Play'}</DialogTitle>
           <DialogDescription>
-            First-time store records are created once in {storeName}. After that, Disposabl manages updates, dry-runs, and review tracking via CLI and MCP.
+            First-time store records are created once in {storeName}. After that, Disposabl manages
+            updates, dry-runs, and review tracking via CLI and MCP.
           </DialogDescription>
         </DialogHeader>
 
@@ -448,7 +475,8 @@ function SubmissionGuideDialog({
               <span className="rounded bg-ds-surface px-1.5 py-0.5 font-mono text-[11px] text-ds-ink">
                 {model.identifier}
               </span>{' '}
-              in {storeName} and upload your first signed build. Copy any listing field directly from this preview page.
+              in {storeName} and upload your first signed build. Copy any listing field directly
+              from this preview page.
             </p>
           </div>
 
@@ -466,7 +494,12 @@ function SubmissionGuideDialog({
             </p>
             <div className="flex flex-wrap items-center gap-2">
               {!accountReady ? (
-                <Button size="sm" variant="default" onClick={onOpenConnections} className="min-h-11 sm:min-h-8">
+                <Button
+                  size="sm"
+                  variant="default"
+                  onClick={onOpenConnections}
+                  className="min-h-11 sm:min-h-8"
+                >
                   Open Connections
                 </Button>
               ) : (
@@ -542,8 +575,10 @@ function SubmissionsAndLogSection({
   const events = useMemo(() => {
     const storeEvents = overview.events.filter((e) => e.store === store)
     if (filter === 'all') return storeEvents
-    if (filter === 'comment') return storeEvents.filter((e) => e.kind === 'comment' || e.kind === 'email')
-    if (filter === 'edit') return storeEvents.filter((e) => e.kind === 'edit' || e.kind === 'dry_run')
+    if (filter === 'comment')
+      return storeEvents.filter((e) => e.kind === 'comment' || e.kind === 'email')
+    if (filter === 'edit')
+      return storeEvents.filter((e) => e.kind === 'edit' || e.kind === 'dry_run')
     return storeEvents.filter((e) => e.kind === 'status' || e.kind === 'error')
   }, [filter, overview.events, store])
 
@@ -554,9 +589,7 @@ function SubmissionsAndLogSection({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="m-0 text-[15px] font-semibold text-ds-ink">
-            Submissions & Review Log
-          </h3>
+          <h3 className="m-0 text-[15px] font-semibold text-ds-ink">Submissions & Review Log</h3>
           <p className="mt-0.5 mb-0 text-xs text-ds-ink-muted">
             Tracks all store submissions, webhooks, Resend review emails, and comments.
           </p>
@@ -574,7 +607,13 @@ function SubmissionsAndLogSection({
                   : 'border-ds-border bg-transparent text-ds-ink-muted hover:bg-ds-hover',
               )}
             >
-              {k === 'all' ? 'All' : k === 'comment' ? 'Comments & Emails' : k === 'edit' ? 'Edits & Dry Runs' : 'Status'}
+              {k === 'all'
+                ? 'All'
+                : k === 'comment'
+                  ? 'Comments & Emails'
+                  : k === 'edit'
+                    ? 'Edits & Dry Runs'
+                    : 'Status'}
             </button>
           ))}
         </div>
@@ -589,10 +628,7 @@ function SubmissionsAndLogSection({
               ? 1
               : PIPELINE_STEPS.indexOf(kind as (typeof PIPELINE_STEPS)[number])
             return (
-              <div
-                key={sub._id}
-                className="flex flex-col gap-2.5 rounded-xl bg-ds-surface-2 p-3.5"
-              >
+              <div key={sub._id} className="flex flex-col gap-2.5 rounded-xl bg-ds-surface-2 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="truncate text-[13.5px] font-semibold text-ds-ink">
@@ -610,7 +646,9 @@ function SubmissionsAndLogSection({
                               : 'warning'
                       }
                     >
-                      {kind === 'rolling_out' && sub.state.kind === 'rolling_out' && sub.state.rolloutPercent !== undefined
+                      {kind === 'rolling_out' &&
+                      sub.state.kind === 'rolling_out' &&
+                      sub.state.rolloutPercent !== undefined
                         ? `Rolling out (${sub.state.rolloutPercent}%)`
                         : formatEnumLabel(kind)}
                     </Badge>
@@ -748,7 +786,12 @@ function AppleStorefront({
       <section className="flex flex-col gap-4 rounded-2xl border border-ds-border bg-ds-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-start gap-4 sm:gap-5">
           <div className="shrink-0 overflow-hidden rounded-[22px] border border-ds-border shadow-ds-sm">
-            <AppGlyphTile name={model.name.value || app.name} slug={app.slug} iconUrl={model.iconUrl} size={96} />
+            <AppGlyphTile
+              name={model.name.value || app.name}
+              slug={app.slug}
+              iconUrl={model.iconUrl}
+              size={96}
+            />
           </div>
           <div className="flex min-w-[200px] flex-1 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -771,7 +814,11 @@ function AppleStorefront({
                 {model.subtitleOrShort.value || 'No subtitle staged yet'}
               </p>
               {model.isLive && model.subtitleOrShort.pending ? (
-                <PendingBadge pending={model.subtitleOrShort.pending} label="Subtitle" align="start" />
+                <PendingBadge
+                  pending={model.subtitleOrShort.pending}
+                  label="Subtitle"
+                  align="start"
+                />
               ) : null}
               {model.subtitleOrShort.value ? (
                 <CopyChip text={model.subtitleOrShort.value} label="Subtitle" />
@@ -822,7 +869,11 @@ function AppleStorefront({
                   : 'Not set'}
               </span>
               {model.isLive && model.primaryCategory?.pending ? (
-                <PendingBadge pending={model.primaryCategory.pending} label="Primary Category" align="start" />
+                <PendingBadge
+                  pending={model.primaryCategory.pending}
+                  label="Primary Category"
+                  align="start"
+                />
               ) : null}
             </div>
           </div>
@@ -941,37 +992,64 @@ function AppleStorefront({
         <InfoRow
           label="Primary Category"
           field={model.primaryCategory}
-          displayValue={model.primaryCategory?.value ? formatEnumLabel(model.primaryCategory.value) : undefined}
+          displayValue={
+            model.primaryCategory?.value ? formatEnumLabel(model.primaryCategory.value) : undefined
+          }
           isLive={model.isLive}
         />
         <InfoRow
           label="Secondary Category"
           field={model.secondaryCategory}
-          displayValue={model.secondaryCategory?.value ? formatEnumLabel(model.secondaryCategory.value) : undefined}
+          displayValue={
+            model.secondaryCategory?.value
+              ? formatEnumLabel(model.secondaryCategory.value)
+              : undefined
+          }
           isLive={model.isLive}
         />
         <InfoRow label="Copyright" field={model.copyright} isLive={model.isLive} />
         <InfoRow
           label="Release Type"
           field={model.releaseType}
-          displayValue={model.releaseType?.value ? formatEnumLabel(model.releaseType.value) : undefined}
+          displayValue={
+            model.releaseType?.value ? formatEnumLabel(model.releaseType.value) : undefined
+          }
           isLive={model.isLive}
         />
         <InfoRow
           label="Phased Release"
           field={model.phasedRelease}
-          displayValue={model.phasedRelease?.value ? formatEnumLabel(model.phasedRelease.value) : undefined}
+          displayValue={
+            model.phasedRelease?.value ? formatEnumLabel(model.phasedRelease.value) : undefined
+          }
           isLive={model.isLive}
         />
         <InfoRow label="Support URL" field={model.supportUrl} isLive={model.isLive} isUrl />
         <InfoRow label="Marketing URL" field={model.marketingUrl} isLive={model.isLive} isUrl />
-        <InfoRow label="Privacy Policy URL" field={model.privacyPolicyUrl} isLive={model.isLive} isUrl />
-        <InfoRow label="Privacy Choices URL" field={model.privacyChoicesUrl} isLive={model.isLive} isUrl />
-        <InfoRow label="Accessibility URL" field={model.accessibilityUrl} isLive={model.isLive} isUrl />
+        <InfoRow
+          label="Privacy Policy URL"
+          field={model.privacyPolicyUrl}
+          isLive={model.isLive}
+          isUrl
+        />
+        <InfoRow
+          label="Privacy Choices URL"
+          field={model.privacyChoicesUrl}
+          isLive={model.isLive}
+          isUrl
+        />
+        <InfoRow
+          label="Accessibility URL"
+          field={model.accessibilityUrl}
+          isLive={model.isLive}
+          isUrl
+        />
         <InfoRow
           label="Content Rights"
           field={model.contentRights}
-          displayValue={model.contentRights?.value ? formatEnumLabel(model.contentRights.value) : undefined}
+          displayValue={
+            model.contentRights?.value ? formatEnumLabel(model.contentRights.value) : undefined
+          }
           isLive={model.isLive}
         />
       </section>
@@ -984,19 +1062,27 @@ function AppleStorefront({
         </CollapsibleTrigger>
         <CollapsibleContent className="mt-4 flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <FieldLabelRow label="App Review Notes" field={model.reviewNotes} isLive={model.isLive} />
+            <FieldLabelRow
+              label="App Review Notes"
+              field={model.reviewNotes}
+              isLive={model.isLive}
+            />
             <p className="m-0 text-xs leading-relaxed whitespace-pre-wrap text-ds-ink-secondary">
               {model.reviewNotes?.value || 'No App Review notes set.'}
             </p>
             {model.reviewContact ? (
-              <span className="text-xs text-ds-ink-muted">Reviewer contact: {model.reviewContact}</span>
+              <span className="text-xs text-ds-ink-muted">
+                Reviewer contact: {model.reviewContact}
+              </span>
             ) : null}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             <div className="rounded-xl bg-ds-surface-2 p-3">
               <div className="text-[11px] text-ds-ink-muted">Builds</div>
-              <div className="text-lg font-semibold tabular-nums text-ds-ink">{model.builds.length}</div>
+              <div className="text-lg font-semibold tabular-nums text-ds-ink">
+                {model.builds.length}
+              </div>
             </div>
             <div className="rounded-xl bg-ds-surface-2 p-3">
               <div className="text-[11px] text-ds-ink-muted">IAPs / Subs</div>
@@ -1054,8 +1140,25 @@ function PlayStorefront({
       {/* Google Play Hero */}
       <section className="flex flex-col gap-4 rounded-2xl border border-ds-border bg-ds-surface p-5 sm:p-6">
         <div className="flex flex-wrap items-start gap-4 sm:gap-5">
-          <div className="shrink-0 overflow-hidden rounded-[20px] border border-ds-border shadow-ds-sm">
-            <AppGlyphTile name={model.name.value || app.name} slug={app.slug} iconUrl={model.iconUrl} size={88} />
+          <div className="relative shrink-0">
+            <div
+              className={cn(
+                'overflow-hidden rounded-[20px] border border-ds-border shadow-ds-sm',
+                model.iconDeleted && 'opacity-45',
+              )}
+            >
+              <AppGlyphTile
+                name={model.name.value || app.name}
+                slug={app.slug}
+                iconUrl={model.iconUrl}
+                size={88}
+              />
+            </div>
+            {model.isLive && model.iconPending ? (
+              <div className="absolute -top-1.5 -end-1.5">
+                <PendingBadge pending={model.iconPending} label="App Icon" align="start" />
+              </div>
+            ) : null}
           </div>
           <div className="flex min-w-[200px] flex-1 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -1096,7 +1199,12 @@ function PlayStorefront({
         {/* Feature Graphic — keep overflow-hidden on inner media box so PendingBadge popover never clips */}
         {model.featureGraphic ? (
           <div className="relative">
-            <div className="overflow-hidden rounded-xl bg-ds-surface-2">
+            <div
+              className={cn(
+                'overflow-hidden rounded-xl bg-ds-surface-2',
+                model.featureGraphic.deleted && 'opacity-45',
+              )}
+            >
               <img
                 src={model.featureGraphic.url}
                 alt="Google Play Feature Graphic"
@@ -1106,6 +1214,11 @@ function PlayStorefront({
             {model.isLive && model.featureGraphic.pending ? (
               <div className="absolute top-2.5 end-2.5">
                 <PendingBadge pending={model.featureGraphic.pending} label="Feature Graphic" />
+              </div>
+            ) : null}
+            {model.featureGraphic.deleted ? (
+              <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-md bg-destructive/90 px-2.5 py-1 text-center text-xs font-semibold text-white">
+                Pending removal
               </div>
             ) : null}
           </div>
@@ -1167,7 +1280,12 @@ function PlayStorefront({
         </div>
 
         {model.videoUrl?.value || model.videoUrl?.pending ? (
-          <InfoRow label="Promo Video (YouTube)" field={model.videoUrl} isLive={model.isLive} isUrl />
+          <InfoRow
+            label="Promo Video (YouTube)"
+            field={model.videoUrl}
+            isLive={model.isLive}
+            isUrl
+          />
         ) : null}
       </section>
 
@@ -1212,7 +1330,15 @@ function PlayStorefront({
                             : ''}
                         </div>
                       </div>
-                      <Badge variant={st.tone === 'live' ? 'success' : st.tone === 'rejected' ? 'destructive' : 'secondary'}>
+                      <Badge
+                        variant={
+                          st.tone === 'live'
+                            ? 'success'
+                            : st.tone === 'rejected'
+                              ? 'destructive'
+                              : 'secondary'
+                        }
+                      >
                         {st.label}
                       </Badge>
                     </div>
@@ -1229,18 +1355,29 @@ function PlayStorefront({
         <h2 className="m-0 mb-2 text-[16px] font-semibold text-ds-ink">App support</h2>
         <InfoRow label="Package Name" displayValue={model.identifier} isLive={model.isLive} />
         <InfoRow label="Contact Email" field={model.contactEmail} isLive={model.isLive} />
-        <InfoRow label="Developer Website" field={model.contactWebsite} isLive={model.isLive} isUrl />
+        <InfoRow
+          label="Developer Website"
+          field={model.contactWebsite}
+          isLive={model.isLive}
+          isUrl
+        />
         <InfoRow label="Contact Phone" field={model.contactPhone} isLive={model.isLive} />
         <InfoRow
           label="Default Language"
           field={model.defaultLanguage}
-          displayValue={model.defaultLanguage?.value ? formatLocaleLabel(model.defaultLanguage.value) : undefined}
+          displayValue={
+            model.defaultLanguage?.value
+              ? formatLocaleLabel(model.defaultLanguage.value)
+              : undefined
+          }
           isLive={model.isLive}
         />
       </section>
 
       {/* Collapsible Bundles, Monetization & Play Reviews */}
-      {(model.builds.length > 0 || model.recentReviews.length > 0 || model.monetization.subscriptions > 0) ? (
+      {model.builds.length > 0 ||
+      model.recentReviews.length > 0 ||
+      model.monetization.subscriptions > 0 ? (
         <Collapsible className="rounded-2xl border border-ds-border bg-ds-surface p-5">
           <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between border-0 bg-transparent p-0 text-start text-[15px] font-semibold text-ds-ink">
             <span>Bundles, Monetization & Reviews</span>
@@ -1250,7 +1387,9 @@ function PlayStorefront({
             <div className="grid grid-cols-3 gap-2.5">
               <div className="rounded-xl bg-ds-surface-2 p-3">
                 <div className="text-[11px] text-ds-ink-muted">AAB Bundles</div>
-                <div className="text-lg font-semibold tabular-nums text-ds-ink">{model.builds.length}</div>
+                <div className="text-lg font-semibold tabular-nums text-ds-ink">
+                  {model.builds.length}
+                </div>
               </div>
               <div className="rounded-xl bg-ds-surface-2 p-3">
                 <div className="text-[11px] text-ds-ink-muted">Subscriptions</div>
@@ -1349,7 +1488,9 @@ function buildDemoPublishOverview(app: AppItem): PublishOverview {
       },
     ],
     media: [],
-    builds: [{ id: 'b1', version: '42', appVersion: '1.2.0', platform: 'IOS', processingState: 'VALID' }],
+    builds: [
+      { id: 'b1', version: '42', appVersion: '1.2.0', platform: 'IOS', processingState: 'VALID' },
+    ],
     reviewSubmissions: [],
     monetizationSummary: {
       inAppPurchaseCount: 1,
@@ -1482,7 +1623,8 @@ function buildDemoPublishOverview(app: AppItem): PublishOverview {
             platform: 'ANDROID',
             track: 'production',
             op: 'set',
-            after: 'Initial Android release with smooth 60fps snow physics and Material theme sync.',
+            after:
+              'Initial Android release with smooth 60fps snow physics and Material theme sync.',
           },
           {
             resource: 'details',
@@ -1536,7 +1678,8 @@ function buildDemoPublishOverview(app: AppItem): PublishOverview {
         store: 'play',
         kind: 'edit',
         status: 'draft',
-        title: 'Staged 5 changes (listing.title, listing.shortDescription, listing.fullDescription, track.releaseNotes, details.contactEmail)',
+        title:
+          'Staged 5 changes (listing.title, listing.shortDescription, listing.fullDescription, track.releaseNotes, details.contactEmail)',
         source: 'cli',
         createdAt: now - 5 * 60_000,
       },
@@ -1669,7 +1812,9 @@ function StorePreviewBody({
               { value: 'play' as const, label: 'Play Store' },
             ]}
             className="w-auto shrink-0"
-            onChange={(next) => ws.openAppSection(app, next === 'apple' ? 'app-store' : 'play-store')}
+            onChange={(next) =>
+              ws.openAppSection(app, next === 'apple' ? 'app-store' : 'play-store')
+            }
           />
         </div>
 
@@ -1744,8 +1889,10 @@ function StorePreviewBody({
               <strong>
                 {model.pendingFieldCount} pending update{model.pendingFieldCount === 1 ? '' : 's'}
               </strong>{' '}
-              staged ({model.draftStatus === 'dry_run_passed' ? 'dry-run passed' : model.draftStatus}). Hover or tap any{' '}
-              <strong>!</strong> mark below to inspect before → after details.
+              {model.draftStatus === 'submitted'
+                ? 'submitted (in review)'
+                : `staged (${model.draftStatus === 'dry_run_passed' ? 'dry-run passed' : model.draftStatus})`}
+              . Hover or tap any <strong>!</strong> mark below to inspect before → after details.
             </span>
           </div>
           <span className="font-mono text-[11px] text-ds-ink-muted">
@@ -1822,9 +1969,7 @@ function StorePreviewBody({
 
 function LiveStorePreview({ app, store }: { app: AppItem; store: StoreKind }) {
   const overview = useQuery(api.publish.index.get, { appId: app._id as Id<'apps'> }) as
-    | PublishOverview
-    | null
-    | undefined
+    PublishOverview | null | undefined
   const syncStore = useAction(api.publish.index.sync)
   const connectStore = useAction(api.publish.index.connect)
   const checkSub = useAction(api.publish.index.checkSubmission)
@@ -1840,13 +1985,7 @@ function LiveStorePreview({ app, store }: { app: AppItem; store: StoreKind }) {
   )
 }
 
-export function StorePreviewWorkspace({
-  app,
-  store,
-}: {
-  app: AppItem
-  store: StoreKind
-}) {
+export function StorePreviewWorkspace({ app, store }: { app: AppItem; store: StoreKind }) {
   const isLiveApp = useIsLiveApp(app)
   const demoOverview = useMemo(
     () => (isLiveApp ? null : buildDemoPublishOverview(app)),

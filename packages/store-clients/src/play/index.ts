@@ -970,39 +970,30 @@ export async function applyPlayChanges(
       }
     }
 
-    // Apply Track Updates
+    // Apply Track Updates — merge all rollout + localized release-notes changes per track before one update call
+    const trackGroups = new Map<string, PlayChangePlanItem[]>();
     for (const item of trackItems) {
-      try {
-        const trackName = item.track ?? "production";
-        const currentTrack = (existingTracks.tracks ?? []).find(
-          (t) => t.track === trackName,
-        );
-        if (!currentTrack || !currentTrack.releases?.length) {
-          throw new PlayApiError(`No existing release found on Play track "${trackName}".`, {
-            code: "TRACK_NOT_FOUND",
-          });
-        }
-        if (item.fieldKey === "track.releaseNotes") {
-          const lang = item.locale ?? existingDetails.defaultLanguage ?? "en-US";
-          const releases = currentTrack.releases.map((rel, idx) => {
-            if (idx !== 0) return rel;
-            const existingNotes = (rel.releaseNotes ?? []).filter((n) => n.language !== lang);
-            return {
-              ...rel,
-              releaseNotes: [...existingNotes, { language: lang, text: item.afterValue ?? "" }],
-            };
-          });
-          assertPlayOk(
-            await publisher.edits.tracks.update({
-              packageName,
-              editId,
-              track: trackName,
-              requestBody: { track: trackName, releases },
-            }),
-            `Google Play edits.tracks.update (${packageName}/${trackName})`,
-          );
-          appliedIds.push(item.changeItemId);
-        } else if (item.fieldKey === "track.rollout" && item.afterValue) {
+      const trackName = item.track ?? "production";
+      const list = trackGroups.get(trackName) ?? [];
+      list.push(item);
+      trackGroups.set(trackName, list);
+    }
+
+    for (const [trackName, groupItems] of trackGroups.entries()) {
+      const currentTrack = (existingTracks.tracks ?? []).find((t) => t.track === trackName);
+      type TrackRelease = NonNullable<NonNullable<typeof currentTrack>["releases"]>[number];
+      const releases: TrackRelease[] = (currentTrack?.releases ?? []).map((r) => ({
+        ...r,
+        releaseNotes: [...(r.releaseNotes ?? [])],
+      }));
+
+      const rolloutItems = groupItems.filter((i) => i.fieldKey === "track.rollout");
+      const noteItems = groupItems.filter((i) => i.fieldKey === "track.releaseNotes");
+      const mergedItemIds: string[] = [];
+
+      for (const item of rolloutItems) {
+        if (!item.afterValue) continue;
+        try {
           const payload = JSON.parse(item.afterValue) as {
             status?: string;
             userFraction?: number;
@@ -1015,19 +1006,55 @@ export async function applyPlayChanges(
               { code: "INVALID_RELEASE_STATUS" },
             );
           }
-          const releases = currentTrack.releases.map((rel, idx) =>
-            idx === 0
-              ? {
-                  ...rel,
-                  ...(payload.status ? { status: payload.status } : {}),
-                  ...(payload.userFraction !== undefined
-                    ? { userFraction: payload.userFraction }
-                    : {}),
-                  ...(payload.versionCodes ? { versionCodes: payload.versionCodes } : {}),
-                  ...(payload.name ? { name: payload.name } : {}),
-                }
-              : rel,
-          );
+          if (releases.length === 0) {
+            if (!payload.versionCodes?.length) {
+              throw new PlayApiError(
+                `No existing release found on Play track "${trackName}". Provide explicit versionCodes to create the first release on this track.`,
+                { code: "TRACK_NOT_FOUND" },
+              );
+            }
+            releases.push({
+              versionCodes: payload.versionCodes,
+              status: payload.status ?? "completed",
+              ...(payload.userFraction !== undefined ? { userFraction: payload.userFraction } : {}),
+              ...(payload.name ? { name: payload.name } : {}),
+              releaseNotes: [],
+            });
+          } else {
+            releases[0] = {
+              ...releases[0],
+              ...(payload.status ? { status: payload.status } : {}),
+              ...(payload.userFraction !== undefined ? { userFraction: payload.userFraction } : {}),
+              ...(payload.versionCodes ? { versionCodes: payload.versionCodes } : {}),
+              ...(payload.name ? { name: payload.name } : {}),
+            };
+          }
+          mergedItemIds.push(item.changeItemId);
+        } catch (err) {
+          const parsed = toPlayApiError(err);
+          failedItems.push({ changeItemId: item.changeItemId, error: parsed.message });
+        }
+      }
+
+      for (const item of noteItems) {
+        if (releases.length === 0) {
+          failedItems.push({
+            changeItemId: item.changeItemId,
+            error: `No existing release found on Play track "${trackName}". Include a track.rollout with versionCodes first.`,
+          });
+          continue;
+        }
+        const lang = item.locale ?? existingDetails.defaultLanguage ?? "en-US";
+        const existingNotes = (releases[0]!.releaseNotes ?? []).filter((n) => n.language !== lang);
+        releases[0] = {
+          ...releases[0],
+          releaseNotes: [...existingNotes, { language: lang, text: item.afterValue ?? "" }],
+        };
+        mergedItemIds.push(item.changeItemId);
+      }
+
+      if (mergedItemIds.length > 0) {
+        try {
           assertPlayOk(
             await publisher.edits.tracks.update({
               packageName,
@@ -1037,11 +1064,13 @@ export async function applyPlayChanges(
             }),
             `Google Play edits.tracks.update (${packageName}/${trackName})`,
           );
-          appliedIds.push(item.changeItemId);
+          appliedIds.push(...mergedItemIds);
+        } catch (err) {
+          const parsed = toPlayApiError(err);
+          for (const id of mergedItemIds) {
+            failedItems.push({ changeItemId: id, error: parsed.message });
+          }
         }
-      } catch (err) {
-        const parsed = toPlayApiError(err);
-        failedItems.push({ changeItemId: item.changeItemId, error: parsed.message });
       }
     }
 

@@ -3,9 +3,11 @@ import { existsSync, realpathSync } from "node:fs";
 import net from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mergeEnvWithFallback, seedWorktreeConvexEnv } from "@disposabl/kit/scripts/worktree-env";
 import "../disposabl.json";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+const seededWorktreeEnv = seedWorktreeConvexEnv(repoRoot);
 
 // Trigger a throttled (every 6h), non-blocking background One CLI upgrade check.
 try {
@@ -103,7 +105,7 @@ const oneArgs = [
 
 const dev = Bun.spawn(oneArgs, {
   stdio: ["inherit", "inherit", "inherit"],
-  env: { ...process.env, BROWSER: "none" },
+  env: { ...mergeEnvWithFallback(seededWorktreeEnv, process.env), BROWSER: "none" },
 });
 let devExited = false;
 let shuttingDown = false;
@@ -149,7 +151,11 @@ void (async () => {
       String(devPort),
       ...(noOpen ? ["--no-open"] : []),
     ],
-    { cwd: process.cwd(), stdio: ["ignore", "inherit", "inherit"] },
+    {
+      cwd: process.cwd(),
+      env: mergeEnvWithFallback(seededWorktreeEnv, process.env),
+      stdio: ["ignore", "inherit", "inherit"],
+    },
   );
   if (shuttingDown) {
     try {

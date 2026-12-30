@@ -26,7 +26,9 @@ export function AppsListScreen() {
   const selectedApp = useMemo(() => {
     if (!ws.selectedAppSlug) return null
     const lower = ws.selectedAppSlug.toLowerCase()
-    const match = ws.apps.find((a) => a._id === ws.selectedAppSlug || a.slug.toLowerCase() === lower)
+    const match = ws.apps.find(
+      (a) => a._id === ws.selectedAppSlug || a.slug.toLowerCase() === lower,
+    )
     if (match) return match
     if (ws.isDemo && ws.demoWorkspaceOpen) {
       return (

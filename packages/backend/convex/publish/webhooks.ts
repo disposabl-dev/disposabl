@@ -7,6 +7,7 @@ import {
   extractNotificationToken,
   extractTextBody,
   fetchResendReceivedEmail,
+  isTrustedStoreEmailSender,
   parseStoreNotificationEmail,
   verifyResendWebhookSignature,
 } from "./mail";
@@ -229,16 +230,29 @@ export const publishMailWebhook = httpAction(async (ctx, request) => {
   });
   // Always route strictly to the store owning the unique per-app emailToken.
   const store = matched.store;
+  // Only allow verified Apple/Google sender domains to mutate tracked submission state.
+  // Emails from other senders (e.g. manual forwards or external addresses) are stored as read-only notes.
+  const trustedSender = isTrustedStoreEmailSender(store, from);
 
   await ctx.runMutation(internal.publish.internal.recordSubmissionUpdateInternal, {
     appId: matched.app._id,
     store,
-    ...(parsed.matchedStatus ? { status: parsed.matchedStatus } : {}),
-    ...(parsed.matchedStatus === "rejected" && parsed.comment ? { reason: parsed.comment } : {}),
-    title: parsed.title,
-    ...(parsed.comment ? { body: parsed.comment } : {}),
+    ...(trustedSender && parsed.matchedStatus ? { status: parsed.matchedStatus } : {}),
+    ...(trustedSender && parsed.matchedStatus === "rejected" && parsed.comment
+      ? { reason: parsed.comment }
+      : {}),
+    title: trustedSender ? parsed.title : `[Unverified sender] ${subject || parsed.title}`,
+    ...(parsed.comment
+      ? {
+          body: trustedSender
+            ? parsed.comment
+            : `From: ${from || "unknown"}\n\n${parsed.comment}`,
+        }
+      : {}),
     source: "resend_email",
-    ...(parsed.isManagedPublishingReady ? { managedPublishingDetected: true } : {}),
+    ...(trustedSender && parsed.isManagedPublishingReady
+      ? { managedPublishingDetected: true }
+      : {}),
   });
 
   return new Response(JSON.stringify({ ok: true }), {

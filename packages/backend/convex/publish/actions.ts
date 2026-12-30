@@ -49,56 +49,12 @@ import {
   previewUrlsForApp,
   storeActionArg,
   syncResultView,
-  uploadMediaResultView,
   validateStagedChangesLocal,
   type ConnectResult,
   type DryRunResult,
   type StoreActionArg,
   type SyncResult,
-  type UploadMediaResult,
 } from "./shared";
-
-const MAX_PUBLISH_MEDIA_BYTES = 10 * 1024 * 1024;
-
-function detectAllowedMediaMime(bytes: Uint8Array): string | null {
-  if (bytes.byteLength < 12) return null;
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) {
-    return "image/png";
-  }
-  // JPEG: FF D8 FF
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return "image/jpeg";
-  }
-  // WebP: RIFF....WEBP
-  if (
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return "image/webp";
-  }
-  // ISO BMFF (MP4 / QuickTime MOV): ....ftyp
-  if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
-    const brand = String.fromCharCode(bytes[8] ?? 0, bytes[9] ?? 0, bytes[10] ?? 0, bytes[11] ?? 0);
-    return brand === "qt  " ? "video/quicktime" : "video/mp4";
-  }
-  return null;
-}
 
 type SubmissionStatus = "submitted" | "reviewing" | "approved" | "rolling_out" | "live" | "rejected";
 
@@ -486,6 +442,19 @@ export const connectStoreNode = internalAction({
       appId: args.appId,
     });
     if (!data) throw new ConvexError("App not found or access denied.");
+    // Only the app owner may create or change store links using the owner's Apple/Google credentials.
+    if (data.accessRole !== "owner") {
+      throw new ConvexError("Only the app owner can connect or change store links.");
+    }
+    const rl = await ctx.runMutation(internal.publish.internal.checkSyncRateLimitInternal, {
+      appId: args.appId,
+      store: args.store,
+    });
+    if (!rl.ok) {
+      throw new ConvexError(
+        `Store sync rate limit reached. Retry in ${Math.ceil(rl.cooldownRemainingMs / 1000)}s.`,
+      );
+    }
 
     const existingId =
       args.store === "apple"
@@ -548,6 +517,16 @@ export const syncStoreNode = internalAction({
     const errors: string[] = [];
 
     for (const store of targets) {
+      const rl = await ctx.runMutation(internal.publish.internal.checkSyncRateLimitInternal, {
+        appId: args.appId,
+        store,
+      });
+      if (!rl.ok) {
+        errors.push(
+          `${store}: sync rate limit reached (retry in ${Math.ceil(rl.cooldownRemainingMs / 1000)}s).`,
+        );
+        continue;
+      }
       const storeRow = data.stores.find((s) => s.store === store);
       const idFromRow = storeRow?.state.identifier;
       const idFromConn =
@@ -555,7 +534,11 @@ export const syncStoreNode = internalAction({
           ? data.appConn?.appleStore?.bundleId ?? data.appConn?.applePush?.bundleId
           : data.appConn?.playStore?.packageName ?? data.appConn?.androidPush?.packageName;
       const identifier =
-        idFromRow || idFromConn || (await resolveIdentifierFromRepo(data.app, data.account, store));
+        idFromRow ||
+        idFromConn ||
+        (data.accessRole === "owner"
+          ? await resolveIdentifierFromRepo(data.app, data.account, store)
+          : undefined);
       if (!identifier) {
         errors.push(`${store}: no bundleId/packageName configured.`);
         continue;
@@ -589,53 +572,6 @@ export const syncStoreNode = internalAction({
       syncedStores,
       errors,
       previewUrls: previewUrlsForApp(args.appId),
-    };
-  },
-});
-
-export const uploadMediaNode = internalAction({
-  args: {
-    userId: v.id("users"),
-    appId: v.id("apps"),
-    fileName: v.string(),
-    mimeType: v.optional(v.string()),
-    dataBase64: v.string(),
-  },
-  returns: uploadMediaResultView,
-  handler: async (ctx, args): Promise<UploadMediaResult> => {
-    const data = await ctx.runQuery(internal.publish.internal.loadContextInternal, {
-      userId: args.userId,
-      appId: args.appId,
-    });
-    if (!data) throw new ConvexError("App not found or write access denied.");
-
-    const cleanB64 = args.dataBase64.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
-    const rawBuf = Buffer.from(cleanB64, "base64");
-    if (rawBuf.byteLength === 0) {
-      throw new ConvexError("Uploaded media file is empty.");
-    }
-    if (rawBuf.byteLength > MAX_PUBLISH_MEDIA_BYTES) {
-      throw new ConvexError("Uploaded media file exceeds the 10 MB limit.");
-    }
-    const bytes = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength);
-    const verifiedMime = detectAllowedMediaMime(bytes);
-    if (!verifiedMime) {
-      throw new ConvexError(
-        "Unsupported media file format. Upload a valid PNG, JPEG, WebP, MP4, or QuickTime MOV file.",
-      );
-    }
-
-    const storageId = await ctx.storage.store(new Blob([bytes], { type: verifiedMime }));
-    const mediaUploadToken = await sealSecret(
-      data.app.userId,
-      SCOPES.appPublishMedia(args.appId),
-      storageId,
-    );
-    return {
-      storageId,
-      mediaUploadToken,
-      mimeType: verifiedMime,
-      size: bytes.byteLength,
     };
   },
 });
@@ -788,19 +724,16 @@ export const dryRunNode = internalAction({
 });
 
 export const pushDraft = internalAction({
-  args: { draftId: v.id("publishDrafts") },
+  args: { draftId: v.id("publishDrafts"), attemptId: v.string() },
   returns: v.null(),
-  handler: async (ctx, { draftId }) => {
+  handler: async (ctx, { draftId, attemptId }) => {
     const data = await ctx.runQuery(internal.publish.internal.getDraftForPushInternal, { draftId });
-    if (!data || data.draft.state.kind !== "pushing") return null;
+    if (!data || data.draft.state.kind !== "pushing" || data.draft.state.attemptId !== attemptId) {
+      return null;
+    }
 
     const pushState = data.draft.state;
     const { draft, app, account, appConn, storeRow } = data;
-    const rawPlat = draft.changes[0]?.platform;
-    const applePlatform: ApplePlatform =
-      rawPlat && (APPLE_PLATFORMS as readonly string[]).includes(rawPlat)
-        ? (rawPlat as ApplePlatform)
-        : "IOS";
 
     try {
       if (draft.store === "apple") {
@@ -811,58 +744,108 @@ export const pushDraft = internalAction({
             : undefined);
         if (!externalId) throw new Error("Apple App Store external ID missing; run connect first.");
         const creds = await unsealAppleCreds(app.userId, account);
-        const items: AppleChangePlanItem[] = await Promise.all(
-          draft.changes.map(async (c, idx) => {
-            let mediaBytes: Uint8Array | undefined;
-            if (c.mediaStorageId) {
-              const blob = await ctx.storage.get(c.mediaStorageId);
-              if (blob) mediaBytes = new Uint8Array(await blob.arrayBuffer());
-            }
-            return {
-              changeItemId: String(idx),
-              fieldKey: c.field,
-              locale: c.locale,
-              platform: c.platform,
-              afterValue: c.after,
-              mediaOp: c.op === "set" ? undefined : c.op,
-              displayType: c.slotType,
-              externalMediaId: c.externalMediaId,
-              mediaBytes,
-              mediaFileName: c.mediaFileName,
-              mediaMimeType: c.mediaMimeType,
-            };
-          }),
-        );
-        const res = await applyAppleChanges(creds, {
-          appId: externalId,
-          platform: applePlatform,
-          createNewVersionString: pushState.createNewVersionString,
-          attachBuildId: pushState.attachBuildId,
-          submitForReview: pushState.submitForReview,
-          items,
-        });
 
-        if (res.appliedIds.length === 0) {
-          const detailParts: string[] = [];
-          if (res.failedItems.length > 0) {
-            detailParts.push(res.failedItems.map((f) => f.error).join("; "));
+        // Partition staged items by Apple platform so multi-platform drafts (e.g. IOS + MAC_OS)
+        // never overwrite another platform's version localizations or screenshots.
+        const isAppWideField = (field: string) =>
+          field.startsWith("app.") ||
+          field.startsWith("appInfo.") ||
+          field.startsWith("appInfoLocalization.") ||
+          field === "ageRating.declaration";
+
+        const allItems: Array<AppleChangePlanItem & { resolvedPlatform: ApplePlatform; isAppWide: boolean }> =
+          await Promise.all(
+            draft.changes.map(async (c, idx) => {
+              let mediaBytes: Uint8Array | undefined;
+              if (c.mediaStorageId) {
+                const blob = await ctx.storage.get(c.mediaStorageId);
+                if (blob) mediaBytes = new Uint8Array(await blob.arrayBuffer());
+              }
+              const plat: ApplePlatform =
+                c.platform && (APPLE_PLATFORMS as readonly string[]).includes(c.platform)
+                  ? (c.platform as ApplePlatform)
+                  : "IOS";
+              return {
+                changeItemId: String(idx),
+                fieldKey: c.field,
+                locale: c.locale,
+                platform: plat,
+                afterValue: c.after,
+                mediaOp: c.op === "set" ? undefined : c.op,
+                displayType: c.slotType,
+                externalMediaId: c.externalMediaId,
+                mediaBytes,
+                mediaFileName: c.mediaFileName,
+                mediaMimeType: c.mediaMimeType,
+                resolvedPlatform: plat,
+                isAppWide: isAppWideField(c.field),
+              };
+            }),
+          );
+
+        const platformOrder: ApplePlatform[] = [];
+        for (const it of allItems) {
+          if (!it.isAppWide && !platformOrder.includes(it.resolvedPlatform)) {
+            platformOrder.push(it.resolvedPlatform);
           }
-          if (res.waitingForReleaseIds.length > 0) {
+        }
+        if (platformOrder.length === 0) {
+          platformOrder.push(allItems[0]?.resolvedPlatform ?? "IOS");
+        }
+
+        const appliedIds: string[] = [];
+        const waitingForReleaseIds: string[] = [];
+        const failedItems: Array<{ changeItemId: string; error: string }> = [];
+        let firstReviewSubmissionId: string | undefined;
+        let firstTargetVersionId: string | undefined;
+        let firstTargetVersionState: string | undefined;
+
+        for (let pIdx = 0; pIdx < platformOrder.length; pIdx++) {
+          const plat = platformOrder[pIdx];
+          if (!plat) continue;
+          const bucket = allItems.filter((it) =>
+            it.isAppWide ? pIdx === 0 : it.resolvedPlatform === plat,
+          );
+          if (bucket.length === 0) continue;
+          const res = await applyAppleChanges(creds, {
+            appId: externalId,
+            platform: plat,
+            createNewVersionString: pushState.createNewVersionString,
+            attachBuildId: pushState.attachBuildId,
+            submitForReview: pushState.submitForReview,
+            items: bucket,
+          });
+          appliedIds.push(...res.appliedIds);
+          waitingForReleaseIds.push(...res.waitingForReleaseIds);
+          failedItems.push(...res.failedItems);
+          if (!firstReviewSubmissionId && res.reviewSubmissionId) {
+            firstReviewSubmissionId = res.reviewSubmissionId;
+          }
+          if (!firstTargetVersionId && res.targetVersionId) {
+            firstTargetVersionId = res.targetVersionId;
+            firstTargetVersionState = res.targetVersionState;
+          }
+        }
+
+        if (appliedIds.length === 0) {
+          const detailParts: string[] = [];
+          if (failedItems.length > 0) {
+            detailParts.push(failedItems.map((f) => f.error).join("; "));
+          }
+          if (waitingForReleaseIds.length > 0) {
             detailParts.push(
-              `${res.waitingForReleaseIds.length} staged change(s) require an editable App Store version (pass --new-version <x.y.z> to create one).`,
+              `${waitingForReleaseIds.length} staged change(s) require an editable App Store version (pass --new-version <x.y.z> to create one).`,
             );
           }
-          throw new Error(
-            detailParts.join(" | ") || "0 App Store changes were applied.",
-          );
+          throw new Error(detailParts.join(" | ") || "0 App Store changes were applied.");
         }
 
         const remainingIndices = [
-          ...res.failedItems.map((f) => Number(f.changeItemId)),
-          ...res.waitingForReleaseIds.map((id) => Number(id)),
+          ...failedItems.map((f) => Number(f.changeItemId)),
+          ...waitingForReleaseIds.map((id) => Number(id)),
         ].filter((n) => Number.isInteger(n) && n >= 0 && n < draft.changes.length);
 
-        const appliedChanges = res.appliedIds
+        const appliedChanges = appliedIds
           .map((id) => draft.changes[Number(id)])
           .filter((c): c is (typeof draft.changes)[number] => Boolean(c));
         const isAutoOnly =
@@ -873,39 +856,42 @@ export const pushDraft = internalAction({
               classifyChangePolicy({ store: "apple", fieldKey: c.field }).policy ===
               "auto_approve",
           );
-        const targetKey = res.reviewSubmissionId
-          ? `apple:submission:${res.reviewSubmissionId}`
-          : res.targetVersionId
-            ? `apple:version:${res.targetVersionId}`
+        const targetKey = firstReviewSubmissionId
+          ? `apple:submission:${firstReviewSubmissionId}`
+          : firstTargetVersionId
+            ? `apple:version:${firstTargetVersionId}`
             : `apple:draft:${draft._id}`;
         const label = pushState.createNewVersionString
-          ? `iOS ${pushState.createNewVersionString}`
+          ? `${platformOrder.join(" / ")} ${pushState.createNewVersionString}`
           : pushState.submitForReview
             ? "App Store review submission"
             : "App Store listing update";
 
         const submissionPayload = {
           targetKey,
-          subjectType: pushState.submitForReview ? ("app_version" as const) : ("listing_update" as const),
+          subjectType: pushState.submitForReview
+            ? ("app_version" as const)
+            : ("listing_update" as const),
           label,
           status: isAutoOnly ? ("live" as const) : ("submitted" as const),
-          ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
+          ...(firstTargetVersionState ? { rawStoreState: firstTargetVersionState } : {}),
         };
 
         if (remainingIndices.length > 0) {
           const partialErrors = [
-            ...res.failedItems.map((f) => f.error),
-            ...(res.waitingForReleaseIds.length > 0
+            ...failedItems.map((f) => f.error),
+            ...(waitingForReleaseIds.length > 0
               ? [
-                  `${res.waitingForReleaseIds.length} change(s) require a new App Store version (pass --new-version <x.y.z>).`,
+                  `${waitingForReleaseIds.length} change(s) require a new App Store version (pass --new-version <x.y.z>).`,
                 ]
               : []),
           ].join("; ");
           await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
             draftId,
+            attemptId,
             ok: false,
-            summary: `Partially applied ${res.appliedIds.length} App Store change(s); ${remainingIndices.length} remaining.`,
-            error: `Partially applied ${res.appliedIds.length} change(s), but ${remainingIndices.length} change(s) were not applied: ${partialErrors}`,
+            summary: `Partially applied ${appliedIds.length} App Store change(s); ${remainingIndices.length} remaining.`,
+            error: `Partially applied ${appliedIds.length} change(s), but ${remainingIndices.length} change(s) were not applied: ${partialErrors}`,
             remainingChangeIndices: remainingIndices,
             submission: submissionPayload,
             source: "apple_api",
@@ -913,8 +899,9 @@ export const pushDraft = internalAction({
         } else {
           await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
             draftId,
+            attemptId,
             ok: true,
-            summary: `Applied ${res.appliedIds.length} App Store change(s)${res.reviewSubmissionId ? " and submitted for App Review" : ""}.`,
+            summary: `Applied ${appliedIds.length} App Store change(s)${firstReviewSubmissionId ? " and submitted for App Review" : ""}.`,
             submission: submissionPayload,
             source: "apple_api",
           });
@@ -984,6 +971,7 @@ export const pushDraft = internalAction({
           .filter((n) => Number.isInteger(n) && n >= 0 && n < draft.changes.length);
         await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
           draftId,
+          attemptId,
           ok: false,
           summary: `Partially committed ${res.appliedIds.length} Google Play change(s); ${res.failedItems.length} failed.`,
           error: `Partially committed ${res.appliedIds.length} change(s), but ${res.failedItems.length} failed: ${res.failedItems.map((f) => f.error).join("; ")}`,
@@ -994,6 +982,7 @@ export const pushDraft = internalAction({
       } else {
         await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
           draftId,
+          attemptId,
           ok: true,
           summary:
             res.commitMessage ??
@@ -1013,6 +1002,7 @@ export const pushDraft = internalAction({
     } catch (err) {
       await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
         draftId,
+        attemptId,
         ok: false,
         summary: "Store submission failed",
         error: err instanceof Error ? err.message : String(err),
@@ -1148,9 +1138,19 @@ export const performStoreActionNode = internalAction({
       if (storeAction.type === "play_rollout") {
         throw new ConvexError("play_rollout is only valid for Google Play.");
       }
+      const appleStoreRow = data.stores.find((s) => s.store === "apple");
+      const linkedAppleAppId =
+        data.appConn?.appleStore?.externalId ??
+        (appleStoreRow?.state.kind === "connected" || appleStoreRow?.state.kind === "error"
+          ? appleStoreRow.state.externalId
+          : undefined);
+      if (!linkedAppleAppId) {
+        throw new ConvexError("Apple App Store link is missing; connect this app first.");
+      }
       const creds = await unsealAppleCreds(data.app.userId, data.account);
       const res = await performAppleStoreAction(
         creds,
+        linkedAppleAppId,
         storeAction.type === "reply_review"
           ? {
               type: "reply_review",

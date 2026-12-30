@@ -339,6 +339,7 @@ export const publishDraftMachine = defineMachine(
         return {
           kind: "pushing",
           revision: state.revision,
+          attemptId: crypto.randomUUID(),
           startedAt: now,
           deadlineAt: now + PUSH_TIMEOUT_MS,
           submitForReview: event.submitForReview,
@@ -376,8 +377,11 @@ export const publishDraftMachine = defineMachine(
       }),
     },
     jobs: {
-      enqueuePush: async (ctx, { id }) => {
-        await ctx.scheduler.runAfter(0, internal.publish.actions.pushDraft, { draftId: id });
+      enqueuePush: async (ctx, { id, next }) => {
+        await ctx.scheduler.runAfter(0, internal.publish.actions.pushDraft, {
+          draftId: id,
+          attemptId: next.attemptId,
+        });
       },
     },
   },

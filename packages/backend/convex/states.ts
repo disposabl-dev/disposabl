@@ -370,6 +370,7 @@ export const publishDraftState = v.union(
   v.object({
     kind: v.literal("pushing"),
     revision: v.number(),
+    attemptId: v.string(),
     startedAt: v.number(),
     deadlineAt: v.number(),
     submitForReview: v.boolean(),

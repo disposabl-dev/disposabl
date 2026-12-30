@@ -1,9 +1,6 @@
 import { Badge } from '@disposabl/kit/client/ui'
 import { cn } from '@disposabl/kit/client/ui/utils'
-import {
-  computeFocusedDiff,
-  formatFieldValueForDisplay,
-} from '@disposabl/store-clients/formatters'
+import { computeFocusedDiff, formatFieldValueForDisplay } from '@disposabl/store-clients/formatters'
 import { useEffect, useRef, useState } from 'react'
 import type { PendingFieldDetail } from './storePreviewModel'
 
@@ -11,6 +8,7 @@ const STATUS_LABEL: Record<PendingFieldDetail['draftStatus'], string> = {
   draft: 'Staged draft',
   dry_run_passed: 'Dry-run passed',
   pushing: 'Submitting',
+  submitted: 'Submitted · In review',
   failed: 'Push failed',
 }
 
@@ -65,8 +63,7 @@ export function PendingBadge({
 
   const beforeText = formatFieldValueForDisplay(pending.field, pending.before)
   const afterText = formatFieldValueForDisplay(pending.field, pending.after)
-  const diff =
-    pending.op === 'set' ? computeFocusedDiff(beforeText, afterText, 72) : null
+  const diff = pending.op === 'set' ? computeFocusedDiff(beforeText, afterText, 72) : null
 
   return (
     <span

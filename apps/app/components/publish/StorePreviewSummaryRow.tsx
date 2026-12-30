@@ -59,9 +59,7 @@ function summarizeStore(overview: PublishOverview | null | undefined, store: 'ap
   const row = store === 'apple' ? overview.stores.apple : overview.stores.play
   const draft = store === 'apple' ? overview.drafts.apple : overview.drafts.play
   const pending = draft?.changes.length ?? 0
-  const activeSub = overview.submissions.find(
-    (s) => s.store === store && s.state.kind !== 'live',
-  )
+  const activeSub = overview.submissions.find((s) => s.store === store && s.state.kind !== 'live')
   if (row?.state.kind === 'connected') {
     if (pending > 0) {
       return {
@@ -109,13 +107,16 @@ function LiveStoreRow({
   onOpenStore: (store: 'app-store' | 'play-store') => void
 }) {
   const overview = useQuery(api.publish.index.get, { appId: app._id as Id<'apps'> }) as
-    | PublishOverview
-    | null
-    | undefined
+    PublishOverview | null | undefined
   const apple = summarizeStore(overview, 'apple')
   const play = summarizeStore(overview, 'play')
   return (
-    <div className={cn('grid gap-2', showApple && showPlay ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1')}>
+    <div
+      className={cn(
+        'grid gap-2',
+        showApple && showPlay ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1',
+      )}
+    >
       {showApple ? (
         <StoreButton
           store="apple"
@@ -152,7 +153,12 @@ export function StorePreviewSummaryRow({
 
   if (!live) {
     return (
-      <div className={cn('grid gap-2', showApple && showPlay ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1')}>
+      <div
+        className={cn(
+          'grid gap-2',
+          showApple && showPlay ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1',
+        )}
+      >
         {showApple ? (
           <StoreButton
             store="apple"
@@ -176,11 +182,6 @@ export function StorePreviewSummaryRow({
   }
 
   return (
-    <LiveStoreRow
-      app={app}
-      showApple={showApple}
-      showPlay={showPlay}
-      onOpenStore={onOpenStore}
-    />
+    <LiveStoreRow app={app} showApple={showApple} showPlay={showPlay} onOpenStore={onOpenStore} />
   )
 }
