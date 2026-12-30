@@ -106,6 +106,58 @@ export function classifyAppleWebhookEvent(params: {
   };
 }
 
+export function matchesPlayServingTrack(trackName: string, servingTrackLabel: string): boolean {
+  const track = trackName.trim().toLowerCase();
+  const label = servingTrackLabel.trim().toLowerCase();
+  if (!track || !label) return false;
+  if (label === track) return true;
+  if (track === "internal") return label === "internal testing";
+  if (track === "beta") return label === "open testing";
+  if (track === "alpha") {
+    return (
+      label === "closed testing" ||
+      label === "closed testing - alpha" ||
+      label.endsWith(" - alpha")
+    );
+  }
+  return label === `closed testing - ${track}` || label.endsWith(` - ${track}`);
+}
+
+export function isPlayTrackConfirmedServing(
+  snap: Pick<PlayFullSnapshot, "tracks" | "servingReleases">,
+  trackName: string,
+  versionCodes: string[],
+): boolean {
+  if (versionCodes.length === 0) return false;
+  const servingReleases = snap.servingReleases ?? [];
+  if (servingReleases.length === 0) return false;
+
+  const otherTrackCodes = new Set(
+    (snap.tracks ?? [])
+      .filter((t) => t.track.trim().toLowerCase() !== trackName.trim().toLowerCase())
+      .flatMap((t) =>
+        t.releases.filter((r) => r.status !== "draft").flatMap((r) => r.versionCodes ?? []),
+      ),
+  );
+
+  for (const sr of servingReleases) {
+    const srCodes = sr.versionCodes ?? [];
+    if (srCodes.length === 0) continue;
+    const rawLabel = sr.track?.trim();
+    if (rawLabel) {
+      if (
+        matchesPlayServingTrack(trackName, rawLabel) &&
+        versionCodes.some((vc) => srCodes.includes(vc))
+      ) {
+        return true;
+      }
+    } else if (versionCodes.some((vc) => srCodes.includes(vc) && !otherTrackCodes.has(vc))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function previewUrlsForApp(appId: string) {
   const origin = publicOrigin();
   const enc = encodeURIComponent(appId);

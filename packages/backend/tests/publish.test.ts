@@ -15,6 +15,7 @@ import { sealSecret } from "../convex/lib/core";
 import { SCOPES } from "../convex/lib/crypto";
 import {
   classifyAppleWebhookEvent,
+  isPlayTrackConfirmedServing,
   REDACTED_SECRET_VALUE,
   validateStagedChangesLocal,
 } from "../convex/publish/shared";
@@ -1951,6 +1952,45 @@ describe("native publishing backend", () => {
     expect(
       afterAppleWebhooks.events.some(
         (e) => e.store === "apple" && e.title === "Apple build upload: COMPLETE",
+      ),
+    ).toBe(true);
+
+    // 7. Play per-track serving confirmation confirms testing tracks (`internal`/`beta`/`alpha`/custom)
+    //    on their own track without letting internal serving falsely mark `production` live.
+    const servingSnap = {
+      tracks: [
+        { track: "internal", releases: [{ status: "completed", versionCodes: ["43"], releaseNotes: [] }] },
+        { track: "production", releases: [{ status: "completed", versionCodes: ["43"], releaseNotes: [] }] },
+        { track: "beta", releases: [{ status: "completed", versionCodes: ["44"], releaseNotes: [] }] },
+        { track: "alpha", releases: [{ status: "completed", versionCodes: ["45"], releaseNotes: [] }] },
+        { track: "qa-team", releases: [{ status: "completed", versionCodes: ["46"], releaseNotes: [] }] },
+      ],
+      servingReleases: [
+        { track: "Internal testing", versionCodes: ["43"] },
+        { track: "Open testing", versionCodes: ["44"] },
+        { track: "Closed testing - Alpha", versionCodes: ["45"] },
+        { track: "Closed testing - qa-team", versionCodes: ["46"] },
+      ],
+    };
+    expect(isPlayTrackConfirmedServing(servingSnap, "internal", ["43"])).toBe(true);
+    expect(isPlayTrackConfirmedServing(servingSnap, "production", ["43"])).toBe(false);
+    expect(isPlayTrackConfirmedServing(servingSnap, "beta", ["44"])).toBe(true);
+    expect(isPlayTrackConfirmedServing(servingSnap, "alpha", ["45"])).toBe(true);
+    expect(isPlayTrackConfirmedServing(servingSnap, "qa-team", ["46"])).toBe(true);
+    // Unnamed serving release matching a code shared across internal + production does NOT confirm production
+    expect(
+      isPlayTrackConfirmedServing(
+        { tracks: servingSnap.tracks, servingReleases: [{ versionCodes: ["43"] }] },
+        "production",
+        ["43"],
+      ),
+    ).toBe(false);
+    // Unnamed serving release unique to beta confirms beta
+    expect(
+      isPlayTrackConfirmedServing(
+        { tracks: servingSnap.tracks, servingReleases: [{ versionCodes: ["44"] }] },
+        "beta",
+        ["44"],
       ),
     ).toBe(true);
   });

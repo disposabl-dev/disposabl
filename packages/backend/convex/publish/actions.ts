@@ -47,6 +47,7 @@ import {
 import {
   connectResultView,
   dryRunResultView,
+  isPlayTrackConfirmedServing,
   isSecretPublishField,
   notificationEmailForToken,
   previewUrlsForApp,
@@ -333,37 +334,6 @@ function extractAppleReconcileSubmissions(snap: AppleFullSnapshot) {
   return out;
 }
 
-function getPlayProductionServingVersionCodes(snap: PlayFullSnapshot): {
-  hasServingReport: boolean;
-  productionServingCodes: Set<string>;
-} {
-  const servingReleases = snap.servingReleases ?? [];
-  const nonProdTrackCodes = new Set(
-    (snap.tracks ?? [])
-      .filter((t) => t.track !== "production")
-      .flatMap((t) =>
-        t.releases.filter((r) => r.status !== "draft").flatMap((r) => r.versionCodes ?? []),
-      ),
-  );
-  const productionServingCodes = new Set<string>();
-  for (const r of servingReleases) {
-    const track = r.track?.trim().toLowerCase();
-    if (track) {
-      if (track === "production") {
-        for (const vc of r.versionCodes ?? []) productionServingCodes.add(vc);
-      }
-    } else {
-      for (const vc of r.versionCodes ?? []) {
-        if (!nonProdTrackCodes.has(vc)) productionServingCodes.add(vc);
-      }
-    }
-  }
-  return {
-    hasServingReport: servingReleases.length > 0,
-    productionServingCodes,
-  };
-}
-
 function extractPlayReconcileSubmissions(
   snap: PlayFullSnapshot,
   skipLiveTargetKeys?: ReadonlySet<string>,
@@ -378,20 +348,17 @@ function extractPlayReconcileSubmissions(
     liveUnconfirmed?: boolean;
   }> = [];
 
-  const { hasServingReport, productionServingCodes } = getPlayProductionServingVersionCodes(snap);
+  const hasServingReport = (snap.servingReleases ?? []).length > 0;
 
   for (const tr of snap.tracks) {
     const rel = tr.releases[0];
     if (!rel || !rel.status || rel.status === "draft") continue;
     const targetKey = formatPlayTrackTargetKey(tr.track, rel.versionCodes);
-    const confirmedServingInProd =
-      tr.track === "production" &&
-      hasServingReport &&
-      rel.versionCodes.some((vc) => productionServingCodes.has(vc));
+    const confirmedServingOnTrack = isPlayTrackConfirmedServing(snap, tr.track, rel.versionCodes);
     const isFreshlyPushedOrUnservedCompleted =
       rel.status === "completed" &&
       (Boolean(skipLiveTargetKeys?.has(targetKey)) ||
-        (tr.track === "production" && hasServingReport && !confirmedServingInProd));
+        (tr.track === "production" && hasServingReport && !confirmedServingOnTrack));
     const status: SubmissionStatus =
       rel.status === "completed"
         ? isFreshlyPushedOrUnservedCompleted
@@ -402,7 +369,7 @@ function extractPlayReconcileSubmissions(
           : rel.status === "halted"
             ? "rejected"
             : "submitted";
-    const liveUnconfirmed = status === "live" && !confirmedServingInProd;
+    const liveUnconfirmed = status === "live" && !confirmedServingOnTrack;
     out.push({
       targetKey,
       subjectType: "track_rollout",
