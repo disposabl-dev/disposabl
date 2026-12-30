@@ -936,8 +936,9 @@ export const recordPushOutcomeInternal = internalMutation({
 
       // When pushing a new Play change (e.g. `track.releaseNotes` or mixed listing + track update)
       // against a track release whose canonical `play:track:*` row is ALREADY terminal `live`,
-      // allocate a draft-scoped submission key so the new review cycle stays active (`submitted`)
-      // and pending changes remain visible in preview until Google Play confirms the update is live.
+      // reuse any already-active review cycle for that same track/build (avoiding duplicate rows
+      // on repeat edits before review finishes), or allocate a fresh draft-scoped key so the new
+      // review cycle stays active (`submitted`) and pending changes remain visible in preview.
       if (draft.store === "play" && sub.status !== "live" && targetKey.startsWith("play:track:")) {
         const existing = await ctx.db
           .query("publishSubmissions")
@@ -946,7 +947,24 @@ export const recordPushOutcomeInternal = internalMutation({
           )
           .unique();
         if (existing?.state.kind === "live") {
-          targetKey = `play:draft:${draft._id}:${targetKey.slice("play:track:".length)}`;
+          const trackSuffix = targetKey.slice("play:track:".length);
+          const allPlaySubs = await ctx.db
+            .query("publishSubmissions")
+            .withIndex("by_app_store_target", (q) =>
+              q.eq("appId", draft.appId).eq("store", draft.store),
+            )
+            .collect();
+          const activeTrackCycle = allPlaySubs
+            .filter((s) => {
+              if (s.state.kind === "live" || !s.targetKey.startsWith("play:draft:")) return false;
+              const rest = s.targetKey.slice("play:draft:".length);
+              const sep = rest.indexOf(":");
+              return sep !== -1 && rest.slice(sep + 1) === trackSuffix;
+            })
+            .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+          targetKey = activeTrackCycle
+            ? activeTrackCycle.targetKey
+            : `play:draft:${draft._id}:${trackSuffix}`;
         }
       }
 

@@ -1609,6 +1609,59 @@ describe("native publishing backend", () => {
     );
     expect(rnSub?.state.kind).toBe("submitted");
 
+    // 3b. A second release-notes push (e.g. de-DE locale) to the same live Play track while `rnSub`
+    //     is still in review reuses `rnSub`'s targetKey instead of creating a duplicate active row.
+    const rnDraft2 = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "play",
+      changes: [
+        {
+          resource: "track",
+          field: "track.releaseNotes",
+          locale: "de-DE",
+          track: "production",
+          op: "set",
+          after: "Aktualisierte Hinweise",
+        },
+      ],
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", rnDraft2.draftId, {
+        state: {
+          kind: "pushing",
+          revision: rnDraft2.revision,
+          attemptId: "att-live-rn-2",
+          startedAt: Date.now(),
+          deadlineAt: Date.now() + 60_000,
+          submitForReview: false,
+        },
+      });
+    });
+    await t.mutation(internal.publish.internal.recordPushOutcomeInternal, {
+      draftId: rnDraft2.draftId,
+      attemptId: "att-live-rn-2",
+      ok: true,
+      summary: "Committed 1 Google Play change(s).",
+      submission: {
+        targetKey: "play:track:production:43",
+        subjectType: "track_rollout",
+        label: "Google Play production (1.3.0 (43))",
+        status: "submitted",
+        rawStoreState: "COMMITTED",
+      },
+      source: "play_api",
+    });
+    const duringRnReview2 = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(
+      duringRnReview2.submissions.filter((s) => s.store === "play" && s.state.kind !== "live"),
+    ).toHaveLength(1);
+    expect(
+      duringRnReview2.submissions.find(
+        (s) => s.targetKey === `play:draft:${rnDraft2.draftId}:production:43`,
+      ),
+    ).toBeUndefined();
+
     // 4. Pushing a separate listing-only draft while `rnSub` is still active (`submitted`) keeps
     //    the listing submission unversioned so a versioned Play email for 1.3.0 still matches `rnSub` uniquely.
     const listDraft = await t.mutation(internal.publish.internal.stage, {
