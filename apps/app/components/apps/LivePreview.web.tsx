@@ -145,35 +145,6 @@ export function LivePreview(p: LivePreviewProps) {
     }
   }, [appearance, p.url, reloadKey])
 
-  if (p.canvasMode)
-    return (
-      <div
-        className={cn(
-          CANVAS,
-          'gap-3.5 p-6 text-center',
-          compact ? 'min-h-[300px]' : flush ? 'min-h-[420px]' : 'min-h-[320px]',
-          flush ? 'border-b border-ds-border' : 'rounded-2xl border border-ds-border',
-        )}
-      >
-        <div className={BADGE_PILL}>
-          <PlatformIcon platform="ios" size={13} />
-          <PlatformIcon platform="android" size={13} />
-          <span>Devices</span>
-        </div>
-        <div className="max-w-[360px] text-[13.5px] leading-normal text-ds-ink-secondary">
-          {p.chatActive
-            ? 'Live device previews are running across iPhone, Android, and iPad.'
-            : 'Device previews wake automatically while a build runs in Chat.'}
-        </div>
-        {p.onExitCanvas ? (
-          <ActionBtn variant="secondary" onClick={p.onExitCanvas}>
-            <PlatformIcon platform="web" size={13.5} />
-            Back to Web Preview
-          </ActionBtn>
-        ) : null}
-      </div>
-    )
-
   const edge = flush && preset === 'desktop'
   const scheme = appearance === 'system' ? undefined : appearance
   const localPt = (cx: number, cy: number): AnnotationPoint => {

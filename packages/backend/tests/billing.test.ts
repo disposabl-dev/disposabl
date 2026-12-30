@@ -122,7 +122,7 @@ describe("billing and provisioning gates", () => {
     }
   });
 
-  test("zero-credit balance blocks credit checks and canvas heartbeat", async () => {
+  test("zero-credit balance blocks credit checks", async () => {
     vi.useFakeTimers();
     const state = { credits: 0 };
     globalThis.fetch = mockBillingFetch(state);
@@ -135,9 +135,6 @@ describe("billing and provisioning gates", () => {
       balance: 0,
       plan: null,
     });
-    await expect(t.action(internal.canvas.heartbeat, { userId, ttlSeconds: 600 })).rejects.toThrow(
-      "Out of credits. Add credits to continue.",
-    );
 
     state.credits = 500;
     expect(await t.action(internal.payments.checkCredits, { userId, required: 1 })).toEqual({

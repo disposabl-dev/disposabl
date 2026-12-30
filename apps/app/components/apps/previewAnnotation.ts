@@ -30,11 +30,9 @@ export type LivePreviewProps = {
   onSendAnnotation?: (prompt: string) => void
   onDraftAnnotation?: (prompt: string) => void
   onExitAnnotate?: () => void
-  canvasMode?: boolean
   chatActive?: boolean
   reloadKey?: number
   onReload?: () => void
-  onExitCanvas?: () => void
   isDemo?: boolean
   compact?: boolean
   flush?: boolean

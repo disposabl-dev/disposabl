@@ -68,7 +68,6 @@ type Ui = {
   vp: PreviewViewportPreset
   theme: PreviewAppearance
   annotate: boolean
-  canvas: boolean
   reload: number
   preview: { url: string; label: string | null } | null
 }
@@ -91,7 +90,6 @@ export function WorkspaceRightPanel({ onClose, compact = false, safeTop = false 
     vp: 'desktop',
     theme: 'system',
     annotate: false,
-    canvas: false,
     reload: 0,
     preview: null,
   })
@@ -99,9 +97,6 @@ export function WorkspaceRightPanel({ onClose, compact = false, safeTop = false 
   const reload = () => setUi((s) => ({ ...s, reload: s.reload + 1 }))
 
   useEffect(() => setUi((s) => ({ ...s, preview: null, annotate: false })), [ws.activeApp?.slug])
-  useEffect(() => {
-    if (!ws.chatActive && ui.canvas) setUi((s) => ({ ...s, canvas: false }))
-  }, [ws.chatActive, ui.canvas])
 
   const slug = ws.selectedAppSlug
   const sharedId =
@@ -196,7 +191,7 @@ export function WorkspaceRightPanel({ onClose, compact = false, safeTop = false 
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {isDesktop && !ui.canvas ? (
+          {isDesktop ? (
             <div
               role="group"
               aria-label="Preview size"
@@ -239,47 +234,38 @@ export function WorkspaceRightPanel({ onClose, compact = false, safeTop = false 
                 aria-label="Preview options"
                 className={cn(
                   ICON_CLS,
-                  (ui.annotate || ui.canvas) &&
+                  ui.annotate &&
                     'bg-brand/12 text-brand hover:bg-brand/15 hover:text-brand',
                 )}
               >
                 <Glyph name="more" size={15} />
               </M.Trigger>
               <M.Popup align="end" sideOffset={6} className={MENU_CLS.popup}>
-                {isWeb && !ui.canvas
+                {isWeb
                   ? checkItem('Annotate preview', 'crosshair', 'scope', ui.annotate, (annotate) =>
                       patch({ annotate }),
                     )
                   : null}
-                {isWeb && ws.chatActive
-                  ? checkItem('Show live devices', 'phone', 'iphone', ui.canvas, (canvas) =>
-                      patch({ canvas, ...(canvas && { annotate: false }) }),
-                    )
-                  : null}
-                {!ui.canvas ? (
-                  <>
-                    {isWeb ? <M.Separator className={MENU_CLS.sep} /> : null}
-                    <M.Group>
-                      <M.GroupLabel className={MENU_CLS.label}>Appearance</M.GroupLabel>
-                      <M.RadioGroup
-                        value={ui.theme}
-                        onValueChange={(n) => {
-                          hapticSelection()
-                          patch({ theme: n as PreviewAppearance })
-                        }}
-                      >
-                        {radios(
-                          [
-                            ['system', 'System'],
-                            ['light', 'Light'],
-                            ['dark', 'Dark'],
-                          ],
-                          false,
-                        )}
-                      </M.RadioGroup>
-                    </M.Group>
-                  </>
-                ) : null}
+                {isWeb ? <M.Separator className={MENU_CLS.sep} /> : null}
+                <M.Group>
+                  <M.GroupLabel className={MENU_CLS.label}>Appearance</M.GroupLabel>
+                  <M.RadioGroup
+                    value={ui.theme}
+                    onValueChange={(n) => {
+                      hapticSelection()
+                      patch({ theme: n as PreviewAppearance })
+                    }}
+                  >
+                    {radios(
+                      [
+                        ['system', 'System'],
+                        ['light', 'Light'],
+                        ['dark', 'Dark'],
+                      ],
+                      false,
+                    )}
+                  </M.RadioGroup>
+                </M.Group>
                 {stageUrl ? (
                   <>
                     <M.Separator className={MENU_CLS.sep} />
@@ -321,7 +307,6 @@ export function WorkspaceRightPanel({ onClose, compact = false, safeTop = false 
               viewportPreset={ui.vp}
               appearance={ui.theme}
               annotateMode={ui.annotate}
-              canvasMode={ui.canvas}
               chatActive={ws.chatActive}
               reloadKey={ui.reload}
               isDemo={ws.isDemo}
@@ -331,7 +316,6 @@ export function WorkspaceRightPanel({ onClose, compact = false, safeTop = false 
               onDraftAnnotation={sendNote(false, 'Added annotation to Chat draft', 'neutral')}
               onExitAnnotate={() => patch({ annotate: false })}
               onReload={reload}
-              onExitCanvas={() => patch({ canvas: false })}
             />
             <AppDetailView
               app={app}

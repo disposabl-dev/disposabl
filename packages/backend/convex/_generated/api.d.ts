@@ -26,7 +26,6 @@ import type * as apps_machine from "../apps/machine.js";
 import type * as apps_workers from "../apps/workers.js";
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
-import type * as canvas from "../canvas.js";
 import type * as connections_flows from "../connections/flows.js";
 import type * as connections_index from "../connections/index.js";
 import type * as connections_internal from "../connections/internal.js";
@@ -104,7 +103,6 @@ declare const fullApi: ApiFromModules<{
   "apps/workers": typeof apps_workers;
   auth: typeof auth;
   billing: typeof billing;
-  canvas: typeof canvas;
   "connections/flows": typeof connections_flows;
   "connections/index": typeof connections_index;
   "connections/internal": typeof connections_internal;

@@ -31,11 +31,9 @@ import {
 } from "@disposabl/kit/scripts/proof-contract";
 
 const MARKER = "<!-- disposabl-verify-proof -->",
-  CANVAS_URL = "http://127.0.0.1:7670",
-  DEFAULT_SLOTS = "ios-17-pro,and-pixel-10,ios-duo-book",
   MAX_GITHUB_VIDEO_BYTES = 9.5 * 1024 * 1024;
 
-type CanvasProducer = "agent-canvas" | "agent-web" | "dev-local" | "ci-smoke";
+type ProofProducerName = "agent-web" | "dev-local" | "ci-smoke";
 type CheckMetrics = ProofManifestV2["checks"];
 export interface DesignIssue {
   severity: "P0" | "P1";
@@ -1354,97 +1352,6 @@ function prepareProofVideo(opts: {
   };
 }
 
-async function canvasApi<T = Record<string, unknown>>(
-  path: string,
-  body?: unknown,
-  timeoutMs = 60_000,
-): Promise<T | null> {
-  try {
-    const res = await fetch(`${CANVAS_URL}${path}`, {
-      method: body === undefined ? "GET" : "POST",
-      ...(body !== undefined
-        ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-        : {}),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    return res.ok ? ((await res.json().catch(() => ({}))) as T) : null;
-  } catch {
-    return null;
-  }
-}
-
-async function captureDisposablCanvas(
-  repoRoot: string,
-  outDir: string,
-  stage: "before" | "after",
-  slots: string,
-  devUrl: string,
-  recordVideo: boolean,
-) {
-  if (!(await canvasApi("/health", undefined, 1500)))
-    return {
-      consoleErrors: null as number | null,
-      images: [] as ProofImage[],
-      videoFile: null as string | null,
-    };
-  await canvasApi("/api/load", { target: new URL(devUrl).port, slots });
-  await Bun.sleep(2000);
-  const errRes = await canvasApi<{ results?: Array<{ output?: string }> }>(
-    "/api/sim",
-    { slots, args: ["get", "errors", "5"] },
-    20_000,
-  );
-  const consoleErrors = errRes?.results
-    ? errRes.results.reduce(
-        (n, r) =>
-          n +
-          (r.output || "")
-            .split("\n")
-            .map((l) => l.trim())
-            .filter(
-              (l) =>
-                l &&
-                !/0 errors|no errors|clean/i.test(l) &&
-                /error|exception|uncaught|failed/i.test(l),
-            ).length,
-        0,
-      )
-    : null;
-  const shotDir = join(outDir, stage);
-  mkdirSync(shotDir, { recursive: true });
-  await canvasApi("/api/capture", { slots, dir: shotDir });
-  let videoFile: string | null = null;
-  if (recordVideo) {
-    const firstSlot = slots === "all" ? "ios-17-pro" : slots.split(",")[0]?.trim() || "ios-17-pro",
-      raw = join(outDir, `${stage}-canvas.mp4`);
-    const bin = existsSync(join(repoRoot, "scripts/disposabl-canvas.ts"))
-      ? [process.execPath, join(repoRoot, "scripts/disposabl-canvas.ts")]
-      : ["disposabl-canvas"];
-    if (
-      runCmd([...bin, "record", firstSlot, "--output", raw, "--duration", "5"], repoRoot, 60_000)
-        .ok &&
-      existsSync(raw) &&
-      statSync(raw).size > 0
-    )
-      videoFile = raw;
-  }
-  const images: ProofImage[] = existsSync(shotDir)
-    ? readdirSync(shotDir)
-        .filter((f) => /\.(png|jpe?g|webp)$/i.test(f))
-        .sort()
-        .map((f) => {
-          const d = f.replace(/\.(png|jpe?g|webp)$/i, "");
-          return {
-            file: join(shotDir, f),
-            device: d,
-            label: `${stage.toUpperCase()} · ${d}`,
-            stage,
-          };
-        })
-    : [];
-  return { consoleErrors, images, videoFile };
-}
-
 const beforeCacheEntryDir = (
   cacheDir: string,
   baseSha: string,
@@ -1626,7 +1533,6 @@ async function runStage(opts: {
   stage: "before" | "after";
   ref: string;
   explicitSha?: string;
-  slots: string;
   viewport: ViewportConfig;
   routes: string[] | null;
   steps: ScriptStep[] | null;
@@ -1635,7 +1541,6 @@ async function runStage(opts: {
   skipChecks: boolean;
   precomputedChecks?: Partial<CheckMetrics> | null;
   skipVerify: boolean;
-  skipCanvas: boolean;
   skipVideo: boolean;
   recordWebVideo: boolean;
 }): Promise<StageResult> {
@@ -1645,7 +1550,6 @@ async function runStage(opts: {
     stage,
     ref,
     explicitSha,
-    slots,
     viewport,
     routes,
     steps,
@@ -1654,7 +1558,6 @@ async function runStage(opts: {
     skipChecks,
     precomputedChecks,
     skipVerify,
-    skipCanvas,
     skipVideo,
     recordWebVideo,
   } = opts;
@@ -1750,20 +1653,8 @@ async function runStage(opts: {
     assertionsPassed = 0,
     assertionsFailed = 0;
   const remoteTargetUrl = stage === "after" ? previewUrl : beforeUrl,
-    dev =
-      (!skipCanvas || !remoteTargetUrl) && existsSync(appDir)
-        ? await startLocalOneDev(appDir)
-        : null;
+    dev = !remoteTargetUrl && existsSync(appDir) ? await startLocalOneDev(appDir) : null;
   try {
-    if (!skipCanvas && dev)
-      ({ images, videoFile, consoleErrors } = await captureDisposablCanvas(
-        repoRoot,
-        outDir,
-        stage,
-        slots,
-        dev.url,
-        !skipVideo,
-      ));
     const targetUrl = remoteTargetUrl ?? dev?.url,
       needWebVideo = recordWebVideo && !videoFile;
     if (targetUrl && (!images.length || needWebVideo)) {
@@ -1825,10 +1716,10 @@ async function runStage(opts: {
 
 function buildClaimVerdicts(opts: {
   contract: ReturnType<typeof compileProofContract>;
-  producer: CanvasProducer;
+  producer: ProofProducerName;
   checks: CheckMetrics;
   hasVisual: boolean;
-  hasCanvasCaptures: boolean;
+  hasNativeCaptures: boolean;
   imageCount: number;
   networkErrorCount: number;
   stepsOk: boolean;
@@ -1840,7 +1731,7 @@ function buildClaimVerdicts(opts: {
     producer,
     checks,
     hasVisual,
-    hasCanvasCaptures,
+    hasNativeCaptures,
     imageCount,
     networkErrorCount,
     stepsOk,
@@ -1884,17 +1775,16 @@ function buildClaimVerdicts(opts: {
     if (claim.id === "native-platform-proof")
       return nonVisualSkip
         ? { id: claim.id, verdict: "held", evidence: "No visual UI modified" }
-        : hasCanvasCaptures || producer === "agent-canvas"
+        : hasNativeCaptures
           ? {
               id: claim.id,
               verdict: (checks.consoleErrors ?? 0) === 0 ? "held" : "broken",
-              evidence: `Disposabl Canvas/native captures verified (${imageCount} shots)`,
+              evidence: `Native simulator captures verified (${imageCount} shots)`,
             }
           : {
               id: claim.id,
               verdict: "unverified",
-              evidence:
-                "Web-only capture (`ci-smoke`); native Disposabl Canvas/simulator capture required for auto-merge",
+              evidence: `Web-only capture (\`${producer}\`); native simulator capture required for auto-merge`,
             };
     if (claim.id === "bugfix-red-on-base")
       return !redOnBase?.checked
@@ -2358,7 +2248,7 @@ async function runVerifyManifestMode(opts: {
       producer: "ci-smoke",
       checks,
       hasVisual: false,
-      hasCanvasCaptures: false,
+      hasNativeCaptures: false,
       imageCount: 0,
       networkErrorCount: 0,
       stepsOk: true,
@@ -2530,8 +2420,7 @@ async function main() {
     });
   }
 
-  const slots = argv.includes("--all") ? "all" : (getFlag(argv, "--slots") ?? DEFAULT_SLOTS),
-    viewportFlag = getFlag(argv, "--viewport"),
+  const viewportFlag = getFlag(argv, "--viewport"),
     viewport = parseViewport(viewportFlag);
   const routes =
       getFlag(argv, "--routes")
@@ -2544,8 +2433,7 @@ async function main() {
     previewUrl = getFlag(argv, "--preview-url"),
     beforeUrl = getFlag(argv, "--before-url"),
     beforeCacheDir = getFlag(argv, "--before-cache-dir");
-  const skipCanvas = argv.includes("--no-canvas") || mode === "ci-smoke",
-    skipVerify = argv.includes("--no-verify") || mode === "ci-smoke",
+  const skipVerify = argv.includes("--no-verify") || mode === "ci-smoke",
     skipChecks = argv.includes("--skip-checks") || mode === "ci-smoke",
     skipVideo = argv.includes("--no-video");
   const posNum = (name: string) => {
@@ -2555,15 +2443,9 @@ async function main() {
   const maxSeconds = posNum("--max-seconds"),
     maxBytes = posNum("--max-bytes"),
     summary = getFlag(argv, "--summary");
-  const producer: CanvasProducer =
-    (getFlag(argv, "--producer") as CanvasProducer | undefined) ??
-    (mode === "ci-smoke"
-      ? "ci-smoke"
-      : !skipCanvas
-        ? "agent-canvas"
-        : previewUrl
-          ? "agent-web"
-          : "dev-local");
+  const producer: ProofProducerName =
+    (getFlag(argv, "--producer") as ProofProducerName | undefined) ??
+    (mode === "ci-smoke" ? "ci-smoke" : previewUrl ? "agent-web" : "dev-local");
 
   if (argv.includes("--sheet")) {
     const viewports =
@@ -2602,14 +2484,12 @@ async function main() {
       : "";
   const commonStage = {
     outDir,
-    slots,
     viewport,
     routes,
     steps,
     skipChecks,
     precomputedChecks: loadChecksFromFile(checksFrom, repoRoot),
     skipVerify,
-    skipCanvas,
     skipVideo: skipVideo || Boolean(customVideoPath),
   };
   const recordWebVideo = mode === "record" && !commonStage.skipVideo,
@@ -2678,7 +2558,7 @@ async function main() {
       recordWebVideo,
     });
   const [after, before] =
-    skipCanvas && (beforeUrl || baseRef)
+    beforeUrl || baseRef
       ? await Promise.all([runAfterStage(), runBeforeStage()])
       : [await runAfterStage(), await runBeforeStage()];
 
@@ -2694,8 +2574,7 @@ async function main() {
           maxBytes,
         })
       : null;
-  for (const f of ["before-canvas.mp4", "after-canvas.mp4", "before-raw.mp4", "after-raw.mp4"])
-    rmSync(join(outDir, f), { force: true });
+  for (const f of ["before-raw.mp4", "after-raw.mp4"]) rmSync(join(outDir, f), { force: true });
 
   const { changedFiles, contract, tamperingFindings } = analyzeGitDiff(
     repoRoot,
@@ -2740,7 +2619,7 @@ async function main() {
     producer,
     checks: after.checks,
     hasVisual: Boolean(video || after.images.length),
-    hasCanvasCaptures: after.images.some((i) => /^(?:ios|and)-/i.test(i.device)),
+    hasNativeCaptures: after.images.some((i) => /^(?:ios|and)-/i.test(i.device)),
     imageCount: after.images.length,
     networkErrorCount: after.networkErrors.length,
     stepsOk: after.stepTrace.every((s) => s.ok),

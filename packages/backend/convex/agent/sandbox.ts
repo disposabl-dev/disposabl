@@ -27,7 +27,6 @@ import {
   createSandboxAdapter,
   createTickStarter,
   CUBICLE_RUNNING,
-  DISPOSABL_CANVAS_URL,
   ensureBoat,
   ensureCubicle,
   getCubicle,
@@ -43,7 +42,7 @@ import {
   sleep,
   SLOT_MS,
   startCubicleSafe,
-  stopCanvasSandbox,
+  stopIdleSandbox,
   stopProvider,
 } from "./sandboxCore";
 import {
@@ -67,7 +66,6 @@ export {
   detectImageMime,
   getSandboxProvider,
   SANDBOX_IDLE_SECONDS,
-  stopCanvasSandbox,
   type SandboxProvider,
 };
 export type SandboxExecResult = {
@@ -600,24 +598,12 @@ const probeNeedsFullSetup = (p: Record<string, string>, setupSha: string) =>
   p.SETUP_SHA !== setupSha || !p.PW || p.PW === "none" || p.ONE === "none" || p.PEACH === "none";
 
 async function fetchSetupAssets() {
-  const load = async (url: string) => {
-    const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-    if (!r.ok) throw new Error(`Failed to fetch ${url} (${r.status})`);
-    return r.text();
-  };
-  const [setupScript, canvasScript] = await Promise.all([
-    load(SANDBOX_SETUP_URL),
-    load(DISPOSABL_CANVAS_URL),
-  ]);
+  const r = await fetch(SANDBOX_SETUP_URL, { signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) throw new Error(`Failed to fetch ${SANDBOX_SETUP_URL} (${r.status})`);
+  const setupScript = await r.text();
   return {
     setupScript,
-    canvasScript,
-    setupSha: createHash("sha256")
-      .update(setupScript)
-      .update("\0")
-      .update(canvasScript)
-      .digest("hex")
-      .slice(0, 16),
+    setupSha: createHash("sha256").update(setupScript).digest("hex").slice(0, 16),
   };
 }
 
@@ -641,7 +627,7 @@ export function buildTemplateSyncCommand(opts: {
     ...(opts.needsFullSetup
       ? [
           "chmod 0755 /tmp/setup-disposabl-sandbox.sh",
-          `sudo env SANDBOX_USER=${opts.user} DISPOSABL_CANVAS_SRC=/tmp/disposabl-canvas.ts bash /tmp/setup-disposabl-sandbox.sh`,
+          `sudo env SANDBOX_USER=${opts.user} bash /tmp/setup-disposabl-sandbox.sh`,
         ]
       : []),
     `sudo '${TOOLCHAIN_SYNC_PATH}' --force --no-restart`,
@@ -669,16 +655,12 @@ async function runTemplateSync(opts: {
       );
     return r.stdout.trim();
   };
-  const { setupScript, canvasScript, setupSha } = opts.setupAssets,
+  const { setupScript, setupSha } = opts.setupAssets,
     beforeRaw = await exec(TEMPLATE_PROBE_CMD, 60);
   const needsFullSetup =
     opts.forceFullSetup || probeNeedsFullSetup(parseProbe(beforeRaw), setupSha);
   await opts.writeFile("/tmp/disposabl-toolchain-sync", SANDBOX_TOOLCHAIN_SYNC_SCRIPT);
-  if (needsFullSetup)
-    await Promise.all([
-      opts.writeFile("/tmp/setup-disposabl-sandbox.sh", setupScript),
-      opts.writeFile("/tmp/disposabl-canvas.ts", canvasScript),
-    ]);
+  if (needsFullSetup) await opts.writeFile("/tmp/setup-disposabl-sandbox.sh", setupScript);
   const peachKey = env.PEACH_API_KEY?.trim() || "";
   if (peachKey) {
     opts.onPeachKeyWrite?.();
@@ -1104,7 +1086,7 @@ export const purgeUserSandboxes = internalAction({
 export const stopIfIdle = internalAction({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }): Promise<void> => {
-    await stopCanvasSandbox(ctx, userId, { auto: true }).catch(() => {});
+    await stopIdleSandbox(ctx, userId).catch(() => {});
   },
 });
 

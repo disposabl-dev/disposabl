@@ -3,16 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { runCanvasCommand, validateSlotSelector } from '../packages/cli/canvas.mjs'
 import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
-import {
-  buildChromiumLaunchArgs,
-  poolConcurrency,
-  resolveSlotSelection,
-  selectEvictionVictims,
-  SLOTS,
-  validateSimArgs,
-} from '../scripts/disposabl-canvas'
 
 const makeJwt = (exp: number) =>
   `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: 'u_123', exp })).toString('base64url')}.sig`
@@ -95,78 +86,6 @@ describe('CLI whoami and API key contracts', () => {
       server.stop(true)
       rmSync(xdgDir, { recursive: true, force: true })
     }
-  })
-})
-
-describe('Canvas slot and simulator argument guards', () => {
-  test('validates slot selection and blocks managed simulator flags', () => {
-    expect(resolveSlotSelection(SLOTS, undefined).map((s) => s.id)).toEqual(SLOTS.map((s) => s.id))
-    expect(resolveSlotSelection(SLOTS, 'ios-17-pro, and-pixel-10').map((s) => s.id)).toEqual(['ios-17-pro', 'and-pixel-10'])
-    expect(resolveSlotSelection(SLOTS, 'bogus')).toEqual([])
-    expect(validateSimArgs(['get', 'errors', '5'])).toEqual({ ok: true, args: ['get', 'errors', '5'] })
-    expect(validateSimArgs(['do', '--port=1234']).ok).toBe(false)
-    expect(validateSimArgs(['rm']).ok).toBe(false)
-    expect(validateSlotSelector(' ios-17-pro , and-pixel-10 ')).toBe('ios-17-pro,and-pixel-10')
-    expect(() => validateSlotSelector('bogus')).toThrow(/Invalid --slots selector/)
-  })
-
-  test('rejects invalid --slots in all flag forms before making any API call', async () => {
-    const invalidTails = [['clear', '--slots='], ['clear', '--slots', ''], ['clear', '--slots'], ['capture', '--slots', '--fresh'], ['load', '3100', '--slots', 'bogus'], ['--slots', '', 'get', 'errors', '5'], ['--slots=', 'get', 'errors', '5'], ['--slots']]
-    for (const tail of invalidTails) {
-      let apiCalls = 0
-      await expect(runCanvasCommand({ bin: 'disposabl', tail, showHelp: false, callCanvasApi: async () => (++apiCalls, {}) })).rejects.toThrow(/Invalid --slots selector/)
-      expect(apiCalls).toBe(0)
-    }
-  })
-
-  test('bounds pool concurrency under maxActive and never evicts booting slots', () => {
-    expect(poolConcurrency(4, 10, 10)).toBe(2)
-    expect(poolConcurrency(2, 10, 10)).toBe(1)
-    expect(poolConcurrency(1, 10, 10)).toBe(1)
-    expect(poolConcurrency(10, 10, 10)).toBe(4)
-    expect(poolConcurrency(4, 10, 0)).toBe(0)
-
-    const slots = [
-      { slot: { id: 'ios-16' }, context: {}, status: 'booting', appTarget: null, lastUsedAt: 1 },
-      { slot: { id: 'ios-se' }, context: {}, status: 'ready', appTarget: null, lastUsedAt: 2 },
-      { slot: { id: 'ios-ipad-11' }, context: {}, status: 'ready', appTarget: '3100', lastUsedAt: 3 },
-      { slot: { id: 'and-pixel-10' }, context: {}, status: 'ready', appTarget: '3100', lastUsedAt: 4 },
-      { slot: { id: 'ios-17-pro' }, context: undefined, status: 'booting', appTarget: '3100', lastUsedAt: 5 },
-    ]
-    // Needs 1 free slot out of 4 live contexts: skips booting ios-16, evicts oldest blank ready ios-se.
-    expect(selectEvictionVictims(slots, 'ios-17-pro', 4).map((s) => s.slot.id)).toEqual(['ios-se'])
-    // Under capacity (maxActive=5): evicts nothing.
-    expect(selectEvictionVictims(slots, 'ios-17-pro', 5)).toEqual([])
-    // If all live contexts are booting, never evicts any of them.
-    const allBooting = slots.slice(0, 4).map((s) => ({ ...s, status: 'booting' }))
-    expect(selectEvictionVictims(allBooting, 'ios-17-pro', 4)).toEqual([])
-  })
-
-  test('enables SwiftShader WebGPU on Linux without --disable-gpu and preserves Metal on macOS', () => {
-    const linuxArgs = buildChromiumLaunchArgs('linux', 'test-spki-pin')
-    expect(linuxArgs).not.toContain('--disable-gpu')
-    expect(linuxArgs).toEqual(
-      expect.arrayContaining([
-        '--enable-unsafe-webgpu',
-        '--enable-unsafe-swiftshader',
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-features=CDPScreenshotNewSurface,Vulkan',
-        '--use-vulkan=swiftshader',
-        '--use-webgpu-adapter=swiftshader',
-        '--disable-vulkan-surface',
-        '--ignore-gpu-blocklist',
-        '--ignore-certificate-errors-spki-list=test-spki-pin',
-      ]),
-    )
-
-    const darwinArgs = buildChromiumLaunchArgs('darwin')
-    expect(darwinArgs).toEqual(
-      expect.arrayContaining(['--use-angle=metal', '--enable-gpu', '--enable-unsafe-webgpu']),
-    )
-    expect(darwinArgs).not.toContain('--use-vulkan=swiftshader')
-    expect(darwinArgs).not.toContain('--use-webgpu-adapter=swiftshader')
-    expect(darwinArgs.some((a) => a.startsWith('--ignore-certificate-errors-spki-list='))).toBe(false)
   })
 })
 

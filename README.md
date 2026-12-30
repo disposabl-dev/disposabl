@@ -14,7 +14,7 @@ bun create disposabl-app my-app
 | --- | --- |
 | [`apps/app`](apps/app) | Unified One app targeting Web, iOS, Android, macOS, and iPhone Duo (Tailwind v4, `@disposabl/kit/client/ui`, Apple StoreKit 2 + Google Play Billing + Autumn Stripe payments, static docs/blog/changelog export, and MCP Apps). |
 | [`packages/backend`](packages/backend) | Convex backend (`@convex-dev/auth`, `@convex-dev/state-machines`, `@convex-dev/agent`, `@convex-dev/workflow`, `@disposabl/kit`) powering accounts, GitHub/Convex/Apple/Google connections, app provisioning, sandbox agent turns, domains, notifications, billing, and feedback triage. |
-| [`packages/cli`](packages/cli) | `@disposabl/cli` (`disposabl`) — zero-dependency CLI generated from `packages/backend/platforms.generated.json` with built-in `auth`, `canvas`, `notifications`, `keys`, and session commands. |
+| [`packages/cli`](packages/cli) | `@disposabl/cli` (`disposabl`) — zero-dependency CLI generated from `packages/backend/platforms.generated.json` with built-in `auth`, `notifications`, `keys`, and session commands. |
 | [`docs`](docs) | Public documentation site (`docs/agent` symlinks directly to version-locked `node_modules/@disposabl/kit/docs`). |
 | [`blog`](blog), [`store`](store), [`e2e`](e2e) | Release posts, App Store / Google Play listing metadata & assets, and end-to-end tests. |
 
