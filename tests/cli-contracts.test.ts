@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
-import { runCanvasCommand } from '../packages/cli/canvas.mjs'
+import { findLocalKitCanvasEntry, runCanvasCommand } from '../packages/cli/canvas.mjs'
 import {
   buildChromiumLaunchArgs,
   poolConcurrency,
@@ -256,6 +256,217 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
       process.exitCode = origExitCode ?? 0
       console.log = origLog
       console.error = origErr
+    }
+  })
+
+  test('delegates local Canvas commands to repo @disposabl/kit while preserving cloud commands', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'dsp-cli-local-canvas-'))
+    const nested = join(tmp, 'apps', 'app')
+    const realKitDir = join(tmp, 'node_modules', '.bun', '@disposabl+kit', 'node_modules', '@disposabl', 'kit')
+    const realKitEntry = join(realKitDir, 'canvas', 'index.mjs')
+    mkdirSync(nested, { recursive: true })
+    mkdirSync(join(realKitDir, 'canvas'), { recursive: true })
+    writeFileSync(realKitEntry, '// stub')
+    mkdirSync(join(tmp, 'node_modules', '@disposabl'), { recursive: true })
+    symlinkSync(realKitDir, join(tmp, 'node_modules', '@disposabl', 'kit'), 'dir')
+    const kitEntry = realpathSync(realKitEntry)
+
+    const origExitCode = process.exitCode
+    const origLog = console.log
+    const logs: string[] = []
+    console.log = (...a: unknown[]) => logs.push(a.map(String).join(' '))
+    try {
+      expect(findLocalKitCanvasEntry(nested)).toBe(kitEntry)
+
+      const localCalls: Array<{ entry: string; args: string[]; cwd: string }> = []
+      const cloudCalls: string[] = []
+
+      // Bare `disposabl canvas` inside a repo with @disposabl/kit launches local board (`open`)
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: [],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async (path) => {
+          cloudCalls.push(path)
+          return { ok: true }
+        },
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(cloudCalls).toEqual([])
+      expect(localCalls.at(-1)).toEqual({ entry: kitEntry, args: ['open'], cwd: nested })
+
+      // Local flags with `=` normalize to separate tokens and preserve non-zero exit code
+      process.exitCode = 0
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['open', '--dev-port=3000', '--no-open'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 2
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['open', '--dev-port', '3000', '--no-open'],
+        cwd: nested,
+      })
+      expect(process.exitCode).toBe(2)
+      process.exitCode = 0
+
+      // `stop --local` delegates to local `stop`; rejects cloud-only `--port`
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['stop', '--local', '--app=demo'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['stop', '--app', 'demo'],
+        cwd: nested,
+      })
+
+      await expect(
+        runCanvasCommand({
+          bin: 'disposabl',
+          tail: ['stop', '--local', '--port', '4355'],
+          showHelp: false,
+          cwd: nested,
+          callCanvasApi: async () => ({ ok: true }),
+        }),
+      ).rejects.toThrow(/Unsupported argument "--port"/)
+
+      // Explicit cloud commands still hit cloud API even inside a repo with @disposabl/kit
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['--ttl=300', '--json'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async (path) => {
+          cloudCalls.push(path)
+          return { provider: 'cubicle', sandboxId: 'sb_2', browserUrl: 'https://sb.test' }
+        },
+      })
+      expect(cloudCalls).toEqual(['canvas/start'])
+
+      // Bare `disposabl canvas` outside any repo falls back to cloud `start`
+      cloudCalls.length = 0
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: [],
+        showHelp: false,
+        findLocalEntry: () => null,
+        callCanvasApi: async (path) => {
+          cloudCalls.push(path)
+          return { provider: 'cubicle', sandboxId: 'sb_3', browserUrl: 'https://sb.test' }
+        },
+      })
+      expect(cloudCalls).toEqual(['canvas/start'])
+
+      // Explicit local subcommand outside any repo fails cleanly (and outputs JSON with --json)
+      logs.length = 0
+      process.exitCode = 0
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['comments', '--json'],
+        showHelp: false,
+        findLocalEntry: () => null,
+        callCanvasApi: async () => ({ ok: true }),
+      })
+      expect(process.exitCode).toBe(1)
+      expect(JSON.parse(logs.at(-1) ?? '{}')).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('@disposabl/kit'),
+      })
+      process.exitCode = 0
+    } finally {
+      process.exitCode = origExitCode ?? 0
+      console.log = origLog
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test('process-group SIGINT lets local Canvas child complete once("SIGINT") cleanup without double-signal kill', async () => {
+    if (process.platform === 'win32') return
+    const tmp = mkdtempSync(join(tmpdir(), 'dsp-cli-sigint-'))
+    const marker = join(tmp, 'cleaned.txt')
+    const readyFile = join(tmp, 'ready.txt')
+    const kitDir = join(tmp, 'node_modules', '@disposabl', 'kit', 'canvas')
+    mkdirSync(kitDir, { recursive: true })
+    // Simulates kit/canvas/index.mjs: active HTTP server + process.once("SIGINT") + async board.close()
+    writeFileSync(
+      join(kitDir, 'index.mjs'),
+      `import { writeFileSync } from "node:fs";
+const keepAlive = setInterval(() => {}, 10_000);
+const done = new Promise((resolve) => {
+  process.once("SIGINT", () => {
+    setTimeout(() => {
+      writeFileSync(${JSON.stringify(marker)}, "cleaned");
+      clearInterval(keepAlive);
+      resolve();
+    }, 150);
+  });
+});
+writeFileSync(${JSON.stringify(readyFile)}, "ready");
+await done;
+process.exit(0);
+`,
+    )
+    const runner = join(tmp, 'runner.mjs')
+    writeFileSync(
+      runner,
+      `import { runCanvasCommand } from ${JSON.stringify(resolve(import.meta.dir, '../packages/cli/canvas.mjs'))};
+await runCanvasCommand({ bin: "disposabl", tail: ["open"], showHelp: false, cwd: ${JSON.stringify(tmp)}, callCanvasApi: async () => ({}) });
+`,
+    )
+    let parent: ReturnType<typeof spawn> | undefined
+    let exited: Promise<number> | undefined
+    try {
+      parent = spawn('node', [runner], {
+        cwd: tmp,
+        detached: true,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      })
+      exited = new Promise<number>((res) => {
+        parent!.once('exit', (code, sig) => res(sig ? 1 : (code ?? 0)))
+      })
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline && !readdirSync(tmp).includes('ready.txt')) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(readdirSync(tmp)).toContain('ready.txt')
+      // Send SIGINT to the entire process group (simulating terminal Ctrl+C)
+      process.kill(-parent.pid!, 'SIGINT')
+      const exitCode = await Promise.race([
+        exited,
+        new Promise<number>((r) => setTimeout(() => r(-1), 5000)),
+      ])
+      expect(exitCode).toBe(0)
+      expect(readFileSync(marker, 'utf8')).toBe('cleaned')
+    } finally {
+      if (parent?.pid && parent.exitCode === null && parent.signalCode === null) {
+        try {
+          process.kill(-parent.pid, 'SIGKILL')
+        } catch {
+          /* already exited */
+        }
+        if (exited) {
+          await Promise.race([exited, new Promise((r) => setTimeout(r, 1000))])
+        }
+      }
+      rmSync(tmp, { recursive: true, force: true })
     }
   })
 })

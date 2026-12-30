@@ -17,5 +17,8 @@ node_modules/
 .verify/
 .e2e/
 
+# Local Disposabl Canvas cache & board state
+.disposabl/
+
 # Generated daily changelog
 packages/disposabl-kit/changelog.generated.ts

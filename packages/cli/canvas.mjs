@@ -1,18 +1,127 @@
 import { spawn } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
-const START_FLAGS = new Set(["--open", "--json", "--ttl"]);
+const CLOUD_START_FLAGS = new Set(["--open", "--json", "--ttl"]);
+const LOCAL_SUBCOMMANDS = new Set(["open", "sync", "comments"]);
+const LOCAL_ONLY_FLAGS = new Set(["--app", "--dev-port", "--dev-url", "--fresh", "--no-open"]);
+const LOCAL_VALUE_FLAGS = new Set([
+  "--app",
+  "--dev-port",
+  "--dev-url",
+  "--port",
+  "--route",
+  "--body",
+  "--selector",
+  "--label",
+  "--source",
+  "--author",
+  "--note",
+  "--target",
+  "--theme",
+  "--orientation",
+]);
 const CANVAS_START_TIMEOUT_MS = 240_000;
 
-const CANVAS_HELP = (bin) => `Disposabl Canvas — cloud mobile simulator sandbox control
+const normalizeLocalArgs = (args) => {
+  const out = [];
+  for (const a of args) {
+    const eq = a.indexOf("=");
+    if (eq > 0 && LOCAL_VALUE_FLAGS.has(a.slice(0, eq))) {
+      out.push(a.slice(0, eq), a.slice(eq + 1));
+    } else {
+      out.push(a);
+    }
+  }
+  return out;
+};
 
-Usage:
-  ${bin} canvas [start] [--ttl <sec>] [--open] [--json]   Start or resume your sandbox Canvas
+const CANVAS_HELP = (bin) => `Disposabl Canvas — local multi-platform studio & cloud mobile sandbox
+
+Local board (inside any Disposabl app repo):
+  ${bin} canvas [open] [--app <id>] [--dev-port <p>] [--port <p>] [--no-open]
+                                                          Launch local Canvas board (Web + Mobile Web + cloud Mobile)
+  ${bin} canvas sync [--fresh] [--json]                   Capture/refresh frames headlessly
+  ${bin} canvas comments [add|edit|resolve|reopen|delete] Read, prompt, or manage Canvas comments
+  ${bin} canvas stop --local [--app <id>] [--json]        Stop the local Canvas board for this worktree
+
+Cloud mobile simulator sandbox:
+  ${bin} canvas start [--ttl <sec>] [--open] [--json]     Start or resume your cloud mobile sandbox
   ${bin} canvas status [--json]                           Check sandbox & Canvas status (never boots)
   ${bin} canvas heartbeat [--ttl <sec>] [--json]          Extend active idle TTL
-  ${bin} canvas stop [--port <port>] [--force] [--json]   Disconnect one tunnel or stop sandbox
-  ${bin} canvas url [--open]                              Print or open the live Canvas URL
+  ${bin} canvas stop [--port <port>] [--force] [--json]   Disconnect one tunnel or stop cloud sandbox
+  ${bin} canvas url [--open]                              Print or open the live cloud Canvas URL
 
 For direct local macOS simulator control from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed, run \`bun scripts/disposabl-canvas.ts serve --no-open\`.`;
+
+export function findLocalKitCanvasEntry(cwd = process.cwd()) {
+  let dir = resolve(cwd);
+  while (true) {
+    for (const candidate of [
+      join(dir, "packages", "disposabl-kit", "canvas", "index.mjs"),
+      join(dir, "node_modules", "@disposabl", "kit", "canvas", "index.mjs"),
+    ]) {
+      if (existsSync(candidate)) {
+        try {
+          return realpathSync(candidate);
+        } catch {
+          return candidate;
+        }
+      }
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+function spawnLocalKitCanvas(entry, args, cwd) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [entry, ...args], {
+      cwd,
+      stdio: "inherit",
+    });
+    let sigtermSent = false;
+    let sigintFallback = null;
+    const sendSigtermOnce = () => {
+      if (sigtermSent) return;
+      sigtermSent = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* ignore */
+      }
+    };
+    // On terminal Ctrl+C / process-group SIGINT the child already receives SIGINT
+    // directly; re-forwarding SIGINT would hit after its once("SIGINT") handler and
+    // kill it before board.close() stops any detached `one dev` server.
+    const onSigint = () => {
+      if (!sigintFallback) {
+        sigintFallback = setTimeout(sendSigtermOnce, 4000);
+        sigintFallback.unref?.();
+      }
+    };
+    const onSigterm = () => sendSigtermOnce();
+    process.on("SIGINT", onSigint);
+    process.on("SIGTERM", onSigterm);
+    const cleanup = () => {
+      if (sigintFallback) {
+        clearTimeout(sigintFallback);
+        sigintFallback = null;
+      }
+      process.off("SIGINT", onSigint);
+      process.off("SIGTERM", onSigterm);
+    };
+    child.once("error", (err) => {
+      cleanup();
+      rejectPromise(err);
+    });
+    child.once("exit", (code, signal) => {
+      cleanup();
+      resolvePromise(signal ? 1 : (code ?? 0));
+    });
+  });
+}
 
 const parseFlag = (args, name, emptyWhenBare = false) => {
   for (let i = 0; i < args.length; i++) {
@@ -59,10 +168,26 @@ const openInBrowser = (url) => {
   }
 };
 
-export const resolveCanvasSubcommand = (tail) =>
-  !tail[0] || START_FLAGS.has(tail[0]) || tail[0].startsWith("--ttl=")
-    ? { sub: "start", args: tail }
-    : { sub: tail[0], args: tail.slice(1) };
+const flagName = (arg) => {
+  const eq = arg.indexOf("=");
+  return eq >= 0 ? arg.slice(0, eq) : arg;
+};
+
+export const resolveCanvasSubcommand = (tail, { hasLocalKit = false } = {}) => {
+  const first = tail[0];
+  if (!first) return { sub: hasLocalKit ? "open" : "start", args: [] };
+  if (LOCAL_SUBCOMMANDS.has(first)) return { sub: first, args: tail.slice(1) };
+  if (first === "stop" && tail.slice(1).includes("--local")) {
+    return { sub: "local-stop", args: tail.slice(1).filter((a) => a !== "--local") };
+  }
+  if (LOCAL_ONLY_FLAGS.has(flagName(first)) || (hasLocalKit && flagName(first) === "--port")) {
+    return { sub: "open", args: tail };
+  }
+  if (CLOUD_START_FLAGS.has(first) || first.startsWith("--ttl=")) {
+    return { sub: "start", args: tail };
+  }
+  return { sub: first, args: tail.slice(1) };
+};
 
 const assertNoExtraArgs = (bin, sub, args, valueFlags = [], boolFlags = []) => {
   const valSet = new Set(valueFlags);
@@ -82,18 +207,42 @@ const assertNoExtraArgs = (bin, sub, args, valueFlags = [], boolFlags = []) => {
     }
     if (boolSet.has(a)) continue;
     throw new Error(
-      `Unsupported argument "${a}" for \`${bin} canvas ${sub}\`. Run \`${bin} canvas --help\` for supported cloud sandbox commands.`,
+      `Unsupported argument "${a}" for \`${bin} canvas ${sub}\`. Run \`${bin} canvas --help\` for supported commands.`,
     );
   }
 };
 
-export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
+export async function runCanvasCommand({
+  bin,
+  tail,
+  showHelp,
+  callCanvasApi,
+  cwd = process.cwd(),
+  findLocalEntry = findLocalKitCanvasEntry,
+  runLocalCanvas = spawnLocalKitCanvas,
+}) {
   if (showHelp || tail[0] === "help" || tail[0] === "-h" || tail[0] === "--help") {
     return console.log(CANVAS_HELP(bin));
   }
   const asJson = tail.includes("--json");
   try {
-    const { sub, args } = resolveCanvasSubcommand(tail);
+    const localEntry = findLocalEntry(cwd);
+    const { sub, args } = resolveCanvasSubcommand(tail, { hasLocalKit: Boolean(localEntry) });
+
+    if (LOCAL_SUBCOMMANDS.has(sub) || sub === "local-stop") {
+      if (sub === "local-stop") {
+        assertNoExtraArgs(bin, "stop --local", args, ["--app"], ["--json"]);
+      }
+      if (!localEntry) {
+        throw new Error(
+          `Local Disposabl Canvas requires \`@disposabl/kit\` in this repository. Run inside a Disposabl app checkout after \`bun install\`, or run \`${bin} canvas start\` to manage the cloud mobile sandbox.`,
+        );
+      }
+      const forwardArgs = [sub === "local-stop" ? "stop" : sub, ...normalizeLocalArgs(args)];
+      const exitCode = await runLocalCanvas(localEntry, forwardArgs, cwd);
+      if (exitCode !== 0) process.exitCode = exitCode;
+      return;
+    }
 
     if (sub === "start" || sub === "url") {
       assertNoExtraArgs(bin, sub, args, ["--ttl"], ["--open", "--json"]);
@@ -171,7 +320,7 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     }
 
     throw new Error(
-      `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were removed; use \`${bin} canvas start|status|heartbeat|stop\` to manage the cloud sandbox, or run \`bun scripts/disposabl-canvas.ts serve --no-open\` from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed on macOS.`,
+      `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were removed; use \`${bin} canvas [open|sync|comments]\` for the local board, \`${bin} canvas start|status|heartbeat|stop\` for the cloud sandbox, or run \`bun scripts/disposabl-canvas.ts serve --no-open\` from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed on macOS.`,
     );
   } catch (err) {
     if (asJson) {
