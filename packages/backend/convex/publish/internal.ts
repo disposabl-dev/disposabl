@@ -139,6 +139,15 @@ function containsExactVersionToken(haystack: string, hint: string): boolean {
   return new RegExp(`(?<![a-z0-9._-])${escaped}(?![a-z0-9._-])`, "i").test(haystack);
 }
 
+function extractVersionTokens(text: string): string[] {
+  const tokens = new Set<string>();
+  for (const m of text.matchAll(/\b\d+\.\d+(?:\.\d+)?\b/g)) tokens.add(m[0]);
+  for (const m of text.matchAll(/\(\s*v?(\d+)\s*\)/gi)) {
+    if (m[1]) tokens.add(m[1]);
+  }
+  return [...tokens];
+}
+
 function hasAnyVersionToken(label: string): boolean {
   return (
     /\b\d+\.\d+(?:\.\d+)?\b/.test(label) ||
@@ -919,20 +928,77 @@ export const recordPushOutcomeInternal = internalMutation({
     if (!app || app.state.kind === "deleting") return null;
     const now = Date.now();
 
+    const recordPushSubmission = async (
+      sub: NonNullable<typeof args.submission>,
+    ): Promise<Id<"publishSubmissions">> => {
+      let targetKey = sub.targetKey;
+      let label = sub.label;
+
+      // When pushing a new Play change (e.g. `track.releaseNotes` or mixed listing + track update)
+      // against a track release whose canonical `play:track:*` row is ALREADY terminal `live`,
+      // allocate a draft-scoped submission key so the new review cycle stays active (`submitted`)
+      // and pending changes remain visible in preview until Google Play confirms the update is live.
+      if (draft.store === "play" && sub.status !== "live" && targetKey.startsWith("play:track:")) {
+        const existing = await ctx.db
+          .query("publishSubmissions")
+          .withIndex("by_app_store_target", (q) =>
+            q.eq("appId", draft.appId).eq("store", draft.store).eq("targetKey", targetKey),
+          )
+          .unique();
+        if (existing?.state.kind === "live") {
+          targetKey = `play:draft:${draft._id}:${targetKey.slice("play:track:".length)}`;
+        }
+      }
+
+      // When pushing a Play listing-only draft while another active Play submission already carries
+      // any of the same version tokens (e.g. an unserved `completed` production track or rolling-out
+      // release still in review), keep the listing submission unversioned so inbound versioned Play
+      // emails match the active release cleanly instead of colliding.
+      const labelTokens = extractVersionTokens(label);
+      if (
+        draft.store === "play" &&
+        sub.subjectType === "listing_update" &&
+        targetKey.startsWith("play:draft:") &&
+        labelTokens.length > 0
+      ) {
+        const existingSubs = await ctx.db
+          .query("publishSubmissions")
+          .withIndex("by_app_store_target", (q) =>
+            q.eq("appId", draft.appId).eq("store", draft.store),
+          )
+          .collect();
+        const hasConflictingActiveSub = existingSubs.some(
+          (s) =>
+            s.state.kind !== "live" &&
+            s.targetKey !== targetKey &&
+            labelTokens.some(
+              (tok) =>
+                containsExactVersionToken(s.label, tok) ||
+                containsExactVersionToken(s.targetKey, tok),
+            ),
+        );
+        if (hasConflictingActiveSub) {
+          label = "Google Play listing update";
+        }
+      }
+
+      return upsertSubmissionStatus(ctx, {
+        appId: draft.appId,
+        store: draft.store,
+        targetKey,
+        subjectType: sub.subjectType,
+        label,
+        status: sub.status,
+        rawStoreState: sub.rawStoreState,
+        source: args.source,
+        title: args.summary,
+        logIfUnchanged: true,
+      });
+    };
+
     const recordExtras = async () => {
       for (const extra of args.extraSubmissions ?? []) {
-        await upsertSubmissionStatus(ctx, {
-          appId: draft.appId,
-          store: draft.store,
-          targetKey: extra.targetKey,
-          subjectType: extra.subjectType,
-          label: extra.label,
-          status: extra.status,
-          rawStoreState: extra.rawStoreState,
-          source: args.source,
-          title: args.summary,
-          logIfUnchanged: true,
-        });
+        await recordPushSubmission(extra);
       }
     };
 
@@ -940,18 +1006,7 @@ export const recordPushOutcomeInternal = internalMutation({
       // If some changes succeeded before a partial failure/locked-version stop, record those submissions
       // and retain only the unapplied/failed changes on the failed draft for clean retry/reopen.
       if (args.submission) {
-        await upsertSubmissionStatus(ctx, {
-          appId: draft.appId,
-          store: draft.store,
-          targetKey: args.submission.targetKey,
-          subjectType: args.submission.subjectType,
-          label: args.submission.label,
-          status: args.submission.status,
-          rawStoreState: args.submission.rawStoreState,
-          source: args.source,
-          title: args.summary,
-          logIfUnchanged: true,
-        });
+        await recordPushSubmission(args.submission);
       }
       await recordExtras();
       if (args.remainingChangeIndices !== undefined || (args.appendChanges?.length ?? 0) > 0) {
@@ -994,18 +1049,7 @@ export const recordPushOutcomeInternal = internalMutation({
 
     let submissionId: Id<"publishSubmissions"> | undefined;
     if (args.submission) {
-      submissionId = await upsertSubmissionStatus(ctx, {
-        appId: draft.appId,
-        store: draft.store,
-        targetKey: args.submission.targetKey,
-        subjectType: args.submission.subjectType,
-        label: args.submission.label,
-        status: args.submission.status,
-        rawStoreState: args.submission.rawStoreState,
-        source: args.source,
-        title: args.summary,
-        logIfUnchanged: true,
-      });
+      submissionId = await recordPushSubmission(args.submission);
     }
     await recordExtras();
     if (!args.submission && !(args.extraSubmissions?.length)) {

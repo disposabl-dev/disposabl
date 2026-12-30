@@ -207,7 +207,7 @@ describe("disposabl publish CLI", () => {
         expect(process.exitCode).toBe(1);
       }
     } finally {
-      process.exitCode = prevExit;
+      process.exitCode = prevExit ?? 0;
     }
 
     // Blank explicit --platform fails instead of silently defaulting to iOS

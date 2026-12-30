@@ -332,6 +332,37 @@ function extractAppleReconcileSubmissions(snap: AppleFullSnapshot) {
   return out;
 }
 
+function getPlayProductionServingVersionCodes(snap: PlayFullSnapshot): {
+  hasServingReport: boolean;
+  productionServingCodes: Set<string>;
+} {
+  const servingReleases = snap.servingReleases ?? [];
+  const nonProdTrackCodes = new Set(
+    (snap.tracks ?? [])
+      .filter((t) => t.track !== "production")
+      .flatMap((t) =>
+        t.releases.filter((r) => r.status !== "draft").flatMap((r) => r.versionCodes ?? []),
+      ),
+  );
+  const productionServingCodes = new Set<string>();
+  for (const r of servingReleases) {
+    const track = r.track?.trim().toLowerCase();
+    if (track) {
+      if (track === "production") {
+        for (const vc of r.versionCodes ?? []) productionServingCodes.add(vc);
+      }
+    } else {
+      for (const vc of r.versionCodes ?? []) {
+        if (!nonProdTrackCodes.has(vc)) productionServingCodes.add(vc);
+      }
+    }
+  }
+  return {
+    hasServingReport: servingReleases.length > 0,
+    productionServingCodes,
+  };
+}
+
 function extractPlayReconcileSubmissions(
   snap: PlayFullSnapshot,
   skipLiveTargetKeys?: ReadonlySet<string>,
@@ -345,9 +376,7 @@ function extractPlayReconcileSubmissions(
     rolloutPercent?: number;
   }> = [];
 
-  const servingVersionCodes = new Set(
-    (snap.servingReleases ?? []).flatMap((r) => r.versionCodes ?? []),
-  );
+  const { hasServingReport, productionServingCodes } = getPlayProductionServingVersionCodes(snap);
 
   for (const tr of snap.tracks) {
     const rel = tr.releases[0];
@@ -357,8 +386,8 @@ function extractPlayReconcileSubmissions(
       rel.status === "completed" &&
       (Boolean(skipLiveTargetKeys?.has(targetKey)) ||
         (tr.track === "production" &&
-          servingVersionCodes.size > 0 &&
-          !rel.versionCodes.some((vc) => servingVersionCodes.has(vc))));
+          hasServingReport &&
+          !rel.versionCodes.some((vc) => productionServingCodes.has(vc))));
     const status: SubmissionStatus =
       rel.status === "completed"
         ? isFreshlyPushedOrUnservedCompleted
@@ -1455,11 +1484,25 @@ export const pushDraft = internalAction({
               if (rel && rel.status === "completed") {
                 const candidateName = rel.name?.trim();
                 const candidateCodes = new Set(rel.versionCodes ?? []);
-                const hasActiveTrackConflict = snap.tracks.some((t) => {
-                  const r = t.releases[0];
-                  if (!r || (r.status !== "inProgress" && r.status !== "halted")) return false;
-                  if (candidateName && r.name?.trim() === candidateName) return true;
-                  return (r.versionCodes ?? []).some((vc) => candidateCodes.has(vc));
+                // Treat any reconciled non-live track (including inProgress, halted, OR unserved
+                // completed production releases still in review) sharing an exact version token as a conflict.
+                const hasExactToken = (haystack: string, token: string): boolean => {
+                  const escaped = token.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                  if (!escaped) return false;
+                  return new RegExp(`(?<![a-z0-9._-])${escaped}(?![a-z0-9._-])`, "i").test(
+                    haystack,
+                  );
+                };
+                const reconciled = extractPlayReconcileSubmissions(snap);
+                const hasActiveTrackConflict = reconciled.some((sub) => {
+                  if (sub.status === "live") return false;
+                  if (candidateName && hasExactToken(sub.label, candidateName)) return true;
+                  for (const vc of candidateCodes) {
+                    if (hasExactToken(sub.targetKey, vc) || hasExactToken(sub.label, vc)) {
+                      return true;
+                    }
+                  }
+                  return false;
                 });
                 if (!hasActiveTrackConflict) {
                   const parts = [

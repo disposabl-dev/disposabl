@@ -1557,6 +1557,126 @@ describe("native publishing backend", () => {
     );
     expect(appleConnRow?.appleStore?.webhookToken).toBe("whtok_real_1");
     expect(appleConnRow?.appleStore?.webhookSecret).toBe("sealed_secret_1");
+
+    // 3. Updating release notes on an ALREADY-LIVE Play track (`play:track:production:43` is now `live`)
+    //    allocates a fresh draft-scoped `play:draft:<id>:production:43` submission so pending changes
+    //    stay visible in `publish.get` and versioned Play emails advance the new review cycle.
+    const rnDraft = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "play",
+      changes: [
+        {
+          resource: "track",
+          field: "track.releaseNotes",
+          locale: "en-US",
+          track: "production",
+          op: "set",
+          after: "Updated live release notes",
+        },
+      ],
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", rnDraft.draftId, {
+        state: {
+          kind: "pushing",
+          revision: rnDraft.revision,
+          attemptId: "att-live-rn",
+          startedAt: Date.now(),
+          deadlineAt: Date.now() + 60_000,
+          submitForReview: false,
+        },
+      });
+    });
+    await t.mutation(internal.publish.internal.recordPushOutcomeInternal, {
+      draftId: rnDraft.draftId,
+      attemptId: "att-live-rn",
+      ok: true,
+      summary: "Committed 1 Google Play change(s).",
+      submission: {
+        targetKey: "play:track:production:43",
+        subjectType: "track_rollout",
+        label: "Google Play production (1.3.0 (43))",
+        status: "submitted",
+        rawStoreState: "COMMITTED",
+      },
+      source: "play_api",
+    });
+    const duringRnReview = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(duringRnReview.drafts.play?.state.kind).toBe("pushed");
+    const rnSub = duringRnReview.submissions.find(
+      (s) => s.targetKey === `play:draft:${rnDraft.draftId}:production:43`,
+    );
+    expect(rnSub?.state.kind).toBe("submitted");
+
+    // 4. Pushing a separate listing-only draft while `rnSub` is still active (`submitted`) keeps
+    //    the listing submission unversioned so a versioned Play email for 1.3.0 still matches `rnSub` uniquely.
+    const listDraft = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "play",
+      changes: [
+        {
+          resource: "listing",
+          field: "listing.shortDescription",
+          locale: "en-US",
+          op: "set",
+          after: "Fresh short summary",
+        },
+      ],
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", listDraft.draftId, {
+        state: {
+          kind: "pushing",
+          revision: listDraft.revision,
+          attemptId: "att-list-while-active",
+          startedAt: Date.now(),
+          deadlineAt: Date.now() + 60_000,
+          submitForReview: false,
+        },
+      });
+    });
+    await t.mutation(internal.publish.internal.recordPushOutcomeInternal, {
+      draftId: listDraft.draftId,
+      attemptId: "att-list-while-active",
+      ok: true,
+      summary: "Committed 1 listing change.",
+      submission: {
+        targetKey: `play:draft:${listDraft.draftId}`,
+        subjectType: "listing_update",
+        label: "Google Play listing update 1.3.0 (43)",
+        status: "submitted",
+        rawStoreState: "COMMITTED",
+      },
+      source: "play_api",
+    });
+    const afterListPush = await t.query(internal.publish.internal.get, { userId, appId });
+    const listSub = afterListPush.submissions.find(
+      (s) => s.targetKey === `play:draft:${listDraft.draftId}`,
+    );
+    expect(listSub?.label).toBe("Google Play listing update");
+
+    // Versioned Play email for 1.3.0 matches `rnSub` uniquely (not dropped as ambiguous)
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      status: "live",
+      versionHint: "1.3.0",
+      title: "Google Play 1.3.0 release notes update is live",
+      externalEventId: "resend:play-130-rn-live",
+      source: "resend_email",
+    });
+    const afterRnLive = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(
+      afterRnLive.submissions.find(
+        (s) => s.targetKey === `play:draft:${rnDraft.draftId}:production:43`,
+      )?.state.kind,
+    ).toBe("live");
+    expect(
+      afterRnLive.submissions.find((s) => s.targetKey === `play:draft:${listDraft.draftId}`)?.state
+        .kind,
+    ).toBe("submitted");
   });
 });
 
