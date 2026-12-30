@@ -1,6 +1,6 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
-export const TOOLCHAIN_SYNC_VERSION = "v9";
+export const TOOLCHAIN_SYNC_VERSION = "v10";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -41,6 +41,53 @@ fix_peach_perms() {
   find "$SB_HOME/.peach"/{runtimes,cache} -type d -exec chmod g+s {} + 2>/dev/null || true
 }
 CANVAS_PENDING_FILE="/var/lib/disposabl/canvas-reload.pending"
+PEACH_PENDING_FILE="/var/lib/disposabl/peach-reload.pending"
+peach_runtime_stale() {
+  [ -r /run/peachd/daemon.json ] || return 1
+  local disk_rt="" live_rt=""
+  for f in /var/lib/peachd/.peach/runtimes/active "$SB_HOME/.peach/runtimes/active"; do
+    [ -r "$f" ] && { disk_rt="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"; [ -n "$disk_rt" ] && break; }
+  done
+  [ -n "$disk_rt" ] || return 1
+  live_rt="$(python3 -c 'import json,sys
+try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())
+except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"
+  [ -n "$live_rt" ] && [ "$disk_rt" != "$live_rt" ]
+}
+reload_pending_peach() {
+  if ! systemctl is-active --quiet peach-bridge.service 2>/dev/null; then
+    rm -f "$PEACH_PENDING_FILE"
+    return 0
+  fi
+  if [ ! -f "$PEACH_PENDING_FILE" ] && ! peach_runtime_stale; then
+    return 0
+  fi
+  [ "$NO_RESTART" -eq 1 ] && return 0
+  if ! canvas_is_idle; then
+    log "peach: active canvas session or unverified /health; keeping pending bridge reload"
+    touch "$PEACH_PENDING_FILE" 2>/dev/null || true
+    return 0
+  fi
+  if [ -z "$PEACH_KEY" ] && [ ! -r /run/ascii-secrets/env.sh ]; then
+    log "peach: runtime reload pending; no reload key supplied, next bootstrap will pick it up"
+    touch "$PEACH_PENDING_FILE" 2>/dev/null || true
+    return 0
+  fi
+  if [ -n "$PEACH_KEY" ]; then
+    mkdir -p /var/lib/peachd && chown peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd
+    ( umask 077; printf '%s' "$PEACH_KEY" > /var/lib/peachd/.init.key; chown peachd:peachd /var/lib/peachd/.init.key; chmod 0600 /var/lib/peachd/.init.key )
+    unset PEACH_KEY
+  fi
+  systemctl reset-failed peach-bridge.service >/dev/null 2>&1 || true
+  systemctl restart peach-bridge.service >/dev/null 2>&1 || true
+  for _ in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/7668) 2>/dev/null && [ -r /run/peachd/daemon.json ] && break; sleep 0.25; done
+  if ! peach_runtime_stale; then
+    rm -f "$PEACH_PENDING_FILE"
+  fi
+  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true
+  if systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1; then rm -f "$CANVAS_PENDING_FILE"; fi
+  log "peach: reloaded idle peach-bridge and disposabl-canvas onto latest runtime"
+}
 canvas_service_running() {
   case "$(systemctl is-active disposabl-canvas.service 2>/dev/null || true)" in
     active|activating|reloading) return 0 ;;
@@ -107,6 +154,7 @@ SYNC_INTERVAL="\${SYNC_INTERVAL_SECONDS:-21600}"; STAMP_FILE="/var/lib/disposabl
 if [ "$FORCE" -ne 1 ] && [ "$BYPASS_INTERVAL" -ne 1 ] && [ -r "$STAMP_FILE" ]; then
   LAST="$(cat "$STAMP_FILE" 2>/dev/null || echo 0)"
   if [[ "$LAST" =~ ^[0-9]+$ ]] && [ $((NOW - LAST)) -lt "$SYNC_INTERVAL" ]; then
+    reload_pending_peach || true
     reload_pending_canvas || true
     exit 0
   fi
@@ -159,19 +207,20 @@ sync_peach() {
     rm -f "$rt_log"; fix_peach_perms; [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active" 2>/dev/null || true
   fi
   after="$(as_sb "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
-  if [ "$before" = "$after" ]; then log "peach: up-to-date ($after)"; [ "$ok" -eq 1 ]; return; fi
+  if [ "$before" = "$after" ]; then
+    if peach_runtime_stale || [ -f "$PEACH_PENDING_FILE" ]; then
+      log "peach: on-disk runtime ($after) is newer than running daemon; reloading"
+      touch "$PEACH_PENDING_FILE" 2>/dev/null || true
+      reload_pending_peach || true
+    else
+      log "peach: up-to-date ($after)"
+    fi
+    [ "$ok" -eq 1 ]
+    return
+  fi
   log "peach: upgraded ($before) -> ($after)"
-  if [ "$NO_RESTART" -eq 1 ] || ! systemctl is-active --quiet peach-bridge.service 2>/dev/null; then [ "$ok" -eq 1 ]; return; fi
-  if ! canvas_is_idle; then log "peach: active canvas session or unverified /health; deferring bridge reload to next restart"; [ "$ok" -eq 1 ]; return; fi
-  [ -z "$PEACH_KEY" ] && { log "peach: upgraded on disk; no reload key supplied, next bootstrap will pick it up"; [ "$ok" -eq 1 ]; return; }
-  mkdir -p /var/lib/peachd && chown peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd
-  ( umask 077; printf '%s' "$PEACH_KEY" > /var/lib/peachd/.init.key; chown peachd:peachd /var/lib/peachd/.init.key; chmod 0600 /var/lib/peachd/.init.key )
-  unset PEACH_KEY
-  systemctl reset-failed peach-bridge.service >/dev/null 2>&1 || true; systemctl restart peach-bridge.service >/dev/null 2>&1 || true
-  for _ in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/7668) 2>/dev/null && [ -r /run/peachd/daemon.json ] && break; sleep 0.25; done
-  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true
-  if systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1; then rm -f "$CANVAS_PENDING_FILE"; fi
-  log "peach: reloaded idle peach-bridge and disposabl-canvas onto latest runtime"
+  touch "$PEACH_PENDING_FILE" 2>/dev/null || true
+  reload_pending_peach || true
   [ "$ok" -eq 1 ]
 }
 

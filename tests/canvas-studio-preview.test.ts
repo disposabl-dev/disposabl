@@ -23,7 +23,11 @@ import {
   CANVAS_STUDIO_PROXY_SCRIPT,
   CANVAS_STUDIO_PROXY_VERSION,
 } from '../packages/backend/convex/agent/canvasStudioProxy'
-import { SLOTS } from '../scripts/disposabl-canvas'
+import {
+  SANDBOX_TOOLCHAIN_SYNC_SCRIPT,
+  TOOLCHAIN_SYNC_VERSION,
+} from '../packages/backend/convex/agent/toolchainSync'
+import { SLOTS, viewportForSlot } from '../scripts/disposabl-canvas'
 
 function pickPort(start = 8700): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -161,13 +165,28 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     ).toEqual({ intervalMs: STUDIO_ATTACH_POLL_MS, attach: true })
   })
 
-  test('disposabl-canvas simulator daemon retains only the 4 active Canvas mobile targets (10-device cloud UI removed)', () => {
+  test('disposabl-canvas simulator daemon retains only the 4 active Canvas mobile targets and sizes foldable Duo viewports cleanly', () => {
     expect(SLOTS.map((s) => s.id)).toEqual([
       'ios-17-pro',
       'and-pixel-10',
       'ios-duo-closed',
       'ios-duo-book',
     ])
+    expect(viewportForSlot({ foldable: false })).toEqual({ width: 520, height: 960 })
+    expect(viewportForSlot({ foldable: true }, 'closed')).toEqual({ width: 520, height: 960 })
+    expect(viewportForSlot({ foldable: true }, 'book')).toEqual({ width: 1120, height: 900 })
+    expect(viewportForSlot({ foldable: true }, 'open')).toEqual({ width: 1120, height: 900 })
+  })
+
+  test('toolchainSync v10 detects stale live Peach runtime vs disk active and passes bash -n', () => {
+    expect(TOOLCHAIN_SYNC_VERSION).toBe('v10')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('peach_runtime_stale')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('PEACH_PENDING_FILE=')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('reload_pending_peach')
+    const check = Bun.spawnSync(['bash', '-n'], {
+      stdin: new TextEncoder().encode(SANDBOX_TOOLCHAIN_SYNC_SCRIPT),
+    })
+    expect(check.exitCode).toBe(0)
   })
 })
 

@@ -315,8 +315,17 @@ function WorkspaceProviderInner(
     if (saved) setChatDraftState(saved)
   }, [p.onNavigateTab, setActiveTabState, setSelectedAppSlug])
 
+  const prevRouteModeRef = useRef({ tab: effectiveTab, isSplit: Boolean(p.isSplit) })
   useEffect(() => {
-    if (!p.isSplit && effectiveTab !== 'apps' && appSection !== 'details') {
+    const prev = prevRouteModeRef.current
+    const isSplit = Boolean(p.isSplit)
+    prevRouteModeRef.current = { tab: effectiveTab, isSplit }
+    if (
+      !isSplit &&
+      effectiveTab !== 'apps' &&
+      (prev.tab === 'apps' || prev.isSplit) &&
+      appSection !== 'details'
+    ) {
       setAppSection('details')
     }
   }, [appSection, effectiveTab, p.isSplit])

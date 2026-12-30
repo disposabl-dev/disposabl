@@ -159,6 +159,16 @@ export function selectEvictionVictims<
     .slice(0, excess);
 }
 
+export function viewportForSlot(
+  slot: Pick<DeviceSlot, "foldable">,
+  posture?: Posture,
+): { width: number; height: number } {
+  if (slot.foldable && posture && posture !== "closed") {
+    return { width: 1120, height: 900 };
+  }
+  return { width: 520, height: 960 };
+}
+
 export function buildChromiumLaunchArgs(platform: string, spki?: string): string[] {
   return [
     "--no-sandbox",
@@ -425,6 +435,7 @@ function startCanvasServer(rawArgv: string[]) {
     goto: (u: string, o?: Record<string, unknown>) => Promise<unknown>;
     title: () => Promise<string>;
     bringToFront: () => Promise<void>;
+    setViewportSize?: (s: { width: number; height: number }) => Promise<void>;
     screenshot: (o?: Record<string, unknown>) => Promise<Buffer>;
     close: () => Promise<void>;
   };
@@ -688,10 +699,11 @@ function startCanvasServer(rawArgv: string[]) {
     target: string | null,
   ) {
     const baseOrigin = `http://${Buffer.from(meta.activeRuntime).toString("hex")}.runtime.localhost:${meta.bridgePort}`;
+    const bundlePlatform = slot.platform === "android" ? "android" : "ios";
     const qs = new URLSearchParams({
       device: slot.device,
       renderResolution: resolution,
-      orientation: posture === "open" ? "landscape" : "portrait",
+      orientation: posture && posture !== "closed" ? "landscape" : "portrait",
       landscapeSide: "left",
     });
     if (posture) {
@@ -701,7 +713,10 @@ function startCanvasServer(rawArgv: string[]) {
     if (meta.fetchProxyPort) qs.set("fetchProxyOrigin", `https://127.0.0.1:${meta.fetchProxyPort}`);
     if (!target) return `${baseOrigin}/?${qs}`;
     if (/^\d+$/.test(target)) {
-      qs.set("bundle", `http://127.0.0.1:${target}/native.bundle?host=peach&hot=false`);
+      qs.set(
+        "bundle",
+        `http://127.0.0.1:${target}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`,
+      );
       return `${baseOrigin}/rn/${target}?${qs}`;
     }
     const u = new URL(target);
@@ -709,7 +724,7 @@ function startCanvasServer(rawArgv: string[]) {
       "bundle",
       u.pathname && u.pathname !== "/"
         ? target
-        : `${target.replace(/\/+$/, "")}/native.bundle?host=peach&hot=false`,
+        : `${target.replace(/\/+$/, "")}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`,
     );
     return `${baseOrigin}${u.port ? `/rn/${u.port}` : "/rn"}?${qs}`;
   }
@@ -771,7 +786,7 @@ function startCanvasServer(rawArgv: string[]) {
     }
     return bytes;
   };
-  async function captureSlotFrame(st: SlotState, preferInProcess = true): Promise<Buffer | null> {
+  async function captureSlotFrame(st: SlotState, preferInProcess = false): Promise<Buffer | null> {
     if (!bridgeMeta) return null;
     const shotPage = async () => {
       if (!st.page) return null;
@@ -788,7 +803,8 @@ function startCanvasServer(rawArgv: string[]) {
     }
     if (st.simId) {
       const out = `/tmp/disposabl-canvas-${canvasPort}-${st.slot.id}.png`;
-      if ((await runSim(st.simId, ["screenshot", out], 12000)).ok && existsSync(out)) {
+      rmSync(out, { force: true });
+      if ((await runSim(st.simId, ["screenshot", "--output", out], 12000)).ok && existsSync(out)) {
         const b = Buffer.from(await Bun.file(out).arrayBuffer());
         if (b.byteLength > 1000) return commitFrame(st, b);
       }
@@ -845,7 +861,7 @@ function startCanvasServer(rawArgv: string[]) {
             if (liveCount - victims.length >= maxActive) return false;
           }
           st.context = await sharedBrowser!.newContext({
-            viewport: { width: 460, height: 920 },
+            viewport: viewportForSlot(st.slot, st.posture),
             ignoreHTTPSErrors: true,
             deviceScaleFactor: resolution === "low" ? 1 : 2,
           });
@@ -871,6 +887,10 @@ function startCanvasServer(rawArgv: string[]) {
           const nextId = await waitForSimId(st.page!, 3000);
           if (nextId && nextId !== st.simId) st.simId = nextId;
           await Bun.sleep(800);
+        }
+        if (st.slot.foldable && st.posture && st.posture !== "closed") {
+          await runSim(st.simId, ["device", "posture", st.posture], 8000);
+          await Bun.sleep(260);
         }
       } else await Bun.sleep(1800);
       const frame = await captureSlotFrame(st);
@@ -903,6 +923,7 @@ function startCanvasServer(rawArgv: string[]) {
     s.ptW = posture === "closed" ? 466 : 951;
     s.ptH = posture === "closed" ? 678 : 669;
     if ((await ensureSlotActive(s)) && s.simId && bridgeMeta) {
+      await s.page?.setViewportSize?.(viewportForSlot(s.slot, posture)).catch(() => {});
       const res = await runSim(s.simId, ["device", "posture", posture]);
       await Bun.sleep(260);
       await captureSlotFrame(s);
@@ -959,6 +980,7 @@ function startCanvasServer(rawArgv: string[]) {
           apiSim: true,
           canvasPort,
           bridgePort: bridgeMeta?.bridgePort ?? bridgePort,
+          activeRuntime: bridgeMeta?.activeRuntime ?? null,
           total: SLOTS.length,
           maxActive,
           clients: 0,
