@@ -12,7 +12,7 @@ import {
 } from "libfx";
 import { components, internal } from "../_generated/api";
 import { internalAction, type ActionCtx } from "../_generated/server";
-import { journalWriteKey } from "../components/agent/journal";
+import { journalWriteKey, type JournalRecoveryMode } from "../components/agent/journal";
 import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
 import { convexErrorMessage, detectImageMime } from "../lib/core";
 import { createAppTool } from "./createApp";
@@ -77,7 +77,7 @@ async function buildPromptBlocks(
 }
 
 const createPersistence = (ctx: ActionCtx, threadId: string, turnId: string) => {
-  let rollback = false;
+  let recoveryMode: JournalRecoveryMode = "none";
   let cursor: string | null = null;
   let bytes = 0;
 
@@ -105,14 +105,16 @@ const createPersistence = (ctx: ActionCtx, threadId: string, turnId: string) => 
     async load() {
       const state = await ctx.runQuery(components.agent.persistence.load, { threadId });
       const head = state.records.at(-1)?.cursor ?? state.checkpointThrough;
-      if (rollback && cursor !== head) throw new FxFencedError("Journal changed during recovery");
+      if (recoveryMode !== "none" && cursor !== head)
+        throw new FxFencedError("Journal changed during recovery");
       cursor = head;
+      const includeCheckpoint = recoveryMode !== "full";
       const [cpData, journal] = await Promise.all([
-        state.checkpointUrl && state.checkpointThrough
+        includeCheckpoint && state.checkpointUrl && state.checkpointThrough
           ? fetchBytes(state.checkpointUrl)
           : Promise.resolve(undefined),
         Promise.all(
-          (rollback ? [] : state.records).map(async (r) => {
+          (recoveryMode !== "none" ? [] : state.records).map(async (r) => {
             const bytes = r.data
               ? new Uint8Array(r.data)
               : r.url
@@ -143,9 +145,9 @@ const createPersistence = (ctx: ActionCtx, threadId: string, turnId: string) => 
         res = await ctx.runMutation(components.agent.persistence.append, {
           threadId,
           expected,
-          // A new prompt can atomically supersede an unreadable tail. Keep
-          // the previous records until libfx saves its next checkpoint.
-          idempotencyKey: journalWriteKey(turnId, idempotencyKey, rollback),
+          // A new prompt can atomically supersede an unreadable tail (or an
+          // oversized checkpoint). Keep prior records until the next checkpoint.
+          idempotencyKey: journalWriteKey(turnId, idempotencyKey, recoveryMode),
           ...(big ? { storageId } : { data: buf }),
         });
       } catch (err) {
@@ -153,7 +155,7 @@ const createPersistence = (ctx: ActionCtx, threadId: string, turnId: string) => 
         throw err;
       }
       if (!res.ok) throw new FxFencedError(`Session ${threadId} was taken over by another worker`);
-      rollback = false;
+      recoveryMode = "none";
       bytes += data.byteLength;
       return { cursor: res.cursor };
     },
@@ -174,7 +176,9 @@ const createPersistence = (ctx: ActionCtx, threadId: string, turnId: string) => 
   return {
     store,
     bytesWritten: () => bytes,
-    recover: () => { rollback = true; },
+    recover: (dropCheckpoint = false) => {
+      recoveryMode = dropCheckpoint ? "full" : "tail";
+    },
   };
 };
 
@@ -311,9 +315,14 @@ export const runStep = internalAction({
     },
   ) => {
     const done = { kind: "done" as const };
+    let activeOrder = order,
+      activeUserMessageId = userMessageId,
+      yieldRequested = false,
+      continuing = false,
+      lastPoll = Date.now();
     const nextStep = (next: { assistantMessageId: string; order: number; resume: boolean }) => ({
       kind: "continue" as const,
-      userMessageId,
+      userMessageId: activeUserMessageId,
       ...next,
       nextStepIndex: stepIndex + 1,
       outputContinuations: outputContinuations + (next.resume ? 0 : 1),
@@ -412,7 +421,7 @@ export const runStep = internalAction({
     const sandbox = createSandboxRuntime({ ctx, userId, login, isHalted }),
       parallelApiKey = getParallelApiKey();
     const tools = [
-      createAppTool(ctx, userId, userMessageId, isHalted),
+      createAppTool(ctx, userId, () => activeUserMessageId, isHalted),
       ...sandbox.tools,
       createImageGenerationTool({
         ctx,
@@ -443,7 +452,7 @@ export const runStep = internalAction({
     const journal = createPersistence(ctx, threadId, turnId);
     const openEngine = () => createFxEngine({
       provider: openRouter.definition,
-      model: { id: MODEL_ID, effort: "max" },
+      model: { id: MODEL_ID, effort: "low" },
       sessionId: threadId,
       instructions: BASE_INSTRUCTIONS,
       tools,
@@ -485,10 +494,6 @@ export const runStep = internalAction({
         return done;
       },
       output = collectOutput(streamer, stepIndex);
-    let activeOrder = order,
-      yieldRequested = false,
-      continuing = false,
-      lastPoll = Date.now();
     const pollControl = async () => {
       const state = await ctx.runQuery(components.agent.workflow.getTurnContext, {
         threadId,
@@ -501,6 +506,7 @@ export const runStep = internalAction({
         try {
           await fxTurn.steer(q.content, q.id);
           activeOrder = q.order;
+          activeUserMessageId = q.id;
         } catch {
           break;
         }
@@ -512,14 +518,29 @@ export const runStep = internalAction({
       try {
         engine = await openEngine();
       } catch (err) {
-        if (!(err instanceof Error && "code" in err && err.code === "FX_JOURNAL_TOO_LARGE")) throw err;
+        const isTooLarge = (e: unknown) =>
+          e instanceof Error && "code" in e && e.code === "FX_JOURNAL_TOO_LARGE";
+        if (!isTooLarge(err)) throw err;
         // Never replay a continuation as a new prompt. User-visible messages
         // and files survive independently of the engine's private journal.
         if (resume || outputContinuations > 0)
-          return fail("This run grew too large. Send a new message to continue from your saved files.");
-        journal.recover();
-        engine = await openEngine();
-        promptBlocks.unshift({ type: "text", text: "The previous run exceeded its history limit. Inspect the existing workspace and app records before continuing. Do not repeat provisioning." });
+          return fail(
+            "This run grew too large. Send a new message to continue from your saved files.",
+          );
+        journal.recover(false);
+        try {
+          engine = await openEngine();
+        } catch (cpErr) {
+          if (!isTooLarge(cpErr)) throw cpErr;
+          // The saved checkpoint itself exceeded libfx's limit; start a clean
+          // engine state while preserving existing workspace files and apps.
+          journal.recover(true);
+          engine = await openEngine();
+        }
+        promptBlocks.unshift({
+          type: "text",
+          text: "The previous run exceeded its history limit. Inspect the existing workspace and app records before continuing. Do not repeat provisioning.",
+        });
       }
       await streamer.getStreamId();
       const onAmbiguous = () => undefined;

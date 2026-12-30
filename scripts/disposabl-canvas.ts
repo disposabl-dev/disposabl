@@ -615,9 +615,27 @@ function startCanvasServer(rawArgv: string[]) {
     return moduleId;
   }
 
+  function resolveLocalDevPort(target: string | null): number | null {
+    if (!target) return null;
+    if (/^\d+$/.test(target)) {
+      const p = Number(target);
+      return Number.isInteger(p) && p >= 3000 && p <= 9999 ? p : null;
+    }
+    try {
+      const u = new URL(target);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+      if (u.hostname !== "127.0.0.1" && u.hostname !== "localhost" && u.hostname !== "::1")
+        return null;
+      const p = Number(u.port);
+      return Number.isInteger(p) && p >= 3000 && p <= 9999 ? p : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function navigateRoute(st: SlotState, route: string) {
-    const port = Number(st.appTarget);
-    if (!st.simId || !Number.isInteger(port) || port < 3000 || port > 9999)
+    const port = resolveLocalDevPort(st.appTarget);
+    if (!st.simId || port === null)
       throw new Error("Native routes require a local One dev server.");
     const platform = st.slot.platform === "android" ? "android" : "ios";
     const read = async (expr: string) => {
@@ -1453,6 +1471,7 @@ if (import.meta.main) {
     "capture",
     "record",
     "stop",
+    "canvas-route",
     "help",
     "-h",
     "--help",

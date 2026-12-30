@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { Id } from "../convex/_generated/dataModel";
 import { createAppTool } from "../convex/agent/createApp";
 import { studioPreviewReady } from "../convex/agent/sandboxCore";
+import { journalDropsCheckpoint, journalTail, journalWriteKey } from "../convex/components/agent/journal";
 
 test("studio requires a ready board through the authenticated guest route", async () => {
   const preview = { url: "https://preview.example/", token: "test-token" };
@@ -52,6 +53,31 @@ test("new app retries reuse the request key and cannot override the signed-in ac
   });
   expect(calls[1]).toMatchObject({ idempotencyKey: "chat:msg1:orbit" });
   expect(calls[2]).toMatchObject({ idempotencyKey: "chat:msg2:orbit" });
+  // Steered follow-up message advances the dynamic message id so a later same-name request gets a distinct key
+  let activeMsg = "msg-steered-1";
+  const dynamicTool = createAppTool(ctx, "owner" as Id<"users">, () => activeMsg, async () => false);
+  await dynamicTool.execute(input, context);
+  activeMsg = "msg-steered-2";
+  await dynamicTool.execute(input, context);
+  expect(calls[3]).toMatchObject({ idempotencyKey: "chat:msg-steered-1:orbit" });
+  expect(calls[4]).toMatchObject({ idempotencyKey: "chat:msg-steered-2:orbit" });
   await expect(create("msg3", true).execute(input, context)).rejects.toThrow();
-  expect(calls).toHaveLength(3);
+  expect(calls).toHaveLength(5);
+});
+
+test("journal recovery drops oversized checkpoints on full reset until superseded", () => {
+  const k1 = journalWriteKey("t1", "a", "none");
+  const k2 = journalWriteKey("t2", "b", "tail");
+  const k3 = journalWriteKey("t3", "c", "full");
+  const rows = [
+    { seq: 1, idempotencyKey: k1 },
+    { seq: 2, idempotencyKey: k2 },
+  ];
+  expect(journalTail(rows).map((r) => r.seq)).toEqual([2]);
+  expect(journalDropsCheckpoint(rows, "1")).toBe(false);
+  const fullRows = [...rows, { seq: 3, idempotencyKey: k3 }, { seq: 4, idempotencyKey: k1 }];
+  expect(journalTail(fullRows).map((r) => r.seq)).toEqual([3, 4]);
+  expect(journalDropsCheckpoint(fullRows, "2")).toBe(true);
+  // Once a fresh checkpoint advances through seq 4, the old checkpoint is gone
+  expect(journalDropsCheckpoint(fullRows, "4")).toBe(false);
 });

@@ -6,10 +6,10 @@ import { reserve } from "../billing";
 import { hasNativeWebSearch } from "./webSearch";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
-export const MODEL_ID = "subquadratic/subq-savant-1.5";
+export const MODEL_ID = "openai/gpt-6.3-astra";
 const MODEL_SPEC: FxCustomProviderModel = {
-  contextWindow: 4_194_304,
-  maxOutputTokens: 32_768,
+  contextWindow: 1_050_000,
+  maxOutputTokens: 128_000,
   supportsToolUse: true,
   supportsVision: true,
   outputLimitField: "max_tokens",

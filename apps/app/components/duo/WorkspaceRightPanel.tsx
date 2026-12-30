@@ -276,7 +276,7 @@ export function WorkspaceRightPanel({
         <M.Root>
           <M.Trigger
             aria-label="Switch inspected app"
-            className={cn(appTrigCls, isNarrowHeader && '-ms-2')}
+            className={appTrigCls}
           >
             <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={18} />
             <span className="truncate text-xs font-medium text-muted-foreground">{app.name}</span>
@@ -323,6 +323,9 @@ export function WorkspaceRightPanel({
                 ) : (
                   <DisposablInlineLoader />
                 )}
+                <span className="sr-only">
+                  {ws.sandboxCanvas.boardReady ? 'Canvas live' : 'Canvas starting'}
+                </span>
                 {canvasAppSwitcher}
               </div>
             ) : (

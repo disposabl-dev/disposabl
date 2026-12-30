@@ -15,9 +15,11 @@ type CreateAppInput = {
 export function createAppTool(
   ctx: Pick<ActionCtx, "runAction">,
   userId: Id<"users">,
-  userMessageId: string,
+  userMessageId: string | (() => string),
   isHalted: () => Promise<boolean>,
 ): FxHostTool<CreateAppInput> {
+  const currentUserMessageId = () =>
+    typeof userMessageId === "function" ? userMessageId() : userMessageId;
   return {
     name: "create_app",
     description:
@@ -44,14 +46,15 @@ export function createAppTool(
     execute: async ({ name, platforms, features }, { signal }) => {
       if ((await isHalted()) || signal.aborted) throw new ConvexError(STOPPED_TEXT);
       // A workflow continuation gets a new assistant message and tool call id.
-      // The initiating user message stays the same across yields and retries.
+      // The active user message stays the same across yields and retries, and
+      // advances when a steered follow-up message arrives mid-turn.
       return ctx.runAction(internal.apps.internal.create, {
         userId,
         name: name.trim(),
         platforms,
         ...(features && { features }),
         visibility: "private",
-        idempotencyKey: `chat:${userMessageId}:${name.trim().toLowerCase()}`,
+        idempotencyKey: `chat:${currentUserMessageId()}:${name.trim().toLowerCase()}`,
       });
     },
   };
