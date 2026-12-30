@@ -3673,6 +3673,63 @@
                   }
                 ]
               },
+              "appleStore": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "bundleId": {
+                        "type": "string"
+                      },
+                      "externalId": {
+                        "type": "string"
+                      },
+                      "webhookActive": {
+                        "type": "boolean"
+                      },
+                      "webhookWarning": {
+                        "type": "string"
+                      },
+                      "emailToken": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "bundleId",
+                      "webhookActive"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "playStore": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "packageName": {
+                        "type": "string"
+                      },
+                      "managedPublishingDetected": {
+                        "type": "boolean"
+                      },
+                      "emailToken": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "packageName"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "secrets": {
                 "type": "array",
                 "items": {
@@ -7474,6 +7531,2142 @@
         "required": [
           "preview",
           "deployments"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/action",
+      "name": "publish_action",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Run a direct store control action: Apple release_now / phased_release / cancel_submission, Google Play play_rollout, or reply_review on either store.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "storeAction": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "release_now"
+                  },
+                  "versionId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "versionId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "phased_release"
+                  },
+                  "versionId": {
+                    "type": "string"
+                  },
+                  "phasedReleaseId": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "ACTIVE",
+                      "PAUSED",
+                      "COMPLETE",
+                      "INACTIVE"
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "versionId",
+                  "state"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "cancel_submission"
+                  },
+                  "reviewSubmissionId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "reviewSubmissionId"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "play_rollout"
+                  },
+                  "track": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "inProgress",
+                      "halted",
+                      "completed"
+                    ]
+                  },
+                  "userFraction": {
+                    "type": "number"
+                  },
+                  "changesNotSentForReview": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "type",
+                  "track",
+                  "status"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "reply_review"
+                  },
+                  "reviewId": {
+                    "type": "string"
+                  },
+                  "replyText": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "reviewId",
+                  "replyText"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "store",
+          "storeAction"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "summary"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/addComment",
+      "name": "publish_addComment",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Log a review comment, Resolution Center note, or release checklist annotation into the app's publishing status log.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "submissionId": {
+            "type": "string",
+            "description": "ID of a document in \"publishSubmissions\""
+          },
+          "draftId": {
+            "type": "string",
+            "description": "ID of a document in \"publishDrafts\""
+          },
+          "source": {
+            "enum": [
+              "web",
+              "cli",
+              "mcp",
+              "api",
+              "apple_webhook",
+              "apple_api",
+              "play_api",
+              "resend_email"
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "store",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "description": "ID of a document in \"publishEvents\""
+          }
+        },
+        "required": [
+          "eventId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/checkSubmission",
+      "name": "publish_checkSubmission",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Force an immediate status check against App Store Connect or Google Play for a submission.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "submissionId": {
+            "type": "string",
+            "description": "ID of a document in \"publishSubmissions\""
+          }
+        },
+        "required": [
+          "submissionId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/connect",
+      "name": "publish_connect",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Connect this app to Apple App Store Connect (by bundleId) or Google Play (by packageName), register webhooks/email tokens on appConnections, and sync live store state.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "identifier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "status": {
+            "enum": [
+              "connected",
+              "unlinked",
+              "error"
+            ]
+          },
+          "identifier": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "webhookActive": {
+            "type": "boolean"
+          },
+          "webhookWarning": {
+            "type": "string"
+          },
+          "notificationEmail": {
+            "type": "string"
+          },
+          "previewUrl": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "store",
+          "status",
+          "identifier",
+          "previewUrl",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/createUploadUrl",
+      "name": "publish_createUploadUrl",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Generate a Convex Storage upload URL for store screenshots, previews, or icons.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "uploadUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uploadUrl"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/discard",
+      "name": "publish_discard",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Discard an unsubmitted publishing draft, or reopen a failed draft for editing.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "reopen": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "action": {
+            "enum": [
+              "discarded",
+              "reopened",
+              "none"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/dryRun",
+      "name": "publish_dryRun",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Validate staged changes before submitting (character limits, URLs, cross-store rules, rate-limit cooldown, and optional Google Play edits.validate). Must pass before submit.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "remoteValidate": {
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "web",
+              "cli",
+              "mcp",
+              "api",
+              "apple_webhook",
+              "apple_api",
+              "play_api",
+              "resend_email"
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "draftId": {
+            "type": "string",
+            "description": "ID of a document in \"publishDrafts\""
+          },
+          "revision": {
+            "type": "number"
+          },
+          "storeConnected": {
+            "type": "boolean"
+          },
+          "remoteValidated": {
+            "type": "boolean"
+          },
+          "rateLimitOk": {
+            "type": "boolean"
+          },
+          "cooldownRemainingMs": {
+            "type": "number"
+          },
+          "previewUrl": {
+            "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "severity": {
+                  "enum": [
+                    "error",
+                    "warning"
+                  ]
+                },
+                "fieldKey": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "severity",
+                "fieldKey",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": "string"
+                },
+                "op": {
+                  "type": "string"
+                },
+                "policy": {
+                  "type": "string"
+                },
+                "policyReason": {
+                  "type": "string"
+                },
+                "before": {
+                  "type": "string"
+                },
+                "after": {
+                  "type": "string"
+                },
+                "mediaFileName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "field",
+                "label",
+                "op",
+                "policy",
+                "policyReason"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "draftId",
+          "revision",
+          "storeConnected",
+          "remoteValidated",
+          "rateLimitOk",
+          "cooldownRemainingMs",
+          "previewUrl",
+          "issues",
+          "diff"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/get",
+      "name": "publish_get",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "Get an app's App Store and Google Play publishing state: store snapshots, staged drafts, submissions, review status log, and preview URLs.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "object",
+            "properties": {
+              "_id": {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              "name": {
+                "type": "string"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "iconUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "platforms": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "siteUrl": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "_id",
+              "name",
+              "slug",
+              "iconUrl",
+              "platforms"
+            ],
+            "additionalProperties": false
+          },
+          "previewUrls": {
+            "type": "object",
+            "properties": {
+              "appStore": {
+                "type": "string"
+              },
+              "playStore": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "appStore",
+              "playStore"
+            ],
+            "additionalProperties": false
+          },
+          "accountReady": {
+            "type": "object",
+            "properties": {
+              "apple": {
+                "type": "boolean"
+              },
+              "play": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "apple",
+              "play"
+            ],
+            "additionalProperties": false
+          },
+          "appLinks": {
+            "type": "object",
+            "properties": {
+              "apple": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "bundleId": {
+                        "type": "string"
+                      },
+                      "externalId": {
+                        "type": "string"
+                      },
+                      "webhookActive": {
+                        "type": "boolean"
+                      },
+                      "webhookWarning": {
+                        "type": "string"
+                      },
+                      "notificationEmail": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "bundleId",
+                      "webhookActive"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "packageName": {
+                        "type": "string"
+                      },
+                      "managedPublishingDetected": {
+                        "type": "boolean"
+                      },
+                      "notificationEmail": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "packageName"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "apple",
+              "play"
+            ],
+            "additionalProperties": false
+          },
+          "stores": {
+            "type": "object",
+            "properties": {
+              "apple": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_id": {
+                        "type": "string",
+                        "description": "ID of a document in \"publishStores\""
+                      },
+                      "store": {
+                        "enum": [
+                          "apple",
+                          "play"
+                        ]
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "unlinked"
+                              },
+                              "identifier": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "identifier"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "connected"
+                              },
+                              "identifier": {
+                                "type": "string"
+                              },
+                              "externalId": {
+                                "type": "string"
+                              },
+                              "snapshotJson": {
+                                "type": "string"
+                              },
+                              "syncedAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "identifier",
+                              "externalId",
+                              "snapshotJson",
+                              "syncedAt"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "error"
+                              },
+                              "identifier": {
+                                "type": "string"
+                              },
+                              "externalId": {
+                                "type": "string"
+                              },
+                              "snapshotJson": {
+                                "type": "string"
+                              },
+                              "syncedAt": {
+                                "type": "number"
+                              },
+                              "errorMessage": {
+                                "type": "string"
+                              },
+                              "failedAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "identifier",
+                              "errorMessage",
+                              "failedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "_id",
+                      "store",
+                      "state",
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_id": {
+                        "type": "string",
+                        "description": "ID of a document in \"publishStores\""
+                      },
+                      "store": {
+                        "enum": [
+                          "apple",
+                          "play"
+                        ]
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "unlinked"
+                              },
+                              "identifier": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "identifier"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "connected"
+                              },
+                              "identifier": {
+                                "type": "string"
+                              },
+                              "externalId": {
+                                "type": "string"
+                              },
+                              "snapshotJson": {
+                                "type": "string"
+                              },
+                              "syncedAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "identifier",
+                              "externalId",
+                              "snapshotJson",
+                              "syncedAt"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "error"
+                              },
+                              "identifier": {
+                                "type": "string"
+                              },
+                              "externalId": {
+                                "type": "string"
+                              },
+                              "snapshotJson": {
+                                "type": "string"
+                              },
+                              "syncedAt": {
+                                "type": "number"
+                              },
+                              "errorMessage": {
+                                "type": "string"
+                              },
+                              "failedAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "identifier",
+                              "errorMessage",
+                              "failedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "_id",
+                      "store",
+                      "state",
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "apple",
+              "play"
+            ],
+            "additionalProperties": false
+          },
+          "drafts": {
+            "type": "object",
+            "properties": {
+              "apple": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_id": {
+                        "type": "string",
+                        "description": "ID of a document in \"publishDrafts\""
+                      },
+                      "store": {
+                        "enum": [
+                          "apple",
+                          "play"
+                        ]
+                      },
+                      "changes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "resource": {
+                              "type": "string"
+                            },
+                            "field": {
+                              "type": "string"
+                            },
+                            "locale": {
+                              "type": "string"
+                            },
+                            "platform": {
+                              "type": "string"
+                            },
+                            "track": {
+                              "type": "string"
+                            },
+                            "targetId": {
+                              "type": "string"
+                            },
+                            "op": {
+                              "enum": [
+                                "set",
+                                "upload",
+                                "replace",
+                                "delete",
+                                "reorder"
+                              ]
+                            },
+                            "before": {
+                              "type": "string"
+                            },
+                            "after": {
+                              "type": "string"
+                            },
+                            "slotType": {
+                              "type": "string"
+                            },
+                            "mediaStorageId": {
+                              "type": "string",
+                              "description": "ID of a document in \"_storage\""
+                            },
+                            "mediaFileName": {
+                              "type": "string"
+                            },
+                            "mediaMimeType": {
+                              "type": "string"
+                            },
+                            "externalMediaId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "field",
+                            "op"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "draft"
+                              },
+                              "revision": {
+                                "type": "number"
+                              },
+                              "dryRun": {
+                                "type": "object",
+                                "properties": {
+                                  "revision": {
+                                    "type": "number"
+                                  },
+                                  "ok": {
+                                    "type": "boolean"
+                                  },
+                                  "checkedAt": {
+                                    "type": "number"
+                                  },
+                                  "remoteValidated": {
+                                    "type": "boolean"
+                                  },
+                                  "rateLimitOk": {
+                                    "type": "boolean"
+                                  },
+                                  "cooldownRemainingMs": {
+                                    "type": "number"
+                                  },
+                                  "issues": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "severity": {
+                                          "enum": [
+                                            "error",
+                                            "warning"
+                                          ]
+                                        },
+                                        "fieldKey": {
+                                          "type": "string"
+                                        },
+                                        "locale": {
+                                          "type": "string"
+                                        },
+                                        "message": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "severity",
+                                        "fieldKey",
+                                        "message"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "revision",
+                                  "ok",
+                                  "checkedAt",
+                                  "remoteValidated",
+                                  "rateLimitOk",
+                                  "cooldownRemainingMs",
+                                  "issues"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "revision"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "pushing"
+                              },
+                              "revision": {
+                                "type": "number"
+                              },
+                              "startedAt": {
+                                "type": "number"
+                              },
+                              "deadlineAt": {
+                                "type": "number"
+                              },
+                              "submitForReview": {
+                                "type": "boolean"
+                              },
+                              "createNewVersionString": {
+                                "type": "string"
+                              },
+                              "attachBuildId": {
+                                "type": "string"
+                              },
+                              "changesNotSentForReview": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "revision",
+                              "startedAt",
+                              "deadlineAt",
+                              "submitForReview"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "pushed"
+                              },
+                              "revision": {
+                                "type": "number"
+                              },
+                              "pushedAt": {
+                                "type": "number"
+                              },
+                              "submissionId": {
+                                "type": "string",
+                                "description": "ID of a document in \"publishSubmissions\""
+                              },
+                              "summary": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "revision",
+                              "pushedAt",
+                              "summary"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "failed"
+                              },
+                              "revision": {
+                                "type": "number"
+                              },
+                              "failedAt": {
+                                "type": "number"
+                              },
+                              "error": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "revision",
+                              "failedAt",
+                              "error"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "_id",
+                      "store",
+                      "changes",
+                      "state",
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "play": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_id": {
+                        "type": "string",
+                        "description": "ID of a document in \"publishDrafts\""
+                      },
+                      "store": {
+                        "enum": [
+                          "apple",
+                          "play"
+                        ]
+                      },
+                      "changes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "resource": {
+                              "type": "string"
+                            },
+                            "field": {
+                              "type": "string"
+                            },
+                            "locale": {
+                              "type": "string"
+                            },
+                            "platform": {
+                              "type": "string"
+                            },
+                            "track": {
+                              "type": "string"
+                            },
+                            "targetId": {
+                              "type": "string"
+                            },
+                            "op": {
+                              "enum": [
+                                "set",
+                                "upload",
+                                "replace",
+                                "delete",
+                                "reorder"
+                              ]
+                            },
+                            "before": {
+                              "type": "string"
+                            },
+                            "after": {
+                              "type": "string"
+                            },
+                            "slotType": {
+                              "type": "string"
+                            },
+                            "mediaStorageId": {
+                              "type": "string",
+                              "description": "ID of a document in \"_storage\""
+                            },
+                            "mediaFileName": {
+                              "type": "string"
+                            },
+                            "mediaMimeType": {
+                              "type": "string"
+                            },
+                            "externalMediaId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "field",
+                            "op"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "state": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "draft"
+                              },
+                              "revision": {
+                                "type": "number"
+                              },
+                              "dryRun": {
+                                "type": "object",
+                                "properties": {
+                                  "revision": {
+                                    "type": "number"
+                                  },
+                                  "ok": {
+                                    "type": "boolean"
+                                  },
+                                  "checkedAt": {
+                                    "type": "number"
+                                  },
+                                  "remoteValidated": {
+                                    "type": "boolean"
+                                  },
+                                  "rateLimitOk": {
+                                    "type": "boolean"
+                                  },
+                                  "cooldownRemainingMs": {
+                                    "type": "number"
+                                  },
+                                  "issues": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "severity": {
+                                          "enum": [
+                                            "error",
+                                            "warning"
+                                          ]
+                                        },
+                                        "fieldKey": {
+                                          "type": "string"
+                                        },
+                                        "locale": {
+                                          "type": "string"
+                                        },
+                                        "message": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "severity",
+                                        "fieldKey",
+                                        "message"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "revision",
+                                  "ok",
+                                  "checkedAt",
+                                  "remoteValidated",
+                                  "rateLimitOk",
+                                  "cooldownRemainingMs",
+                                  "issues"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "revision"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "pushing"
+                              },
+                              "revision": {
+                                "type": "number"
+                              },
+                              "startedAt": {
+                                "type": "number"
+                              },
+                              "deadlineAt": {
+                                "type": "number"
+                              },
+                              "submitForReview": {
+                                "type": "boolean"
+                              },
+                              "createNewVersionString": {
+                                "type": "string"
+                              },
+                              "attachBuildId": {
+                                "type": "string"
+                              },
+                              "changesNotSentForReview": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "revision",
+                              "startedAt",
+                              "deadlineAt",
+                              "submitForReview"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "pushed"
+                              },
+                              "revision": {
+                                "type": "number"
+                              },
+                              "pushedAt": {
+                                "type": "number"
+                              },
+                              "submissionId": {
+                                "type": "string",
+                                "description": "ID of a document in \"publishSubmissions\""
+                              },
+                              "summary": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "revision",
+                              "pushedAt",
+                              "summary"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "failed"
+                              },
+                              "revision": {
+                                "type": "number"
+                              },
+                              "failedAt": {
+                                "type": "number"
+                              },
+                              "error": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "revision",
+                              "failedAt",
+                              "error"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "_id",
+                      "store",
+                      "changes",
+                      "state",
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "apple",
+              "play"
+            ],
+            "additionalProperties": false
+          },
+          "submissions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "_id": {
+                  "type": "string",
+                  "description": "ID of a document in \"publishSubmissions\""
+                },
+                "store": {
+                  "enum": [
+                    "apple",
+                    "play"
+                  ]
+                },
+                "subjectType": {
+                  "enum": [
+                    "app_version",
+                    "listing_update",
+                    "in_app_event",
+                    "custom_product_page",
+                    "experiment",
+                    "iap",
+                    "subscription",
+                    "beta_build",
+                    "background_asset",
+                    "track_rollout"
+                  ]
+                },
+                "targetKey": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "state": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "submitted"
+                        },
+                        "submittedAt": {
+                          "type": "number"
+                        },
+                        "pollAt": {
+                          "type": "number"
+                        },
+                        "pollCount": {
+                          "type": "number"
+                        },
+                        "rawStoreState": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "submittedAt",
+                        "pollAt",
+                        "pollCount",
+                        "rawStoreState"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "reviewing"
+                        },
+                        "startedAt": {
+                          "type": "number"
+                        },
+                        "pollAt": {
+                          "type": "number"
+                        },
+                        "pollCount": {
+                          "type": "number"
+                        },
+                        "rawStoreState": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "startedAt",
+                        "pollAt",
+                        "pollCount",
+                        "rawStoreState"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "approved"
+                        },
+                        "approvedAt": {
+                          "type": "number"
+                        },
+                        "pollAt": {
+                          "type": "number"
+                        },
+                        "pollCount": {
+                          "type": "number"
+                        },
+                        "rawStoreState": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "approvedAt",
+                        "pollAt",
+                        "pollCount",
+                        "rawStoreState"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "rolling_out"
+                        },
+                        "startedAt": {
+                          "type": "number"
+                        },
+                        "pollAt": {
+                          "type": "number"
+                        },
+                        "pollCount": {
+                          "type": "number"
+                        },
+                        "rolloutPercent": {
+                          "type": "number"
+                        },
+                        "rawStoreState": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "startedAt",
+                        "pollAt",
+                        "pollCount",
+                        "rawStoreState"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "live"
+                        },
+                        "liveAt": {
+                          "type": "number"
+                        },
+                        "rawStoreState": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "liveAt",
+                        "rawStoreState"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "const": "rejected"
+                        },
+                        "rejectedAt": {
+                          "type": "number"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "rawStoreState": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "rejectedAt",
+                        "reason",
+                        "rawStoreState"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "updatedAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "_id",
+                "store",
+                "subjectType",
+                "targetKey",
+                "label",
+                "state",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "_id": {
+                  "type": "string",
+                  "description": "ID of a document in \"publishEvents\""
+                },
+                "store": {
+                  "enum": [
+                    "apple",
+                    "play"
+                  ]
+                },
+                "draftId": {
+                  "type": "string",
+                  "description": "ID of a document in \"publishDrafts\""
+                },
+                "submissionId": {
+                  "type": "string",
+                  "description": "ID of a document in \"publishSubmissions\""
+                },
+                "kind": {
+                  "enum": [
+                    "edit",
+                    "dry_run",
+                    "status",
+                    "comment",
+                    "email",
+                    "error"
+                  ]
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "web",
+                    "cli",
+                    "mcp",
+                    "api",
+                    "apple_webhook",
+                    "apple_api",
+                    "play_api",
+                    "resend_email"
+                  ]
+                },
+                "createdAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "_id",
+                "store",
+                "kind",
+                "title",
+                "source",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "mediaUrls": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "app",
+          "previewUrls",
+          "accountReady",
+          "appLinks",
+          "stores",
+          "drafts",
+          "submissions",
+          "events",
+          "mediaUrls"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/stage",
+      "name": "publish_stage",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Stage one or more App Store or Google Play metadata/media edits locally in a draft (works before or after the app is live on the store; never submits until dry-run and submit).",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "resource": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                },
+                "targetId": {
+                  "type": "string"
+                },
+                "op": {
+                  "enum": [
+                    "set",
+                    "upload",
+                    "replace",
+                    "delete",
+                    "reorder"
+                  ]
+                },
+                "after": {
+                  "type": "string"
+                },
+                "slotType": {
+                  "type": "string"
+                },
+                "mediaStorageId": {
+                  "type": "string",
+                  "description": "ID of a document in \"_storage\""
+                },
+                "mediaFileName": {
+                  "type": "string"
+                },
+                "mediaMimeType": {
+                  "type": "string"
+                },
+                "externalMediaId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "field"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "identifier": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "web",
+              "cli",
+              "mcp",
+              "api",
+              "apple_webhook",
+              "apple_api",
+              "play_api",
+              "resend_email"
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "store",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "description": "ID of a document in \"publishDrafts\""
+          },
+          "revision": {
+            "type": "number"
+          },
+          "stagedCount": {
+            "type": "number"
+          },
+          "previewUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "draftId",
+          "revision",
+          "stagedCount",
+          "previewUrl"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/submit",
+      "name": "publish_submit",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Submit a dry-run-validated publishing draft to Apple App Store Connect 4.6.1 or Google Play API v3.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "expectedRevision": {
+            "type": "number"
+          },
+          "submitForReview": {
+            "type": "boolean"
+          },
+          "createNewVersionString": {
+            "type": "string"
+          },
+          "attachBuildId": {
+            "type": "string"
+          },
+          "changesNotSentForReview": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "draftId": {
+            "type": "string",
+            "description": "ID of a document in \"publishDrafts\""
+          },
+          "status": {
+            "const": "pushing"
+          },
+          "previewUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "draftId",
+          "status",
+          "previewUrl"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/sync",
+      "name": "publish_sync",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Refresh live Apple App Store 4.6.1 and/or Google Play v3 snapshots and reconcile active submissions.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "syncedStores": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "apple",
+                "play"
+              ]
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "previewUrls": {
+            "type": "object",
+            "properties": {
+              "appStore": {
+                "type": "string"
+              },
+              "playStore": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "appStore",
+              "playStore"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "ok",
+          "syncedStores",
+          "errors",
+          "previewUrls"
         ],
         "additionalProperties": false
       }

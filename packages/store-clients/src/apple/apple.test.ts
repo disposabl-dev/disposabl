@@ -1,0 +1,371 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
+import {
+  AppleApiError,
+  applyAppleChanges,
+  assertAppleOk,
+  fetchFullAppleAppSnapshot,
+  validateAppleCredentials,
+} from "./index";
+
+const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const TEST_PEM = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const TEST_CREDS = {
+  issuerId: "11111111-1111-1111-1111-111111111111",
+  keyId: "TESTKEY123",
+  privateKeyPem: TEST_PEM,
+};
+
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Rate-Limit": "user-hour-lim:3600;user-hour-rem:3592;",
+      ...headers,
+    },
+  });
+}
+
+describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
+  test("validates credentials, sends ES256 JWT, parses apps and X-Rate-Limit", async () => {
+    const seenAuthHeaders: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      seenAuthHeaders.push(req.headers.get("Authorization") ?? "");
+      return jsonResponse({
+        data: [
+          {
+            type: "apps",
+            id: "6740000001",
+            attributes: {
+              name: "Disposabl",
+              bundleId: "dev.disposabl.mobile",
+              sku: "DISPOSABL",
+              primaryLocale: "en-US",
+            },
+            relationships: {
+              appStoreVersions: { data: [{ type: "appStoreVersions", id: "ver-live-1" }] },
+            },
+          },
+        ],
+        included: [
+          {
+            type: "appStoreVersions",
+            id: "ver-live-1",
+            attributes: {
+              platform: "IOS",
+              versionString: "1.2.0",
+              appVersionState: "READY_FOR_DISTRIBUTION",
+            },
+          },
+        ],
+      });
+    }) as typeof fetch;
+
+    const res = await validateAppleCredentials(TEST_CREDS);
+    expect(res.ok).toBe(true);
+    expect(res.empty).toBe(false);
+    expect(res.rateLimit?.userHourRemaining).toBe(3592);
+    expect(res.apps).toHaveLength(1);
+    expect(res.apps[0]?.bundleId).toBe("dev.disposabl.mobile");
+    expect(res.apps[0]?.liveVersion).toBe("1.2.0");
+    expect(seenAuthHeaders[0]?.startsWith("Bearer eyJ")).toBe(true);
+  });
+
+  test("returns clear NOT_AUTHORIZED error with IAP-key hint on HTTP 401", async () => {
+    globalThis.fetch = (async () =>
+      jsonResponse(
+        {
+          errors: [
+            {
+              status: "401",
+              code: "NOT_AUTHORIZED",
+              title: "Authentication credentials are missing or invalid.",
+              detail: "Invalid bearer token.",
+            },
+          ],
+        },
+        401,
+      )) as unknown as typeof fetch;
+
+    const res = await validateAppleCredentials(TEST_CREDS);
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe("NOT_AUTHORIZED");
+    expect(res.errorMessage).toContain("In-App Purchase key");
+  });
+
+  test("fetches full 4.6.1 snapshot including retentionMessages, ageRating, screenshots & applies mixed live/locked changes", async () => {
+    const patchedBodies: Array<{ url: string; body: unknown }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (req.method === "PATCH") {
+        patchedBodies.push({ url: url.pathname, body: await req.json() });
+        return jsonResponse({ data: { type: "appStoreVersionLocalizations", id: "vl-1" } });
+      }
+      if (url.pathname === "/v1/apps/6740000001") {
+        return jsonResponse({
+          data: {
+            type: "apps",
+            id: "6740000001",
+            attributes: {
+              name: "Disposabl",
+              bundleId: "dev.disposabl.mobile",
+              sku: "DISPOSABL",
+              primaryLocale: "en-US",
+              groupPurchaseInvitationMode: "DEVELOPER_HOSTED",
+            },
+          },
+        });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        // Apple ASC API rejects repeated include= parameters with HTTP 400; must be comma-separated.
+        const includeParams = url.searchParams.getAll("include");
+        expect(includeParams).toHaveLength(1);
+        expect(includeParams[0]).toContain("appInfoLocalizations,ageRatingDeclaration");
+        return jsonResponse({
+          data: [
+            {
+              type: "appInfos",
+              id: "info-1",
+              attributes: { state: "READY_FOR_DISTRIBUTION", brazilAgeRatingV2: "L" },
+              relationships: {
+                appInfoLocalizations: { data: [{ type: "appInfoLocalizations", id: "ail-1" }] },
+                ageRatingDeclaration: { data: { type: "ageRatingDeclarations", id: "age-1" } },
+              },
+            },
+          ],
+          included: [
+            {
+              type: "appInfoLocalizations",
+              id: "ail-1",
+              attributes: { locale: "en-US", name: "Disposabl", subtitle: "Ship apps fast" },
+            },
+            {
+              type: "ageRatingDeclarations",
+              id: "age-1",
+              attributes: { advertising: false, ageAssurance: false },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        const includeParams = url.searchParams.getAll("include");
+        expect(includeParams).toHaveLength(1);
+        expect(includeParams[0]).toContain("appStoreVersionLocalizations,appStoreReviewDetail");
+        return jsonResponse({
+          data: [
+            {
+              type: "appStoreVersions",
+              id: "ver-1",
+              attributes: {
+                platform: "IOS",
+                versionString: "1.2.0",
+                appVersionState: "READY_FOR_DISTRIBUTION",
+              },
+              relationships: {
+                appStoreVersionLocalizations: {
+                  data: [{ type: "appStoreVersionLocalizations", id: "vl-1" }],
+                },
+              },
+            },
+          ],
+          included: [
+            {
+              type: "appStoreVersionLocalizations",
+              id: "vl-1",
+              attributes: {
+                locale: "en-US",
+                promotionalText: "Old promo",
+                description: "Old desc",
+              },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-1/appStoreVersionLocalizations") {
+        return jsonResponse({
+          data: [
+            {
+              type: "appStoreVersionLocalizations",
+              id: "vl-1",
+              attributes: { locale: "en-US", promotionalText: "Old promo" },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersionLocalizations/vl-1/appScreenshotSets") {
+        return jsonResponse({
+          data: [
+            {
+              type: "appScreenshotSets",
+              id: "set-1",
+              attributes: { screenshotDisplayType: "APP_IPHONE_67" },
+              relationships: { appScreenshots: { data: [{ type: "appScreenshots", id: "ss-1" }] } },
+            },
+          ],
+          included: [
+            {
+              type: "appScreenshots",
+              id: "ss-1",
+              attributes: {
+                fileName: "home.png",
+                fileSize: 12345,
+                imageAsset: { templateUrl: "https://cdn.example/{w}x{h}.{f}", width: 1290, height: 2796 },
+              },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/apps/6740000001/retentionMessages") {
+        return jsonResponse({ data: [{ type: "retentionMessages", id: "ret-1" }] });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const snap = await fetchFullAppleAppSnapshot(TEST_CREDS, "6740000001");
+    expect(snap.apiVersion).toBe("4.6.1");
+    expect(snap.app.groupPurchaseInvitationMode).toBe("DEVELOPER_HOSTED");
+    expect(snap.monetizationSummary.retentionMessageCount).toBe(1);
+    expect(snap.media).toHaveLength(1);
+    expect(snap.media[0]?.sourceUrl).toBe("https://cdn.example/1290x2796.png");
+
+    // Apply mixed change set against READY_FOR_SALE version:
+    // promotionalText applies immediately; description is held in waitingForReleaseIds!
+    const applyRes = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        {
+          changeItemId: "item-promo",
+          fieldKey: "versionLocalization.promotionalText",
+          locale: "en-US",
+          afterValue: "New live promo",
+        },
+        {
+          changeItemId: "item-desc",
+          fieldKey: "versionLocalization.description",
+          locale: "en-US",
+          afterValue: "New locked desc",
+        },
+      ],
+    });
+    expect(applyRes.appliedIds).toEqual(["item-promo"]);
+    expect(applyRes.waitingForReleaseIds).toEqual(["item-desc"]);
+    expect(applyRes.failedItems).toHaveLength(0);
+    expect(patchedBodies).toHaveLength(1);
+    expect(patchedBodies[0]?.url).toBe("/v1/appStoreVersionLocalizations/vl-1");
+  });
+
+  test("assertAppleOk throws on empty-body HTTP errors and fetchFullAppleAppSnapshot fails fast & ranks appInfos", async () => {
+    expect(() =>
+      assertAppleOk({
+        data: undefined,
+        error: "",
+        response: new Response(null, { status: 502 }),
+      }),
+    ).toThrow(AppleApiError);
+
+    // Fail-fast when /appInfos returns 400
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/apps/6740000001") {
+        return jsonResponse({ data: { type: "apps", id: "6740000001", attributes: { name: "Disposabl" } } });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ errors: [{ status: "400", code: "PARAMETER_ERROR", title: "Bad query" }] }, 400);
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    await expect(fetchFullAppleAppSnapshot(TEST_CREDS, "6740000001")).rejects.toThrow(AppleApiError);
+
+    // Ranks editable > live > replaced appInfos
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/apps/6740000001") {
+        return jsonResponse({ data: { type: "apps", id: "6740000001", attributes: { name: "Disposabl" } } });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({
+          data: [
+            { type: "appInfos", id: "info-old", attributes: { state: "REPLACED_WITH_NEW_INFO" } },
+            { type: "appInfos", id: "info-live", attributes: { state: "READY_FOR_DISTRIBUTION" } },
+            { type: "appInfos", id: "info-draft", attributes: { state: "PREPARE_FOR_SUBMISSION" } },
+          ],
+          included: [],
+        });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const snap = await fetchFullAppleAppSnapshot(TEST_CREDS, "6740000001");
+    expect(snap.appInfos.map((i) => i.id)).toEqual(["info-draft", "info-live", "info-old"]);
+
+    // Least-privilege key (403 on /builds & /reviewSubmissions) still syncs cleanly,
+    // and empty-body 502 on PATCH inside applyAppleChanges records a failure instead of appliedIds.
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (req.method === "PATCH") {
+        return new Response(null, { status: 502 });
+      }
+      if (url.pathname === "/v1/builds" || url.pathname.endsWith("/reviewSubmissions")) {
+        return jsonResponse({ errors: [{ status: "403", code: "FORBIDDEN", title: "Forbidden" }] }, 403);
+      }
+      if (url.pathname === "/v1/apps/6740000001") {
+        return jsonResponse({ data: { type: "apps", id: "6740000001", attributes: { name: "Disposabl" } } });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "READY_FOR_DISTRIBUTION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [
+            {
+              type: "appStoreVersions",
+              id: "ver-1",
+              attributes: { platform: "IOS", versionString: "1.2.0", appVersionState: "READY_FOR_DISTRIBUTION" },
+              relationships: { appStoreVersionLocalizations: { data: [{ type: "appStoreVersionLocalizations", id: "vl-1" }] } },
+            },
+          ],
+          included: [{ type: "appStoreVersionLocalizations", id: "vl-1", attributes: { locale: "en-US" } }],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-1/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-1", attributes: { locale: "en-US" } }] });
+      }
+      if (url.pathname === "/v1/appStoreVersionLocalizations/vl-1/appPreviewSets") {
+        return jsonResponse({
+          data: [{ type: "appPreviewSets", id: "pset-1", attributes: { previewType: "IPHONE_67" }, relationships: { appPreviews: { data: [{ type: "appPreviews", id: "pv-1" }] } } }],
+          included: [{ type: "appPreviews", id: "pv-1", attributes: { fileName: "demo.mp4", previewFrameImage: { image: { templateUrl: "https://cdn.example/{w}x{h}.{f}", width: 886, height: 1920 } } } }],
+        });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const mktSnap = await fetchFullAppleAppSnapshot(TEST_CREDS, "6740000001");
+    expect(mktSnap.builds).toEqual([]);
+    expect(mktSnap.media.find((m) => m.kind === "preview")?.previewImageUrl).toBe(
+      "https://cdn.example/886x1920.png",
+    );
+
+    const failPatch = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [{ changeItemId: "item-502", fieldKey: "versionLocalization.promotionalText", locale: "en-US", afterValue: "Hi" }],
+    });
+    expect(failPatch.appliedIds).toEqual([]);
+    expect(failPatch.failedItems).toHaveLength(1);
+    expect(failPatch.failedItems[0]?.changeItemId).toBe("item-502");
+  });
+});

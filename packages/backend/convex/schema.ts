@@ -16,6 +16,14 @@ import {
   oauthProvider,
   platform,
   previewState,
+  publishChangeOp,
+  publishDraftState,
+  publishEventKind,
+  publishEventSource,
+  publishStoreKind,
+  publishStoreState,
+  publishSubjectType,
+  publishSubmissionState,
   pushProvider,
 } from "./states";
 
@@ -93,6 +101,19 @@ export const applePushConnection = v.object({
   teamId: v.string(),
   bundleResourceId: v.string(),
 });
+export const appleStoreAppConnection = v.object({
+  bundleId: v.string(),
+  externalId: v.optional(v.string()),
+  webhookId: v.optional(v.string()),
+  webhookSecret: v.optional(sealed),
+  webhookWarning: v.optional(v.string()),
+  emailToken: v.optional(v.string()),
+});
+export const playStoreAppConnection = v.object({
+  packageName: v.string(),
+  managedPublishingDetected: v.optional(v.boolean()),
+  emailToken: v.optional(v.string()),
+});
 export const androidKeystore = v.object({ alias: v.string(), keystore: sealed });
 
 export default defineSchema({
@@ -152,8 +173,14 @@ export default defineSchema({
     androidKeystore: v.optional(androidKeystore),
     androidPush: v.optional(androidPushConnection),
     applePush: v.optional(applePushConnection),
+    appleStore: v.optional(appleStoreAppConnection),
+    playStore: v.optional(playStoreAppConnection),
     notificationPlatforms: v.optional(v.array(platform)),
-  }).index("by_appId", ["appId"]),
+  })
+    .index("by_appId", ["appId"])
+    .index("by_appleStore_externalId", ["appleStore.externalId"])
+    .index("by_appleStore_emailToken", ["appleStore.emailToken"])
+    .index("by_playStore_emailToken", ["playStore.emailToken"]),
 
   connectionFlows: defineTable({
     userId: v.id("users"),
@@ -277,4 +304,49 @@ export default defineSchema({
     .index("by_userId_and_finishedAt", ["userId", "finishedAt"])
     .index("by_requestId", ["requestId"])
     .index("by_finishedAt", ["finishedAt"]),
+
+  publishStores: defineTable({
+    appId: v.id("apps"),
+    store: publishStoreKind,
+    state: publishStoreState,
+    updatedAt: v.number(),
+  }).index("by_app_store", ["appId", "store"]),
+
+  publishDrafts: defineTable({
+    appId: v.id("apps"),
+    store: publishStoreKind,
+    changes: v.array(publishChangeOp),
+    state: publishDraftState,
+    updatedAt: v.number(),
+  })
+    .index("by_app_store", ["appId", "store"])
+    .index("by_state_deadlineAt", ["state.kind", "state.deadlineAt"]),
+
+  publishSubmissions: defineTable({
+    appId: v.id("apps"),
+    store: publishStoreKind,
+    subjectType: publishSubjectType,
+    targetKey: v.string(),
+    label: v.string(),
+    state: publishSubmissionState,
+    updatedAt: v.number(),
+  })
+    .index("by_app_store_target", ["appId", "store", "targetKey"])
+    .index("by_state_pollAt", ["state.kind", "state.pollAt"]),
+
+  publishEvents: defineTable({
+    appId: v.id("apps"),
+    store: publishStoreKind,
+    draftId: v.optional(v.id("publishDrafts")),
+    submissionId: v.optional(v.id("publishSubmissions")),
+    kind: publishEventKind,
+    status: v.optional(v.string()),
+    title: v.string(),
+    body: v.optional(v.string()),
+    source: publishEventSource,
+    createdAt: v.number(),
+  })
+    .index("by_app_time", ["appId", "createdAt"])
+    .index("by_app_store_time", ["appId", "store", "createdAt"])
+    .index("by_submission_time", ["submissionId", "createdAt"]),
 });

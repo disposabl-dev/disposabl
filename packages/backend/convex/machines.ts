@@ -9,6 +9,11 @@ import { deploymentMachine } from "./deployments/machine";
 import { domainMachine } from "./domains/machine";
 import { notificationProviderMachine } from "./notifications/machine";
 import { previewMachine } from "./previews/machine";
+import {
+  publishDraftMachine,
+  publishStoreMachine,
+  publishSubmissionMachine,
+} from "./publish/machine";
 import schema from "./schema";
 
 export const desktopRequest = createDesktopRequestMachine();
@@ -19,6 +24,9 @@ export {
   domainMachine,
   notificationProviderMachine,
   previewMachine,
+  publishDraftMachine,
+  publishStoreMachine,
+  publishSubmissionMachine,
 };
 
 export const machines: Machines<typeof schema> = defineMachines(
@@ -31,6 +39,9 @@ export const machines: Machines<typeof schema> = defineMachines(
     deploymentMachine,
     domainMachine,
     notificationProviderMachine,
+    publishStoreMachine,
+    publishDraftMachine,
+    publishSubmissionMachine,
   ],
   {
     component: components.stateMachines,

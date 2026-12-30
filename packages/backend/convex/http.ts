@@ -10,6 +10,7 @@ import { env, httpAction } from "./_generated/server";
 import { callback } from "./connections/flows";
 import { workflowEvent } from "./deployments/github";
 import { relay } from "./notifications/relay";
+import { appleWebhook, publishMailWebhook } from "./publish/webhooks";
 import { relayFeedback } from "./feedbackRelay";
 import { callbackPath } from "./lib/core";
 import { registerRoutes } from "./platformKeys";
@@ -20,6 +21,8 @@ const http = createHttpRouter(
     registerRoutes(router);
     router.route({ path: "/api/notifications", method: "POST", handler: relay });
     router.route({ path: "/webhooks/github", method: "POST", handler: workflowEvent });
+    router.route({ path: "/webhooks/apple", method: "POST", handler: appleWebhook });
+    router.route({ path: "/webhooks/publish-mail", method: "POST", handler: publishMailWebhook });
     router.route({ path: feedbackRelayPath, method: "POST", handler: relayFeedback });
     for (const provider of ["github", "convex", "cloudflare", "googleCloud"] as const)
       router.route({ path: callbackPath(provider), method: "GET", handler: callback(provider) });

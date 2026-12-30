@@ -1,0 +1,430 @@
+import type { AppleFullSnapshot } from "@disposabl/store-clients/apple";
+import type { PlayFullSnapshot } from "@disposabl/store-clients/play";
+import {
+  classifyChangePolicy,
+  getFieldSpec,
+  validateFieldValue,
+  type StoreKind,
+} from "@disposabl/store-clients/policies";
+import { v, type Infer } from "convex/values";
+import { env } from "../_generated/server";
+import {
+  publishChangeOp,
+  publishDraftState,
+  publishDryRunIssue,
+  publishEventKind,
+  publishEventSource,
+  publishStoreKind,
+  publishStoreState,
+  publishSubjectType,
+  publishSubmissionState,
+} from "../states";
+
+function publicOrigin(): string {
+  const raw = env.DISPOSABL_SITE_URL?.trim() || env.CONVEX_SITE_URL;
+  return raw.replace(/\/+$/, "");
+}
+
+export function previewUrlsForApp(appId: string) {
+  const origin = publicOrigin();
+  const enc = encodeURIComponent(appId);
+  return {
+    appStore: `${origin}/apps/${enc}/stores/app-store`,
+    playStore: `${origin}/apps/${enc}/stores/play-store`,
+  };
+}
+
+export function notificationEmailForToken(token: string | undefined): string | undefined {
+  const domain = env.RESEND_INBOUND_DOMAIN?.trim();
+  if (!token || !domain) return undefined;
+  return `publish+${token}@${domain}`;
+}
+
+function toScalarString(val: unknown): string | undefined {
+  if (val === undefined || val === null) return undefined;
+  if (typeof val === "string") return val;
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  return JSON.stringify(val);
+}
+
+export function extractLiveFieldValue(params: {
+  store: StoreKind;
+  snapshotJson: string | undefined;
+  field: string;
+  locale?: string;
+  platform?: string;
+  track?: string;
+}): string | undefined {
+  if (!params.snapshotJson) return undefined;
+  try {
+    if (params.store === "apple") {
+      const snap = JSON.parse(params.snapshotJson) as AppleFullSnapshot;
+      const plat = params.platform ?? "IOS";
+      const locale = params.locale ?? snap.app.primaryLocale ?? "en-US";
+      const appInfo = snap.appInfos[0];
+      const version =
+        snap.versions.find((ver) => ver.platform === plat && ver.isEditable) ??
+        snap.versions.find((ver) => ver.platform === plat && ver.isLive) ??
+        snap.versions.find((ver) => ver.platform === plat) ??
+        snap.versions[0];
+
+      if (params.field.startsWith("app.")) {
+        const attr = params.field.slice("app.".length) as keyof AppleFullSnapshot["app"];
+        return toScalarString(snap.app[attr]);
+      }
+      if (params.field.startsWith("appInfoLocalization.")) {
+        const attr = params.field.slice("appInfoLocalization.".length);
+        const loc = appInfo?.localizations.find((l) => l.locale === locale);
+        return toScalarString((loc as Record<string, unknown> | undefined)?.[attr]);
+      }
+      if (params.field === "appInfo.primaryCategory") return appInfo?.primaryCategoryId;
+      if (params.field === "appInfo.secondaryCategory") return appInfo?.secondaryCategoryId;
+      if (params.field === "ageRating.declaration") {
+        return appInfo?.ageRatingAttributes
+          ? JSON.stringify(appInfo.ageRatingAttributes, null, 2)
+          : undefined;
+      }
+      if (params.field.startsWith("versionLocalization.")) {
+        const attr = params.field.slice("versionLocalization.".length);
+        const loc = version?.localizations.find((l) => l.locale === locale);
+        return toScalarString((loc as Record<string, unknown> | undefined)?.[attr]);
+      }
+      if (params.field.startsWith("version.")) {
+        const attr = params.field.slice("version.".length);
+        return toScalarString((version as unknown as Record<string, unknown> | undefined)?.[attr]);
+      }
+      if (params.field.startsWith("reviewDetail.")) {
+        const attr = params.field.slice("reviewDetail.".length);
+        return toScalarString(
+          (version?.reviewDetail as Record<string, unknown> | undefined)?.[attr],
+        );
+      }
+      if (params.field === "phasedRelease.state") {
+        return version?.phasedRelease?.phasedReleaseState;
+      }
+      return undefined;
+    }
+
+    const snap = JSON.parse(params.snapshotJson) as PlayFullSnapshot;
+    const locale = params.locale ?? snap.details.defaultLanguage ?? "en-US";
+    if (params.field.startsWith("details.")) {
+      const attr = params.field.slice("details.".length) as keyof PlayFullSnapshot["details"];
+      return snap.details[attr];
+    }
+    if (params.field.startsWith("listing.")) {
+      const attr = params.field.slice("listing.".length);
+      const listing = snap.listings.find((l) => l.language === locale);
+      return toScalarString((listing as Record<string, unknown> | undefined)?.[attr]);
+    }
+    if (params.field === "track.releaseNotes") {
+      const tr = snap.tracks.find((t) => t.track === (params.track ?? "production"));
+      const note = tr?.releases[0]?.releaseNotes.find((n) => n.language === locale);
+      return note?.text;
+    }
+    if (params.field === "track.rollout") {
+      const tr = snap.tracks.find((t) => t.track === (params.track ?? "production"));
+      return tr?.releases[0] ? JSON.stringify(tr.releases[0]) : undefined;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function inferResourceForField(field: string): string {
+  const dot = field.indexOf(".");
+  return dot > 0 ? field.slice(0, dot) : "listing";
+}
+
+export const publishStoreView = v.object({
+  _id: v.id("publishStores"),
+  store: publishStoreKind,
+  state: publishStoreState,
+  updatedAt: v.number(),
+});
+
+export const publishDraftView = v.object({
+  _id: v.id("publishDrafts"),
+  store: publishStoreKind,
+  changes: v.array(publishChangeOp),
+  state: publishDraftState,
+  updatedAt: v.number(),
+});
+
+export const publishSubmissionView = v.object({
+  _id: v.id("publishSubmissions"),
+  store: publishStoreKind,
+  subjectType: publishSubjectType,
+  targetKey: v.string(),
+  label: v.string(),
+  state: publishSubmissionState,
+  updatedAt: v.number(),
+});
+
+export const publishEventView = v.object({
+  _id: v.id("publishEvents"),
+  store: publishStoreKind,
+  draftId: v.optional(v.id("publishDrafts")),
+  submissionId: v.optional(v.id("publishSubmissions")),
+  kind: publishEventKind,
+  status: v.optional(v.string()),
+  title: v.string(),
+  body: v.optional(v.string()),
+  source: publishEventSource,
+  createdAt: v.number(),
+});
+
+export const publishOverview = v.object({
+  app: v.object({
+    _id: v.id("apps"),
+    name: v.string(),
+    slug: v.string(),
+    iconUrl: v.union(v.string(), v.null()),
+    platforms: v.array(v.string()),
+    siteUrl: v.optional(v.string()),
+  }),
+  previewUrls: v.object({
+    appStore: v.string(),
+    playStore: v.string(),
+  }),
+  accountReady: v.object({
+    apple: v.boolean(),
+    play: v.boolean(),
+  }),
+  appLinks: v.object({
+    apple: v.union(
+      v.object({
+        bundleId: v.string(),
+        externalId: v.optional(v.string()),
+        webhookActive: v.boolean(),
+        webhookWarning: v.optional(v.string()),
+        notificationEmail: v.optional(v.string()),
+      }),
+      v.null(),
+    ),
+    play: v.union(
+      v.object({
+        packageName: v.string(),
+        managedPublishingDetected: v.optional(v.boolean()),
+        notificationEmail: v.optional(v.string()),
+      }),
+      v.null(),
+    ),
+  }),
+  stores: v.object({
+    apple: v.union(publishStoreView, v.null()),
+    play: v.union(publishStoreView, v.null()),
+  }),
+  drafts: v.object({
+    apple: v.union(publishDraftView, v.null()),
+    play: v.union(publishDraftView, v.null()),
+  }),
+  submissions: v.array(publishSubmissionView),
+  events: v.array(publishEventView),
+  mediaUrls: v.record(v.string(), v.string()),
+});
+export type PublishOverview = Infer<typeof publishOverview>;
+
+export const stageChangeInput = v.object({
+  resource: v.optional(v.string()),
+  field: v.string(),
+  locale: v.optional(v.string()),
+  platform: v.optional(v.string()),
+  track: v.optional(v.string()),
+  targetId: v.optional(v.string()),
+  op: v.optional(
+    v.union(
+      v.literal("set"),
+      v.literal("upload"),
+      v.literal("replace"),
+      v.literal("delete"),
+      v.literal("reorder"),
+    ),
+  ),
+  after: v.optional(v.string()),
+  slotType: v.optional(v.string()),
+  mediaStorageId: v.optional(v.id("_storage")),
+  mediaFileName: v.optional(v.string()),
+  mediaMimeType: v.optional(v.string()),
+  externalMediaId: v.optional(v.string()),
+});
+
+export const stageResultView = v.object({
+  draftId: v.id("publishDrafts"),
+  revision: v.number(),
+  stagedCount: v.number(),
+  previewUrl: v.string(),
+});
+export type StageResult = Infer<typeof stageResultView>;
+
+export const submitResultView = v.object({
+  draftId: v.id("publishDrafts"),
+  status: v.literal("pushing"),
+  previewUrl: v.string(),
+});
+export type SubmitResult = Infer<typeof submitResultView>;
+
+export const discardResultView = v.object({
+  ok: v.boolean(),
+  action: v.union(v.literal("discarded"), v.literal("reopened"), v.literal("none")),
+});
+export type DiscardResult = Infer<typeof discardResultView>;
+
+export const dryRunResultView = v.object({
+  ok: v.boolean(),
+  draftId: v.id("publishDrafts"),
+  revision: v.number(),
+  storeConnected: v.boolean(),
+  remoteValidated: v.boolean(),
+  rateLimitOk: v.boolean(),
+  cooldownRemainingMs: v.number(),
+  previewUrl: v.string(),
+  issues: v.array(publishDryRunIssue),
+  diff: v.array(
+    v.object({
+      field: v.string(),
+      label: v.string(),
+      locale: v.optional(v.string()),
+      op: v.string(),
+      policy: v.string(),
+      policyReason: v.string(),
+      before: v.optional(v.string()),
+      after: v.optional(v.string()),
+      mediaFileName: v.optional(v.string()),
+    }),
+  ),
+});
+export type DryRunResult = Infer<typeof dryRunResultView>;
+
+export const connectResultView = v.object({
+  ok: v.boolean(),
+  store: publishStoreKind,
+  status: v.union(v.literal("connected"), v.literal("unlinked"), v.literal("error")),
+  identifier: v.string(),
+  externalId: v.optional(v.string()),
+  webhookActive: v.optional(v.boolean()),
+  webhookWarning: v.optional(v.string()),
+  notificationEmail: v.optional(v.string()),
+  previewUrl: v.string(),
+  message: v.string(),
+});
+export type ConnectResult = Infer<typeof connectResultView>;
+
+export const syncResultView = v.object({
+  ok: v.boolean(),
+  syncedStores: v.array(publishStoreKind),
+  errors: v.array(v.string()),
+  previewUrls: v.object({
+    appStore: v.string(),
+    playStore: v.string(),
+  }),
+});
+export type SyncResult = Infer<typeof syncResultView>;
+
+export const storeActionArg = v.union(
+  v.object({
+    type: v.literal("release_now"),
+    versionId: v.string(),
+  }),
+  v.object({
+    type: v.literal("phased_release"),
+    versionId: v.string(),
+    phasedReleaseId: v.optional(v.string()),
+    state: v.union(
+      v.literal("ACTIVE"),
+      v.literal("PAUSED"),
+      v.literal("COMPLETE"),
+      v.literal("INACTIVE"),
+    ),
+  }),
+  v.object({
+    type: v.literal("cancel_submission"),
+    reviewSubmissionId: v.string(),
+  }),
+  v.object({
+    type: v.literal("play_rollout"),
+    track: v.string(),
+    status: v.union(v.literal("inProgress"), v.literal("halted"), v.literal("completed")),
+    userFraction: v.optional(v.number()),
+    changesNotSentForReview: v.optional(v.boolean()),
+  }),
+  v.object({
+    type: v.literal("reply_review"),
+    reviewId: v.string(),
+    replyText: v.string(),
+  }),
+);
+export type StoreActionArg = Infer<typeof storeActionArg>;
+
+export function validateStagedChangesLocal(params: {
+  store: StoreKind;
+  changes: Array<Infer<typeof publishChangeOp>>;
+  snapshotJson?: string;
+  playManagedPublishing?: boolean;
+}) {
+  const issues: Array<Infer<typeof publishDryRunIssue>> = [];
+  const diff: DryRunResult["diff"] = [];
+
+  let appleHasEditableVersion = false;
+  let appleVersionState: string | undefined;
+  if (params.store === "apple" && params.snapshotJson) {
+    try {
+      const snap = JSON.parse(params.snapshotJson) as AppleFullSnapshot;
+      const editVer = snap.versions.find((ver) => ver.isEditable);
+      appleHasEditableVersion = Boolean(editVer);
+      appleVersionState = editVer?.state ?? snap.versions[0]?.state;
+    } catch {
+      // ignore malformed snapshot
+    }
+  }
+
+  for (const c of params.changes) {
+    const spec = getFieldSpec(params.store, c.field);
+    const { policy, reason: policyReason } = classifyChangePolicy({
+      store: params.store,
+      fieldKey: c.field,
+      appleHasEditableVersion,
+      appleVersionState,
+      playManagedPublishing: params.playManagedPublishing,
+    });
+
+    if (c.op === "set") {
+      issues.push(
+        ...validateFieldValue({
+          store: params.store,
+          fieldKey: c.field,
+          value: c.after,
+          locale: c.locale,
+        }),
+      );
+    } else if ((c.op === "upload" || c.op === "replace") && !c.mediaStorageId) {
+      issues.push({
+        severity: "error",
+        fieldKey: c.field,
+        locale: c.locale,
+        message: "Media upload/replace requires a mediaStorageId uploaded to Convex Storage.",
+      });
+    } else if (c.op === "delete" && !c.externalMediaId) {
+      issues.push({
+        severity: "error",
+        fieldKey: c.field,
+        locale: c.locale,
+        message: "Media deletion requires the store externalMediaId.",
+      });
+    }
+
+    diff.push({
+      field: c.field,
+      label: spec?.label ?? c.field,
+      ...(c.locale ? { locale: c.locale } : {}),
+      op: c.op,
+      policy,
+      policyReason,
+      ...(c.before !== undefined ? { before: c.before } : {}),
+      ...(c.after !== undefined ? { after: c.after } : {}),
+      ...(c.mediaFileName ? { mediaFileName: c.mediaFileName } : {}),
+    });
+  }
+
+  return { issues, diff };
+}

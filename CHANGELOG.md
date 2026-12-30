@@ -2,6 +2,15 @@
 
 ## 2026-12-30
 
+### Native App Store and Google Play publishing with live store previews
+Platforms: Web, iOS, Android, Mac
+
+Prepare, validate, submit, and track App Store and Google Play releases directly inside Disposabl using your existing store connections, with dedicated read-only store listing previews for every app.
+
+- Added App Store and Google Play preview pages per app showing staged metadata, screenshots, release notes, and submissions — with a clear submission guide for unsubmitted apps and hoverable pending-update indicators on live listings.
+- Added pre-submit dry-run validation, rate-limit guardrails, Apple real-time status webhooks, and Google Play inbound email tracking so review stages and reviewer comments stay logged in one timeline.
+- Added Disposabl CLI, API, and MCP publishing commands so developers and coding agents can stage launch-ready store listings automatically from the start.
+
 ### Local multi-platform Canvas studio with live comments and cloud mobile previews
 Platforms: Web, iOS, Android, Mac
 

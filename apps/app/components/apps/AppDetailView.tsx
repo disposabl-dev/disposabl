@@ -30,6 +30,7 @@ import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon, PreviewStatusIcon } from '../design/Icons'
 import { DEV_PLATFORM_OPTIONS } from '../design/PlatformSelector'
 import { DomainsSummaryRow } from '../domains/DomainsSummaryRow'
+import { StorePreviewSummaryRow } from '../publish/StorePreviewSummaryRow'
 import {
   ActionBtn,
   AlertBox,
@@ -91,6 +92,20 @@ function AppActionsMenu(p: MenuProps) {
       (['Share & visibility', 'person.2', 'share', tap(() => ws.openShareSheet({ app }))] as const),
     ['App settings', 'gearshape', 'settings', tap(() => ws.openAppSettingsSheet({ app }))] as const,
     ['Custom domains', 'globe', 'globe', tap(() => ws.openDomainsSheet({ app }))] as const,
+    (app.platforms.includes('ios') || app.platforms.includes('macos')) &&
+      ([
+        'App Store preview',
+        'bag',
+        'external',
+        tap(() => ws.openAppSection(app, 'app-store')),
+      ] as const),
+    app.platforms.includes('android') &&
+      ([
+        'Play Store preview',
+        'bag',
+        'external',
+        tap(() => ws.openAppSection(app, 'play-store')),
+      ] as const),
     p.canNearby &&
       ([
         'Install nearby',
@@ -598,6 +613,13 @@ export function AppDetailView({
       ) : null}
 
       <DomainsSummaryRow app={app} onOpenDomains={tap(() => ws.openDomainsSheet({ app }))} />
+      <StorePreviewSummaryRow
+        app={app}
+        onOpenStore={(store) => {
+          hapticSelection()
+          ws.openAppSection(app, store)
+        }}
+      />
 
       <section
         aria-label="Production and branch previews"

@@ -1,7 +1,8 @@
 import { platform } from 'one'
 import { ContextMenu, Input } from 'one/ui'
-import { useEffect, useMemo, useRef } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef } from 'react'
 import { hapticImpact, hapticSelection, openExternalUrl } from '../../lib/native'
+import { SAMPLE_APPS } from '../../lib/workspaceData'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { MENU_CLS } from '../design/PlatformSelector'
@@ -12,23 +13,29 @@ import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
 import { SharedAppView } from './SharedAppView'
 
+const LazyStorePreview = lazy(() =>
+  import('../publish/StorePreviewWorkspace').then((m) => ({ default: m.StorePreviewWorkspace })),
+)
+
 export function AppsListScreen() {
   const ws = useWorkspace()
   const isWide = useWidthAtLeast(768)
   const useDesktopChrome = platform === 'macos' || (platform === 'web' && isWide)
   const searchRef = useRef<{ focus?: () => void } | null>(null)
 
-  const selectedApp = useMemo(
-    () =>
-      ws.selectedAppSlug
-        ? (ws.apps.find(
-            (a) =>
-              a._id === ws.selectedAppSlug ||
-              a.slug.toLowerCase() === ws.selectedAppSlug!.toLowerCase(),
-          ) ?? null)
-        : null,
-    [ws.apps, ws.selectedAppSlug],
-  )
+  const selectedApp = useMemo(() => {
+    if (!ws.selectedAppSlug) return null
+    const lower = ws.selectedAppSlug.toLowerCase()
+    const match = ws.apps.find((a) => a._id === ws.selectedAppSlug || a.slug.toLowerCase() === lower)
+    if (match) return match
+    if (ws.isDemo && ws.demoWorkspaceOpen) {
+      return (
+        SAMPLE_APPS.find((a) => a._id === ws.selectedAppSlug || a.slug.toLowerCase() === lower) ??
+        null
+      )
+    }
+    return null
+  }, [ws.apps, ws.demoWorkspaceOpen, ws.isDemo, ws.selectedAppSlug])
 
   useEffect(() => {
     if (!ws.pendingAppsSearchFocus || (!ws.isSplit && selectedApp)) return
@@ -39,12 +46,29 @@ export function AppsListScreen() {
     return () => clearTimeout(t)
   }, [ws.consumeAppsSearchFocus, ws.isSplit, ws.pendingAppsSearchFocus, selectedApp])
 
-  if (!ws.isSplit && selectedApp)
+  if (!ws.isSplit && selectedApp) {
+    if (ws.appSection === 'app-store' || ws.appSection === 'play-store') {
+      return (
+        <Suspense
+          fallback={
+            <div className="flex min-h-[360px] w-full flex-1 items-center justify-center px-5 py-12">
+              <DisposablLoader label="Loading store preview" />
+            </div>
+          }
+        >
+          <LazyStorePreview
+            app={selectedApp}
+            store={ws.appSection === 'app-store' ? 'apple' : 'play'}
+          />
+        </Suspense>
+      )
+    }
     return ws.appSection === 'settings' && (selectedApp.access ?? 'owner') === 'owner' ? (
       <AppSettingsWorkspace app={selectedApp} hideHeader={!useDesktopChrome} />
     ) : (
       <AppDetailView app={selectedApp} />
     )
+  }
 
   if (!ws.isSplit && ws.selectedAppSlug && !selectedApp) {
     if (ws.appsLoading)

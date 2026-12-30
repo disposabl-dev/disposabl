@@ -44,7 +44,7 @@ export function Segmented<T extends string>({
           key={opt.value}
           value={opt.value}
           size="sm"
-          className="flex-1 text-muted-foreground data-[pressed]:bg-card data-[pressed]:text-foreground data-[pressed]:shadow-xs"
+          className="flex-1 whitespace-nowrap text-muted-foreground data-[pressed]:bg-card data-[pressed]:text-foreground data-[pressed]:shadow-xs"
         >
           {opt.label}
         </ToggleGroupItem>

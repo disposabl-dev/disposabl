@@ -549,7 +549,8 @@ export function AppSectionBar({
   value: AppSection
   onChange: (next: AppSection) => void
 }) {
-  if ((app.access ?? 'owner') !== 'owner') return null
+  if ((app.access ?? 'owner') !== 'owner' || value === 'app-store' || value === 'play-store')
+    return null
   return (
     <div className="shrink-0 border-b border-ds-border bg-ds-bg px-4 pt-1.5 pb-2.5">
       <Segmented

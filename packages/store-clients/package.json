@@ -1,0 +1,33 @@
+{
+  "name": "@disposabl/store-clients",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./policies": "./src/policies.ts",
+    "./formatters": "./src/formatters.ts",
+    "./apple": "./src/apple/index.ts",
+    "./apple/types": "./src/apple/openapi.generated.d.ts",
+    "./play": "./src/play/index.ts",
+    "./crypto": "./src/crypto.ts"
+  },
+  "scripts": {
+    "fetch:apple-spec": "mkdir -p ./specs && curl -sSL https://developer.apple.com/sample-code/app-store-connect/app-store-connect-openapi-specification.zip -o ./specs/spec.zip && unzip -oq ./specs/spec.zip openapi.oas.json -d ./specs && mv ./specs/openapi.oas.json ./specs/app-store-connect-4.6.1.openapi.json && rm -f ./specs/spec.zip",
+    "generate:apple": "bun run fetch:apple-spec && bunx openapi-typescript ./specs/app-store-connect-4.6.1.openapi.json -o ./src/apple/openapi.generated.d.ts",
+    "typecheck": "bun check --no-script -p tsconfig.json",
+    "check": "bun run typecheck && bun test",
+    "lint": "bun run typecheck"
+  },
+  "dependencies": {
+    "@googleapis/androidpublisher": "^42.5.0",
+    "@googleapis/playdeveloperreporting": "^15.0.2",
+    "google-auth-library": "^11.4.1",
+    "openapi-fetch": "^0.17.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^26.6.11",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
+  }
+}
