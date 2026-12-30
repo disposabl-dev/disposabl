@@ -2,6 +2,15 @@
 
 ## 2026-12-30
 
+### Local multi-platform Canvas studio with live comments and cloud mobile previews
+Platforms: Web, iOS, Android, Mac
+
+Starting your app locally now opens your live website alongside Disposabl Canvas, styled with your app's own colors and theme so you can inspect every screen across desktop, mobile web, iPhone, iPhone Duo, and Android in one place.
+
+- Automatically launches both your live app and Disposabl Canvas when starting local development, with Web and Mobile Web frames ready immediately and live updates as you edit.
+- Adds full pinned comments across screens for both people and AI assistants, with create, edit, resolve, reopen, delete, and one-click fix prompt copy.
+- Automatically connects to an already-running cloud mobile sandbox when switching to iPhone, iPhone Duo, or Android, prompts cleanly to connect or top up when stopped or out of credits, and adds local Canvas commands to the Disposabl CLI.
+
 ### Native Android formatting, palette-matched tabs, and keyboard accuracy
 Platforms: Android, iOS, Mac, Web
 
