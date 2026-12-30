@@ -748,6 +748,9 @@
           "url": {
             "type": "string"
           },
+          "customDomain": {
+            "type": "string"
+          },
           "iconUrl": {
             "type": "string"
           },
@@ -1048,6 +1051,9 @@
               "url": {
                 "type": "string"
               },
+              "customDomain": {
+                "type": "string"
+              },
               "iconUrl": {
                 "type": "string"
               },
@@ -1262,6 +1268,9 @@
                     "additionalProperties": false
                   },
                   "url": {
+                    "type": "string"
+                  },
+                  "customDomain": {
                     "type": "string"
                   },
                   "iconUrl": {
@@ -1659,6 +1668,9 @@
                   "additionalProperties": false
                 },
                 "url": {
+                  "type": "string"
+                },
+                "customDomain": {
                   "type": "string"
                 },
                 "iconUrl": {
@@ -2303,6 +2315,9 @@
           "url": {
             "type": "string"
           },
+          "customDomain": {
+            "type": "string"
+          },
           "iconUrl": {
             "type": "string"
           },
@@ -2540,6 +2555,9 @@
             "additionalProperties": false
           },
           "url": {
+            "type": "string"
+          },
+          "customDomain": {
             "type": "string"
           },
           "iconUrl": {
@@ -2795,6 +2813,9 @@
           "url": {
             "type": "string"
           },
+          "customDomain": {
+            "type": "string"
+          },
           "iconUrl": {
             "type": "string"
           },
@@ -2898,7 +2919,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Start or resume your 10-device Disposabl Canvas sandbox and return its private hosted URL.",
+      "description": "Start or resume your Disposabl Canvas mobile simulator sandbox and return its private hosted URL.",
       "platforms": {
         "api": true,
         "mcp": true

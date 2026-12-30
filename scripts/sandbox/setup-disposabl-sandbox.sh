@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unified Disposabl sandbox setup script (Boat & Cubicle).
-# Installs build + visual QA + 10-device Disposabl Canvas stack for Boat (/home/user) & Cubicle (/home/cubicle).
+# Installs build + visual QA + Disposabl Canvas mobile simulator stack for Boat (/home/user) & Cubicle (/home/cubicle).
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -198,7 +198,7 @@ EOF
 
 cat > /etc/systemd/system/disposabl-canvas.service <<EOF
 [Unit]
-Description=Disposabl Canvas (4 iOS + 4 Android + 2 Foldable Duos)
+Description=Disposabl Mobile Simulator Service (iOS, Android & Foldable Duo)
 After=peach-bridge.service network-online.target
 Wants=peach-bridge.service
 StartLimitIntervalSec=0

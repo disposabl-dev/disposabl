@@ -13,6 +13,7 @@ import type {
   ChatToolStep,
   ConnectionsState,
   PlatformKey,
+  SandboxCanvasState,
 } from './types'
 import { isEmbeddedFrame } from './urlSync'
 
@@ -182,6 +183,8 @@ export type WorkspaceBackendData = {
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
   openCheckout: (productId: string) => Promise<string | null>
   refreshBalance: () => Promise<void>
+  sandboxCanvas: SandboxCanvasState
+  refreshSandboxCanvas: () => Promise<void>
   chatActive: boolean
   credits: number | null
   activePlan: string | null
@@ -449,6 +452,15 @@ const EMPTY_CHAT: WorkspaceChatData = {
   loadEarlierMessages: () => {},
   chatLoading: false,
 }
+const EMPTY_SANDBOX_CANVAS: SandboxCanvasState = {
+  running: false,
+  boardReady: false,
+  boardStarting: false,
+  studioUrl: null,
+  appId: null,
+  state: 'stopped',
+  loading: false,
+}
 const NOOP_ASYNC = async () => {}
 const NULL_ASYNC = async () => null
 
@@ -480,6 +492,8 @@ export function useOfflineWorkspaceData(
       connectProvider: NULL_ASYNC,
       openCheckout: NULL_ASYNC,
       refreshBalance: NOOP_ASYNC,
+      sandboxCanvas: EMPTY_SANDBOX_CANVAS,
+      refreshSandboxCanvas: NOOP_ASYNC,
       chatActive: false,
       credits: null,
       activePlan: null,
@@ -618,6 +632,7 @@ export function useLiveWorkspaceData(
   const startFlow = useAction(api.connections.index.startFlow)
   const openPaymentCheckout = useAction(api.payments.open)
   const fetchPaymentStatus = useAction(api.payments.current)
+  const fetchStudioSession = useAction(api.canvas.getStudioSession)
   const submitFeedback = useMutation(api.feedback.submit)
   const sendMutation = useMutation(api.agent.index.sendMessage)
   const stopMutation = useMutation(api.agent.index.stopMessage)
@@ -722,6 +737,7 @@ export function useLiveWorkspaceData(
         ...(e.app.packageName && { packageName: e.app.packageName }),
         ...(e.app.iconUrl && { iconUrl: e.app.iconUrl }),
         ...(e.app.url && { url: e.app.url }),
+        ...(e.app.customDomain && { customDomain: e.app.customDomain }),
         platforms: e.app.platforms as PlatformKey[],
         features: e.app.features.filter((f): f is 'authentication' => f === 'authentication'),
         ...(e.app.github && {
@@ -794,6 +810,38 @@ export function useLiveWorkspaceData(
     [liveConnections],
   )
 
+  const [sandboxCanvas, setSandboxCanvas] = useState<SandboxCanvasState>(EMPTY_SANDBOX_CANVAS)
+  const studioReqSeqRef = useRef(0)
+  const lastStudioProbeRef = useRef(0)
+  const activeStudioAppSlug = activeLiveApp?.slug
+  const activeStudioRepoName = activeLiveApp?.githubRepoName
+
+  const refreshSandboxCanvas = useCallback(async () => {
+    if (!authReady) return
+    const seq = ++studioReqSeqRef.current
+    lastStudioProbeRef.current = Date.now()
+    setSandboxCanvas((prev) => (prev.loading ? prev : { ...prev, loading: true }))
+    try {
+      const res = await fetchStudioSession({
+        ...(activeStudioAppSlug ? { appSlug: activeStudioAppSlug } : {}),
+        ...(activeStudioRepoName ? { repoName: activeStudioRepoName } : {}),
+      })
+      if (seq !== studioReqSeqRef.current) return
+      setSandboxCanvas({
+        running: Boolean(res?.running),
+        boardReady: Boolean(res?.boardReady),
+        boardStarting: Boolean(res?.boardStarting),
+        studioUrl: res?.studioUrl ?? null,
+        appId: res?.appId ?? null,
+        state: res?.state ?? 'stopped',
+        loading: false,
+      })
+    } catch {
+      if (seq !== studioReqSeqRef.current) return
+      setSandboxCanvas((prev) => ({ ...prev, loading: false }))
+    }
+  }, [activeStudioAppSlug, activeStudioRepoName, authReady, fetchStudioSession])
+
   const lastRefreshRef = useRef(0)
   const refreshBalance = useCallback(async () => {
     if (!authReady) return
@@ -809,14 +857,29 @@ export function useLiveWorkspaceData(
   }, [authReady, fetchPaymentStatus])
 
   const prevActiveRef = useRef(false)
+  const chatActive = Boolean(effectiveHistory?.isActive)
   useEffect(() => {
-    if (!authReady) setBalance(null)
-    else void refreshBalance()
+    if (!authReady) {
+      setBalance(null)
+      return
+    }
+    void refreshBalance()
   }, [authReady, liveAccount?.label, refreshBalance])
+  useEffect(() => {
+    if (!authReady) {
+      studioReqSeqRef.current++
+      setSandboxCanvas(EMPTY_SANDBOX_CANVAS)
+      return
+    }
+    void refreshSandboxCanvas()
+  }, [authReady, liveAccount?.label, refreshSandboxCanvas])
   useRefreshOnSpend(refreshBalance, authReady)
   useEffect(() => {
     if (!authReady || typeof window === 'undefined' || typeof document === 'undefined') return
-    const maybe = () => Date.now() - lastRefreshRef.current >= 10_000 && void refreshBalance()
+    const maybe = () => {
+      if (Date.now() - lastRefreshRef.current >= 10_000) void refreshBalance()
+      if (Date.now() - lastStudioProbeRef.current >= 12_000) void refreshSandboxCanvas()
+    }
     const onVis = () => document.visibilityState === 'visible' && maybe()
     window.addEventListener('focus', maybe)
     document.addEventListener('visibilitychange', onVis)
@@ -824,12 +887,36 @@ export function useLiveWorkspaceData(
       window.removeEventListener('focus', maybe)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [authReady, refreshBalance])
+  }, [authReady, refreshBalance, refreshSandboxCanvas])
   useEffect(() => {
-    const active = Boolean(effectiveHistory?.isActive)
-    if (prevActiveRef.current && !active) void refreshBalance()
-    prevActiveRef.current = active
-  }, [effectiveHistory?.isActive, refreshBalance])
+    if (!authReady) return
+    if (prevActiveRef.current && !chatActive) {
+      void refreshBalance()
+      void refreshSandboxCanvas()
+    } else if (!prevActiveRef.current && chatActive) {
+      void refreshSandboxCanvas()
+    }
+    prevActiveRef.current = chatActive
+  }, [authReady, chatActive, refreshBalance, refreshSandboxCanvas])
+  useEffect(() => {
+    if (!authReady) return
+    const intervalMs =
+      chatActive && (!sandboxCanvas.running || !sandboxCanvas.boardReady)
+        ? 4_500
+        : sandboxCanvas.running && !sandboxCanvas.boardReady
+          ? 4_500
+          : chatActive
+            ? 15_000
+            : sandboxCanvas.running
+              ? 25_000
+              : null
+    if (!intervalMs) return
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void refreshSandboxCanvas()
+    }, intervalMs)
+    return () => clearInterval(timer)
+  }, [authReady, chatActive, refreshSandboxCanvas, sandboxCanvas.boardReady, sandboxCanvas.running])
 
   const loadEarlierMessages = useCallback(
     () => paginationStatus === 'CanLoadMore' && loadMore(HISTORY_PAGE_SIZE),
@@ -869,7 +956,9 @@ export function useLiveWorkspaceData(
     connectProvider: (provider) => startFlow({ provider }),
     openCheckout: async (productId) => (await openPaymentCheckout({ productId }))?.url ?? null,
     refreshBalance,
-    chatActive: Boolean(effectiveHistory?.isActive),
+    sandboxCanvas,
+    refreshSandboxCanvas,
+    chatActive,
     credits: balance?.credits ?? null,
     activePlan: balance?.plan ?? null,
     sendChatMessage: async (text, attachments = []) => {

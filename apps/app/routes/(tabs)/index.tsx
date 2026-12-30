@@ -9,6 +9,7 @@ export default function IndexTab() {
     <TabPage tab="chat">
       <ChatScreen
         compact={duo.isSplit}
+        showMobileCanvasOverlay={!duo.isSplit && !duo.canToggleSplit}
         onOpenSplit={
           duo.isSplit
             ? undefined

@@ -38,6 +38,7 @@ import {
   verifyGithubAccess,
 } from "../lib/github";
 import { sealAndroidKeystore } from "../lib/google";
+import { primaryVerifiedDomain } from "../lib/domains";
 import {
   appMachine,
   deploymentMachine,
@@ -185,6 +186,7 @@ export const appView = v.object({
   github: v.optional(appGithubInfo),
   convex: v.optional(appConvexInfo),
   url: v.optional(v.string()),
+  customDomain: v.optional(v.string()),
   iconUrl: v.optional(v.string()),
   error: v.optional(
     v.object({
@@ -351,13 +353,25 @@ export async function allocateSlug(
 }
 
 export async function presentApp(
-  ctx: Pick<QueryCtx, "storage">,
+  ctx: Pick<QueryCtx, "db" | "storage">,
   app: Doc<"apps">,
   access: AppAccessLevel = "owner",
+  prefetchedDomains?: readonly Doc<"domains">[],
 ): Promise<AppView> {
-  const iconUrl = app.iconStorageId
-    ? ((await ctx.storage.getUrl(app.iconStorageId)) ?? undefined)
-    : undefined;
+  const [iconUrl, domains] = await Promise.all([
+    app.iconStorageId
+      ? ctx.storage.getUrl(app.iconStorageId).then((u) => u ?? undefined)
+      : Promise.resolve(undefined),
+    prefetchedDomains !== undefined
+      ? Promise.resolve(prefetchedDomains)
+      : ctx.db
+          .query("domains")
+          .withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id))
+          .collect(),
+  ]);
+  const verifiedDomain = primaryVerifiedDomain(domains);
+  const customDomain = verifiedDomain?.hostname;
+  const liveOrigin = customDomain ? `https://${customDomain}` : appOrigin(app.state.slug);
   const isOwner = access === "owner",
     github = isOwner ? appGithub(app) : undefined,
     convex = isOwner ? appConvex(app) : undefined;
@@ -381,8 +395,8 @@ export async function presentApp(
     status: app.state.kind,
     createdAt: app._creationTime,
     ...(isOwner && { packageName: defaultPackageName(appGithubOwner(app), app.state.slug) }),
-    ...(app.state.kind === "ready" && { url: appOrigin(app.state.slug) }),
-    ...defined({ github, convex, iconUrl, error }),
+    ...(app.state.kind === "ready" && { url: liveOrigin }),
+    ...defined({ github, convex, customDomain, iconUrl, error }),
   };
 }
 
@@ -400,22 +414,30 @@ export async function presentAppSummary(
           .order("desc")
           .take(100)
       : Promise.resolve([]);
-  const [view, rawDeployments, pending, published] = await Promise.all([
-    presentApp(ctx, app, access),
+  const [domains, rawDeployments, pending, published] = await Promise.all([
+    ctx.db
+      .query("domains")
+      .withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id))
+      .collect(),
     latestDeployments(ctx, app._id, undefined, app.platforms, { onlySuccess: access === "read" }),
     previewRows("pending"),
     previewRows("published"),
   ]);
-  const closed = pending.length
-    ? await closedPreviewBranches(
-        ctx,
-        app._id,
-        pending.map((p) => p.branch),
-      )
-    : null;
-  const deployments: DeploymentView[] = rawDeployments.map((d) =>
-    brandDeployment(d, appOrigin(app.state.slug)),
-  );
+  const [view, closed] = await Promise.all([
+    presentApp(ctx, app, access, domains),
+    pending.length
+      ? closedPreviewBranches(
+          ctx,
+          app._id,
+          pending.map((p) => p.branch),
+        )
+      : Promise.resolve(null),
+  ]);
+  const verifiedDomain = primaryVerifiedDomain(domains);
+  const liveOrigin = verifiedDomain
+    ? `https://${verifiedDomain.hostname}`
+    : appOrigin(app.state.slug);
+  const deployments: DeploymentView[] = rawDeployments.map((d) => brandDeployment(d, liveOrigin));
   return {
     app: view,
     deployments,

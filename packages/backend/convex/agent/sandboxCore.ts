@@ -6,6 +6,11 @@ import { env, type ActionCtx } from "../_generated/server";
 import { checkCredits, OUT_OF_CREDITS_MESSAGE } from "../billing";
 import { encodeUtf8Base64 } from "../lib/core";
 import {
+  buildEnsureStudioProxyCommand,
+  CANVAS_STUDIO_PREVIEW_CACHE_FILE,
+  CANVAS_STUDIO_PROXY_PORT,
+} from "./canvasStudioProxy";
+import {
   CUBICLE_DEFAULT_API_URL,
   CubicleClient,
   cubicleBoxName,
@@ -623,21 +628,26 @@ type CanvasHealthProbe = {
 const clampCanvasTtl = (rawTtl?: number) =>
   Math.max(300, Math.min(7200, Math.floor(rawTtl ?? SANDBOX_IDLE_SECONDS)));
 
-async function getOrCreateCubicleCanvasPreview(client: CubicleClient, boxId: string) {
+async function getOrCreateCubiclePreview(
+  client: CubicleClient,
+  boxId: string,
+  port: number,
+  cacheFile: string,
+) {
   try {
     const [raw, active] = await Promise.all([
-      client.readFile(boxId, CANVAS_PREVIEW_CACHE_FILE, "utf8").catch(() => null),
+      client.readFile(boxId, cacheFile, "utf8").catch(() => null),
       client.listPreviews(boxId).catch(() => []),
     ]);
     if (raw) {
       const c = JSON.parse(raw) as Partial<CachedCanvasPreview>;
       if (
-        c.port === 7670 &&
+        c.port === port &&
         c.url &&
         c.browserUrl &&
         c.token &&
         (!c.expiresAt || Date.parse(c.expiresAt) > Date.now() + 60_000) &&
-        active.some((p) => p.port === 7670 && p.url === c.url)
+        active.some((p) => p.port === port && p.url === c.url)
       ) {
         return { url: c.url, browserUrl: c.browserUrl, token: c.token };
       }
@@ -645,19 +655,20 @@ async function getOrCreateCubicleCanvasPreview(client: CubicleClient, boxId: str
   } catch {
     /* recreate */
   }
-  const created = await client.createPreview(boxId, { port: 7670 });
+  const created = await client.createPreview(boxId, { port });
   const payload: CachedCanvasPreview = {
-    port: 7670,
+    port,
     url: created.url,
     browserUrl: created.browserUrl,
     token: created.token,
     ...(created.expiresAt && { expiresAt: created.expiresAt }),
   };
-  await client
-    .writeFile(boxId, CANVAS_PREVIEW_CACHE_FILE, JSON.stringify(payload), "utf8")
-    .catch(() => {});
+  await client.writeFile(boxId, cacheFile, JSON.stringify(payload), "utf8").catch(() => {});
   return { url: created.url, browserUrl: created.browserUrl, token: created.token };
 }
+
+const getOrCreateCubicleCanvasPreview = (client: CubicleClient, boxId: string) =>
+  getOrCreateCubiclePreview(client, boxId, 7670, CANVAS_PREVIEW_CACHE_FILE);
 
 async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthProbe> {
   const empty = (verifiedIdle = false): CanvasHealthProbe => ({
@@ -829,6 +840,87 @@ export async function statusCanvasSandbox(ctx: ActionCtx, userId: Id<"users">) {
     ...base,
     tunnels: health.tunnels,
     slots: health.slots,
+  };
+}
+
+export async function getStudioCanvasSession(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  opts?: { appSlug?: string; repoName?: string },
+) {
+  const provider = getSandboxProvider(),
+    ref = sandboxRefFor(userId);
+  const stopped = (state = "stopped") => ({
+    running: false,
+    boardReady: false,
+    boardStarting: false,
+    studioUrl: null as string | null,
+    appId: null as string | null,
+    state,
+    provider,
+  });
+  let state: string | null;
+  let box: CubicleBox | null;
+  try {
+    const resolved = await resolveProviderState(ctx, ref, provider);
+    state = resolved.state;
+    box = resolved.box;
+  } catch {
+    return stopped("unavailable");
+  }
+  if (!state || !READY_STATES.has(state)) return stopped(state ?? "stopped");
+
+  const adapter = createSandboxAdapter(ctx, ref, box);
+  let boardReady = false;
+  let boardStarting = false;
+  let appId: string | null = null;
+  const proxyRes = await adapter.exec(buildEnsureStudioProxyCommand(opts), 25).catch(() => null);
+  if (proxyRes && proxyRes.exitCode === 0 && proxyRes.stdout.trim()) {
+    try {
+      const parsed = JSON.parse(proxyRes.stdout.trim()) as {
+        boardReady?: unknown;
+        boardStarting?: unknown;
+        appId?: unknown;
+      };
+      boardReady = parsed.boardReady === true;
+      boardStarting = parsed.boardStarting === true;
+      appId = typeof parsed.appId === "string" && parsed.appId ? parsed.appId : null;
+    } catch {
+      /* ignore malformed status */
+    }
+  }
+
+  let studioUrl: string | null;
+  try {
+    if (box) {
+      const preview = await getOrCreateCubiclePreview(
+        getCubicleClient(),
+        box.id,
+        CANVAS_STUDIO_PROXY_PORT,
+        CANVAS_STUDIO_PREVIEW_CACHE_FILE,
+      );
+      studioUrl = preview.browserUrl || preview.url;
+    } else {
+      const hosted = await boat.host(ctx, {
+        ...ref,
+        port: CANVAS_STUDIO_PROXY_PORT,
+        public: false,
+        title: "Disposabl Canvas",
+      });
+      studioUrl = hosted.url;
+    }
+  } catch {
+    studioUrl = null;
+  }
+
+  return {
+    running: true,
+    boardReady,
+    boardStarting,
+    studioUrl,
+    appId,
+    state,
+    provider,
   };
 }
 

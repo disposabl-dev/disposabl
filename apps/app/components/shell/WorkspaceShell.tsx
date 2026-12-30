@@ -7,6 +7,7 @@ import {
   useCommand,
   usePathname,
   useRouter,
+  useSafeAreaInsets,
   useSystemScheme,
 } from 'one'
 import { SafeArea, Scroll, Sheet } from 'one/ui'
@@ -17,7 +18,9 @@ import {
   Suspense,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   type ComponentProps,
   type ComponentType,
   type ReactNode,
@@ -206,7 +209,14 @@ function ShareAppModalHost(p: { app: AppItem; onClose: () => void; onErrorDismis
 
 function SharedOverlays() {
   const ui = useWorkspaceUI()
+  const { apps, sandboxCanvas } = useWorkspaceApps()
   const act = useWorkspaceActions()
+
+  useEffect(() => {
+    if (ui.previewSheetOpen && !sandboxCanvas.running && apps.length === 0) {
+      act.setPreviewSheetOpen(false)
+    }
+  }, [act, apps.length, sandboxCanvas.running, ui.previewSheetOpen])
   const fail = (close: () => void) => () => {
     close()
     act.showToast('Could not load view. Please try again.', 'error')
@@ -290,12 +300,12 @@ function SharedOverlays() {
           />,
         )}
       {ui.previewSheetOpen && (
-        <Sheet.Root open onOpenChange={act.setPreviewSheetOpen} snapPoints={[0.92]}>
+        <Sheet.Root open onOpenChange={act.setPreviewSheetOpen} snapPoints={[0.94]}>
           <Sheet.Viewport>
             <Sheet.Backdrop className="fixed inset-0 z-0 bg-[light-dark(rgba(0,0,0,0.32),rgba(0,0,0,0.72))]" />
             <Sheet.Popup
-              aria-label="Live app preview"
-              className="relative z-[1] mx-auto flex h-full w-full max-w-[min(560px,100vw)] flex-1 flex-col overflow-hidden rounded-t-[22px] bg-ds-bg font-sans text-ds-ink shadow-ds-lg box-border"
+              aria-label={sandboxCanvas.running ? 'Disposabl Canvas preview' : 'Live app preview'}
+              className="relative z-[1] mx-auto flex h-full w-full max-w-[min(760px,100vw)] flex-1 flex-col overflow-hidden rounded-t-[22px] bg-ds-bg font-sans text-ds-ink shadow-ds-lg box-border"
             >
               <SafeArea.View
                 edges={['left', 'right', 'bottom']}
@@ -314,13 +324,44 @@ function SharedOverlays() {
   )
 }
 
+function useAutoOpenSandboxSplit(
+  duo: DuoLayoutState,
+  { enabled, sandboxRunning, hasApps }: { enabled: boolean; sandboxRunning: boolean; hasApps: boolean },
+) {
+  const autoOpenedSplitRef = useRef(false)
+  const { isSplit, isPhysicalDuo, canToggleSplit, openSplit, closeSplit } = duo
+
+  useEffect(() => {
+    if (!sandboxRunning) {
+      if (autoOpenedSplitRef.current && isSplit && !isPhysicalDuo && !hasApps) {
+        closeSplit()
+      }
+      autoOpenedSplitRef.current = false
+      return
+    }
+    if (!enabled || !canToggleSplit) return
+    if (!autoOpenedSplitRef.current) {
+      autoOpenedSplitRef.current = true
+      if (!isSplit) openSplit()
+    }
+  }, [canToggleSplit, closeSplit, enabled, hasApps, isPhysicalDuo, isSplit, openSplit, sandboxRunning])
+}
+
 function NativeTabsBody() {
+  const duo = useDuoState()
   const { activeTab } = useWorkspaceUI()
+  const { apps, sandboxCanvas } = useWorkspaceApps()
   const { selectApp } = useWorkspaceActions()
   const { value: scheme } = useAppScheme()
   const systemScheme = useSystemScheme()
   const isIos = platform === 'ios'
   const androidColors = platform === 'android' ? getAndroidTabBarColors(scheme, systemScheme) : null
+
+  useAutoOpenSandboxSplit(duo, {
+    enabled: true,
+    sandboxRunning: sandboxCanvas.running,
+    hasApps: apps.length > 0,
+  })
 
   return (
     <>
@@ -380,12 +421,21 @@ function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }
   return null
 }
 
-const RightPreviewSlot = ({ duo, safeTop }: { duo: DuoLayoutState; safeTop?: boolean }) => (
+const RightPreviewSlot = ({
+  duo,
+  safeTop,
+  ipadTopClear,
+}: {
+  duo: DuoLayoutState
+  safeTop?: boolean
+  ipadTopClear?: boolean
+}) => (
   <LazySlot fallback={<PaneLoader label="Loading preview" />}>
     <LazyRightPanel
       onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
       compact={duo.posture === 'duo-tabletop'}
       safeTop={safeTop}
+      ipadTopClear={ipadTopClear}
     />
   </LazySlot>
 )
@@ -397,6 +447,7 @@ function MobileHeaderChrome(p: {
   selectedApp: AppItem | null
   openAppsOnBack: boolean
   noSafeTop?: boolean
+  topPad?: number
 }) {
   const { appSection } = useWorkspaceApps()
   const { selectApp, openAppSection } = useWorkspaceActions()
@@ -411,6 +462,7 @@ function MobileHeaderChrome(p: {
         showBack={p.showDetailBack}
         onBack={() => selectApp(null, p.openAppsOnBack)}
         noSafeTop={p.noSafeTop}
+        topPad={p.topPad}
         showRailControls
       />
       {p.showDetailBack && p.selectedApp && (
@@ -430,7 +482,7 @@ function DesktopSidebarBody() {
   const pathname = usePathname()
   const { activeTab, demoWorkspaceOpen, webLandingOpen, onOpenLogin, settingsPageOpen } =
     useWorkspaceUI()
-  const { selectedAppSlug, apps, isDemo } = useWorkspaceApps()
+  const { selectedAppSlug, apps, isDemo, sandboxCanvas } = useWorkspaceApps()
   const { isAuthenticated, authLoading } = useWorkspaceBilling()
   const {
     selectApp,
@@ -444,6 +496,15 @@ function DesktopSidebarBody() {
   const useSidebar = platform === 'macos' || isWide
   const selectedApp = useMemo(() => findSelectedApp(apps, selectedAppSlug), [apps, selectedAppSlug])
   const routeAppId = platform === 'web' ? extractAppIdFromPath(pathname) : null
+  const showingLanding =
+    platform === 'web' && ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)
+  const isSettingsActive = settingsPageOpen || pathname === '/settings'
+
+  useAutoOpenSandboxSplit(duo, {
+    enabled: !showingLanding && !isSettingsActive && useSidebar,
+    sandboxRunning: sandboxCanvas.running,
+    hasApps: apps.length > 0,
+  })
 
   if (
     platform === 'web' &&
@@ -473,7 +534,7 @@ function DesktopSidebarBody() {
     )
   }
 
-  if (platform === 'web' && ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)) {
+  if (showingLanding) {
     const goLogin = () => (onOpenLogin ? onOpenLogin() : router.push('/login'))
     return (
       <>
@@ -503,7 +564,6 @@ function DesktopSidebarBody() {
     )
   }
 
-  const isSettingsActive = settingsPageOpen || pathname === '/settings'
   const showDetailBack =
     !duo.isSplit &&
     !isSettingsActive &&
@@ -687,6 +747,10 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
     )
   if (!isNativeTabs) return screenNode
 
+  const insets = typeof useSafeAreaInsets === 'function' ? useSafeAreaInsets() : { top: 0 }
+  const ipadTopClear = platform === 'ios' && duo.isSplit && !duo.isPhysicalDuo
+  const ipadTopPad = ipadTopClear ? insets.top + 60 : undefined
+
   const title = duo.isSplit ? 'Disposabl' : showDetailBack ? 'Apps' : tabLabel(tab, 'Chat')
   const primaryPane = (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-ds-bg">
@@ -697,6 +761,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
         selectedApp={selectedApp}
         openAppsOnBack={false}
         noSafeTop={duo.posture === 'duo-tabletop'}
+        topPad={ipadTopPad}
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {tab === 'chat' ? screenNode : <FlexScroll>{screenNode}</FlexScroll>}
@@ -713,6 +778,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
         <RightPreviewSlot
           duo={duo}
           safeTop={duo.posture !== 'duo-book' || platform === 'android'}
+          ipadTopClear={ipadTopClear}
         />
       }
     />

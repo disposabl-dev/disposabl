@@ -26,7 +26,7 @@ import {
   readStorage,
   writeStorage,
 } from '../../lib/native'
-import type { AppDeployment, AppItem, PlatformKey, TabId } from '../../lib/types'
+import { resolveAppLiveUrl, type AppDeployment, type AppItem, type PlatformKey, type TabId } from '../../lib/types'
 import {
   loadDraftPrompt,
   readInitialRoute,
@@ -110,6 +110,7 @@ export type WorkspaceActionsValue = Pick<
   | 'connectProvider'
   | 'openCheckout'
   | 'refreshBalance'
+  | 'refreshSandboxCanvas'
   | 'stopChatMessage'
   | 'reportContent'
   | 'generateUploadUrl'
@@ -151,7 +152,7 @@ export type WorkspaceActionsValue = Pick<
 
 export type WorkspaceAppsValue = Pick<
   WorkspaceBackendData,
-  'activeAppPreviews' | 'apps' | 'appsLoading' | 'isDemo' | 'chatActive'
+  'activeAppPreviews' | 'apps' | 'appsLoading' | 'isDemo' | 'chatActive' | 'sandboxCanvas'
 > & { selectedAppSlug: string | null; appSection: AppSection; activeApp: AppItem | null }
 
 export type WorkspaceBillingValue = Pick<
@@ -273,6 +274,7 @@ function WorkspaceProviderInner(
     connections,
     connectionsLoaded,
     chatActive,
+    sandboxCanvas,
     chat,
   } = backend
 
@@ -452,6 +454,7 @@ function WorkspaceProviderInner(
     connectProvider: backend.connectProvider,
     openCheckout: backend.openCheckout,
     refreshBalance: backend.refreshBalance,
+    refreshSandboxCanvas: backend.refreshSandboxCanvas,
     sendChatMessage: backend.sendChatMessage,
     stopChatMessage: backend.stopChatMessage,
     reportContent: backend.reportContent,
@@ -512,7 +515,9 @@ function WorkspaceProviderInner(
       const dep = opts?.dep ?? findPlatformDeployment(app.deployments, target)
       const isStoreMobile = runtimePlatform === 'ios' || runtimePlatform === 'android'
       if (target === 'web') {
-        void openExternalUrl(dep?.url ?? `https://${app.slug}.disposabl.xyz`)
+        void openExternalUrl(
+          opts?.dep?.url ?? resolveAppLiveUrl(app) ?? dep?.url ?? `https://${app.slug}.disposabl.xyz`,
+        )
       } else if (target === 'ios' || target === 'android') {
         if (isStoreMobile) {
           const url = resolveStoreUrl(app, target, dep?.url)
@@ -567,6 +572,7 @@ function WorkspaceProviderInner(
       appsLoading,
       isDemo,
       chatActive,
+      sandboxCanvas,
     }),
     [
       selectedAppSlug,
@@ -577,6 +583,7 @@ function WorkspaceProviderInner(
       appsLoading,
       isDemo,
       chatActive,
+      sandboxCanvas,
     ],
   )
   const userLabel = p.userLabel ?? backend.userLabel ?? null
