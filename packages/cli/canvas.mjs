@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { openHttpUrl } from "@disposabl/kit/cli";
 
 const CLOUD_START_FLAGS = new Set(["--open", "--json", "--ttl"]);
-const LOCAL_SUBCOMMANDS = new Set(["open", "sync", "comments"]);
+const LOCAL_SUBCOMMANDS = new Set(["open", "sync", "view", "interact", "comments"]);
 const LOCAL_ONLY_FLAGS = new Set(["--app", "--dev-port", "--dev-url", "--fresh", "--no-open"]);
 const LOCAL_VALUE_FLAGS = new Set([
   "--app",
@@ -16,11 +16,18 @@ const LOCAL_VALUE_FLAGS = new Set([
   "--selector",
   "--label",
   "--source",
+  "--source-file",
   "--author",
   "--note",
   "--target",
   "--theme",
   "--orientation",
+  "--session",
+  "--steps",
+  "--tool",
+  "--state",
+  "--x",
+  "--y",
 ]);
 const CANVAS_START_TIMEOUT_MS = 240_000;
 
@@ -42,7 +49,13 @@ const CANVAS_HELP = (bin) => `Disposabl Canvas — local multi-platform studio &
 Local board (inside any Disposabl app repo):
   ${bin} canvas [open] [--app <id>] [--dev-port <p>] [--port <p>] [--no-open]
                                                           Launch local Canvas board (Web + Mobile Web + cloud Mobile)
-  ${bin} canvas sync [--fresh] [--json]                   Capture/refresh frames headlessly
+  ${bin} canvas status --local [--app <id>] [--json]      Inspect local board, screens, frame paths, and open comments
+  ${bin} canvas sync [--route <r>] [--target <t>] [--theme <m>] [--fresh] [--connect] [--json]
+                                                          Capture/refresh affected screens headlessly or via running board
+  ${bin} canvas view [--route <r>] [--target <t>] [--theme <m>] [--live|--no-live] [--json]
+                                                          Control the running Canvas board view in real time
+  ${bin} canvas interact [--route <r>] [--target <t>] [--steps '<json>'] [--connect] [--json]
+                                                          Drive & test a screen (clicks, fills, assertions, errors, screenshot)
   ${bin} canvas comments [add|edit|resolve|reopen|delete] Read, prompt, or manage Canvas comments
   ${bin} canvas stop --local [--app <id>] [--json]        Stop the local Canvas board for this worktree
 
@@ -168,8 +181,11 @@ export const resolveCanvasSubcommand = (tail, { hasLocalKit = false } = {}) => {
   const first = tail[0];
   if (!first) return { sub: hasLocalKit ? "open" : "start", args: [] };
   if (LOCAL_SUBCOMMANDS.has(first)) return { sub: first, args: tail.slice(1) };
-  if (first === "stop" && tail.slice(1).includes("--local")) {
-    return { sub: "local-stop", args: tail.slice(1).filter((a) => a !== "--local") };
+  if ((first === "stop" || first === "status") && tail.slice(1).includes("--local")) {
+    return {
+      sub: first === "stop" ? "local-stop" : "local-status",
+      args: tail.slice(1).filter((a) => a !== "--local"),
+    };
   }
   if (LOCAL_ONLY_FLAGS.has(flagName(first)) || (hasLocalKit && flagName(first) === "--port")) {
     return { sub: "open", args: tail };
@@ -220,16 +236,20 @@ export async function runCanvasCommand({
     const localEntry = findLocalEntry(cwd);
     const { sub, args } = resolveCanvasSubcommand(tail, { hasLocalKit: Boolean(localEntry) });
 
-    if (LOCAL_SUBCOMMANDS.has(sub) || sub === "local-stop") {
+    if (LOCAL_SUBCOMMANDS.has(sub) || sub === "local-stop" || sub === "local-status") {
       if (sub === "local-stop") {
         assertNoExtraArgs(bin, "stop --local", args, ["--app"], ["--json"]);
+      } else if (sub === "local-status") {
+        assertNoExtraArgs(bin, "status --local", args, ["--app"], ["--json"]);
       }
       if (!localEntry) {
         throw new Error(
           `Local Disposabl Canvas requires \`@disposabl/kit\` in this repository. Run inside a Disposabl app checkout after \`bun install\`, or run \`${bin} canvas start\` to manage the cloud mobile sandbox.`,
         );
       }
-      const forwardArgs = [sub === "local-stop" ? "stop" : sub, ...normalizeLocalArgs(args)];
+      const mappedSub =
+        sub === "local-stop" ? "stop" : sub === "local-status" ? "status" : sub;
+      const forwardArgs = [mappedSub, ...normalizeLocalArgs(args)];
       const exitCode = await runLocalCanvas(localEntry, forwardArgs, cwd);
       if (exitCode !== 0) process.exitCode = exitCode;
       return;
@@ -311,7 +331,7 @@ export async function runCanvasCommand({
     }
 
     throw new Error(
-      `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were removed; use \`${bin} canvas [open|sync|comments]\` for the local board, \`${bin} canvas start|status|heartbeat|stop\` for the cloud sandbox, or run \`bun scripts/disposabl-canvas.ts serve --no-open\` from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed on macOS.`,
+      `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were removed; use \`${bin} canvas [open|status --local|sync|view|interact|comments|stop --local]\` for the local board, \`${bin} canvas start|status|heartbeat|stop\` for the cloud sandbox, or run \`bun scripts/disposabl-canvas.ts serve --no-open\` from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed on macOS.`,
     );
   } catch (err) {
     if (asJson) {
