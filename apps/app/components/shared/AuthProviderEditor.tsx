@@ -94,6 +94,8 @@ export const FileArea = (p: {
       className={cn(INPUT_CLS, 'min-h-16 resize-none')}
       rows={p.rows}
       placeholder={p.placeholder}
+      autoCapitalize="none"
+      spellCheck={false}
       value={p.value}
       onValueChange={p.onChange}
     />

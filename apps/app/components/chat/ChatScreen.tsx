@@ -860,7 +860,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
               const away = e.followingEnd === false
               setShowScrollBottom((p) => (p === away ? p : away))
             }}
-            prefetchItem={platform === 'android' ? undefined : prefetchMessage}
+            prefetchItem={prefetchMessage}
             renderItem={renderMessage}
             header={
               hasMoreMessages ? (

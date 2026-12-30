@@ -331,6 +331,7 @@ function NativeTabsBody() {
           ...(androidColors && {
             tabBarActiveTintColor: androidColors.activeTint,
             tabBarInactiveTintColor: androidColors.inactiveTint,
+            tabBarActiveIndicatorColor: androidColors.activeIndicator,
             tabBarStyle: { backgroundColor: androidColors.background },
           }),
         }}

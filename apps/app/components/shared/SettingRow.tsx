@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
 import {
   AlertDialog,
+  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Button,
 } from '@disposabl/kit/client/ui'
 import { copyText, hapticNotification, hapticSelection } from '../../lib/native'
 import { settingsErrorMessage } from '../../lib/settingsData'
@@ -116,15 +116,17 @@ export function DeleteAppDialog(p: {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <Button
-            variant="destructive"
-            size="sm"
-            className="min-h-11 sm:min-h-9"
+          <AlertDialogAction
+            destructive
+            className="min-h-11 rounded-md px-3 text-xs sm:min-h-9"
             disabled={busy}
-            onClick={del}
+            onClick={(event) => {
+              ;(event as { preventOneHandler?: () => void } | undefined)?.preventOneHandler?.()
+              del()
+            }}
           >
             {busy ? 'Deleting…' : 'Delete'}
-          </Button>
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

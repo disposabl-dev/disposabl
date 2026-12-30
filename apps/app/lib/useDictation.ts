@@ -25,6 +25,12 @@ const SPEECH_ERRORS: Record<string, string> = {
 }
 
 function startError(err: unknown): string {
+  if (typeof One.Error === 'function' && err instanceof One.Error) {
+    if (err.code === 'E_AUDIO_PERMISSION') return deniedMsg()
+    if (err.code === 'E_AUDIO_BUSY') {
+      return 'Microphone unavailable. Close other recording apps and try again.'
+    }
+  }
   const name = err instanceof Error ? err.name : ''
   const msg = err instanceof Error ? err.message : ''
   if (/NotAllowedError|PermissionDenied/i.test(name) || /not-allowed|permission/i.test(msg))

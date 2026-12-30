@@ -224,6 +224,8 @@ export function DomainsView(p: DomainsViewProps) {
           className={SEARCH_INP}
           aria-label="Search or enter a domain"
           placeholder={base ? `${base}.com or your domain` : 'Search or link a domain'}
+          autoCapitalize="none"
+          spellCheck={false}
           value={input}
           onChange={(e) => {
             setInput(e.target.value)

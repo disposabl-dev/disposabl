@@ -16,6 +16,8 @@ export function getAndroidTabBarColors(scheme: 'light' | 'dark', systemScheme: '
     activeTint: dyn(same, () => Android.Color.dynamic.onSurface) ?? (dark ? '#f8f5ef' : '#101a32'),
     inactiveTint:
       dyn(same, () => Android.Color.dynamic.onSurfaceVariant) ?? (dark ? '#8f96a4' : '#55606e'),
+    activeIndicator:
+      dyn(same, () => Android.Color.dynamic.secondaryContainer) ?? (dark ? '#2a2c32' : '#e4e1d9'),
     background:
       dyn(same, () => Android.Color.dynamic.surfaceContainer) ?? (dark ? '#1c1d21' : '#efedf1'),
   }
