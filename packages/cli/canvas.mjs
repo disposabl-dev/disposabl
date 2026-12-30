@@ -1,0 +1,169 @@
+import { spawn } from "node:child_process";
+
+const START_FLAGS = new Set(["--open", "--json", "--ttl"]);
+const CANVAS_START_TIMEOUT_MS = 240_000;
+
+const CANVAS_HELP = (bin) => `Disposabl Canvas — cloud mobile simulator sandbox control
+
+Usage:
+  ${bin} canvas [start] [--ttl <sec>] [--open] [--json]   Start or resume your sandbox Canvas
+  ${bin} canvas status [--json]                           Check sandbox & Canvas status (never boots)
+  ${bin} canvas heartbeat [--ttl <sec>] [--json]          Extend active idle TTL
+  ${bin} canvas stop [--port <port>] [--force] [--json]   Disconnect one tunnel or stop sandbox
+  ${bin} canvas url [--open]                              Print or open the live Canvas URL
+
+Local interactive Canvas and simulator previews run via \`disposabl-kit canvas\` (or \`bun run dev\`).`;
+
+const parseFlag = (args, name, emptyWhenBare = false) => {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === name) {
+      const n = args[i + 1];
+      return n === undefined || n.startsWith("--") ? (emptyWhenBare ? "" : undefined) : n;
+    }
+    if (args[i].startsWith(`${name}=`)) return args[i].slice(name.length + 1);
+  }
+  return undefined;
+};
+
+const parsePortArg = (raw) => {
+  if (raw === "" || !/^\d+$/.test(String(raw))) {
+    throw new Error(`Invalid port "${raw}".`);
+  }
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid port "${raw}".`);
+  }
+  return port;
+};
+
+const parseTtlArg = (raw) => {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!raw || !Number.isFinite(n) || n <= 0) {
+    throw new Error(`Invalid --ttl value "${raw}".`);
+  }
+  return n;
+};
+
+const openInBrowser = (url) => {
+  const [cmd, args] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", url]]
+        : ["xdg-open", [url]];
+  try {
+    spawn(cmd, args, { stdio: "ignore", detached: true }).unref();
+  } catch {
+    /* best effort */
+  }
+};
+
+export const resolveCanvasSubcommand = (tail) =>
+  !tail[0] || START_FLAGS.has(tail[0]) || tail[0].startsWith("--ttl=")
+    ? { sub: "start", args: tail }
+    : { sub: tail[0], args: tail.slice(1) };
+
+const assertNoExtraArgs = (bin, sub, args, valueFlags = [], boolFlags = []) => {
+  const valSet = new Set(valueFlags);
+  const boolSet = new Set(boolFlags);
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const eq = a.indexOf("=");
+    const key = eq >= 0 ? a.slice(0, eq) : a;
+    if (valSet.has(key)) {
+      if (eq < 0 && args[i + 1] !== undefined && !args[i + 1].startsWith("--")) i++;
+      continue;
+    }
+    if (boolSet.has(a)) continue;
+    throw new Error(
+      `Unsupported argument "${a}" for \`${bin} canvas ${sub}\`. Run \`${bin} canvas --help\` for supported cloud sandbox commands.`,
+    );
+  }
+};
+
+export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
+  if (showHelp || tail[0] === "help" || tail[0] === "-h" || tail[0] === "--help") {
+    return console.log(CANVAS_HELP(bin));
+  }
+  const { sub, args } = resolveCanvasSubcommand(tail);
+  const asJson = args.includes("--json");
+
+  if (sub === "start" || sub === "url") {
+    assertNoExtraArgs(bin, sub, args, ["--ttl"], ["--open", "--json"]);
+    const ttlSeconds = parseTtlArg(parseFlag(args, "--ttl", true));
+    const session = await callCanvasApi(
+      "canvas/start",
+      ttlSeconds !== undefined ? { ttlSeconds } : {},
+      CANVAS_START_TIMEOUT_MS,
+    );
+    const openUrl = session.browserUrl || session.canvasUrl;
+    if (args.includes("--open") && openUrl) openInBrowser(openUrl);
+    return console.log(
+      asJson
+        ? JSON.stringify(session, null, 2)
+        : sub === "url"
+          ? openUrl
+          : `Disposabl Canvas ready (${session.provider} · ${session.sandboxId})\n  URL: ${openUrl}`,
+    );
+  }
+
+  if (sub === "status") {
+    assertNoExtraArgs(bin, sub, args, [], ["--json"]);
+    const st = await callCanvasApi("canvas/status", {}, 30_000);
+    if (asJson) return console.log(JSON.stringify(st, null, 2));
+    console.log(
+      `Disposabl Canvas (${st.provider}${st.sandboxId ? ` · ${st.sandboxId}` : ""}) — ${st.state}\n  Canvas: ${st.canvasReady ? "ready" : "not running"} · Agent: ${st.activeAgent ? "active" : "idle"} · Tunnels: ${st.tunnels.length ? st.tunnels.join(", ") : "none"}`,
+    );
+    for (const it of st.slots || []) {
+      console.log(
+        `  ${it.id.padEnd(18)} ${it.status.padEnd(8)} ${(it.appLabel ?? "Blank Home").padEnd(16)}${it.posture ? ` [${it.posture}]` : ""}`,
+      );
+    }
+    return;
+  }
+
+  if (sub === "heartbeat") {
+    assertNoExtraArgs(bin, sub, args, ["--ttl"], ["--json"]);
+    const ttlSeconds = parseTtlArg(parseFlag(args, "--ttl", true));
+    const res = await callCanvasApi(
+      "canvas/heartbeat",
+      ttlSeconds !== undefined ? { ttlSeconds } : {},
+      30_000,
+    );
+    if (!res.ok) process.exitCode = 1;
+    if (asJson) return console.log(JSON.stringify(res, null, 2));
+    return console.log(`Disposabl Canvas TTL extended (${res.ttlSeconds}s).`);
+  }
+
+  if (sub === "stop") {
+    assertNoExtraArgs(bin, sub, args, ["--port"], ["--force", "--keep-slots", "--json"]);
+    const portFlag = parseFlag(args, "--port", true);
+    const payload =
+      portFlag !== undefined
+        ? { port: parsePortArg(portFlag), keepSlots: args.includes("--keep-slots") }
+        : { force: args.includes("--force") };
+    const res = await callCanvasApi("canvas/stop", payload, 60_000);
+    if (!res.ok) process.exitCode = 1;
+    if (asJson) return console.log(JSON.stringify(res, null, 2));
+    if (!res.ok) return console.error(res.reason || "Failed to stop Disposabl Canvas.");
+    if (portFlag !== undefined) {
+      return console.log(
+        res.reason === "already_stopped" || res.reason === "not_running"
+          ? `Sandbox is already stopped (no active tunnel on :${payload.port}).`
+          : res.disconnected
+            ? `Disconnected tunnel on :${payload.port}.`
+            : `No active tunnel on :${payload.port}.`,
+      );
+    }
+    return console.log(
+      res.stopped
+        ? "Disposabl Canvas sandbox stopped (compute billing paused)."
+        : "Disposabl Canvas sandbox was already stopped.",
+    );
+  }
+
+  throw new Error(
+    `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were retired; use \`disposabl-kit canvas\` (or \`bun run dev\`) for interactive previews, or \`${bin} canvas start|status|heartbeat|stop\` to manage the cloud sandbox.`,
+  );
+}

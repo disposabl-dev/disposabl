@@ -4,6 +4,15 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
+import { runCanvasCommand } from '../packages/cli/canvas.mjs'
+import {
+  buildChromiumLaunchArgs,
+  poolConcurrency,
+  resolveSlotSelection,
+  selectEvictionVictims,
+  SLOTS,
+  validateSimArgs,
+} from '../scripts/disposabl-canvas.ts'
 
 const makeJwt = (exp: number) =>
   `${Buffer.from('{"alg":"HS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: 'u_123', exp })).toString('base64url')}.sig`
@@ -85,6 +94,128 @@ describe('CLI whoami and API key contracts', () => {
     } finally {
       server.stop(true)
       rmSync(xdgDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
+  test('validates slot selection and blocks managed simulator flags', () => {
+    expect(resolveSlotSelection(SLOTS, undefined).map((s) => s.id)).toEqual(SLOTS.map((s) => s.id))
+    expect(resolveSlotSelection(SLOTS, 'ios-17-pro, and-pixel-10').map((s) => s.id)).toEqual(['ios-17-pro', 'and-pixel-10'])
+    expect(resolveSlotSelection(SLOTS, 'bogus')).toEqual([])
+    expect(validateSimArgs(['get', 'errors', '5'])).toEqual({ ok: true, args: ['get', 'errors', '5'] })
+    expect(validateSimArgs(['do', '--port=1234']).ok).toBe(false)
+    expect(validateSimArgs(['rm']).ok).toBe(false)
+  })
+
+  test('bounds pool concurrency under maxActive and never evicts booting slots', () => {
+    expect(poolConcurrency(4, 10, 10)).toBe(2)
+    expect(poolConcurrency(2, 10, 10)).toBe(1)
+    expect(poolConcurrency(1, 10, 10)).toBe(1)
+    expect(poolConcurrency(10, 10, 10)).toBe(4)
+    expect(poolConcurrency(4, 10, 0)).toBe(0)
+
+    const slots = [
+      { slot: { id: 'ios-16' }, context: {}, status: 'booting', appTarget: null, lastUsedAt: 1 },
+      { slot: { id: 'ios-se' }, context: {}, status: 'ready', appTarget: null, lastUsedAt: 2 },
+      { slot: { id: 'ios-ipad-11' }, context: {}, status: 'ready', appTarget: '3100', lastUsedAt: 3 },
+      { slot: { id: 'and-pixel-10' }, context: {}, status: 'ready', appTarget: '3100', lastUsedAt: 4 },
+      { slot: { id: 'ios-17-pro' }, context: undefined, status: 'booting', appTarget: '3100', lastUsedAt: 5 },
+    ]
+    expect(selectEvictionVictims(slots, 'ios-17-pro', 4).map((s) => s.slot.id)).toEqual(['ios-se'])
+    expect(selectEvictionVictims(slots, 'ios-17-pro', 5)).toEqual([])
+    const allBooting = slots.slice(0, 4).map((s) => ({ ...s, status: 'booting' }))
+    expect(selectEvictionVictims(allBooting, 'ios-17-pro', 4)).toEqual([])
+  })
+
+  test('enables SwiftShader WebGPU on Linux without --disable-gpu and preserves Metal on macOS', () => {
+    const linuxArgs = buildChromiumLaunchArgs('linux', 'test-spki-pin')
+    expect(linuxArgs).not.toContain('--disable-gpu')
+    expect(linuxArgs).toEqual(
+      expect.arrayContaining([
+        '--enable-unsafe-webgpu',
+        '--enable-unsafe-swiftshader',
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-features=CDPScreenshotNewSurface,Vulkan',
+        '--use-vulkan=swiftshader',
+        '--use-webgpu-adapter=swiftshader',
+        '--disable-vulkan-surface',
+        '--ignore-gpu-blocklist',
+        '--ignore-certificate-errors-spki-list=test-spki-pin',
+      ]),
+    )
+
+    const darwinArgs = buildChromiumLaunchArgs('darwin')
+    expect(darwinArgs).toEqual(
+      expect.arrayContaining(['--use-angle=metal', '--enable-gpu', '--enable-unsafe-webgpu']),
+    )
+    expect(darwinArgs).not.toContain('--use-vulkan=swiftshader')
+    expect(darwinArgs).not.toContain('--use-webgpu-adapter=swiftshader')
+    expect(darwinArgs.some((a) => a.startsWith('--ignore-certificate-errors-spki-list='))).toBe(false)
+  })
+
+  test('preserves 240s start timeout, non-zero refused stop exit, --port recovery, and rejects retired commands', async () => {
+    const calls: Array<{ path: string; args: Record<string, unknown>; timeoutMs: number }> = []
+    const origExitCode = process.exitCode
+    const origLog = console.log
+    const origErr = console.error
+    const logs: string[] = []
+    const errs: string[] = []
+    console.log = (...a: unknown[]) => logs.push(a.map(String).join(' '))
+    console.error = (...a: unknown[]) => errs.push(a.map(String).join(' '))
+    try {
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['start', '--ttl', '600', '--json'],
+        showHelp: false,
+        callCanvasApi: async (path, args, timeoutMs) => {
+          calls.push({ path, args, timeoutMs })
+          return { provider: 'cubicle', sandboxId: 'sb_1', canvasUrl: 'https://sb.test', browserUrl: 'https://sb.test' }
+        },
+      })
+      expect(calls[0]).toEqual({ path: 'canvas/start', args: { ttlSeconds: 600 }, timeoutMs: 240_000 })
+
+      // Refused stop returns ok: false -> must set non-zero exitCode even with --json
+      process.exitCode = 0
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['stop', '--port', '4355', '--json'],
+        showHelp: false,
+        callCanvasApi: async (path, args, timeoutMs) => {
+          calls.push({ path, args, timeoutMs })
+          return { ok: false, stopped: false, reason: 'Active tunnel on port 4355' }
+        },
+      })
+      expect(calls[1]).toEqual({ path: 'canvas/stop', args: { port: 4355, keepSlots: false }, timeoutMs: 60_000 })
+      expect(process.exitCode).toBe(1)
+      process.exitCode = 0
+
+      // Explicit blank --port must throw rather than stopping the whole sandbox
+      await expect(
+        runCanvasCommand({
+          bin: 'disposabl',
+          tail: ['stop', '--port='],
+          showHelp: false,
+          callCanvasApi: async () => ({ ok: true }),
+        }),
+      ).rejects.toThrow(/Invalid port/)
+
+      // Retired simulator/tunnel invocations must fail non-zero rather than silently printing help
+      for (const retired of [['--slots', 'all', 'get', 'errors', '5'], ['load', '3100'], ['capture'], ['record']]) {
+        await expect(
+          runCanvasCommand({
+            bin: 'disposabl',
+            tail: retired,
+            showHelp: false,
+            callCanvasApi: async () => ({ ok: true }),
+          }),
+        ).rejects.toThrow(/Legacy CLI simulator\/tunnel commands were retired/)
+      }
+    } finally {
+      process.exitCode = origExitCode ?? 0
+      console.log = origLog
+      console.error = origErr
     }
   })
 })

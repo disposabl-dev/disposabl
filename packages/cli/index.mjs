@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractGlobalFlags, loadManifest, maybeSelfUpdate, runCli } from "@disposabl/kit/cli";
 import { runAuthSetupCommand } from "./auth-setup.mjs";
+import { runCanvasCommand } from "./canvas.mjs";
 import { runNotificationsCommand } from "./notifications.mjs";
 
 const entryPath = fileURLToPath(import.meta.url);
@@ -38,6 +39,18 @@ try {
         usage: "auth [cmd]",
         summary: "Configure account-level & per-app Sign in with Apple / Google",
         run: runAuthSetupCommand,
+      },
+      canvas: {
+        usage: "canvas [start|status|heartbeat|stop|url]",
+        summary: "Manage your Disposabl cloud Canvas sandbox lifecycle",
+        run: ({ bin, tail, showHelp, callApi }) =>
+          runCanvasCommand({
+            bin,
+            tail,
+            showHelp,
+            callCanvasApi: (path, args, timeoutMs = 180_000) =>
+              callApi(path, "POST", args, timeoutMs),
+          }),
       },
       notifications: {
         usage: "notifications [cmd]",
