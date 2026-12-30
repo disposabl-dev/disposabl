@@ -242,8 +242,14 @@ function ChatComposer(p: {
 }) {
   const { chatActive, isDemo, sandboxCanvas } = useWorkspaceApps()
   const { isSplit } = useWorkspaceUI()
-  const { sendChatMessage, stopChatMessage, generateUploadUrl, setPreviewSheetOpen, showToast } =
-    useWorkspaceActions()
+  const {
+    sendChatMessage,
+    stopChatMessage,
+    generateUploadUrl,
+    setPreviewSheetOpen,
+    resetAppSectionToDetails,
+    showToast,
+  } = useWorkspaceActions()
   const { chatDraft, setChatDraft } = useChatDraft()
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
   const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
@@ -495,6 +501,7 @@ function ChatComposer(p: {
       aria-label={canvasPillStarting ? 'Open Canvas preview (starting)' : 'Open Canvas preview'}
       onClick={() => {
         hapticSelection()
+        resetAppSectionToDetails()
         setPreviewSheetOpen(true)
       }}
     >

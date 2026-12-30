@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
 import { inferAttachmentKind } from './attachments'
+import { computeStudioPollPlan } from './studioPoll'
 import type {
   AppAccessLevel,
   AppDeployment,
@@ -184,7 +185,7 @@ export type WorkspaceBackendData = {
   openCheckout: (productId: string) => Promise<string | null>
   refreshBalance: () => Promise<void>
   sandboxCanvas: SandboxCanvasState
-  refreshSandboxCanvas: (opts?: { attach?: boolean }) => Promise<void>
+  refreshSandboxCanvas: (opts?: { attach?: boolean; force?: boolean }) => Promise<void>
   chatActive: boolean
   credits: number | null
   activePlan: string | null
@@ -821,18 +822,24 @@ export function useLiveWorkspaceData(
   )
 
   const [sandboxCanvas, setSandboxCanvas] = useState<SandboxCanvasState>(EMPTY_SANDBOX_CANVAS)
+  const [idleAttachAttempts, setIdleAttachAttempts] = useState(0)
   const studioReqSeqRef = useRef(0)
   const studioAttachInFlightRef = useRef(false)
   const lastStudioProbeRef = useRef(0)
+  const chatActive = Boolean(effectiveHistory?.isActive)
+  const chatActiveRef = useRef(chatActive)
+  chatActiveRef.current = chatActive
   const activeStudioAppSlug = activeLiveApp?.slug
   const activeStudioRepoName = activeLiveApp?.githubRepoName
   const studioAppKey = `${activeStudioAppSlug ?? ''}:${activeStudioRepoName ?? ''}`
 
   const refreshSandboxCanvas = useCallback(
-    async (opts?: { attach?: boolean }) => {
+    async (opts?: { attach?: boolean; force?: boolean }) => {
       if (!authReady) return
       const passiveOnly = !opts?.attach
-      if (passiveOnly && studioAttachInFlightRef.current) return
+      const force = Boolean(opts?.force)
+      if (studioAttachInFlightRef.current && !force) return
+      if (!passiveOnly && force) setIdleAttachAttempts(0)
       const seq = ++studioReqSeqRef.current
       if (!passiveOnly) studioAttachInFlightRef.current = true
       lastStudioProbeRef.current = Date.now()
@@ -845,6 +852,15 @@ export function useLiveWorkspaceData(
         })
         if (seq !== studioReqSeqRef.current) return
         const isRunning = Boolean(res?.running)
+        const nextReady = Boolean(res?.boardReady)
+        const nextUrl = res?.studioUrl ?? null
+        if (!passiveOnly) {
+          if (!isRunning || (nextReady && nextUrl) || chatActiveRef.current) {
+            setIdleAttachAttempts(0)
+          } else {
+            setIdleAttachAttempts((n) => n + 1)
+          }
+        }
         setSandboxCanvas((prev) => {
           if (!isRunning) {
             return {
@@ -867,9 +883,9 @@ export function useLiveWorkspaceData(
           }
           return {
             running: true,
-            boardReady: Boolean(res?.boardReady),
+            boardReady: nextReady,
             boardStarting: Boolean(res?.boardStarting),
-            studioUrl: res?.studioUrl ?? null,
+            studioUrl: nextUrl,
             appId: res?.appId ?? null,
             state: res?.state ?? 'running',
             loading: false,
@@ -877,6 +893,9 @@ export function useLiveWorkspaceData(
         })
       } catch {
         if (seq !== studioReqSeqRef.current) return
+        if (!passiveOnly && !chatActiveRef.current) {
+          setIdleAttachAttempts((n) => n + 1)
+        }
         setSandboxCanvas((prev) => ({ ...prev, loading: false }))
       } finally {
         if (!passiveOnly && seq === studioReqSeqRef.current) {
@@ -904,7 +923,6 @@ export function useLiveWorkspaceData(
   const prevActiveRef = useRef(false)
   const attemptedAttachRef = useRef(false)
   const lastAttachedAppKeyRef = useRef<string | null>(null)
-  const chatActive = Boolean(effectiveHistory?.isActive)
   useEffect(() => {
     if (!authReady) {
       setBalance(null)
@@ -918,6 +936,7 @@ export function useLiveWorkspaceData(
       studioAttachInFlightRef.current = false
       attemptedAttachRef.current = false
       lastAttachedAppKeyRef.current = null
+      setIdleAttachAttempts(0)
       setSandboxCanvas(EMPTY_SANDBOX_CANVAS)
       return
     }
@@ -926,13 +945,14 @@ export function useLiveWorkspaceData(
   useEffect(() => {
     if (!authReady || !sandboxCanvas.running || !studioPreviewOpen) {
       attemptedAttachRef.current = false
+      setIdleAttachAttempts(0)
       if (!sandboxCanvas.running) lastAttachedAppKeyRef.current = null
       return
     }
     if (attemptedAttachRef.current && lastAttachedAppKeyRef.current === studioAppKey) return
     attemptedAttachRef.current = true
     lastAttachedAppKeyRef.current = studioAppKey
-    void refreshSandboxCanvas({ attach: true })
+    void refreshSandboxCanvas({ attach: true, force: true })
   }, [authReady, refreshSandboxCanvas, sandboxCanvas.running, studioAppKey, studioPreviewOpen])
   useRefreshOnSpend(refreshBalance, authReady)
   useEffect(() => {
@@ -954,42 +974,37 @@ export function useLiveWorkspaceData(
   useEffect(() => {
     if (!authReady) return
     if (prevActiveRef.current && !chatActive) {
+      setIdleAttachAttempts(0)
       void refreshBalance()
       void refreshSandboxCanvas({ attach: false })
     } else if (!prevActiveRef.current && chatActive) {
+      setIdleAttachAttempts(0)
       void refreshSandboxCanvas({ attach: false })
     }
     prevActiveRef.current = chatActive
   }, [authReady, chatActive, refreshBalance, refreshSandboxCanvas])
   useEffect(() => {
     if (!authReady) return
-    // Only run in-box attach polls while the user actively has Canvas preview open and the board is still booting.
-    // All other background checks are passive metadata reads so Cubicle pauseOnIdleSeconds auto-pause still fires.
-    const needsBootAttach =
-      studioPreviewOpen &&
-      sandboxCanvas.running &&
-      (sandboxCanvas.boardStarting ||
-        !sandboxCanvas.studioUrl ||
-        (chatActive && !sandboxCanvas.boardReady))
-    const intervalMs = needsBootAttach
-      ? 4_500
-      : chatActive && !sandboxCanvas.running
-        ? 4_500
-        : chatActive || sandboxCanvas.running
-          ? 30_000
-          : null
-    if (!intervalMs) return
+    const plan = computeStudioPollPlan({
+      running: sandboxCanvas.running,
+      boardReady: sandboxCanvas.boardReady,
+      studioUrl: sandboxCanvas.studioUrl,
+      chatActive,
+      studioPreviewOpen,
+      idleAttachAttempts,
+    })
+    if (!plan.intervalMs) return
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      void refreshSandboxCanvas({ attach: needsBootAttach })
-    }, intervalMs)
+      void refreshSandboxCanvas({ attach: plan.attach })
+    }, plan.intervalMs)
     return () => clearInterval(timer)
   }, [
     authReady,
     chatActive,
+    idleAttachAttempts,
     refreshSandboxCanvas,
     sandboxCanvas.boardReady,
-    sandboxCanvas.boardStarting,
     sandboxCanvas.running,
     sandboxCanvas.studioUrl,
     studioPreviewOpen,

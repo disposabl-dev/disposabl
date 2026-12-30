@@ -315,6 +315,12 @@ function WorkspaceProviderInner(
     if (saved) setChatDraftState(saved)
   }, [p.onNavigateTab, setActiveTabState, setSelectedAppSlug])
 
+  useEffect(() => {
+    if (!p.isSplit && effectiveTab !== 'apps' && appSection !== 'details') {
+      setAppSection('details')
+    }
+  }, [appSection, effectiveTab, p.isSplit])
+
   useEffect(
     () => () => {
       if (draftTimerRef.current) clearTimeout(draftTimerRef.current)
@@ -457,9 +463,11 @@ function WorkspaceProviderInner(
   latestActionsRef.current = {
     setActiveTab: (tab) => {
       patchOverlays({ settingsPageOpen: false, webLandingOpen: false })
+      const nextSection = !p.isSplit && tab !== 'apps' ? 'details' : appSection
+      if (nextSection !== appSection) setAppSection(nextSection)
       setActiveTabState(tab)
       p.onNavigateTab?.(tab)
-      queueMicrotask(() => syncRouteUrl(tab, tab === 'apps' ? selectedAppSlug : null, appSection))
+      queueMicrotask(() => syncRouteUrl(tab, tab === 'apps' ? selectedAppSlug : null, nextSection))
     },
     selectApp,
     openAppSection,

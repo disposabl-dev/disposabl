@@ -302,7 +302,7 @@ export function WorkspaceRightPanel({
     const reloadCanvas = () => {
       hapticSelection()
       reload()
-      void ws.refreshSandboxCanvas({ attach: true })
+      void ws.refreshSandboxCanvas({ attach: true, force: true })
     }
 
     return (
@@ -403,7 +403,7 @@ export function WorkspaceRightPanel({
             reloadKey={ui.reload}
             onRetry={() => {
               hapticSelection()
-              void ws.refreshSandboxCanvas({ attach: true })
+              void ws.refreshSandboxCanvas({ attach: true, force: true })
             }}
           />
         </div>

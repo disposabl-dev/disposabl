@@ -10,6 +10,12 @@ import {
   computeDraggedSplitPercent,
   DEFAULT_SPLIT_PCT,
 } from '../apps/app/components/duo/splitMath'
+import {
+  computeStudioPollPlan,
+  MAX_IDLE_ATTACH_ATTEMPTS,
+  STUDIO_ATTACH_POLL_MS,
+  STUDIO_PASSIVE_POLL_MS,
+} from '../apps/app/lib/studioPoll'
 import { resolveAppLiveUrl, type AppItem } from '../apps/app/lib/types'
 import {
   buildEnsureStudioProxyCommand,
@@ -91,6 +97,68 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(computeDraggedSplitPercent(30, 120, 1200)).toBe(40)
     expect(computeDraggedSplitPercent(30, -120, 1200)).toBe(24)
     expect(computeDraggedSplitPercent(30, 50, 0)).toBe(30)
+  })
+
+  test('computeStudioPollPlan retries unfinished standby attach with a bounded idle cap and stays passive once ready', () => {
+    // Idle stopped sandbox does not poll
+    expect(
+      computeStudioPollPlan({
+        running: false,
+        boardReady: false,
+        studioUrl: null,
+        chatActive: false,
+        studioPreviewOpen: false,
+        idleAttachAttempts: 0,
+      }),
+    ).toEqual({ intervalMs: null, attach: false })
+
+    // Idle running sandbox with studioUrl but boardReady: false retries attach until capped
+    expect(
+      computeStudioPollPlan({
+        running: true,
+        boardReady: false,
+        studioUrl: 'https://preview.example',
+        chatActive: false,
+        studioPreviewOpen: true,
+        idleAttachAttempts: 1,
+      }),
+    ).toEqual({ intervalMs: STUDIO_ATTACH_POLL_MS, attach: true })
+
+    // Once idle retries hit cap, drops to 30s passive-only so Cubicle auto-pause fires
+    expect(
+      computeStudioPollPlan({
+        running: true,
+        boardReady: false,
+        studioUrl: 'https://preview.example',
+        chatActive: false,
+        studioPreviewOpen: true,
+        idleAttachAttempts: MAX_IDLE_ATTACH_ATTEMPTS,
+      }),
+    ).toEqual({ intervalMs: STUDIO_PASSIVE_POLL_MS, attach: false })
+
+    // Once boardReady && studioUrl, stays passive-only even with preview open
+    expect(
+      computeStudioPollPlan({
+        running: true,
+        boardReady: true,
+        studioUrl: 'https://preview.example',
+        chatActive: false,
+        studioPreviewOpen: true,
+        idleAttachAttempts: 0,
+      }),
+    ).toEqual({ intervalMs: STUDIO_PASSIVE_POLL_MS, attach: false })
+
+    // Active chat keeps retrying attach even past the idle attempt count
+    expect(
+      computeStudioPollPlan({
+        running: true,
+        boardReady: false,
+        studioUrl: null,
+        chatActive: true,
+        studioPreviewOpen: true,
+        idleAttachAttempts: MAX_IDLE_ATTACH_ATTEMPTS + 2,
+      }),
+    ).toEqual({ intervalMs: STUDIO_ATTACH_POLL_MS, attach: true })
   })
 
   test('disposabl-canvas simulator daemon retains only the 4 active Canvas mobile targets (10-device cloud UI removed)', () => {
