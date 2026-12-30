@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-30
+
+### Native Android formatting, palette-matched tabs, and keyboard accuracy
+Platforms: Android, iOS, Mac, Web
+
+Chat messages on Android now render natively with smoother scrolling, navigation tabs match the app's color palette, and search and setup fields keep exact text without unwanted auto-capitalization.
+
+- Switched Android chat messages to native formatted text rendering with pre-warmed message scrolling for faster threads.
+- Matched the active Android tab indicator to the app's theme instead of the system wallpaper, and kept domain search, app search, and pairing fields exact as typed.
+- Improved native delete confirmation prompts, voice dictation error messages, and macOS desktop layout stability.
+
 ## 2026-12-28
 
 ### Automated link previews, search discovery, and transparent light and dark icons
