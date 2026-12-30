@@ -230,7 +230,9 @@ export const APPLE_REVIEW_SUBMISSION_STATE_LIFECYCLE = {
   UNRESOLVED_ISSUES: "rejected",
   CANCELING: "discarded",
   COMPLETING: "approved",
-  COMPLETE: "live",
+  // Review submission COMPLETE means App Review finished/approved — manual releases still sit in
+  // PENDING_DEVELOPER_RELEASE until released, so never mark live from reviewSubmission state alone.
+  COMPLETE: "approved",
 } as const satisfies Record<AppleReviewSubmissionState, ChangeLifecycleKind>;
 
 export const APPLE_PHASED_RELEASE_STATE_MAP = {

@@ -5,6 +5,7 @@ import {
   assertPlayOk,
   classifyPlayReportingError,
   createPlayClients,
+  mergePlayTrackRolloutRelease,
   toPlayApiError,
 } from "./index";
 
@@ -101,5 +102,40 @@ describe("Google Play Developer Reporting validation classification", () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  test("mergePlayTrackRolloutRelease strips userFraction when completing or drafting a rollout, and keeps it on halted/inProgress", () => {
+    const existing = {
+      versionCodes: ["42"],
+      status: "inProgress",
+      userFraction: 0.25,
+      releaseNotes: [{ language: "en-US", text: "Notes" }],
+    };
+
+    const completed = mergePlayTrackRolloutRelease(existing, { status: "completed" }, "production");
+    expect(completed.status).toBe("completed");
+    expect("userFraction" in completed).toBe(false);
+    expect(completed.userFraction).toBeUndefined();
+    expect(completed.versionCodes).toEqual(["42"]);
+
+    const halted = mergePlayTrackRolloutRelease(existing, { status: "halted" }, "production");
+    expect(halted.status).toBe("halted");
+    expect(halted.userFraction).toBe(0.25);
+
+    const bumped = mergePlayTrackRolloutRelease(
+      existing,
+      { status: "inProgress", userFraction: 0.5 },
+      "production",
+    );
+    expect(bumped.userFraction).toBe(0.5);
+
+    const created = mergePlayTrackRolloutRelease(
+      undefined,
+      { status: "completed", versionCodes: ["43"], userFraction: 0.25 },
+      "production",
+    );
+    expect(created.status).toBe("completed");
+    expect("userFraction" in created).toBe(false);
+    expect(created.versionCodes).toEqual(["43"]);
   });
 });

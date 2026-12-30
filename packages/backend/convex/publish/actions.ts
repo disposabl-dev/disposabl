@@ -528,17 +528,33 @@ export const syncStoreNode = internalAction({
         continue;
       }
       const storeRow = data.stores.find((s) => s.store === store);
+      // Collaborators may ONLY refresh an already-linked, owner-approved store binding;
+      // never let an unlinked `publishStores.identifier` trigger first-time linking via owner credentials.
+      const approvedLinkedIdentifier =
+        store === "apple"
+          ? data.appConn?.appleStore?.externalId
+            ? data.appConn.appleStore.bundleId
+            : undefined
+          : storeRow &&
+              (storeRow.state.kind === "connected" ||
+                (storeRow.state.kind === "error" && Boolean(storeRow.state.externalId)))
+            ? data.appConn?.playStore?.packageName
+            : undefined;
+
+      if (data.accessRole !== "owner" && !approvedLinkedIdentifier) {
+        errors.push(`${store}: only the app owner can link a store app for the first time.`);
+        continue;
+      }
+
       const idFromRow = storeRow?.state.identifier;
       const idFromConn =
         store === "apple"
           ? data.appConn?.appleStore?.bundleId ?? data.appConn?.applePush?.bundleId
           : data.appConn?.playStore?.packageName ?? data.appConn?.androidPush?.packageName;
       const identifier =
-        idFromRow ||
-        idFromConn ||
-        (data.accessRole === "owner"
-          ? await resolveIdentifierFromRepo(data.app, data.account, store)
-          : undefined);
+        data.accessRole === "owner"
+          ? idFromConn || idFromRow || (await resolveIdentifierFromRepo(data.app, data.account, store))
+          : approvedLinkedIdentifier;
       if (!identifier) {
         errors.push(`${store}: no bundleId/packageName configured.`);
         continue;
@@ -796,9 +812,15 @@ export const pushDraft = internalAction({
         const appliedIds: string[] = [];
         const waitingForReleaseIds: string[] = [];
         const failedItems: Array<{ changeItemId: string; error: string }> = [];
-        let firstReviewSubmissionId: string | undefined;
-        let firstTargetVersionId: string | undefined;
-        let firstTargetVersionState: string | undefined;
+        const reviewSubmissionErrors: string[] = [];
+        type PushSub = {
+          targetKey: string;
+          subjectType: "app_version" | "listing_update";
+          label: string;
+          status: "live" | "submitted";
+          rawStoreState?: string;
+        };
+        const platformSubmissions: PushSub[] = [];
 
         for (let pIdx = 0; pIdx < platformOrder.length; pIdx++) {
           const plat = platformOrder[pIdx];
@@ -807,23 +829,60 @@ export const pushDraft = internalAction({
             it.isAppWide ? pIdx === 0 : it.resolvedPlatform === plat,
           );
           if (bucket.length === 0) continue;
-          const res = await applyAppleChanges(creds, {
-            appId: externalId,
-            platform: plat,
-            createNewVersionString: pushState.createNewVersionString,
-            attachBuildId: pushState.attachBuildId,
-            submitForReview: pushState.submitForReview,
-            items: bucket,
-          });
-          appliedIds.push(...res.appliedIds);
-          waitingForReleaseIds.push(...res.waitingForReleaseIds);
-          failedItems.push(...res.failedItems);
-          if (!firstReviewSubmissionId && res.reviewSubmissionId) {
-            firstReviewSubmissionId = res.reviewSubmissionId;
-          }
-          if (!firstTargetVersionId && res.targetVersionId) {
-            firstTargetVersionId = res.targetVersionId;
-            firstTargetVersionState = res.targetVersionState;
+          try {
+            const res = await applyAppleChanges(creds, {
+              appId: externalId,
+              platform: plat,
+              createNewVersionString: pushState.createNewVersionString,
+              attachBuildId: platformOrder.length === 1 ? pushState.attachBuildId : undefined,
+              submitForReview: pushState.submitForReview,
+              items: bucket,
+            });
+            appliedIds.push(...res.appliedIds);
+            waitingForReleaseIds.push(...res.waitingForReleaseIds);
+            failedItems.push(...res.failedItems);
+
+            if (res.reviewSubmissionError) {
+              reviewSubmissionErrors.push(
+                `${plat}: ${res.reviewSubmissionError}${res.reviewSubmissionId ? ` (reviewSubmissionId=${res.reviewSubmissionId})` : ""}`,
+              );
+            }
+
+            if (res.appliedIds.length > 0 && !res.reviewSubmissionError) {
+              const platAppliedChanges = res.appliedIds
+                .map((id) => draft.changes[Number(id)])
+                .filter((c): c is (typeof draft.changes)[number] => Boolean(c));
+              const platAutoOnly =
+                !pushState.submitForReview &&
+                platAppliedChanges.length > 0 &&
+                platAppliedChanges.every(
+                  (c) =>
+                    classifyChangePolicy({ store: "apple", fieldKey: c.field }).policy ===
+                    "auto_approve",
+                );
+              const targetKey = res.reviewSubmissionId
+                ? `apple:submission:${res.reviewSubmissionId}`
+                : res.targetVersionId
+                  ? `apple:version:${res.targetVersionId}`
+                  : `apple:draft:${draft._id}:${plat}`;
+              const label = pushState.createNewVersionString
+                ? `${plat} ${pushState.createNewVersionString}`
+                : pushState.submitForReview
+                  ? `${plat} App Store review submission`
+                  : `${plat} App Store listing update`;
+              platformSubmissions.push({
+                targetKey,
+                subjectType: pushState.submitForReview ? "app_version" : "listing_update",
+                label,
+                status: platAutoOnly ? "live" : "submitted",
+                ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
+              });
+            }
+          } catch (err) {
+            const msg = `${plat}: ${err instanceof Error ? err.message : String(err)}`;
+            for (const item of bucket) {
+              failedItems.push({ changeItemId: item.changeItemId, error: msg });
+            }
           }
         }
 
@@ -845,37 +904,10 @@ export const pushDraft = internalAction({
           ...waitingForReleaseIds.map((id) => Number(id)),
         ].filter((n) => Number.isInteger(n) && n >= 0 && n < draft.changes.length);
 
-        const appliedChanges = appliedIds
-          .map((id) => draft.changes[Number(id)])
-          .filter((c): c is (typeof draft.changes)[number] => Boolean(c));
-        const isAutoOnly =
-          !pushState.submitForReview &&
-          appliedChanges.length > 0 &&
-          appliedChanges.every(
-            (c) =>
-              classifyChangePolicy({ store: "apple", fieldKey: c.field }).policy ===
-              "auto_approve",
-          );
-        const targetKey = firstReviewSubmissionId
-          ? `apple:submission:${firstReviewSubmissionId}`
-          : firstTargetVersionId
-            ? `apple:version:${firstTargetVersionId}`
-            : `apple:draft:${draft._id}`;
-        const label = pushState.createNewVersionString
-          ? `${platformOrder.join(" / ")} ${pushState.createNewVersionString}`
-          : pushState.submitForReview
-            ? "App Store review submission"
-            : "App Store listing update";
-
-        const submissionPayload = {
-          targetKey,
-          subjectType: pushState.submitForReview
-            ? ("app_version" as const)
-            : ("listing_update" as const),
-          label,
-          status: isAutoOnly ? ("live" as const) : ("submitted" as const),
-          ...(firstTargetVersionState ? { rawStoreState: firstTargetVersionState } : {}),
-        };
+        const [primarySub, ...extraSubs] = platformSubmissions;
+        const reviewErrText = reviewSubmissionErrors.length
+          ? reviewSubmissionErrors.join("; ")
+          : undefined;
 
         if (remainingIndices.length > 0) {
           const partialErrors = [
@@ -885,6 +917,7 @@ export const pushDraft = internalAction({
                   `${waitingForReleaseIds.length} change(s) require a new App Store version (pass --new-version <x.y.z>).`,
                 ]
               : []),
+            ...(reviewErrText ? [`Review submission failed: ${reviewErrText}`] : []),
           ].join("; ");
           await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
             draftId,
@@ -893,16 +926,25 @@ export const pushDraft = internalAction({
             summary: `Partially applied ${appliedIds.length} App Store change(s); ${remainingIndices.length} remaining.`,
             error: `Partially applied ${appliedIds.length} change(s), but ${remainingIndices.length} change(s) were not applied: ${partialErrors}`,
             remainingChangeIndices: remainingIndices,
-            submission: submissionPayload,
+            ...(primarySub ? { submission: primarySub } : {}),
+            ...(extraSubs.length > 0 ? { extraSubmissions: extraSubs } : {}),
+            ...(reviewErrText ? { reviewSubmissionError: reviewErrText } : {}),
             source: "apple_api",
           });
         } else {
+          // All staged metadata/media changes were saved on Apple. Even if the final submitForReview
+          // step failed, mark the draft `pushed` (recording the explicit review error event) so
+          // retrying never duplicates already-uploaded screenshots.
           await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
             draftId,
             attemptId,
             ok: true,
-            summary: `Applied ${appliedIds.length} App Store change(s)${firstReviewSubmissionId ? " and submitted for App Review" : ""}.`,
-            submission: submissionPayload,
+            summary: reviewErrText
+              ? `Saved ${appliedIds.length} App Store change(s), but App Review submission failed: ${reviewErrText}`
+              : `Applied ${appliedIds.length} App Store change(s)${pushState.submitForReview ? " and submitted for App Review" : ""}.`,
+            ...(primarySub ? { submission: primarySub } : {}),
+            ...(extraSubs.length > 0 ? { extraSubmissions: extraSubs } : {}),
+            ...(reviewErrText ? { reviewSubmissionError: reviewErrText } : {}),
             source: "apple_api",
           });
         }

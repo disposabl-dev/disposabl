@@ -832,6 +832,61 @@ export interface PlayApplyResult {
   commitMessage?: string;
 }
 
+export interface PlayTrackRolloutPayload {
+  status?: string;
+  userFraction?: number;
+  versionCodes?: string[];
+  name?: string;
+}
+
+/**
+ * Pure release merger for `track.rollout` changes.
+ * Google Play only permits `userFraction` on `inProgress` and `halted` releases,
+ * so transitioning to `completed` or `draft` omits `userFraction`.
+ */
+export function mergePlayTrackRolloutRelease(
+  existing: androidpublisher_v3.Schema$TrackRelease | undefined,
+  payload: PlayTrackRolloutPayload,
+  trackName: string,
+): androidpublisher_v3.Schema$TrackRelease {
+  if (payload.status !== undefined && !isPlayReleaseStatus(payload.status)) {
+    throw new PlayApiError(
+      `Invalid Google Play release status "${payload.status}". Expected one of: draft, inProgress, halted, completed.`,
+      { code: "INVALID_RELEASE_STATUS" },
+    );
+  }
+  if (!existing) {
+    if (!payload.versionCodes?.length) {
+      throw new PlayApiError(
+        `No existing release found on Play track "${trackName}". Provide explicit versionCodes to create the first release on this track.`,
+        { code: "TRACK_NOT_FOUND" },
+      );
+    }
+    const nextStatus = payload.status ?? "completed";
+    const allowsFraction = nextStatus === "inProgress" || nextStatus === "halted";
+    return {
+      versionCodes: payload.versionCodes,
+      status: nextStatus,
+      ...(allowsFraction && payload.userFraction !== undefined
+        ? { userFraction: payload.userFraction }
+        : {}),
+      ...(payload.name ? { name: payload.name } : {}),
+      releaseNotes: [],
+    };
+  }
+  const nextStatus = payload.status ?? existing.status;
+  const allowsFraction = nextStatus === "inProgress" || nextStatus === "halted";
+  const { userFraction: prevFraction, ...restRelease } = existing;
+  const nextFraction = allowsFraction ? (payload.userFraction ?? prevFraction) : undefined;
+  return {
+    ...restRelease,
+    ...(nextStatus ? { status: nextStatus } : {}),
+    ...(nextFraction !== undefined ? { userFraction: nextFraction } : {}),
+    ...(payload.versionCodes ? { versionCodes: payload.versionCodes } : {}),
+    ...(payload.name ? { name: payload.name } : {}),
+  };
+}
+
 /**
  * Apply (or validate in dryRun mode via edits.validate) grouped Google Play v3 changes.
  */
@@ -994,41 +1049,10 @@ export async function applyPlayChanges(
       for (const item of rolloutItems) {
         if (!item.afterValue) continue;
         try {
-          const payload = JSON.parse(item.afterValue) as {
-            status?: string;
-            userFraction?: number;
-            versionCodes?: string[];
-            name?: string;
-          };
-          if (payload.status !== undefined && !isPlayReleaseStatus(payload.status)) {
-            throw new PlayApiError(
-              `Invalid Google Play release status "${payload.status}". Expected one of: draft, inProgress, halted, completed.`,
-              { code: "INVALID_RELEASE_STATUS" },
-            );
-          }
-          if (releases.length === 0) {
-            if (!payload.versionCodes?.length) {
-              throw new PlayApiError(
-                `No existing release found on Play track "${trackName}". Provide explicit versionCodes to create the first release on this track.`,
-                { code: "TRACK_NOT_FOUND" },
-              );
-            }
-            releases.push({
-              versionCodes: payload.versionCodes,
-              status: payload.status ?? "completed",
-              ...(payload.userFraction !== undefined ? { userFraction: payload.userFraction } : {}),
-              ...(payload.name ? { name: payload.name } : {}),
-              releaseNotes: [],
-            });
-          } else {
-            releases[0] = {
-              ...releases[0],
-              ...(payload.status ? { status: payload.status } : {}),
-              ...(payload.userFraction !== undefined ? { userFraction: payload.userFraction } : {}),
-              ...(payload.versionCodes ? { versionCodes: payload.versionCodes } : {}),
-              ...(payload.name ? { name: payload.name } : {}),
-            };
-          }
+          const payload = JSON.parse(item.afterValue) as PlayTrackRolloutPayload;
+          const merged = mergePlayTrackRolloutRelease(releases[0], payload, trackName);
+          if (releases.length === 0) releases.push(merged);
+          else releases[0] = merged;
           mergedItemIds.push(item.changeItemId);
         } catch (err) {
           const parsed = toPlayApiError(err);

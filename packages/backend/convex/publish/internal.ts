@@ -816,6 +816,25 @@ export const recordPushOutcomeInternal = internalMutation({
         rawStoreState: v.optional(v.string()),
       }),
     ),
+    extraSubmissions: v.optional(
+      v.array(
+        v.object({
+          targetKey: v.string(),
+          subjectType: publishSubjectType,
+          label: v.string(),
+          status: v.union(
+            v.literal("submitted"),
+            v.literal("reviewing"),
+            v.literal("approved"),
+            v.literal("rolling_out"),
+            v.literal("live"),
+            v.literal("rejected"),
+          ),
+          rawStoreState: v.optional(v.string()),
+        }),
+      ),
+    ),
+    reviewSubmissionError: v.optional(v.string()),
     source: publishEventSource,
   },
   returns: v.null(),
@@ -828,8 +847,25 @@ export const recordPushOutcomeInternal = internalMutation({
     if (!app || app.state.kind === "deleting") return null;
     const now = Date.now();
 
+    const recordExtras = async () => {
+      for (const extra of args.extraSubmissions ?? []) {
+        await upsertSubmissionStatus(ctx, {
+          appId: draft.appId,
+          store: draft.store,
+          targetKey: extra.targetKey,
+          subjectType: extra.subjectType,
+          label: extra.label,
+          status: extra.status,
+          rawStoreState: extra.rawStoreState,
+          source: args.source,
+          title: args.summary,
+          logIfUnchanged: true,
+        });
+      }
+    };
+
     if (!args.ok) {
-      // If some changes succeeded before a partial failure/locked-version stop, record that submission
+      // If some changes succeeded before a partial failure/locked-version stop, record those submissions
       // and retain only the unapplied/failed changes on the failed draft for clean retry/reopen.
       if (args.submission) {
         await upsertSubmissionStatus(ctx, {
@@ -845,6 +881,7 @@ export const recordPushOutcomeInternal = internalMutation({
           logIfUnchanged: true,
         });
       }
+      await recordExtras();
       if (args.remainingChangeIndices && args.remainingChangeIndices.length > 0) {
         const keep = new Set(args.remainingChangeIndices);
         const remaining = draft.changes.filter((_, idx) => keep.has(idx));
@@ -885,14 +922,30 @@ export const recordPushOutcomeInternal = internalMutation({
         title: args.summary,
         logIfUnchanged: true,
       });
-    } else {
+    }
+    await recordExtras();
+    if (!args.submission && !(args.extraSubmissions?.length)) {
       await ctx.db.insert("publishEvents", {
         appId: draft.appId,
         store: draft.store,
         draftId: args.draftId,
-        kind: "status",
-        status: "pushed",
+        kind: args.reviewSubmissionError ? "error" : "status",
+        status: args.reviewSubmissionError ? "review_failed" : "pushed",
         title: args.summary,
+        ...(args.reviewSubmissionError ? { body: args.reviewSubmissionError } : {}),
+        source: args.source,
+        createdAt: now,
+      });
+    } else if (args.reviewSubmissionError) {
+      await ctx.db.insert("publishEvents", {
+        appId: draft.appId,
+        store: draft.store,
+        draftId: args.draftId,
+        ...(submissionId ? { submissionId } : {}),
+        kind: "error",
+        status: "review_failed",
+        title: "Changes saved, but Apple App Review submission failed",
+        body: args.reviewSubmissionError,
         source: args.source,
         createdAt: now,
       });
@@ -1336,6 +1389,10 @@ export const stage = platform.internalMutation({
   returns: stageResultView,
   handler: async (ctx, args): Promise<StageResult> => {
     const app = await requireAppRole(ctx, args.appId, args.userId, "write");
+    const isOwner = app.userId === args.userId;
+    if (args.identifier?.trim() && !isOwner) {
+      throw new ConvexError("Only the app owner can set or change the store identifier.");
+    }
     ensure(args.changes.length > 0, "Provide at least one change to stage.", 400);
     const now = Date.now();
     const source = args.source ?? "api";
@@ -1350,7 +1407,7 @@ export const stage = platform.internalMutation({
         .withIndex("by_appId", (q) => q.eq("appId", args.appId))
         .unique();
       const identifier =
-        args.identifier?.trim() ||
+        (isOwner ? args.identifier?.trim() : undefined) ||
         (args.store === "apple"
           ? appConn?.appleStore?.bundleId ?? appConn?.applePush?.bundleId
           : appConn?.playStore?.packageName ?? appConn?.androidPush?.packageName) ||
@@ -1371,33 +1428,45 @@ export const stage = platform.internalMutation({
       .query("publishDrafts")
       .withIndex("by_app_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
       .collect();
-    const activeDraft = storeDrafts
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .find((d) => d.state.kind === "draft");
+    const sortedDrafts = [...storeDrafts].sort((a, b) => b.updatedAt - a.updatedAt);
+    const activeDraft = sortedDrafts.find((d) => d.state.kind === "draft");
 
     let draftId: Id<"publishDrafts">;
     let existingChanges: Array<Infer<typeof publishChangeOp>> = [];
+    let reopenedFailed = false;
     if (!activeDraft) {
-      const pushing = storeDrafts.find((d) => d.state.kind === "pushing");
+      const pushing = sortedDrafts.find((d) => d.state.kind === "pushing");
       ensure(!pushing, "A submission push is already in progress for this store.", 409);
-      // Retire any stale failed drafts before opening a fresh draft so old failed drafts cannot resurface later.
-      const staleFailed = storeDrafts.filter((d) => d.state.kind === "failed");
-      const staleMedia: Id<"_storage">[] = [];
-      const staleIds = new Set<Id<"publishDrafts">>();
-      for (const fd of staleFailed) {
-        staleIds.add(fd._id);
-        for (const c of fd.changes) {
-          if (c.mediaStorageId) staleMedia.push(c.mediaStorageId);
+
+      // If a failed draft exists, reopen and merge corrections into it so the user never loses
+      // remaining unpushed edits or uploaded media; only purge older redundant failed drafts.
+      const failedDrafts = sortedDrafts.filter((d) => d.state.kind === "failed");
+      const latestFailed = failedDrafts[0];
+      if (latestFailed) {
+        draftId = latestFailed._id;
+        existingChanges = [...latestFailed.changes];
+        await publishDraftMachine.send(ctx, latestFailed._id, { type: "REOPEN" });
+        reopenedFailed = true;
+        if (failedDrafts.length > 1) {
+          const staleMedia: Id<"_storage">[] = [];
+          const staleIds = new Set<Id<"publishDrafts">>();
+          for (const fd of failedDrafts.slice(1)) {
+            staleIds.add(fd._id);
+            for (const c of fd.changes) {
+              if (c.mediaStorageId) staleMedia.push(c.mediaStorageId);
+            }
+            await publishDraftMachine.purge(ctx, fd._id, { force: true });
+          }
+          await cleanupUnreferencedDraftMedia(ctx, args.appId, staleMedia, staleIds);
         }
-        await publishDraftMachine.purge(ctx, fd._id, { force: true });
+      } else {
+        const created = await publishDraftMachine.create(
+          ctx,
+          { appId: args.appId, store: args.store, changes: [], updatedAt: now },
+          { type: "OPEN" },
+        );
+        draftId = created.id;
       }
-      await cleanupUnreferencedDraftMedia(ctx, args.appId, staleMedia, staleIds);
-      const created = await publishDraftMachine.create(
-        ctx,
-        { appId: args.appId, store: args.store, changes: [], updatedAt: now },
-        { type: "OPEN" },
-      );
-      draftId = created.id;
     } else {
       draftId = activeDraft._id;
       existingChanges = [...activeDraft.changes];
@@ -1426,6 +1495,11 @@ export const stage = platform.internalMutation({
         );
       }
       const op = input.op ?? (input.mediaStorageId ? "upload" : "set");
+      ensure(
+        op !== "reorder",
+        "Media reordering is not supported yet; upload or replace assets in display order instead.",
+        400,
+      );
       const spec = getFieldSpec(args.store, input.field);
       const locale = input.locale ?? (spec?.localized ? "en-US" : undefined);
       const platformVal = input.platform ?? (args.store === "apple" ? "IOS" : "ANDROID");
@@ -1466,7 +1540,9 @@ export const stage = platform.internalMutation({
 
     const nextChanges = [...byKey.values()];
     await ctx.db.patch("publishDrafts", draftId, { changes: nextChanges, updatedAt: now });
-    await publishDraftMachine.send(ctx, draftId, { type: "EDIT" });
+    if (!reopenedFailed) {
+      await publishDraftMachine.send(ctx, draftId, { type: "EDIT" });
+    }
     const updated = await ctx.db.get("publishDrafts", draftId);
     const revision = updated?.state.kind === "draft" ? updated.state.revision : 1;
 
@@ -1586,6 +1662,25 @@ export const submit = platform.internalMutation({
       sorted.find((d) => d.state.kind === "failed");
     ensure(draft, "No staged publishing draft found for this store.", 404);
     ensure(draft.changes.length > 0, "Draft has no staged changes to submit.", 400);
+
+    if (args.store === "apple" && args.attachBuildId) {
+      const platformsInDraft = new Set(
+        draft.changes
+          .filter(
+            (c) =>
+              !c.field.startsWith("app.") &&
+              !c.field.startsWith("appInfo.") &&
+              !c.field.startsWith("appInfoLocalization.") &&
+              c.field !== "ageRating.declaration",
+          )
+          .map((c) => c.platform ?? "IOS"),
+      );
+      ensure(
+        platformsInDraft.size <= 1,
+        "attachBuildId is platform-specific; submit each Apple platform separately when attaching a build.",
+        400,
+      );
+    }
 
     if (draft.state.kind === "draft") {
       if (args.expectedRevision !== undefined && draft.state.revision !== args.expectedRevision) {

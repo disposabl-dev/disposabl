@@ -91,6 +91,7 @@ export interface ResolvedStorePreview {
   liveVersion?: string
   editableVersion?: string
   editableVersionState?: string
+  selectedPlatform: string
   platforms: string[]
   media: PreviewMediaItem[]
   featureGraphic?: PreviewMediaItem
@@ -139,6 +140,7 @@ export function buildStorePreviewModel(
   overview: PublishOverview,
   store: StoreKind,
   requestedLocale?: string,
+  requestedPlatform?: string,
 ): ResolvedStorePreview {
   const storeRow = store === 'apple' ? overview.stores.apple : overview.stores.play
   const draft = store === 'apple' ? overview.drafts.apple : overview.drafts.play
@@ -206,12 +208,39 @@ export function buildStorePreviewModel(
   const locale =
     requestedLocale && locales.includes(requestedLocale) ? requestedLocale : (locales[0] ?? 'en-US')
 
-  // Determine live state on this store
-  const appleLiveVer = appleSnap?.versions.find((v) => v.isLive)
-  const appleEditVer = appleSnap?.versions.find((v) => v.isEditable)
+  // Determine available platforms and active platform before selecting versions/changes
+  let platforms: string[]
+  if (store === 'apple') {
+    const platSet = new Set<string>()
+    for (const v of appleSnap?.versions ?? []) {
+      if (v.platform) platSet.add(v.platform)
+    }
+    for (const c of changes) {
+      if (c.platform && c.platform !== 'ANDROID') platSet.add(c.platform)
+    }
+    if (platSet.size === 0) {
+      platSet.add('IOS')
+      if (overview.app.platforms.includes('macos')) platSet.add('MAC_OS')
+    }
+    platforms = [...platSet]
+  } else {
+    platforms = ['ANDROID']
+  }
+  const selectedPlatform =
+    requestedPlatform && platforms.includes(requestedPlatform)
+      ? requestedPlatform
+      : store === 'apple' && platforms.includes('IOS')
+        ? 'IOS'
+        : (platforms[0] ?? (store === 'apple' ? 'IOS' : 'ANDROID'))
+
+  // Determine live state on this store & selected platform
+  const applePlatformVersions =
+    appleSnap?.versions.filter((v) => v.platform === selectedPlatform) ?? []
+  const appleLiveVer = applePlatformVersions.find((v) => v.isLive)
+  const appleEditVer = applePlatformVersions.find((v) => v.isEditable)
   // Always use the live version as baseline when live so unreleased editable-version changes
   // are surfaced with `!` pending diffs rather than appearing already live.
-  const appleBaselineVer = appleLiveVer ?? appleEditVer ?? appleSnap?.versions[0]
+  const appleBaselineVer = appleLiveVer ?? appleEditVer ?? applePlatformVersions[0]
   const hasRemoteAppleDraftDiff = Boolean(
     appleLiveVer && appleEditVer && appleEditVer.id !== appleLiveVer.id,
   )
@@ -226,13 +255,22 @@ export function buildStorePreviewModel(
   const isLive =
     isConnected &&
     (store === 'apple'
-      ? Boolean(appleLiveVer || hasLiveSubmission)
+      ? Boolean(appleLiveVer || (applePlatformVersions.length === 0 && hasLiveSubmission))
       : Boolean(playLiveTrack || playSnap?.servingReleases?.length || hasLiveSubmission))
+
+  const isPlatformScopedField = (field: string) =>
+    store === 'apple' &&
+    !field.startsWith('app.') &&
+    !field.startsWith('appInfo.') &&
+    !field.startsWith('appInfoLocalization.')
 
   const findChange = (field: string, localized: boolean) =>
     changes.find(
       (c) =>
-        c.op === 'set' && c.field === field && (!localized || !c.locale || c.locale === locale),
+        c.op === 'set' &&
+        c.field === field &&
+        (!localized || !c.locale || c.locale === locale) &&
+        (!isPlatformScopedField(field) || (c.platform ?? 'IOS') === selectedPlatform),
     )
 
   const makeField = (
@@ -305,24 +343,29 @@ export function buildStorePreviewModel(
   let iconDeleted = false
 
   if (appleSnap) {
-    const localeMedia = appleSnap.media.filter((m) => m.locale === locale)
+    const localeMedia = appleSnap.media.filter(
+      (m) => m.locale === locale && (!m.platform || m.platform === selectedPlatform),
+    )
     const baselineMedia = appleLiveVer
       ? localeMedia.filter((m) => !m.versionId || m.versionId === appleLiveVer.id)
-      : localeMedia
+      : appleBaselineVer
+        ? localeMedia.filter((m) => !m.versionId || m.versionId === appleBaselineVer.id)
+        : localeMedia
     const baselineIds = new Set(baselineMedia.map((m) => m.id))
 
     const toAppleMediaItem = (
       m: AppleFullSnapshot['media'][number],
       pending?: PendingFieldDetail,
     ): PreviewMediaItem | null => {
-      const isVideo = m.kind === 'preview'
-      const url = isVideo ? (m.sourceUrl ?? m.previewImageUrl) : m.sourceUrl
+      const hasVideoUrl = m.kind === 'preview' && Boolean(m.videoUrl)
+      const url =
+        m.kind === 'preview' ? (m.videoUrl ?? m.previewImageUrl ?? m.sourceUrl) : m.sourceUrl
       if (!url) return null
       return {
         id: m.id,
         url,
-        ...(isVideo && m.previewImageUrl ? { posterUrl: m.previewImageUrl } : {}),
-        mediaType: isVideo ? 'video' : 'image',
+        ...(hasVideoUrl && m.previewImageUrl ? { posterUrl: m.previewImageUrl } : {}),
+        mediaType: hasVideoUrl ? 'video' : 'image',
         slotType: m.displayType,
         locale: m.locale,
         kind: m.kind,
@@ -333,6 +376,12 @@ export function buildStorePreviewModel(
       }
     }
 
+    const mediaFingerprint = (m: AppleFullSnapshot['media'][number]) =>
+      m.checksum
+        ? `${m.displayType}::sha::${m.checksum}`
+        : `${m.displayType}::${m.fileName}::${m.fileSize ?? ''}`
+    const baselineFingerprints = new Set(baselineMedia.map(mediaFingerprint))
+
     for (const m of baselineMedia) {
       const item = toAppleMediaItem(m)
       if (item) media.push(item)
@@ -340,7 +389,10 @@ export function buildStorePreviewModel(
 
     if (hasRemoteAppleDraftDiff && appleEditVer) {
       const editMedia = localeMedia.filter(
-        (m) => m.versionId === appleEditVer.id && !baselineIds.has(m.id),
+        (m) =>
+          m.versionId === appleEditVer.id &&
+          !baselineIds.has(m.id) &&
+          !baselineFingerprints.has(mediaFingerprint(m)),
       )
       for (const m of editMedia) {
         const { policy } = classifyChangePolicy({
@@ -393,6 +445,7 @@ export function buildStorePreviewModel(
     const c = changes[i]!
     if (c.op === 'set') continue
     if (c.locale && c.locale !== locale) continue
+    if (store === 'apple' && (c.platform ?? 'IOS') !== selectedPlatform) continue
     const { policy, reason } = classifyChangePolicy({
       store,
       fieldKey: c.field,
@@ -479,8 +532,25 @@ export function buildStorePreviewModel(
   }
 
   if (store === 'apple') {
-    const appInfo = appleSnap?.appInfos[0]
-    const infoLoc = appInfo?.localizations.find((l) => l.locale === locale)
+    const liveAppInfo =
+      appleSnap?.appInfos.find(
+        (i) => i.state === 'READY_FOR_DISTRIBUTION' || i.state === 'READY_FOR_SALE',
+      ) ?? appleSnap?.appInfos[0]
+    const editAppInfo =
+      appleSnap && liveAppInfo
+        ? appleSnap.appInfos.find(
+            (i) =>
+              i.id !== liveAppInfo.id &&
+              i.state !== 'REPLACED_WITH_NEW_INFO' &&
+              i.state !== 'READY_FOR_DISTRIBUTION' &&
+              i.state !== 'READY_FOR_SALE',
+          )
+        : undefined
+    const hasRemoteInfoDiff = Boolean(liveAppInfo && editAppInfo)
+    const infoLoc = liveAppInfo?.localizations.find((l) => l.locale === locale)
+    const editInfoLoc = hasRemoteInfoDiff
+      ? editAppInfo?.localizations.find((l) => l.locale === locale)
+      : undefined
     const liveVerLoc = appleBaselineVer?.localizations.find((l) => l.locale === locale)
     const editVerLoc = hasRemoteAppleDraftDiff
       ? appleEditVer?.localizations.find((l) => l.locale === locale)
@@ -488,14 +558,59 @@ export function buildStorePreviewModel(
     const liveRd = appleBaselineVer?.reviewDetail
     const editRd = hasRemoteAppleDraftDiff ? appleEditVer?.reviewDetail : undefined
 
+    const makeInfoField = (
+      field: string,
+      liveValue: string | undefined,
+      localized: boolean,
+      fallback = '',
+      remoteEditValue?: string,
+    ): PreviewField => {
+      const ch = findChange(field, localized)
+      if (ch) return makeField(field, liveValue, localized, fallback)
+      if (
+        hasRemoteInfoDiff &&
+        remoteEditValue !== undefined &&
+        remoteEditValue !== (liveValue ?? '')
+      ) {
+        const { policy } = classifyChangePolicy({
+          store: 'apple',
+          fieldKey: field,
+          appleHasEditableVersion: true,
+          appleVersionState: appleEditVer?.state,
+        })
+        return {
+          field,
+          value: remoteEditValue,
+          liveValue,
+          pending: {
+            field,
+            op: 'set',
+            before: liveValue ?? '',
+            after: remoteEditValue,
+            policy,
+            policyReason: `Staged in App Store Connect app info (${editAppInfo?.state ?? 'draft'}) — not yet live.`,
+            draftStatus: 'draft',
+          },
+        }
+      }
+      return { field, value: liveValue ?? fallback, liveValue }
+    }
+
     const fields = {
-      name: makeField(
+      name: makeInfoField(
         'appInfoLocalization.name',
         infoLoc?.name ?? appleSnap?.app.name,
         true,
         overview.app.name,
+        editInfoLoc?.name,
       ),
-      subtitleOrShort: makeField('appInfoLocalization.subtitle', infoLoc?.subtitle, true, ''),
+      subtitleOrShort: makeInfoField(
+        'appInfoLocalization.subtitle',
+        infoLoc?.subtitle,
+        true,
+        '',
+        editInfoLoc?.subtitle,
+      ),
       promotionalText: makeField(
         'versionLocalization.promotionalText',
         liveVerLoc?.promotionalText,
@@ -531,12 +646,19 @@ export function buildStorePreviewModel(
         '',
         hasRemoteAppleDraftDiff ? appleEditVer?.copyright : undefined,
       ),
-      primaryCategory: makeField('appInfo.primaryCategory', appInfo?.primaryCategoryId, false, ''),
-      secondaryCategory: makeField(
-        'appInfo.secondaryCategory',
-        appInfo?.secondaryCategoryId,
+      primaryCategory: makeInfoField(
+        'appInfo.primaryCategory',
+        liveAppInfo?.primaryCategoryId,
         false,
         '',
+        editAppInfo?.primaryCategoryId,
+      ),
+      secondaryCategory: makeInfoField(
+        'appInfo.secondaryCategory',
+        liveAppInfo?.secondaryCategoryId,
+        false,
+        '',
+        editAppInfo?.secondaryCategoryId,
       ),
       releaseType: makeField(
         'version.releaseType',
@@ -572,17 +694,19 @@ export function buildStorePreviewModel(
         overview.app.siteUrl ?? '',
         editVerLoc?.marketingUrl,
       ),
-      privacyPolicyUrl: makeField(
+      privacyPolicyUrl: makeInfoField(
         'appInfoLocalization.privacyPolicyUrl',
         infoLoc?.privacyPolicyUrl,
         true,
         overview.app.siteUrl ? `${overview.app.siteUrl.replace(/\/+$/, '')}/privacy` : '',
+        editInfoLoc?.privacyPolicyUrl,
       ),
-      privacyChoicesUrl: makeField(
+      privacyChoicesUrl: makeInfoField(
         'appInfoLocalization.privacyChoicesUrl',
         infoLoc?.privacyChoicesUrl,
         true,
         '',
+        editInfoLoc?.privacyChoicesUrl,
       ),
       accessibilityUrl: makeField(
         'app.accessibilityUrl',
@@ -629,15 +753,12 @@ export function buildStorePreviewModel(
       ...fields,
       reviewContact: reviewContact || undefined,
       demoAccountRequired: rd?.demoAccountRequired,
-      ageRating: appInfo?.appStoreAgeRating,
+      ageRating: liveAppInfo?.appStoreAgeRating,
       liveVersion: appleLiveVer?.versionString,
       editableVersion: appleEditVer?.versionString,
       editableVersionState: (appleEditVer ?? appleBaselineVer)?.state,
-      platforms: appleSnap?.versions.length
-        ? Array.from(new Set(appleSnap.versions.map((v) => v.platform)))
-        : overview.app.platforms.includes('macos')
-          ? ['IOS', 'MAC_OS']
-          : ['IOS'],
+      selectedPlatform,
+      platforms,
       media,
       builds: (appleSnap?.builds ?? []).map((b) => ({
         id: b.id,
@@ -716,7 +837,8 @@ export function buildStorePreviewModel(
     ...(iconPending ? { iconPending } : {}),
     ...(iconDeleted ? { iconDeleted } : {}),
     ...fields,
-    platforms: ['ANDROID'],
+    selectedPlatform,
+    platforms,
     media,
     featureGraphic,
     builds: (playSnap?.bundles ?? []).map((b, i) => ({

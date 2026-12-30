@@ -16,9 +16,16 @@ export type ParsedStoreEmail = {
 };
 
 export function extractSenderEmail(from: string): string | null {
-  const bracketed = from.match(/<([^>\s]+)>/)?.[1];
-  const candidate = (bracketed ?? from.trim()).toLowerCase();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate) ? candidate : null;
+  const trimmed = from.trim();
+  if (!trimmed) return null;
+  // RFC 5322 angle-addr sits at the end (`Display Name <local@domain>`), so ignore any `<...>` inside display names.
+  const angleEnd = /<([^<>\s]+@[^<>\s]+)>\s*$/.exec(trimmed);
+  if (angleEnd?.[1]) {
+    const candidate = angleEnd[1].toLowerCase();
+    return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(candidate) ? candidate : null;
+  }
+  const bare = trimmed.toLowerCase();
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(bare) ? bare : null;
 }
 
 /**

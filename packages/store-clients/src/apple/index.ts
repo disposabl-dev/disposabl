@@ -995,6 +995,7 @@ export interface AppleApplyResult {
   targetVersionId?: string;
   targetVersionState?: string;
   reviewSubmissionId?: string;
+  reviewSubmissionError?: string;
   rateLimit?: AppleRateLimitInfo;
 }
 
@@ -1532,10 +1533,77 @@ export async function applyAppleChanges(
   }
 
   // Execute Media Operations (Screenshots & Previews)
+  let ownedScreenshotIds: Set<string> | null = null;
+  let ownedPreviewIds: Set<string> | null = null;
+
+  const assertMediaOwnedByVersion = async (externalMediaId: string, isPreview: boolean) => {
+    if (isPreview) {
+      if (!ownedPreviewIds) {
+        ownedPreviewIds = new Set<string>();
+        for (const loc of verLocs) {
+          const sets = assertAppleOk(
+            await client.GET("/v1/appStoreVersionLocalizations/{id}/appPreviewSets", {
+              params: {
+                path: { id: loc.id },
+                query: { limit: 50, include: ["appPreviews"], "limit[appPreviews]": 10 },
+              },
+            }),
+            getLastRateLimit,
+          );
+          for (const inc of sets.included ?? []) {
+            if (inc.type === "appPreviews" && inc.id) ownedPreviewIds.add(inc.id);
+          }
+          for (const s of sets.data ?? []) {
+            for (const ref of s.relationships?.appPreviews?.data ?? []) {
+              if (ref.id) ownedPreviewIds.add(ref.id);
+            }
+          }
+        }
+      }
+      if (!ownedPreviewIds.has(externalMediaId)) {
+        throw new AppleApiError(
+          `App preview ${externalMediaId} does not belong to active version of linked Apple app ${params.appId}.`,
+          { status: 403, code: "APP_MISMATCH" },
+        );
+      }
+      return;
+    }
+
+    if (!ownedScreenshotIds) {
+      ownedScreenshotIds = new Set<string>();
+      for (const loc of verLocs) {
+        const sets = assertAppleOk(
+          await client.GET("/v1/appStoreVersionLocalizations/{id}/appScreenshotSets", {
+            params: {
+              path: { id: loc.id },
+              query: { limit: 50, include: ["appScreenshots"], "limit[appScreenshots]": 10 },
+            },
+          }),
+          getLastRateLimit,
+        );
+        for (const inc of sets.included ?? []) {
+          if (inc.type === "appScreenshots" && inc.id) ownedScreenshotIds.add(inc.id);
+        }
+        for (const s of sets.data ?? []) {
+          for (const ref of s.relationships?.appScreenshots?.data ?? []) {
+            if (ref.id) ownedScreenshotIds.add(ref.id);
+          }
+        }
+      }
+    }
+    if (!ownedScreenshotIds.has(externalMediaId)) {
+      throw new AppleApiError(
+        `App screenshot ${externalMediaId} does not belong to active version of linked Apple app ${params.appId}.`,
+        { status: 403, code: "APP_MISMATCH" },
+      );
+    }
+  };
+
   for (const item of mediaItems) {
     try {
       const isPreview = item.fieldKey === "media.preview";
       if (item.mediaOp === "delete" && item.externalMediaId) {
+        await assertMediaOwnedByVersion(item.externalMediaId, isPreview);
         const res = isPreview
           ? await client.DELETE("/v1/appPreviews/{id}", {
               params: { path: { id: item.externalMediaId } },
@@ -1549,6 +1617,9 @@ export async function applyAppleChanges(
       }
 
       if ((item.mediaOp === "upload" || item.mediaOp === "replace") && item.mediaBytes) {
+        if (item.mediaOp === "replace" && item.externalMediaId) {
+          await assertMediaOwnedByVersion(item.externalMediaId, isPreview);
+        }
         const locale = item.locale ?? "en-US";
         const loc = verLocs.find((l) => l.attributes?.locale === locale);
         if (!loc) {
@@ -1769,53 +1840,59 @@ export async function applyAppleChanges(
     }
   }
 
-  // Optional Review Submission
+  // Optional Review Submission — isolated so a review-request error preserves already-applied
+  // metadata/media uploads and never forces duplicate screenshot re-uploads on retry.
   let reviewSubmissionId: string | undefined;
+  let reviewSubmissionError: string | undefined;
   if (params.submitForReview && activeVersionId && failedItems.length === 0) {
-    const subCreateData = assertAppleOk(
-      await client.POST("/v1/reviewSubmissions", {
-        body: {
-          data: {
-            type: "reviewSubmissions",
-            attributes: { platform },
-            relationships: {
-              app: { data: { type: "apps", id: params.appId } },
+    try {
+      const subCreateData = assertAppleOk(
+        await client.POST("/v1/reviewSubmissions", {
+          body: {
+            data: {
+              type: "reviewSubmissions",
+              attributes: { platform },
+              relationships: {
+                app: { data: { type: "apps", id: params.appId } },
+              },
             },
           },
-        },
-      }),
-      getLastRateLimit,
-    );
-    reviewSubmissionId = subCreateData.data.id;
+        }),
+        getLastRateLimit,
+      );
+      reviewSubmissionId = subCreateData.data.id;
 
-    assertAppleOk(
-      await client.POST("/v1/reviewSubmissionItems", {
-        body: {
-          data: {
-            type: "reviewSubmissionItems",
-            relationships: {
-              reviewSubmission: { data: { type: "reviewSubmissions", id: reviewSubmissionId } },
-              appStoreVersion: { data: { type: "appStoreVersions", id: activeVersionId } },
+      assertAppleOk(
+        await client.POST("/v1/reviewSubmissionItems", {
+          body: {
+            data: {
+              type: "reviewSubmissionItems",
+              relationships: {
+                reviewSubmission: { data: { type: "reviewSubmissions", id: reviewSubmissionId } },
+                appStoreVersion: { data: { type: "appStoreVersions", id: activeVersionId } },
+              },
             },
           },
-        },
-      }),
-      getLastRateLimit,
-    );
+        }),
+        getLastRateLimit,
+      );
 
-    assertAppleOk(
-      await client.PATCH("/v1/reviewSubmissions/{id}", {
-        params: { path: { id: reviewSubmissionId } },
-        body: {
-          data: {
-            type: "reviewSubmissions",
-            id: reviewSubmissionId,
-            attributes: { submitted: true },
+      assertAppleOk(
+        await client.PATCH("/v1/reviewSubmissions/{id}", {
+          params: { path: { id: reviewSubmissionId } },
+          body: {
+            data: {
+              type: "reviewSubmissions",
+              id: reviewSubmissionId,
+              attributes: { submitted: true },
+            },
           },
-        },
-      }),
-      getLastRateLimit,
-    );
+        }),
+        getLastRateLimit,
+      );
+    } catch (err) {
+      reviewSubmissionError = err instanceof Error ? err.message : String(err);
+    }
   }
 
   return {
@@ -1825,6 +1902,7 @@ export async function applyAppleChanges(
     targetVersionId: activeVersionId,
     targetVersionState: readAppleVersionState(activeVersion?.attributes),
     reviewSubmissionId,
+    ...(reviewSubmissionError ? { reviewSubmissionError } : {}),
     rateLimit: getLastRateLimit(),
   };
 }
@@ -1878,11 +1956,22 @@ export async function pollAppleStatus(
   if (params.reviewSubmissionId) {
     const sData = assertAppleOk(
       await client.GET("/v1/reviewSubmissions/{id}", {
-        params: { path: { id: params.reviewSubmissionId } },
+        params: {
+          path: { id: params.reviewSubmissionId },
+          query: { include: ["appStoreVersionForReview"] },
+        },
       }),
       getLastRateLimit,
     );
     reviewSubmissionState = sData.data.attributes?.state;
+    if (!versionState) {
+      const reviewedVer = (sData.included ?? []).find(
+        (inc): inc is AppleSchemas["AppStoreVersion"] => inc.type === "appStoreVersions",
+      );
+      if (reviewedVer) {
+        versionState = readAppleVersionState(reviewedVer.attributes);
+      }
+    }
   }
 
   return {

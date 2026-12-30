@@ -1706,6 +1706,7 @@ function StorePreviewBody({
   const ws = useWorkspace()
 
   const [selectedLocale, setSelectedLocale] = useState<string | undefined>(undefined)
+  const [selectedPlatform, setSelectedPlatform] = useState<string | undefined>(undefined)
   const [submitGuideOpen, setSubmitGuideOpen] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [connecting, setConnecting] = useState(false)
@@ -1721,8 +1722,9 @@ function StorePreviewBody({
   )
 
   const model = useMemo(
-    () => (overview ? buildStorePreviewModel(overview, store, selectedLocale) : null),
-    [overview, store, selectedLocale],
+    () =>
+      overview ? buildStorePreviewModel(overview, store, selectedLocale, selectedPlatform) : null,
+    [overview, store, selectedLocale, selectedPlatform],
   )
 
   const storeName = store === 'apple' ? 'App Store' : 'Google Play'
@@ -1819,6 +1821,35 @@ function StorePreviewBody({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {store === 'apple' && model && model.platforms.length > 1 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="Preview platform"
+                className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-ds-border bg-ds-surface px-3 text-xs font-medium text-ds-ink hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus sm:min-h-8 sm:px-2.5"
+              >
+                <span className="max-w-[110px] truncate">
+                  {formatPlatformLabel(model.selectedPlatform)}
+                </span>
+                <Glyph name="chevron-right" size={11} color="var(--ds-ink-muted)" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuRadioGroup
+                  value={model.selectedPlatform}
+                  onValueChange={(next) => {
+                    hapticSelection()
+                    setSelectedPlatform(next)
+                  }}
+                >
+                  {model.platforms.map((plat) => (
+                    <DropdownMenuRadioItem key={plat} value={plat}>
+                      {formatPlatformLabel(plat)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+
           {model && model.locales.length > 1 ? (
             <DropdownMenu>
               <DropdownMenuTrigger

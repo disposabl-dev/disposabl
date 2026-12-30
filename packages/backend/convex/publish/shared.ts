@@ -426,6 +426,14 @@ export function validateStagedChangesLocal(params: {
           locale: c.locale,
         }),
       );
+    } else if (c.op === "reorder") {
+      issues.push({
+        severity: "error",
+        fieldKey: c.field,
+        locale: c.locale,
+        message:
+          "Media reordering is not supported via store API push yet; upload or replace assets in display order instead.",
+      });
     } else if ((c.op === "upload" || c.op === "replace") && !c.mediaStorageId) {
       issues.push({
         severity: "error",

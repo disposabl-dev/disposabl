@@ -292,4 +292,203 @@ describe("storePreviewModel", () => {
     expect(playModel.featureGraphic?.pending?.op).toBe("delete");
     expect(playModel.pendingFieldCount).toBe(2);
   });
+
+  test("uses live Apple appInfo as baseline when editable appInfo exists and deduplicates copied screenshots by checksum", () => {
+    const snap = JSON.stringify({
+      fetchedAt: Date.now(),
+      apiVersion: "4.6.1",
+      app: { id: "673999", name: "Orbit", bundleId: "dev.disposabl.orbit", sku: "O", primaryLocale: "en-US" },
+      appInfos: [
+        {
+          id: "ai-edit",
+          state: "PREPARE_FOR_SUBMISSION",
+          primaryCategoryId: "PRODUCTIVITY",
+          localizations: [
+            { id: "ail-edit", locale: "en-US", name: "Orbit Pro", subtitle: "New draft subtitle", privacyPolicyUrl: "https://orbit.app/privacy-v2" },
+          ],
+        },
+        {
+          id: "ai-live",
+          state: "READY_FOR_DISTRIBUTION",
+          primaryCategoryId: "WEATHER",
+          localizations: [
+            { id: "ail-live", locale: "en-US", name: "Orbit", subtitle: "Live subtitle", privacyPolicyUrl: "https://orbit.app/privacy" },
+          ],
+        },
+      ],
+      versions: [
+        {
+          id: "v-edit",
+          platform: "IOS",
+          versionString: "1.3.0",
+          state: "PREPARE_FOR_SUBMISSION",
+          isEditable: true,
+          isLive: false,
+          localizations: [{ id: "vl-edit", locale: "en-US", description: "Live copy" }],
+        },
+        {
+          id: "v-live",
+          platform: "IOS",
+          versionString: "1.2.0",
+          state: "READY_FOR_DISTRIBUTION",
+          isEditable: false,
+          isLive: true,
+          localizations: [{ id: "vl-live", locale: "en-US", description: "Live copy" }],
+        },
+      ],
+      media: [
+        {
+          id: "ss-live-1",
+          setId: "s-live",
+          kind: "screenshot",
+          displayType: "APP_IPHONE_67",
+          locale: "en-US",
+          fileName: "screen1.png",
+          fileSize: 12000,
+          checksum: "sha256-same-image",
+          position: 0,
+          sourceUrl: "https://cdn/screen1.png",
+          versionId: "v-live",
+        },
+        {
+          // Apple clones live screenshots into editable version with a brand-new ID but same checksum
+          id: "ss-edit-clone-1",
+          setId: "s-edit",
+          kind: "screenshot",
+          displayType: "APP_IPHONE_67",
+          locale: "en-US",
+          fileName: "screen1.png",
+          fileSize: 12000,
+          checksum: "sha256-same-image",
+          position: 0,
+          sourceUrl: "https://cdn/screen1-clone.png",
+          versionId: "v-edit",
+        },
+        {
+          // Truly new screenshot on editable version has distinct checksum
+          id: "ss-edit-new-2",
+          setId: "s-edit",
+          kind: "screenshot",
+          displayType: "APP_IPHONE_67",
+          locale: "en-US",
+          fileName: "screen2.png",
+          fileSize: 15000,
+          checksum: "sha256-new-image",
+          position: 1,
+          sourceUrl: "https://cdn/screen2.png",
+          versionId: "v-edit",
+        },
+      ],
+      builds: [],
+      reviewSubmissions: [],
+      monetizationSummary: { inAppPurchaseCount: 0, subscriptionGroupCount: 0, retentionMessageCount: 0, appEventCount: 0, customProductPageCount: 0 },
+    });
+
+    const model = buildStorePreviewModel(
+      baseOverview({
+        stores: {
+          apple: {
+            _id: "ps_1" as never,
+            store: "apple",
+            state: { kind: "connected", identifier: "dev.disposabl.orbit", externalId: "673999", snapshotJson: snap, syncedAt: Date.now() },
+            updatedAt: Date.now(),
+          },
+          play: null,
+        },
+      }),
+      "apple",
+    );
+
+    expect(model.name.liveValue).toBe("Orbit");
+    expect(model.name.value).toBe("Orbit Pro");
+    expect(model.name.pending?.before).toBe("Orbit");
+    expect(model.subtitleOrShort.liveValue).toBe("Live subtitle");
+    expect(model.subtitleOrShort.value).toBe("New draft subtitle");
+    expect(model.subtitleOrShort.pending?.before).toBe("Live subtitle");
+    expect(model.primaryCategory.liveValue).toBe("WEATHER");
+    expect(model.primaryCategory.value).toBe("PRODUCTIVITY");
+    expect(model.privacyPolicyUrl.liveValue).toBe("https://orbit.app/privacy");
+    expect(model.privacyPolicyUrl.value).toBe("https://orbit.app/privacy-v2");
+    // Cloned live screenshot should NOT duplicate or be flagged pending; only ss-edit-new-2 is pending
+    expect(model.media).toHaveLength(2);
+    expect(model.media.map((m) => m.id)).toEqual(["ss-live-1", "ss-edit-new-2"]);
+    expect(model.media[0]?.pending).toBeUndefined();
+    expect(model.media[1]?.pending).toBeTruthy();
+  });
+
+  test("keeps Apple iOS and macOS versions, staged edits, and media isolated by selectedPlatform", () => {
+    const multiPlatformSnap = JSON.stringify({
+      fetchedAt: Date.now(),
+      apiVersion: "4.6.1",
+      app: { id: "673999", name: "Orbit", bundleId: "dev.disposabl.orbit", sku: "O", primaryLocale: "en-US" },
+      appInfos: [{ id: "ai-live", state: "READY_FOR_DISTRIBUTION", localizations: [{ id: "ail-1", locale: "en-US", name: "Orbit" }] }],
+      versions: [
+        {
+          id: "v-ios-live",
+          platform: "IOS",
+          versionString: "1.2.0",
+          state: "READY_FOR_DISTRIBUTION",
+          isEditable: false,
+          isLive: true,
+          localizations: [{ id: "vl-ios", locale: "en-US", description: "Live iOS copy" }],
+        },
+        {
+          id: "v-mac-edit",
+          platform: "MAC_OS",
+          versionString: "1.0.0",
+          state: "PREPARE_FOR_SUBMISSION",
+          isEditable: true,
+          isLive: false,
+          localizations: [{ id: "vl-mac", locale: "en-US", description: "Editable macOS copy" }],
+        },
+      ],
+      media: [
+        { id: "m-ios", setId: "s1", kind: "screenshot", displayType: "APP_IPHONE_67", locale: "en-US", platform: "IOS", fileName: "ios.png", position: 0, sourceUrl: "https://cdn/ios.png", versionId: "v-ios-live" },
+        { id: "m-mac", setId: "s2", kind: "screenshot", displayType: "APP_DESKTOP", locale: "en-US", platform: "MAC_OS", fileName: "mac.png", position: 0, sourceUrl: "https://cdn/mac.png", versionId: "v-mac-edit" },
+      ],
+      builds: [],
+      reviewSubmissions: [],
+      monetizationSummary: { inAppPurchaseCount: 0, subscriptionGroupCount: 0, retentionMessageCount: 0, appEventCount: 0, customProductPageCount: 0 },
+    });
+
+    const overview = baseOverview({
+      stores: {
+        apple: {
+          _id: "ps_1" as never,
+          store: "apple",
+          state: { kind: "connected", identifier: "dev.disposabl.orbit", externalId: "673999", snapshotJson: multiPlatformSnap, syncedAt: Date.now() },
+          updatedAt: Date.now(),
+        },
+        play: null,
+      },
+      drafts: {
+        apple: {
+          _id: "pd_1" as never,
+          store: "apple",
+          changes: [
+            { resource: "versionLocalization", field: "versionLocalization.description", locale: "en-US", platform: "MAC_OS", op: "set", after: "Staged macOS description" },
+            { resource: "versionLocalization", field: "versionLocalization.description", locale: "en-US", platform: "IOS", op: "set", after: "Staged iOS description" },
+          ],
+          state: { kind: "draft", revision: 1 },
+          updatedAt: Date.now(),
+        },
+        play: null,
+      },
+    });
+
+    const iosModel = buildStorePreviewModel(overview, "apple", "en-US", "IOS");
+    expect(iosModel.selectedPlatform).toBe("IOS");
+    expect(iosModel.platforms).toEqual(["IOS", "MAC_OS"]);
+    expect(iosModel.isLive).toBe(true);
+    expect(iosModel.description.liveValue).toBe("Live iOS copy");
+    expect(iosModel.description.value).toBe("Staged iOS description");
+    expect(iosModel.media.map((m) => m.id)).toEqual(["m-ios"]);
+
+    const macModel = buildStorePreviewModel(overview, "apple", "en-US", "MAC_OS");
+    expect(macModel.selectedPlatform).toBe("MAC_OS");
+    expect(macModel.isLive).toBe(false);
+    expect(macModel.description.liveValue).toBe("Editable macOS copy");
+    expect(macModel.description.value).toBe("Staged macOS description");
+    expect(macModel.media.map((m) => m.id)).toEqual(["m-mac"]);
+  });
 });

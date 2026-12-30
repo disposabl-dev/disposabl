@@ -59,7 +59,7 @@ describe("store policies", () => {
     expect(mapAppleStateToChangeLifecycle("PROCESSING_FOR_DISTRIBUTION")).toBe("approved");
     expect(mapAppleStateToChangeLifecycle("PROCESSING_FOR_APP_STORE")).toBe("approved");
     expect(mapAppleReviewSubmissionStateToLifecycle("UNRESOLVED_ISSUES")).toBe("rejected");
-    expect(mapAppleReviewSubmissionStateToLifecycle("COMPLETE")).toBe("live");
+    expect(mapAppleReviewSubmissionStateToLifecycle("COMPLETE")).toBe("approved");
     expect(mapPlayReleaseStatusToLifecycle("completed")).toBe("live");
     expect(mapPlayReleaseStatusToLifecycle("draft")).toBe("waiting_for_next_release");
   });

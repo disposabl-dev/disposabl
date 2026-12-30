@@ -324,6 +324,19 @@ describe("native publishing backend", () => {
     expect(isTrustedStoreEmailSender("play", "Google Play <googleplay-developer-support@google.com>")).toBe(true);
     expect(isTrustedStoreEmailSender("play", "Google Play <attacker@gmail.com>")).toBe(false);
     expect(isTrustedStoreEmailSender("apple", "fake@apple.com.evil.org")).toBe(false);
+    expect(
+      isTrustedStoreEmailSender("apple", '"App Store <no_reply@email.apple.com>" <attacker@evil.com>'),
+    ).toBe(false);
+    expect(
+      isTrustedStoreEmailSender("play", '"Google Play <no-reply@google.com>" <spoof@evil.com>'),
+    ).toBe(false);
+
+    // Unsupported media reorder fails closed in dry-run validation
+    const reorderCheck = validateStagedChangesLocal({
+      store: "apple",
+      changes: [{ resource: "media", field: "media.screenshot", op: "reorder", locale: "en-US" }],
+    });
+    expect(reorderCheck.issues.some((i) => i.severity === "error" && i.message.includes("reordering"))).toBe(true);
   });
 
   test("fences push outcomes by attemptId, keeps pushed drafts visible while in review, and cleans up discarded media", async () => {
@@ -516,7 +529,23 @@ describe("native publishing backend", () => {
       expect(ownerOverview.stores.apple.state.snapshotJson).not.toContain("super-secret-password");
     }
 
-    // 3. Staging an unverified foreign mediaStorageId is rejected
+    // 3. Staging an unverified foreign mediaStorageId or unsupported reorder op is rejected
+    await expect(
+      t.mutation(internal.publish.internal.stage, {
+        userId: ownerId,
+        appId: appA,
+        store: "apple",
+        changes: [
+          {
+            resource: "media",
+            field: "media.screenshot",
+            op: "reorder",
+            locale: "en-US",
+          },
+        ],
+      }),
+    ).rejects.toThrow("reordering is not supported");
+
     await expect(
       t.mutation(internal.publish.internal.stage, {
         userId: ownerId,
@@ -596,6 +625,83 @@ describe("native publishing backend", () => {
         .unique(),
     );
     expect(resurrected).toBeNull();
+  });
+
+  test("staging a correction after a failed push reopens and merges into the failed draft without losing remaining edits", async () => {
+    const t = createTestEnv();
+    const { userId, appId } = await seedApp(t);
+
+    const staged = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "play",
+      changes: [
+        {
+          resource: "listing",
+          field: "listing.title",
+          locale: "en-US",
+          op: "set",
+          after: "Orbit Weather",
+        },
+        {
+          resource: "listing",
+          field: "listing.shortDescription",
+          locale: "en-US",
+          op: "set",
+          after: "Bad rejected copy",
+        },
+      ],
+    });
+    await t.mutation(internal.publish.internal.recordDryRunInternal, {
+      draftId: staged.draftId,
+      dryRun: {
+        revision: staged.revision,
+        ok: true,
+        checkedAt: Date.now(),
+        remoteValidated: false,
+        rateLimitOk: true,
+        cooldownRemainingMs: 0,
+        issues: [],
+      },
+      source: "cli",
+    });
+
+    // Simulate failed push on that draft
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", staged.draftId, {
+        state: {
+          kind: "failed",
+          revision: staged.revision,
+          failedAt: Date.now(),
+          error: "shortDescription rejected",
+        },
+      });
+    });
+
+    // Stage a correction for only `listing.shortDescription`; `listing.title` must be preserved
+    const fixed = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "play",
+      changes: [
+        {
+          resource: "listing",
+          field: "listing.shortDescription",
+          locale: "en-US",
+          op: "set",
+          after: "Clean local radar alerts",
+        },
+      ],
+    });
+    expect(fixed.draftId).toBe(staged.draftId);
+    expect(fixed.stagedCount).toBe(2);
+
+    const overview = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(overview.drafts.play?.state.kind).toBe("draft");
+    expect(overview.drafts.play?.changes.map((c) => `${c.field}=${c.after}`).sort()).toEqual([
+      "listing.shortDescription=Clean local radar alerts",
+      "listing.title=Orbit Weather",
+    ]);
   });
 });
 

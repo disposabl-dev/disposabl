@@ -404,7 +404,15 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
       }
       if (url.pathname.endsWith("/appScreenshotSets")) {
         return jsonResponse({
-          data: [{ type: "appScreenshotSets", id: "set-fr", attributes: { screenshotDisplayType: "APP_IPHONE_67" } }],
+          data: [
+            {
+              type: "appScreenshotSets",
+              id: "set-fr",
+              attributes: { screenshotDisplayType: "APP_IPHONE_67" },
+              relationships: { appScreenshots: { data: [{ type: "appScreenshots", id: "ss-old" }] } },
+            },
+          ],
+          included: [{ type: "appScreenshots", id: "ss-old" }],
         });
       }
       if (req.method === "POST" && url.pathname === "/v1/appScreenshots") {
@@ -517,5 +525,60 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
     ).rejects.toThrow("does not belong to linked Apple app");
 
     expect(mutated).toEqual([]);
+  });
+
+  test("applyAppleChanges blocks cross-app media delete and preserves appliedIds if review submission fails", async () => {
+    const deletes: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (req.method === "DELETE") deletes.push(url.pathname);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "PREPARE_FOR_SUBMISSION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersions", id: "ver-edit", attributes: { platform: "IOS", versionString: "1.3.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-edit/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-en", attributes: { locale: "en-US" } }] });
+      }
+      if (url.pathname.endsWith("/appScreenshotSets")) {
+        return jsonResponse({
+          data: [{ type: "appScreenshotSets", id: "set-1", attributes: { screenshotDisplayType: "APP_IPHONE_67" }, relationships: { appScreenshots: { data: [{ type: "appScreenshots", id: "ss-owned" }] } } }],
+          included: [{ type: "appScreenshots", id: "ss-owned" }],
+        });
+      }
+      if (req.method === "PATCH" && url.pathname === "/v1/appStoreVersionLocalizations/vl-en") {
+        return jsonResponse({ data: { type: "appStoreVersionLocalizations", id: "vl-en" } });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/reviewSubmissions") {
+        return jsonResponse({ errors: [{ status: "409", code: "STATE_ERROR", title: "Review submission blocked" }] }, 409);
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    // 1. Foreign screenshot ID cannot be deleted
+    const foreignDelete = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [{ changeItemId: "del-foreign", fieldKey: "media.screenshot", locale: "en-US", mediaOp: "delete", externalMediaId: "ss-foreign-app" }],
+    });
+    expect(foreignDelete.appliedIds).toEqual([]);
+    expect(foreignDelete.failedItems[0]?.error).toContain("does not belong to active version");
+    expect(deletes).toEqual([]);
+
+    // 2. Failing reviewSubmission preserves appliedIds and surfaces reviewSubmissionError
+    const savedButReviewFailed = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      submitForReview: true,
+      items: [{ changeItemId: "edit-1", fieldKey: "versionLocalization.description", locale: "en-US", afterValue: "Updated copy" }],
+    });
+    expect(savedButReviewFailed.appliedIds).toEqual(["edit-1"]);
+    expect(savedButReviewFailed.failedItems).toEqual([]);
+    expect(savedButReviewFailed.reviewSubmissionError).toContain("Review submission blocked");
   });
 });
