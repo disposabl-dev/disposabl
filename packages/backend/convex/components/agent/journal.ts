@@ -25,10 +25,9 @@ export function journalDropsCheckpoint<T extends { idempotencyKey: string; seq: 
   rows: T[],
   checkpointThrough: string | null,
 ): boolean {
-  const tail = journalTail(rows);
-  const first = tail[0];
-  if (!first || !first.idempotencyKey.startsWith(RESET_ALL)) return false;
+  const fullReset = rows.findLast((r) => r.idempotencyKey.startsWith(RESET_ALL));
+  if (!fullReset) return false;
   if (!checkpointThrough) return true;
   const cpSeq = Number(checkpointThrough);
-  return !Number.isFinite(cpSeq) || first.seq > cpSeq;
+  return !Number.isFinite(cpSeq) || fullReset.seq > cpSeq;
 }

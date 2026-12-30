@@ -274,10 +274,7 @@ export function WorkspaceRightPanel({
     const canvasAppSwitcher =
       app && ws.apps.length > 0 ? (
         <M.Root>
-          <M.Trigger
-            aria-label="Switch inspected app"
-            className={appTrigCls}
-          >
+          <M.Trigger aria-label="Switch inspected app" className={appTrigCls}>
             <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={18} />
             <span className="truncate text-xs font-medium text-muted-foreground">{app.name}</span>
             <Glyph name="chevron-down" size={11} color="var(--muted-foreground)" />

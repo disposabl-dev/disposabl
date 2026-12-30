@@ -320,10 +320,17 @@ export const runStep = internalAction({
       yieldRequested = false,
       continuing = false,
       lastPoll = Date.now();
-    const nextStep = (next: { assistantMessageId: string; order: number; resume: boolean }) => ({
+    const nextStep = (next: {
+      assistantMessageId: string;
+      order: number;
+      resume: boolean;
+      userMessageId?: string;
+    }) => ({
       kind: "continue" as const,
-      userMessageId: activeUserMessageId,
-      ...next,
+      userMessageId: next.userMessageId ?? activeUserMessageId,
+      assistantMessageId: next.assistantMessageId,
+      order: next.order,
+      resume: next.resume,
       nextStepIndex: stepIndex + 1,
       outputContinuations: outputContinuations + (next.resume ? 0 : 1),
     });
@@ -506,7 +513,6 @@ export const runStep = internalAction({
         try {
           await fxTurn.steer(q.content, q.id);
           activeOrder = q.order;
-          activeUserMessageId = q.id;
         } catch {
           break;
         }
@@ -565,6 +571,11 @@ export const runStep = internalAction({
       };
       deadline = setTimeout(requestYield, Math.max(0, yieldAt - Date.now()));
       for await (const ev of fxTurn) {
+        // Advance create_app's request key only when libfx actually injects the
+        // steered user message into the turn (after any in-flight tool batch).
+        if (ev.type === "user_message" && typeof ev.id === "string" && ev.id) {
+          activeUserMessageId = ev.id;
+        }
         await output.push(ev);
         if (ev.type === "tool_end") {
           lastPoll = Date.now();

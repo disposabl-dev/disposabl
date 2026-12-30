@@ -78,6 +78,9 @@ test("journal recovery drops oversized checkpoints on full reset until supersede
   const fullRows = [...rows, { seq: 3, idempotencyKey: k3 }, { seq: 4, idempotencyKey: k1 }];
   expect(journalTail(fullRows).map((r) => r.seq)).toEqual([3, 4]);
   expect(journalDropsCheckpoint(fullRows, "2")).toBe(true);
+  // A later tail reset before saveCheckpoint advances must NOT resurrect the oversized checkpoint
+  const afterLaterTailReset = [...fullRows, { seq: 5, idempotencyKey: k2 }];
+  expect(journalDropsCheckpoint(afterLaterTailReset, "2")).toBe(true);
   // Once a fresh checkpoint advances through seq 4, the old checkpoint is gone
-  expect(journalDropsCheckpoint(fullRows, "4")).toBe(false);
+  expect(journalDropsCheckpoint(afterLaterTailReset, "4")).toBe(false);
 });

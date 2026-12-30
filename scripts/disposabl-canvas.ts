@@ -624,7 +624,12 @@ function startCanvasServer(rawArgv: string[]) {
     try {
       const u = new URL(target);
       if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-      if (u.hostname !== "127.0.0.1" && u.hostname !== "localhost" && u.hostname !== "::1")
+      if (
+        u.hostname !== "127.0.0.1" &&
+        u.hostname !== "localhost" &&
+        u.hostname !== "[::1]" &&
+        u.hostname !== "::1"
+      )
         return null;
       const p = Number(u.port);
       return Number.isInteger(p) && p >= 3000 && p <= 9999 ? p : null;
