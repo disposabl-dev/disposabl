@@ -336,6 +336,7 @@ export function buildStorePreviewModel(
 
   // Build media list merging live snapshot media + remote editable media diff + staged media changes
   const media: PreviewMediaItem[] = []
+  const mediaAliasToDisplayId = new Map<string, string>()
   let featureGraphic: PreviewMediaItem | undefined
   let playIconItem: PreviewMediaItem | undefined
   let stagedIconUrl: string | undefined
@@ -380,20 +381,25 @@ export function buildStorePreviewModel(
       m.checksum
         ? `${m.displayType}::sha::${m.checksum}`
         : `${m.displayType}::${m.fileName}::${m.fileSize ?? ''}`
-    const baselineFingerprints = new Set(baselineMedia.map(mediaFingerprint))
-
+    const baselineIdByFingerprint = new Map<string, string>()
     for (const m of baselineMedia) {
+      const fp = mediaFingerprint(m)
+      if (!baselineIdByFingerprint.has(fp)) baselineIdByFingerprint.set(fp, m.id)
       const item = toAppleMediaItem(m)
       if (item) media.push(item)
     }
 
     if (hasRemoteAppleDraftDiff && appleEditVer) {
-      const editMedia = localeMedia.filter(
-        (m) =>
-          m.versionId === appleEditVer.id &&
-          !baselineIds.has(m.id) &&
-          !baselineFingerprints.has(mediaFingerprint(m)),
-      )
+      const editMedia: AppleFullSnapshot['media'] = []
+      for (const m of localeMedia) {
+        if (m.versionId !== appleEditVer.id || baselineIds.has(m.id)) continue
+        const aliasedBaselineId = baselineIdByFingerprint.get(mediaFingerprint(m))
+        if (aliasedBaselineId) {
+          mediaAliasToDisplayId.set(m.id, aliasedBaselineId)
+          continue
+        }
+        editMedia.push(m)
+      }
       for (const m of editMedia) {
         const { policy } = classifyChangePolicy({
           store: 'apple',
@@ -482,7 +488,8 @@ export function buildStorePreviewModel(
         continue
       }
       if (c.externalMediaId) {
-        const hit = media.find((m) => m.id === c.externalMediaId)
+        const resolvedId = mediaAliasToDisplayId.get(c.externalMediaId) ?? c.externalMediaId
+        const hit = media.find((m) => m.id === resolvedId)
         if (hit) {
           hit.deleted = true
           hit.pending = pendingDetail
@@ -523,7 +530,8 @@ export function buildStorePreviewModel(
       iconPending = pendingDetail
       iconDeleted = false
     } else if (c.op === 'replace' && c.externalMediaId) {
-      const idx = media.findIndex((m) => m.id === c.externalMediaId)
+      const resolvedId = mediaAliasToDisplayId.get(c.externalMediaId) ?? c.externalMediaId
+      const idx = media.findIndex((m) => m.id === resolvedId)
       if (idx >= 0) media[idx] = stagedItem
       else media.push(stagedItem)
     } else {

@@ -581,4 +581,142 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
     expect(savedButReviewFailed.failedItems).toEqual([]);
     expect(savedButReviewFailed.reviewSubmissionError).toContain("Review submission blocked");
   });
+
+  test("applyAppleChanges avoids orphan reviewSubmissions on non-editable version, recovers from transient media-ownership GET error, and reuses reviewSubmissionId on review.submit retry", async () => {
+    // 1. Non-editable live version with submitForReview must NOT emit POST /v1/reviewSubmissions
+    const nonEditOps: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      nonEditOps.push(`${req.method} ${url.pathname}`);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "READY_FOR_DISTRIBUTION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersions", id: "ver-live", attributes: { platform: "IOS", versionString: "1.2.0", appVersionState: "READY_FOR_DISTRIBUTION" } }],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-live/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-live", attributes: { locale: "en-US" } }] });
+      }
+      if (req.method === "PATCH" && url.pathname === "/v1/appStoreVersionLocalizations/vl-live") {
+        return jsonResponse({ data: { type: "appStoreVersionLocalizations", id: "vl-live" } });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const liveRes = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      submitForReview: true,
+      items: [{ changeItemId: "promo", fieldKey: "versionLocalization.promotionalText", locale: "en-US", afterValue: "Promo text" }],
+    });
+    expect(liveRes.appliedIds).toEqual(["promo"]);
+    expect(nonEditOps.some((o) => o === "POST /v1/reviewSubmissions")).toBe(false);
+
+    // 2. Transient 503 on appScreenshotSets does NOT poison ownership cache for subsequent item
+    let setCalls = 0;
+    const deletedPaths: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "PREPARE_FOR_SUBMISSION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersions", id: "ver-edit", attributes: { platform: "IOS", versionString: "1.3.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-edit/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-en", attributes: { locale: "en-US" } }] });
+      }
+      if (url.pathname.endsWith("/appScreenshotSets")) {
+        setCalls++;
+        if (setCalls === 1) {
+          return jsonResponse({ errors: [{ status: "503", title: "Temporary unavailable" }] }, 503);
+        }
+        return jsonResponse({
+          data: [{ type: "appScreenshotSets", id: "set-1", attributes: { screenshotDisplayType: "APP_IPHONE_67" }, relationships: { appScreenshots: { data: [{ type: "appScreenshots", id: "ss-2" }] } } }],
+          included: [{ type: "appScreenshots", id: "ss-2" }],
+        });
+      }
+      if (req.method === "DELETE" && url.pathname === "/v1/appScreenshots/ss-2") {
+        deletedPaths.push(url.pathname);
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const retryOwnRes = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        { changeItemId: "del-1", fieldKey: "media.screenshot", locale: "en-US", mediaOp: "delete", externalMediaId: "ss-1" },
+        { changeItemId: "del-2", fieldKey: "media.screenshot", locale: "en-US", mediaOp: "delete", externalMediaId: "ss-2" },
+      ],
+    });
+    expect(retryOwnRes.failedItems.map((f) => f.changeItemId)).toEqual(["del-1"]);
+    expect(retryOwnRes.appliedIds).toEqual(["del-2"]);
+    expect(deletedPaths).toEqual(["/v1/appScreenshots/ss-2"]);
+
+    // 3. review.submit retry reuses saved reviewSubmissionId without duplicate POST /v1/reviewSubmissions
+    const reviewOps: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      reviewOps.push(`${req.method} ${url.pathname}`);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "PREPARE_FOR_SUBMISSION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersions", id: "ver-edit", attributes: { platform: "IOS", versionString: "1.3.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-edit/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-en", attributes: { locale: "en-US" } }] });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/reviewSubmissions/rs-saved") {
+        return jsonResponse({
+          data: {
+            type: "reviewSubmissions",
+            id: "rs-saved",
+            attributes: { state: "READY_FOR_REVIEW" },
+            relationships: {
+              app: { data: { type: "apps", id: "6740000001" } },
+              appStoreVersionForReview: { data: { type: "appStoreVersions", id: "ver-edit" } },
+            },
+          },
+          included: [],
+        });
+      }
+      if (req.method === "PATCH" && url.pathname === "/v1/reviewSubmissions/rs-saved") {
+        return jsonResponse({ data: { type: "reviewSubmissions", id: "rs-saved" } });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const retrySubRes = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        {
+          changeItemId: "retry-sub",
+          fieldKey: "review.submit",
+          afterValue: JSON.stringify({ versionId: "ver-edit", reviewSubmissionId: "rs-saved" }),
+        },
+      ],
+    });
+    expect(retrySubRes.appliedIds).toEqual(["retry-sub"]);
+    expect(retrySubRes.reviewSubmissionId).toBe("rs-saved");
+    expect(retrySubRes.reviewSubmissionError).toBeUndefined();
+    expect(reviewOps).not.toContain("POST /v1/reviewSubmissions");
+    expect(reviewOps).not.toContain("POST /v1/reviewSubmissionItems");
+    expect(reviewOps).toContain("PATCH /v1/reviewSubmissions/rs-saved");
+  });
 });

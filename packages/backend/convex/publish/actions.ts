@@ -813,6 +813,7 @@ export const pushDraft = internalAction({
         const waitingForReleaseIds: string[] = [];
         const failedItems: Array<{ changeItemId: string; error: string }> = [];
         const reviewSubmissionErrors: string[] = [];
+        const reviewRetryChanges: Array<(typeof draft.changes)[number]> = [];
         type PushSub = {
           targetKey: string;
           subjectType: "app_version" | "listing_update";
@@ -830,12 +831,14 @@ export const pushDraft = internalAction({
           );
           if (bucket.length === 0) continue;
           try {
+            const submittedReviewForBucket =
+              pushState.submitForReview || bucket.some((it) => it.fieldKey === "review.submit");
             const res = await applyAppleChanges(creds, {
               appId: externalId,
               platform: plat,
               createNewVersionString: pushState.createNewVersionString,
               attachBuildId: platformOrder.length === 1 ? pushState.attachBuildId : undefined,
-              submitForReview: pushState.submitForReview,
+              submitForReview: submittedReviewForBucket,
               items: bucket,
             });
             appliedIds.push(...res.appliedIds);
@@ -846,6 +849,17 @@ export const pushDraft = internalAction({
               reviewSubmissionErrors.push(
                 `${plat}: ${res.reviewSubmissionError}${res.reviewSubmissionId ? ` (reviewSubmissionId=${res.reviewSubmissionId})` : ""}`,
               );
+              reviewRetryChanges.push({
+                resource: "reviewSubmission",
+                field: "review.submit",
+                platform: plat,
+                op: "set",
+                ...(res.reviewSubmissionId ? { targetId: res.reviewSubmissionId } : {}),
+                after: JSON.stringify({
+                  ...(res.targetVersionId ? { versionId: res.targetVersionId } : {}),
+                  ...(res.reviewSubmissionId ? { reviewSubmissionId: res.reviewSubmissionId } : {}),
+                }),
+              });
             }
 
             if (res.appliedIds.length > 0 && !res.reviewSubmissionError) {
@@ -853,7 +867,7 @@ export const pushDraft = internalAction({
                 .map((id) => draft.changes[Number(id)])
                 .filter((c): c is (typeof draft.changes)[number] => Boolean(c));
               const platAutoOnly =
-                !pushState.submitForReview &&
+                !submittedReviewForBucket &&
                 platAppliedChanges.length > 0 &&
                 platAppliedChanges.every(
                   (c) =>
@@ -867,12 +881,12 @@ export const pushDraft = internalAction({
                   : `apple:draft:${draft._id}:${plat}`;
               const label = pushState.createNewVersionString
                 ? `${plat} ${pushState.createNewVersionString}`
-                : pushState.submitForReview
+                : submittedReviewForBucket
                   ? `${plat} App Store review submission`
                   : `${plat} App Store listing update`;
               platformSubmissions.push({
                 targetKey,
-                subjectType: pushState.submitForReview ? "app_version" : "listing_update",
+                subjectType: submittedReviewForBucket ? "app_version" : "listing_update",
                 label,
                 status: platAutoOnly ? "live" : "submitted",
                 ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
@@ -886,7 +900,7 @@ export const pushDraft = internalAction({
           }
         }
 
-        if (appliedIds.length === 0) {
+        if (appliedIds.length === 0 && reviewRetryChanges.length === 0) {
           const detailParts: string[] = [];
           if (failedItems.length > 0) {
             detailParts.push(failedItems.map((f) => f.error).join("; "));
@@ -909,7 +923,7 @@ export const pushDraft = internalAction({
           ? reviewSubmissionErrors.join("; ")
           : undefined;
 
-        if (remainingIndices.length > 0) {
+        if (remainingIndices.length > 0 || reviewRetryChanges.length > 0) {
           const partialErrors = [
             ...failedItems.map((f) => f.error),
             ...(waitingForReleaseIds.length > 0
@@ -917,34 +931,39 @@ export const pushDraft = internalAction({
                   `${waitingForReleaseIds.length} change(s) require a new App Store version (pass --new-version <x.y.z>).`,
                 ]
               : []),
-            ...(reviewErrText ? [`Review submission failed: ${reviewErrText}`] : []),
+            ...(reviewErrText
+              ? [
+                  `App Review submission failed: ${reviewErrText}. Run submit again to retry the review request without re-uploading saved changes.`,
+                ]
+              : []),
           ].join("; ");
           await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
             draftId,
             attemptId,
             ok: false,
-            summary: `Partially applied ${appliedIds.length} App Store change(s); ${remainingIndices.length} remaining.`,
-            error: `Partially applied ${appliedIds.length} change(s), but ${remainingIndices.length} change(s) were not applied: ${partialErrors}`,
+            summary:
+              remainingIndices.length === 0 && reviewRetryChanges.length > 0
+                ? `Saved ${appliedIds.length} App Store change(s), but App Review submission failed — retry submit to complete review submission.`
+                : `Partially applied ${appliedIds.length} App Store change(s); ${remainingIndices.length} remaining.`,
+            error:
+              remainingIndices.length === 0 && reviewRetryChanges.length > 0
+                ? `Saved ${appliedIds.length} App Store change(s), but App Review submission failed: ${reviewErrText}. Run submit again to retry only the review request.`
+                : `Partially applied ${appliedIds.length} change(s), but ${remainingIndices.length} change(s) were not applied: ${partialErrors}`,
             remainingChangeIndices: remainingIndices,
+            ...(reviewRetryChanges.length > 0 ? { appendChanges: reviewRetryChanges } : {}),
             ...(primarySub ? { submission: primarySub } : {}),
             ...(extraSubs.length > 0 ? { extraSubmissions: extraSubs } : {}),
             ...(reviewErrText ? { reviewSubmissionError: reviewErrText } : {}),
             source: "apple_api",
           });
         } else {
-          // All staged metadata/media changes were saved on Apple. Even if the final submitForReview
-          // step failed, mark the draft `pushed` (recording the explicit review error event) so
-          // retrying never duplicates already-uploaded screenshots.
           await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
             draftId,
             attemptId,
             ok: true,
-            summary: reviewErrText
-              ? `Saved ${appliedIds.length} App Store change(s), but App Review submission failed: ${reviewErrText}`
-              : `Applied ${appliedIds.length} App Store change(s)${pushState.submitForReview ? " and submitted for App Review" : ""}.`,
+            summary: `Applied ${appliedIds.length} App Store change(s)${pushState.submitForReview ? " and submitted for App Review" : ""}.`,
             ...(primarySub ? { submission: primarySub } : {}),
             ...(extraSubs.length > 0 ? { extraSubmissions: extraSubs } : {}),
-            ...(reviewErrText ? { reviewSubmissionError: reviewErrText } : {}),
             source: "apple_api",
           });
         }

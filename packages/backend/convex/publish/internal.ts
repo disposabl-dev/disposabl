@@ -139,6 +139,9 @@ function changeIdentityKey(c: {
   op: string;
   externalMediaId?: string;
 }): string {
+  if (c.field === "review.submit") {
+    return `review.submit::${c.platform ?? ""}`;
+  }
   if (c.op === "upload" || c.op === "replace" || c.op === "delete" || c.op === "reorder") {
     return `${c.field}::${c.locale ?? ""}::${c.platform ?? ""}::${c.slotType ?? ""}::${c.externalMediaId ?? c.targetId ?? Math.random()}`;
   }
@@ -800,6 +803,7 @@ export const recordPushOutcomeInternal = internalMutation({
     summary: v.string(),
     error: v.optional(v.string()),
     remainingChangeIndices: v.optional(v.array(v.number())),
+    appendChanges: v.optional(v.array(publishChangeOp)),
     submission: v.optional(
       v.object({
         targetKey: v.string(),
@@ -882,11 +886,23 @@ export const recordPushOutcomeInternal = internalMutation({
         });
       }
       await recordExtras();
-      if (args.remainingChangeIndices && args.remainingChangeIndices.length > 0) {
-        const keep = new Set(args.remainingChangeIndices);
-        const remaining = draft.changes.filter((_, idx) => keep.has(idx));
-        if (remaining.length > 0) {
-          await ctx.db.patch("publishDrafts", args.draftId, { changes: remaining });
+      if (args.remainingChangeIndices !== undefined || (args.appendChanges?.length ?? 0) > 0) {
+        const keep = new Set(args.remainingChangeIndices ?? []);
+        const droppedMedia: Id<"_storage">[] = [];
+        const remaining = draft.changes.filter((c, idx) => {
+          if (keep.has(idx)) return true;
+          if (c.mediaStorageId) droppedMedia.push(c.mediaStorageId);
+          return false;
+        });
+        const merged = new Map<string, Infer<typeof publishChangeOp>>();
+        for (const c of remaining) merged.set(changeIdentityKey(c), c);
+        for (const c of args.appendChanges ?? []) merged.set(changeIdentityKey(c), c);
+        const nextChanges = [...merged.values()];
+        if (nextChanges.length > 0) {
+          await ctx.db.patch("publishDrafts", args.draftId, { changes: nextChanges });
+          if (droppedMedia.length > 0) {
+            await cleanupUnreferencedDraftMedia(ctx, draft.appId, droppedMedia, new Set());
+          }
         }
       }
       await publishDraftMachine.send(ctx, args.draftId, {

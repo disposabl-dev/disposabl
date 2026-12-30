@@ -81,12 +81,21 @@ export function extractLiveFieldValue(params: {
       const snap = JSON.parse(params.snapshotJson) as AppleFullSnapshot;
       const plat = params.platform ?? "IOS";
       const locale = params.locale ?? snap.app.primaryLocale ?? "en-US";
-      const appInfo = snap.appInfos[0];
+      const appInfo =
+        snap.appInfos.find(
+          (i) =>
+            i.state !== "REPLACED_WITH_NEW_INFO" &&
+            i.state !== "READY_FOR_DISTRIBUTION" &&
+            i.state !== "READY_FOR_SALE",
+        ) ??
+        snap.appInfos.find(
+          (i) => i.state === "READY_FOR_DISTRIBUTION" || i.state === "READY_FOR_SALE",
+        ) ??
+        snap.appInfos[0];
       const version =
         snap.versions.find((ver) => ver.platform === plat && ver.isEditable) ??
         snap.versions.find((ver) => ver.platform === plat && ver.isLive) ??
-        snap.versions.find((ver) => ver.platform === plat) ??
-        snap.versions[0];
+        snap.versions.find((ver) => ver.platform === plat);
 
       if (params.field.startsWith("app.")) {
         const attr = params.field.slice("app.".length) as keyof AppleFullSnapshot["app"];

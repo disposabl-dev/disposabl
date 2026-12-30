@@ -414,6 +414,44 @@ describe("storePreviewModel", () => {
     expect(model.media.map((m) => m.id)).toEqual(["ss-live-1", "ss-edit-new-2"]);
     expect(model.media[0]?.pending).toBeUndefined();
     expect(model.media[1]?.pending).toBeTruthy();
+
+    // Staging deletion of the cloned editable ID (`ss-edit-clone-1`) must still mark `ss-live-1` pending delete
+    const deleteModel = buildStorePreviewModel(
+      baseOverview({
+        stores: {
+          apple: {
+            _id: "ps_1" as never,
+            store: "apple",
+            state: { kind: "connected", identifier: "dev.disposabl.orbit", externalId: "673999", snapshotJson: snap, syncedAt: Date.now() },
+            updatedAt: Date.now(),
+          },
+          play: null,
+        },
+        drafts: {
+          apple: {
+            _id: "pd_del" as never,
+            store: "apple",
+            changes: [
+              {
+                resource: "media",
+                field: "media.screenshot",
+                locale: "en-US",
+                platform: "IOS",
+                op: "delete",
+                externalMediaId: "ss-edit-clone-1",
+              },
+            ],
+            state: { kind: "draft", revision: 1 },
+            updatedAt: Date.now(),
+          },
+          play: null,
+        },
+      }),
+      "apple",
+    );
+    expect(deleteModel.media[0]?.id).toBe("ss-live-1");
+    expect(deleteModel.media[0]?.deleted).toBe(true);
+    expect(deleteModel.media[0]?.pending?.op).toBe("delete");
   });
 
   test("keeps Apple iOS and macOS versions, staged edits, and media isolated by selectedPlatform", () => {

@@ -15,17 +15,83 @@ export type ParsedStoreEmail = {
   isVerificationOrTest?: boolean;
 };
 
+const STRICT_EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+
+/**
+ * Parse a single RFC 5322 `From:` mailbox strictly.
+ * Rejects multi-mailbox lists (`attacker@evil.com, <no_reply@email.apple.com>`),
+ * display-name `<addr>` spoofs, unquoted `@` outside angle-addr, trailing tokens,
+ * and malformed/unclosed quotes or comments.
+ */
 export function extractSenderEmail(from: string): string | null {
   const trimmed = from.trim();
-  if (!trimmed) return null;
-  // RFC 5322 angle-addr sits at the end (`Display Name <local@domain>`), so ignore any `<...>` inside display names.
-  const angleEnd = /<([^<>\s]+@[^<>\s]+)>\s*$/.exec(trimmed);
-  if (angleEnd?.[1]) {
-    const candidate = angleEnd[1].toLowerCase();
-    return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(candidate) ? candidate : null;
+  if (!trimmed || /[\r\n]/.test(trimmed)) return null;
+
+  let inQuotes = false;
+  let escaped = false;
+  let parenDepth = 0;
+  let angleStart = -1;
+  let angleEnd = -1;
+  let unquotedAtBeforeAngle = false;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inQuotes) {
+      if (ch === "\\") escaped = true;
+      else if (ch === '"') inQuotes = false;
+      continue;
+    }
+    if (parenDepth > 0) {
+      if (ch === "\\") escaped = true;
+      else if (ch === "(") parenDepth++;
+      else if (ch === ")") parenDepth--;
+      continue;
+    }
+
+    if (ch === '"') {
+      if (angleStart >= 0) return null;
+      inQuotes = true;
+      continue;
+    }
+    if (ch === "(") {
+      if (angleStart >= 0 && angleEnd < 0) return null;
+      parenDepth++;
+      continue;
+    }
+    if (ch === ")") return null;
+    if (ch === ",") return null; // Reject multi-mailbox headers fail-closed
+    if (ch === "<") {
+      if (angleStart >= 0) return null;
+      angleStart = i;
+      continue;
+    }
+    if (ch === ">") {
+      if (angleStart < 0 || angleEnd >= 0) return null;
+      angleEnd = i;
+      continue;
+    }
+    if (angleEnd >= 0 && !/\s/.test(ch)) {
+      return null; // Reject trailing tokens after closing `>`
+    }
+    if (angleStart < 0 && ch === "@") {
+      unquotedAtBeforeAngle = true;
+    }
   }
+
+  if (inQuotes || escaped || parenDepth !== 0) return null;
+
+  if (angleStart >= 0) {
+    if (angleEnd < 0 || unquotedAtBeforeAngle) return null;
+    const candidate = trimmed.slice(angleStart + 1, angleEnd).trim().toLowerCase();
+    return STRICT_EMAIL_RE.test(candidate) ? candidate : null;
+  }
+
   const bare = trimmed.toLowerCase();
-  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(bare) ? bare : null;
+  return STRICT_EMAIL_RE.test(bare) ? bare : null;
 }
 
 /**

@@ -703,6 +703,121 @@ describe("native publishing backend", () => {
       "listing.title=Orbit Weather",
     ]);
   });
+
+  test("rejects multi-mailbox From headers, isolates MAC_OS staging from IOS snapshot copy, and retains retryable review.submit on failed review request", async () => {
+    // 1. Multi-mailbox & malformed From: headers are rejected fail-closed while quoted commas work
+    expect(
+      isTrustedStoreEmailSender("apple", "attacker@evil.com, <no_reply@email.apple.com>"),
+    ).toBe(false);
+    expect(
+      isTrustedStoreEmailSender("apple", "<attacker@evil.com>, <no_reply@email.apple.com>"),
+    ).toBe(false);
+    expect(
+      isTrustedStoreEmailSender("apple", "attacker@evil.com <no_reply@email.apple.com>"),
+    ).toBe(false);
+    expect(
+      isTrustedStoreEmailSender(
+        "apple",
+        '"App Store <no_reply@email.apple.com>" <attacker@evil.com>',
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedStoreEmailSender("apple", '"Apple, Inc." <no_reply@email.apple.com>'),
+    ).toBe(true);
+    expect(
+      isTrustedStoreEmailSender("play", "attacker@evil.com, <googleplay-noreply@google.com>"),
+    ).toBe(false);
+
+    // 2. Staging first-time MAC_OS description matching live IOS copy is NOT dropped
+    const t = createTestEnv();
+    const { userId, appId } = await seedApp(t);
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "apple",
+      identifier: "dev.disposabl.orbitweather",
+      status: "connected",
+      externalId: "673999",
+      snapshotJson: JSON.stringify({
+        fetchedAt: Date.now(),
+        apiVersion: "4.6.1",
+        app: { id: "673999", name: "Orbit", bundleId: "dev.disposabl.orbitweather", sku: "O", primaryLocale: "en-US" },
+        appInfos: [],
+        versions: [
+          {
+            id: "v-ios",
+            platform: "IOS",
+            versionString: "1.2.0",
+            state: "READY_FOR_DISTRIBUTION",
+            isEditable: false,
+            isLive: true,
+            localizations: [{ id: "vl-ios", locale: "en-US", description: "Shared cross-platform copy" }],
+          },
+        ],
+        media: [],
+        builds: [],
+        reviewSubmissions: [],
+        monetizationSummary: { inAppPurchaseCount: 0, subscriptionGroupCount: 0, retentionMessageCount: 0, appEventCount: 0, customProductPageCount: 0 },
+      }),
+      source: "apple_api",
+    });
+
+    const macStaged = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "apple",
+      changes: [
+        {
+          resource: "versionLocalization",
+          field: "versionLocalization.description",
+          locale: "en-US",
+          platform: "MAC_OS",
+          op: "set",
+          after: "Shared cross-platform copy",
+        },
+      ],
+    });
+    expect(macStaged.stagedCount).toBe(1);
+
+    // 3. Failed review submission replaces saved edits with retryable review.submit on failed draft
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", macStaged.draftId, {
+        state: {
+          kind: "pushing",
+          revision: macStaged.revision,
+          attemptId: "att-rev-fail",
+          startedAt: Date.now(),
+          deadlineAt: Date.now() + 60_000,
+          submitForReview: true,
+        },
+      });
+    });
+    await t.mutation(internal.publish.internal.recordPushOutcomeInternal, {
+      draftId: macStaged.draftId,
+      attemptId: "att-rev-fail",
+      ok: false,
+      summary: "Saved 1 change, review submission failed",
+      error: "503 Service Unavailable",
+      remainingChangeIndices: [],
+      appendChanges: [
+        {
+          resource: "reviewSubmission",
+          field: "review.submit",
+          platform: "MAC_OS",
+          op: "set",
+          targetId: "rs-123",
+          after: JSON.stringify({ versionId: "v-mac", reviewSubmissionId: "rs-123" }),
+        },
+      ],
+      reviewSubmissionError: "503 Service Unavailable",
+      source: "apple_api",
+    });
+
+    const afterReviewFail = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterReviewFail.drafts.apple?.state.kind).toBe("failed");
+    expect(afterReviewFail.drafts.apple?.changes).toHaveLength(1);
+    expect(afterReviewFail.drafts.apple?.changes[0]?.field).toBe("review.submit");
+    expect(afterReviewFail.drafts.apple?.changes[0]?.targetId).toBe("rs-123");
+  });
 });
 
 export type _UnusedId = Id<"apps">;
