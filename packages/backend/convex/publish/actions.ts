@@ -24,8 +24,8 @@ import {
 import {
   classifyChangePolicy,
   mapAppleReviewSubmissionStateToLifecycle,
-  mapAppleStateToChangeLifecycle,
   mapAppleVersionAndPhasedReleaseToLifecycle,
+  mapKnownAppleVersionStateToLifecycle,
   normalizeStorePlatform,
   type ApplePlatform,
   type PublishSubjectType,
@@ -225,7 +225,8 @@ function mapAppleLifecycleToSubmissionStatus(
   if (!rawState) return null;
   const mapped = isReviewSub
     ? mapAppleReviewSubmissionStateToLifecycle(rawState)
-    : mapAppleStateToChangeLifecycle(rawState);
+    : mapKnownAppleVersionStateToLifecycle(rawState);
+  if (!mapped) return null;
   if (mapped === "live") return "live";
   if (mapped === "approved") return "approved";
   if (mapped === "reviewing") return "reviewing";
@@ -374,6 +375,7 @@ function extractPlayReconcileSubmissions(
     status: SubmissionStatus;
     rawStoreState?: string;
     rolloutPercent?: number;
+    liveUnconfirmed?: boolean;
   }> = [];
 
   const { hasServingReport, productionServingCodes } = getPlayProductionServingVersionCodes(snap);
@@ -382,12 +384,14 @@ function extractPlayReconcileSubmissions(
     const rel = tr.releases[0];
     if (!rel || !rel.status || rel.status === "draft") continue;
     const targetKey = formatPlayTrackTargetKey(tr.track, rel.versionCodes);
+    const confirmedServingInProd =
+      tr.track === "production" &&
+      hasServingReport &&
+      rel.versionCodes.some((vc) => productionServingCodes.has(vc));
     const isFreshlyPushedOrUnservedCompleted =
       rel.status === "completed" &&
       (Boolean(skipLiveTargetKeys?.has(targetKey)) ||
-        (tr.track === "production" &&
-          hasServingReport &&
-          !rel.versionCodes.some((vc) => productionServingCodes.has(vc))));
+        (tr.track === "production" && hasServingReport && !confirmedServingInProd));
     const status: SubmissionStatus =
       rel.status === "completed"
         ? isFreshlyPushedOrUnservedCompleted
@@ -398,6 +402,7 @@ function extractPlayReconcileSubmissions(
           : rel.status === "halted"
             ? "rejected"
             : "submitted";
+    const liveUnconfirmed = status === "live" && !confirmedServingInProd;
     out.push({
       targetKey,
       subjectType: "track_rollout",
@@ -407,6 +412,7 @@ function extractPlayReconcileSubmissions(
       ...(rel.userFraction !== undefined
         ? { rolloutPercent: Math.round(rel.userFraction * 100) }
         : {}),
+      ...(liveUnconfirmed ? { liveUnconfirmed: true } : {}),
     });
   }
   return out;

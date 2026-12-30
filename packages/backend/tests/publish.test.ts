@@ -13,7 +13,11 @@ import {
 } from "../convex/publish/mail";
 import { sealSecret } from "../convex/lib/core";
 import { SCOPES } from "../convex/lib/crypto";
-import { REDACTED_SECRET_VALUE, validateStagedChangesLocal } from "../convex/publish/shared";
+import {
+  classifyAppleWebhookEvent,
+  REDACTED_SECRET_VALUE,
+  validateStagedChangesLocal,
+} from "../convex/publish/shared";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
 process.env.CONNECTIONS_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString("base64");
@@ -1814,6 +1818,141 @@ describe("native publishing backend", () => {
       afterRnLive.submissions.find((s) => s.targetKey === `play:draft:${listDraft.draftId}`)?.state
         .kind,
     ).toBe("submitted");
+
+    // 5. Unconfirmed `liveUnconfirmed: true` Play reconcile (e.g. empty/failed Reporting API)
+    //    must NOT promote a known pending Play release to terminal `live`, while a confirmed
+    //    reconcile (`liveUnconfirmed` omitted/false) DOES promote it to `live`.
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      targetKey: "play:track:production:50",
+      subjectType: "track_rollout",
+      label: "Google Play production (2.0.0 (50))",
+      status: "submitted",
+      title: "Submitted 2.0.0",
+      source: "play_api",
+    });
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "dev.disposabl.orbit",
+      status: "connected",
+      externalId: "dev.disposabl.orbit",
+      snapshotJson: "{}",
+      reconcileSubmissions: [
+        {
+          targetKey: "play:track:production:50",
+          subjectType: "track_rollout",
+          label: "Google Play production (2.0.0 (50))",
+          status: "live",
+          rawStoreState: "completed",
+          liveUnconfirmed: true,
+        },
+      ],
+      expectedExternalId: "dev.disposabl.orbit",
+      source: "play_api",
+    });
+    const afterUnconfirmedSync = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(
+      afterUnconfirmedSync.submissions.find((s) => s.targetKey === "play:track:production:50")
+        ?.state.kind,
+    ).toBe("submitted");
+
+    // Confirmed production serving report promotes cleanly to `live`
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "dev.disposabl.orbit",
+      status: "connected",
+      externalId: "dev.disposabl.orbit",
+      snapshotJson: "{}",
+      reconcileSubmissions: [
+        {
+          targetKey: "play:track:production:50",
+          subjectType: "track_rollout",
+          label: "Google Play production (2.0.0 (50))",
+          status: "live",
+          rawStoreState: "completed",
+        },
+      ],
+      expectedExternalId: "dev.disposabl.orbit",
+      source: "play_api",
+    });
+    const afterConfirmedSync = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(
+      afterConfirmedSync.submissions.find((s) => s.targetKey === "play:track:production:50")?.state
+        .kind,
+    ).toBe("live");
+
+    // 6. Apple webhook classifier routes `BUILD_UPLOAD_STATE_UPDATED` (`COMPLETE`) and beta events
+    //    strictly as read-only audit events without creating phantom `apple:version:<build-upload-id>`
+    //    rows, while real `APP_STORE_VERSION_APP_VERSION_STATE_UPDATED` events update `apple:version:<id>`.
+    const buildUploadEvt = classifyAppleWebhookEvent({
+      eventType: "buildUploadStateUpdated",
+      instanceId: "bu-999",
+      instanceType: "buildUploads",
+      newValue: "COMPLETE",
+    });
+    expect(buildUploadEvt.isBuildUploadEvent).toBe(true);
+    expect(buildUploadEvt.isAppVersionEvent).toBe(false);
+    expect(buildUploadEvt.mappedStatus).toBeUndefined();
+    expect(buildUploadEvt.targetKey).toBeUndefined();
+    expect(buildUploadEvt.title).toBe("Apple build upload: COMPLETE");
+
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "apple",
+      ...(buildUploadEvt.targetKey
+        ? {
+            targetKey: buildUploadEvt.targetKey,
+            subjectType: buildUploadEvt.subjectType,
+            label: buildUploadEvt.label,
+          }
+        : {}),
+      ...(buildUploadEvt.mappedStatus ? { status: buildUploadEvt.mappedStatus } : {}),
+      rawStoreState: "COMPLETE",
+      externalEventId: "apple:evt-bu-1",
+      title: buildUploadEvt.title,
+      source: "apple_webhook",
+    });
+
+    const versionApprovedEvt = classifyAppleWebhookEvent({
+      eventType: "appStoreVersionAppVersionStateUpdated",
+      instanceId: "ver-130",
+      instanceType: "appStoreVersions",
+      newValue: "PENDING_DEVELOPER_RELEASE",
+    });
+    expect(versionApprovedEvt.isAppVersionEvent).toBe(true);
+    expect(versionApprovedEvt.targetKey).toBe("apple:version:ver-130");
+    expect(versionApprovedEvt.mappedStatus).toBe("approved");
+
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "apple",
+      targetKey: versionApprovedEvt.targetKey,
+      subjectType: versionApprovedEvt.subjectType,
+      label: versionApprovedEvt.label,
+      status: versionApprovedEvt.mappedStatus,
+      rawStoreState: "PENDING_DEVELOPER_RELEASE",
+      externalEventId: "apple:evt-ver-1",
+      title: versionApprovedEvt.title,
+      source: "apple_webhook",
+    });
+
+    const afterAppleWebhooks = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(
+      afterAppleWebhooks.submissions.find((s) => s.targetKey === "apple:version:bu-999"),
+    ).toBeUndefined();
+    expect(afterAppleWebhooks.submissions.filter((s) => s.store === "apple")).toHaveLength(1);
+    expect(
+      afterAppleWebhooks.submissions.find((s) => s.targetKey === "apple:version:ver-130")?.state
+        .kind,
+    ).toBe("approved");
+    expect(
+      afterAppleWebhooks.events.some(
+        (e) => e.store === "apple" && e.title === "Apple build upload: COMPLETE",
+      ),
+    ).toBe(true);
   });
 });
 

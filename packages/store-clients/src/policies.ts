@@ -1247,6 +1247,12 @@ export function computeContextualBackoffMs(params: {
 export const AUTO_APPROVE_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
 export const STORE_SUBMISSION_HOURLY_LIMIT = 15;
 
+export function mapKnownAppleVersionStateToLifecycle(
+  appleState: string | undefined,
+): ChangeLifecycleKind | null {
+  return getAppleStateRule(appleState)?.lifecycle ?? null;
+}
+
 export function mapAppleStateToChangeLifecycle(appleState: string | undefined): ChangeLifecycleKind {
   return getAppleStateRule(appleState)?.lifecycle ?? "waiting_for_review";
 }

@@ -16,6 +16,7 @@ import {
   isPlayReleaseStatus,
   mapAppleReviewSubmissionStateToLifecycle,
   mapAppleStateToChangeLifecycle,
+  mapKnownAppleVersionStateToLifecycle,
   mapPlayReleaseStatusToLifecycle,
   validateFieldValue,
 } from "./policies";
@@ -58,6 +59,9 @@ describe("store policies", () => {
     expect(mapAppleStateToChangeLifecycle("READY_FOR_SALE")).toBe("live");
     expect(mapAppleStateToChangeLifecycle("PROCESSING_FOR_DISTRIBUTION")).toBe("approved");
     expect(mapAppleStateToChangeLifecycle("PROCESSING_FOR_APP_STORE")).toBe("approved");
+    expect(mapKnownAppleVersionStateToLifecycle("IN_REVIEW")).toBe("reviewing");
+    expect(mapKnownAppleVersionStateToLifecycle("COMPLETE")).toBeNull();
+    expect(mapKnownAppleVersionStateToLifecycle("PROCESSING")).toBeNull();
     expect(mapAppleReviewSubmissionStateToLifecycle("UNRESOLVED_ISSUES")).toBe("rejected");
     expect(mapAppleReviewSubmissionStateToLifecycle("COMPLETE")).toBe("approved");
     expect(mapPlayReleaseStatusToLifecycle("completed")).toBe("live");

@@ -3,6 +3,7 @@ import type { PlayFullSnapshot } from "@disposabl/store-clients/play";
 import {
   classifyChangePolicy,
   getFieldSpec,
+  mapKnownAppleVersionStateToLifecycle,
   normalizeStorePlatform,
   validateFieldValue,
   type StoreKind,
@@ -24,6 +25,85 @@ import {
 function publicOrigin(): string {
   const raw = env.DISPOSABL_SITE_URL?.trim() || env.CONVEX_SITE_URL;
   return raw.replace(/\/+$/, "");
+}
+
+export interface ClassifiedAppleWebhookEvent {
+  isAppVersionEvent: boolean;
+  isBuildUploadEvent: boolean;
+  isBetaEvent: boolean;
+  targetKey?: string;
+  subjectType?: "app_version";
+  label?: string;
+  mappedStatus?: "submitted" | "reviewing" | "approved" | "live" | "rejected";
+  deferLivePoll: boolean;
+  title: string;
+}
+
+export function classifyAppleWebhookEvent(params: {
+  eventType?: string;
+  instanceId?: string;
+  instanceType?: string;
+  newValue?: string;
+}): ClassifiedAppleWebhookEvent {
+  const eventType = params.eventType ?? "";
+  const instanceId = params.instanceId;
+  const instanceType = params.instanceType ?? "";
+  const newValue = params.newValue;
+  const normalizedEventType = eventType.toLowerCase();
+  const normalizedInstanceType = instanceType.toLowerCase();
+
+  const isAppVersionEvent =
+    normalizedEventType === "appstoreversionappversionstateupdated" ||
+    normalizedEventType === "app_store_version_app_version_state_updated" ||
+    normalizedInstanceType === "appstoreversions";
+  const isBuildUploadEvent =
+    !isAppVersionEvent &&
+    (normalizedEventType.includes("buildupload") ||
+      normalizedEventType.includes("build_upload") ||
+      normalizedInstanceType === "builduploads");
+  const isBetaEvent =
+    !isAppVersionEvent &&
+    !isBuildUploadEvent &&
+    (normalizedEventType.includes("beta") || normalizedInstanceType.includes("beta"));
+
+  let mappedStatus: "submitted" | "reviewing" | "approved" | "live" | "rejected" | undefined;
+  if (isAppVersionEvent && newValue) {
+    const lc = mapKnownAppleVersionStateToLifecycle(newValue);
+    if (lc === "live") mappedStatus = "live";
+    else if (lc === "approved") mappedStatus = "approved";
+    else if (lc === "reviewing") mappedStatus = "reviewing";
+    else if (lc === "rejected") mappedStatus = "rejected";
+    else if (lc === "waiting_for_review") mappedStatus = "submitted";
+  }
+
+  const deferLivePoll = isAppVersionEvent && mappedStatus === "live" && Boolean(instanceId);
+  const title = isBuildUploadEvent
+    ? newValue
+      ? `Apple build upload: ${newValue}`
+      : `Apple build upload event (${eventType || "update"})`
+    : isBetaEvent
+      ? newValue
+        ? `Apple TestFlight: ${newValue}`
+        : `Apple TestFlight event (${eventType || "update"})`
+      : newValue
+        ? `Apple webhook: ${newValue}`
+        : `Apple webhook event (${eventType || "update"})`;
+
+  return {
+    isAppVersionEvent,
+    isBuildUploadEvent,
+    isBetaEvent,
+    ...(isAppVersionEvent && instanceId
+      ? {
+          targetKey: `apple:version:${instanceId}`,
+          subjectType: "app_version" as const,
+          label: `App Store version ${instanceId}`,
+        }
+      : {}),
+    ...(mappedStatus ? { mappedStatus } : {}),
+    deferLivePoll,
+    title,
+  };
 }
 
 export function previewUrlsForApp(appId: string) {

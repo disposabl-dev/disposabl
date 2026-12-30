@@ -1,5 +1,4 @@
 import { verifyAppleWebhookSignature } from "@disposabl/store-clients/crypto";
-import { mapAppleStateToChangeLifecycle } from "@disposabl/store-clients/policies";
 import { internal } from "../_generated/api";
 import { env, httpAction } from "../_generated/server";
 import { SCOPES, unsealOrThrow } from "../lib/crypto";
@@ -12,19 +11,7 @@ import {
   verifyResendWebhookSignature,
   type EmailHeaderMap,
 } from "./mail";
-
-function mapAppleWebhookState(
-  rawState: string | undefined,
-): "submitted" | "reviewing" | "approved" | "live" | "rejected" | undefined {
-  if (!rawState) return undefined;
-  const lc = mapAppleStateToChangeLifecycle(rawState);
-  if (lc === "live") return "live";
-  if (lc === "approved") return "approved";
-  if (lc === "reviewing") return "reviewing";
-  if (lc === "rejected") return "rejected";
-  if (lc === "waiting_for_review") return "submitted";
-  return undefined;
-}
+import { classifyAppleWebhookEvent } from "./shared";
 
 /**
  * POST /webhooks/apple
@@ -103,35 +90,37 @@ export const appleWebhook = httpAction(async (ctx, request) => {
   const instanceId = payload.data?.relationships?.instance?.data?.id;
   const instanceType = payload.data?.relationships?.instance?.data?.type ?? "";
   const newValue = payload.data?.attributes?.newValue;
-  const mappedStatus = mapAppleWebhookState(newValue);
-  const isBetaEvent =
-    eventType.toLowerCase().includes("beta") || instanceType.toLowerCase().includes("beta");
-  const deferLivePoll = !isBetaEvent && mappedStatus === "live" && Boolean(instanceId);
   const externalEventId = payload.data?.id ? `apple:${payload.data.id}` : undefined;
+
+  // Only genuine App Store version state-change events should mutate `apple:version:<id>`
+  // submission rows. Build-upload (`BUILD_UPLOAD_STATE_UPDATED`, e.g. `COMPLETE`), TestFlight
+  // beta events, and unknown event types are recorded as read-only audit events so they never
+  // create phantom version rows that poll `/v1/appStoreVersions/<build-upload-id>` or confuse
+  // inbound review-email matching.
+  const classified = classifyAppleWebhookEvent({
+    eventType,
+    instanceId,
+    instanceType,
+    newValue,
+  });
 
   await ctx.runMutation(internal.publish.internal.recordSubmissionUpdateInternal, {
     appId: matched.app._id,
     store: "apple",
-    ...(instanceId
+    ...(classified.targetKey
       ? {
-          targetKey: isBetaEvent
-            ? `apple:beta:${instanceId}`
-            : `apple:version:${instanceId}`,
+          targetKey: classified.targetKey,
+          subjectType: classified.subjectType,
+          label: classified.label,
         }
       : {}),
-    subjectType: isBetaEvent ? "beta_build" : "app_version",
-    label: instanceId
-      ? isBetaEvent
-        ? `TestFlight build ${instanceId}`
-        : `App Store version ${instanceId}`
-      : "App Store release",
-    ...(!deferLivePoll && mappedStatus ? { status: mappedStatus } : {}),
-    ...(deferLivePoll ? { deferLivePoll: true } : {}),
+    ...(!classified.deferLivePoll && classified.mappedStatus
+      ? { status: classified.mappedStatus }
+      : {}),
+    ...(classified.deferLivePoll ? { deferLivePoll: true } : {}),
     ...(newValue ? { rawStoreState: newValue } : {}),
     ...(externalEventId ? { externalEventId } : {}),
-    title: newValue
-      ? `Apple webhook: ${newValue}`
-      : `Apple webhook event (${eventType || "update"})`,
+    title: classified.title,
     body: rawBody.slice(0, 4_000),
     source: "apple_webhook",
   });

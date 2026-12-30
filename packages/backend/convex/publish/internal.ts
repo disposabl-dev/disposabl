@@ -686,6 +686,7 @@ export const upsertStoreStateInternal = internalMutation({
           rawStoreState: v.optional(v.string()),
           rolloutPercent: v.optional(v.number()),
           reason: v.optional(v.string()),
+          liveUnconfirmed: v.optional(v.boolean()),
         }),
       ),
     ),
@@ -814,6 +815,19 @@ export const upsertStoreStateInternal = internalMutation({
     }
 
     for (const sub of args.reconcileSubmissions ?? []) {
+      if (sub.status === "live" && sub.liveUnconfirmed) {
+        const existingSub = await ctx.db
+          .query("publishSubmissions")
+          .withIndex("by_app_store_target", (q) =>
+            q.eq("appId", args.appId).eq("store", args.store).eq("targetKey", sub.targetKey),
+          )
+          .unique();
+        if (existingSub && existingSub.state.kind !== "live") {
+          // Never promote a known pending submission to terminal `live` when Google Play
+          // Developer Reporting did not confirm it as serving (e.g. empty or failed report).
+          continue;
+        }
+      }
       await upsertSubmissionStatus(ctx, {
         appId: args.appId,
         store: args.store,
