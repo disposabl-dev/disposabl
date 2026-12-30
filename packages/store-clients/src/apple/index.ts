@@ -1302,31 +1302,46 @@ export async function applyAppleChanges(
   // Execute Category updates on AppInfo
   if (targetAppInfo && categoryItems.length > 0) {
     const rels: Record<string, { data: { type: "appCategories"; id: string } | null }> = {};
+    const validCategoryItems: AppleChangePlanItem[] = [];
     for (const item of categoryItems) {
-      const key = item.fieldKey === "appInfo.primaryCategory" ? "primaryCategory" : "secondaryCategory";
-      rels[key] = {
-        data: item.afterValue ? { type: "appCategories", id: item.afterValue } : null,
-      };
+      if (item.fieldKey === "appInfo.primaryCategory") {
+        rels.primaryCategory = {
+          data: item.afterValue ? { type: "appCategories", id: item.afterValue } : null,
+        };
+        validCategoryItems.push(item);
+      } else if (item.fieldKey === "appInfo.secondaryCategory") {
+        rels.secondaryCategory = {
+          data: item.afterValue ? { type: "appCategories", id: item.afterValue } : null,
+        };
+        validCategoryItems.push(item);
+      } else {
+        failedItems.push({
+          changeItemId: item.changeItemId,
+          error: `Unsupported Apple appInfo category field "${item.fieldKey}".`,
+        });
+      }
     }
-    try {
-      assertAppleOk(
-        await client.PATCH("/v1/appInfos/{id}", {
-          params: { path: { id: targetAppInfo.id } },
-          body: {
-            data: {
-              type: "appInfos",
-              id: targetAppInfo.id,
-              relationships: rels as AppleSchemas["AppInfoUpdateRequest"]["data"]["relationships"],
+    if (validCategoryItems.length > 0) {
+      try {
+        assertAppleOk(
+          await client.PATCH("/v1/appInfos/{id}", {
+            params: { path: { id: targetAppInfo.id } },
+            body: {
+              data: {
+                type: "appInfos",
+                id: targetAppInfo.id,
+                relationships: rels as AppleSchemas["AppInfoUpdateRequest"]["data"]["relationships"],
+              },
             },
-          },
-        }),
-        getLastRateLimit,
-      );
-      appliedIds.push(...categoryItems.map((i) => i.changeItemId));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      for (const item of categoryItems)
-        failedItems.push({ changeItemId: item.changeItemId, error: msg });
+          }),
+          getLastRateLimit,
+        );
+        appliedIds.push(...validCategoryItems.map((i) => i.changeItemId));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        for (const item of validCategoryItems)
+          failedItems.push({ changeItemId: item.changeItemId, error: msg });
+      }
     }
   }
 
@@ -1624,7 +1639,13 @@ export async function applyAppleChanges(
         continue;
       }
 
-      if ((item.mediaOp === "upload" || item.mediaOp === "replace") && item.mediaBytes) {
+      if (item.mediaOp === "upload" || item.mediaOp === "replace") {
+        if (!item.mediaBytes || item.mediaBytes.byteLength === 0) {
+          throw new AppleApiError(
+            `Media bytes missing for ${item.mediaOp} (${item.mediaFileName ?? item.displayType ?? item.fieldKey}). Re-upload media and stage again.`,
+            { status: 400, code: "MISSING_MEDIA_BYTES" },
+          );
+        }
         if (item.mediaOp === "replace" && item.externalMediaId) {
           await assertMediaOwnedByVersion(item.externalMediaId, isPreview);
         }
@@ -1856,17 +1877,39 @@ export async function applyAppleChanges(
   let reviewSubmissionError: string | undefined;
   const shouldSubmitReview = params.submitForReview || reviewSubmitItems.length > 0;
   let existingSubmissionId: string | undefined;
+  let savedVersionId: string | undefined;
   for (const item of reviewSubmitItems) {
     if (item.afterValue) {
       try {
-        const parsed = JSON.parse(item.afterValue) as { reviewSubmissionId?: string };
-        if (parsed.reviewSubmissionId) {
+        const parsed = JSON.parse(item.afterValue) as {
+          reviewSubmissionId?: string;
+          versionId?: string;
+        };
+        if (parsed.reviewSubmissionId && !existingSubmissionId) {
           existingSubmissionId = parsed.reviewSubmissionId;
-          break;
+        }
+        if (parsed.versionId && !savedVersionId) {
+          savedVersionId = parsed.versionId;
         }
       } catch {
         // ignore non-JSON afterValue
       }
+    }
+  }
+
+  // Ensure every non-review plan item has an explicit outcome before attempting App Review submission
+  const accounted = new Set<string>([
+    ...appliedIds,
+    ...waitingForReleaseIds,
+    ...failedItems.map((f) => f.changeItemId),
+    ...reviewSubmitItems.map((r) => r.changeItemId),
+  ]);
+  for (const item of params.items) {
+    if (!accounted.has(item.changeItemId)) {
+      failedItems.push({
+        changeItemId: item.changeItemId,
+        error: `Unsupported or unhandled Apple change "${item.fieldKey}" (op=${item.mediaOp ?? "set"}).`,
+      });
     }
   }
 
@@ -1898,17 +1941,23 @@ export async function applyAppleChanges(
             );
           }
           const subState = subCheck.data.attributes?.state;
+          const attachedVerId = subCheck.data.relationships?.appStoreVersionForReview?.data?.id;
+          const matchesActiveVersion =
+            !activeVersionId ||
+            attachedVerId === activeVersionId ||
+            (Boolean(savedVersionId) && savedVersionId === activeVersionId);
           if (
-            subState === "WAITING_FOR_REVIEW" ||
-            subState === "IN_REVIEW" ||
-            subState === "COMPLETING" ||
-            subState === "COMPLETE"
+            !activeVersionIsEditable &&
+            matchesActiveVersion &&
+            (subState === "WAITING_FOR_REVIEW" ||
+              subState === "IN_REVIEW" ||
+              subState === "COMPLETING" ||
+              subState === "COMPLETE")
           ) {
             reviewSubmissionId = existingSubmissionId;
             alreadySubmitted = true;
           } else if (subState === "READY_FOR_REVIEW" || subState === "UNRESOLVED_ISSUES") {
             reviewSubmissionId = existingSubmissionId;
-            const attachedVerId = subCheck.data.relationships?.appStoreVersionForReview?.data?.id;
             if (activeVersionId && attachedVerId === activeVersionId) {
               alreadyAttached = true;
             } else if (activeVersionId) {
@@ -2026,12 +2075,14 @@ export async function pollAppleStatus(
   },
 ): Promise<{
   versionState?: AppleVersionState | string;
+  phasedReleaseState?: string;
   reviewSubmissionState?: AppleReviewSubmissionState | string;
   liveFieldsMatched: boolean;
   rateLimit?: AppleRateLimitInfo;
 }> {
   const { client, getLastRateLimit } = createAppleClient(credentials);
   let versionState: AppleVersionState | string | undefined;
+  let phasedReleaseState: string | undefined;
   let reviewSubmissionState: AppleReviewSubmissionState | string | undefined;
   let liveFieldsMatched = false;
 
@@ -2040,12 +2091,17 @@ export async function pollAppleStatus(
       await client.GET("/v1/appStoreVersions/{id}", {
         params: {
           path: { id: params.versionId },
-          query: { include: ["appStoreVersionLocalizations"] },
+          query: { include: ["appStoreVersionLocalizations", "appStoreVersionPhasedRelease"] },
         },
       }),
       getLastRateLimit,
     );
     versionState = readAppleVersionState(vData.data.attributes);
+    const pr = (vData.included ?? []).find(
+      (inc): inc is AppleSchemas["AppStoreVersionPhasedRelease"] =>
+        inc.type === "appStoreVersionPhasedReleases",
+    );
+    phasedReleaseState = pr?.attributes?.phasedReleaseState;
     if (params.expectedVersionLocFields && params.expectedVersionLocFields.length > 0) {
       const locs = (vData.included ?? []).filter(
         (inc): inc is AppleSchemas["AppStoreVersionLocalization"] =>
@@ -2070,18 +2126,37 @@ export async function pollAppleStatus(
       getLastRateLimit,
     );
     reviewSubmissionState = sData.data.attributes?.state;
-    if (!versionState) {
-      const reviewedVer = (sData.included ?? []).find(
-        (inc): inc is AppleSchemas["AppStoreVersion"] => inc.type === "appStoreVersions",
+    const reviewedVer = (sData.included ?? []).find(
+      (inc): inc is AppleSchemas["AppStoreVersion"] => inc.type === "appStoreVersions",
+    );
+    if (!versionState && reviewedVer) {
+      versionState = readAppleVersionState(reviewedVer.attributes);
+    }
+    if (
+      !phasedReleaseState &&
+      reviewedVer?.id &&
+      (versionState === "READY_FOR_DISTRIBUTION" || versionState === "READY_FOR_SALE")
+    ) {
+      const prVer = assertAppleOk(
+        await client.GET("/v1/appStoreVersions/{id}", {
+          params: {
+            path: { id: reviewedVer.id },
+            query: { include: ["appStoreVersionPhasedRelease"] },
+          },
+        }),
+        getLastRateLimit,
       );
-      if (reviewedVer) {
-        versionState = readAppleVersionState(reviewedVer.attributes);
-      }
+      const pr = (prVer.included ?? []).find(
+        (inc): inc is AppleSchemas["AppStoreVersionPhasedRelease"] =>
+          inc.type === "appStoreVersionPhasedReleases",
+      );
+      phasedReleaseState = pr?.attributes?.phasedReleaseState;
     }
   }
 
   return {
     versionState,
+    phasedReleaseState,
     reviewSubmissionState,
     liveFieldsMatched,
     rateLimit: getLastRateLimit(),

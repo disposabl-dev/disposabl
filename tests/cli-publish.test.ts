@@ -176,4 +176,38 @@ describe("disposabl publish CLI", () => {
     expect(stageCall.changes[0]?.mediaStorageId).toBe("kg2_verified_123");
     expect(stageCall.changes[0]?.mediaUploadToken).toBe("sealed_token_abc");
   });
+
+  test("sets nonzero process.exitCode when dry-run, submit --dry-run, connect, sync, or check returns ok:false", async () => {
+    const failingApi = async (path: string) => {
+      if (path === "apps/list") {
+        return [{ app: { appId: "app_123", slug: "orbit-weather", name: "Orbit Weather" } }];
+      }
+      return { ok: false, issues: [{ severity: "error", message: "Validation failed" }] };
+    };
+
+    const cases = [
+      ["dry-run", "--app", "orbit-weather", "--store", "apple"],
+      ["submit", "--app", "orbit-weather", "--store", "apple", "--dry-run"],
+      ["connect", "--app", "orbit-weather", "--store", "play"],
+      ["sync", "--app", "orbit-weather", "--store", "apple"],
+      ["check", "--submission", "sub_123"],
+    ];
+
+    const prevExit = process.exitCode;
+    try {
+      for (const tail of cases) {
+        process.exitCode = 0;
+        await runPublishCommand({
+          bin: "disposabl",
+          tail,
+          showHelp: false,
+          callApi: failingApi,
+          output: () => {},
+        });
+        expect(process.exitCode).toBe(1);
+      }
+    } finally {
+      process.exitCode = prevExit;
+    }
+  });
 });

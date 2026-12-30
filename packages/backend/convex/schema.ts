@@ -311,6 +311,13 @@ export default defineSchema({
     appId: v.id("apps"),
     store: publishStoreKind,
     state: publishStoreState,
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- ephemeral Play edit serialization lease optional in all store states
+    playEditLock: v.optional(
+      v.object({
+        holder: v.string(),
+        expiresAt: v.number(),
+      }),
+    ),
     updatedAt: v.number(),
   }).index("by_app_store", ["appId", "store"]),
 
@@ -341,6 +348,7 @@ export default defineSchema({
     store: publishStoreKind,
     draftId: v.optional(v.id("publishDrafts")),
     submissionId: v.optional(v.id("publishSubmissions")),
+    externalEventId: v.optional(v.string()),
     kind: publishEventKind,
     status: v.optional(v.string()),
     title: v.string(),
@@ -350,5 +358,6 @@ export default defineSchema({
   })
     .index("by_app_time", ["appId", "createdAt"])
     .index("by_app_store_time", ["appId", "store", "createdAt"])
-    .index("by_submission_time", ["submissionId", "createdAt"]),
+    .index("by_submission_time", ["submissionId", "createdAt"])
+    .index("by_app_externalEventId", ["appId", "externalEventId"]),
 });

@@ -3,6 +3,7 @@ import type { PlayFullSnapshot } from "@disposabl/store-clients/play";
 import {
   classifyChangePolicy,
   getFieldSpec,
+  normalizeStorePlatform,
   validateFieldValue,
   type StoreKind,
 } from "@disposabl/store-clients/policies";
@@ -123,6 +124,7 @@ export function extractLiveFieldValue(params: {
         return toScalarString((version as unknown as Record<string, unknown> | undefined)?.[attr]);
       }
       if (params.field.startsWith("reviewDetail.")) {
+        if (isSecretPublishField(params.field)) return undefined;
         const attr = params.field.slice("reviewDetail.".length);
         return toScalarString(
           (version?.reviewDetail as Record<string, unknown> | undefined)?.[attr],
@@ -160,7 +162,26 @@ export function extractLiveFieldValue(params: {
   }
 }
 
+export const SECRET_PUBLISH_FIELDS = new Set<string>(["reviewDetail.demoAccountPassword"]);
+export const REDACTED_SECRET_VALUE = "[redacted]";
+
+export function isSecretPublishField(field: string): boolean {
+  return SECRET_PUBLISH_FIELDS.has(field.trim());
+}
+
+export function redactChangeForClient(
+  change: Infer<typeof publishChangeOp>,
+): Infer<typeof publishChangeOp> {
+  if (!isSecretPublishField(change.field)) return change;
+  return {
+    ...change,
+    ...(change.before !== undefined ? { before: REDACTED_SECRET_VALUE } : {}),
+    ...(change.after !== undefined ? { after: REDACTED_SECRET_VALUE } : {}),
+  };
+}
+
 export function inferResourceForField(field: string): string {
+  if (field === "review.submit") return "reviewSubmission";
   const dot = field.indexOf(".");
   return dot > 0 ? field.slice(0, dot) : "listing";
 }
@@ -426,15 +447,28 @@ export function validateStagedChangesLocal(params: {
       playManagedPublishing: params.playManagedPublishing,
     });
 
+    if (c.platform && !normalizeStorePlatform(params.store, c.platform)) {
+      issues.push({
+        severity: "error",
+        fieldKey: c.field,
+        locale: c.locale,
+        message: `Invalid ${params.store} platform "${c.platform}".`,
+      });
+    }
+
     if (c.op === "set") {
-      issues.push(
-        ...validateFieldValue({
-          store: params.store,
-          fieldKey: c.field,
-          value: c.after,
-          locale: c.locale,
-        }),
-      );
+      // Secret fields are stored sealed at rest; validate plaintext before sealing on `stage`
+      // and avoid running length/format validators on ciphertext or leaking values in dry-run diff.
+      if (!isSecretPublishField(c.field)) {
+        issues.push(
+          ...validateFieldValue({
+            store: params.store,
+            fieldKey: c.field,
+            value: c.after,
+            locale: c.locale,
+          }),
+        );
+      }
     } else if (c.op === "reorder") {
       issues.push({
         severity: "error",
@@ -459,6 +493,7 @@ export function validateStagedChangesLocal(params: {
       });
     }
 
+    const secret = isSecretPublishField(c.field);
     diff.push({
       field: c.field,
       label: spec?.label ?? c.field,
@@ -466,8 +501,8 @@ export function validateStagedChangesLocal(params: {
       op: c.op,
       policy,
       policyReason,
-      ...(c.before !== undefined ? { before: c.before } : {}),
-      ...(c.after !== undefined ? { after: c.after } : {}),
+      ...(c.before !== undefined ? { before: secret ? REDACTED_SECRET_VALUE : c.before } : {}),
+      ...(c.after !== undefined ? { after: secret ? REDACTED_SECRET_VALUE : c.after } : {}),
       ...(c.mediaFileName ? { mediaFileName: c.mediaFileName } : {}),
     });
   }

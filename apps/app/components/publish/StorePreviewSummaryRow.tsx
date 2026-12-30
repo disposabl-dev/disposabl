@@ -7,6 +7,7 @@ import type { PublishOverview } from '../../../../packages/backend/convex/publis
 import type { AppItem } from '../../lib/types'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useIsLiveApp } from '../shared/SettingRow'
+import { buildStorePreviewModel } from './storePreviewModel'
 
 function StoreButton({
   store,
@@ -56,11 +57,10 @@ function summarizeStore(overview: PublishOverview | null | undefined, store: 'ap
       subline: 'View store listing preview',
     }
   }
-  const row = store === 'apple' ? overview.stores.apple : overview.stores.play
-  const draft = store === 'apple' ? overview.drafts.apple : overview.drafts.play
-  const pending = draft?.changes.length ?? 0
+  const model = buildStorePreviewModel(overview, store)
+  const pending = model.pendingFieldCount
   const activeSub = overview.submissions.find((s) => s.store === store && s.state.kind !== 'live')
-  if (row?.state.kind === 'connected') {
+  if (model.isLive) {
     if (pending > 0) {
       return {
         label: `${pending} pending`,
@@ -78,14 +78,28 @@ function summarizeStore(overview: PublishOverview | null | undefined, store: 'ap
     return {
       label: 'Live',
       variant: 'success' as const,
-      subline: row.state.identifier,
+      subline: model.identifier,
     }
   }
-  if (pending > 0) {
+  if (activeSub) {
+    return {
+      label: activeSub.state.kind.replaceAll('_', ' '),
+      variant: 'warning' as const,
+      subline: activeSub.label,
+    }
+  }
+  if (model.stagedCount > 0) {
     return {
       label: 'Draft',
       variant: 'warning' as const,
-      subline: `${pending} staged field${pending === 1 ? '' : 's'} · Needs submission`,
+      subline: `${model.stagedCount} staged field${model.stagedCount === 1 ? '' : 's'} · Needs submission`,
+    }
+  }
+  if (model.isConnected) {
+    return {
+      label: 'Connected',
+      variant: 'secondary' as const,
+      subline: `${model.identifier} · Not live yet`,
     }
   }
   return {

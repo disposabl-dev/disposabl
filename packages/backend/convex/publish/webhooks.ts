@@ -7,9 +7,10 @@ import {
   extractNotificationToken,
   extractTextBody,
   fetchResendReceivedEmail,
-  isTrustedStoreEmailSender,
+  hasAuthenticatedStoreSender,
   parseStoreNotificationEmail,
   verifyResendWebhookSignature,
+  type EmailHeaderMap,
 } from "./mail";
 
 function mapAppleWebhookState(
@@ -105,6 +106,8 @@ export const appleWebhook = httpAction(async (ctx, request) => {
   const mappedStatus = mapAppleWebhookState(newValue);
   const isBetaEvent =
     eventType.toLowerCase().includes("beta") || instanceType.toLowerCase().includes("beta");
+  const deferLivePoll = !isBetaEvent && mappedStatus === "live" && Boolean(instanceId);
+  const externalEventId = payload.data?.id ? `apple:${payload.data.id}` : undefined;
 
   await ctx.runMutation(internal.publish.internal.recordSubmissionUpdateInternal, {
     appId: matched.app._id,
@@ -122,8 +125,10 @@ export const appleWebhook = httpAction(async (ctx, request) => {
         ? `TestFlight build ${instanceId}`
         : `App Store version ${instanceId}`
       : "App Store release",
-    ...(mappedStatus ? { status: mappedStatus } : {}),
+    ...(!deferLivePoll && mappedStatus ? { status: mappedStatus } : {}),
+    ...(deferLivePoll ? { deferLivePoll: true } : {}),
     ...(newValue ? { rawStoreState: newValue } : {}),
+    ...(externalEventId ? { externalEventId } : {}),
     title: newValue
       ? `Apple webhook: ${newValue}`
       : `Apple webhook event (${eventType || "update"})`,
@@ -168,6 +173,7 @@ export const publishMailWebhook = httpAction(async (ctx, request) => {
       subject?: string;
       text?: string | null;
       html?: string | null;
+      headers?: EmailHeaderMap;
     };
   };
   try {
@@ -189,10 +195,11 @@ export const publishMailWebhook = httpAction(async (ctx, request) => {
   let subject = data.subject ?? "";
   let text = data.text ?? null;
   let html = data.html ?? null;
+  let headers: EmailHeaderMap | undefined = data.headers;
 
-  // Resend `email.received` webhooks omit body; fetch full received email if RESEND_API_KEY is present.
-  // Return 503 on transient fetch failure so Svix/Resend retries instead of losing the email body.
-  if (!text && !html && data.email_id && env.RESEND_API_KEY?.trim()) {
+  // Resend `email.received` webhooks omit body and Authentication-Results headers;
+  // fetch the full received email whenever either is absent, returning 503 on transient failure so Svix retries.
+  if ((!headers || (!text && !html)) && data.email_id && env.RESEND_API_KEY?.trim()) {
     const full = await fetchResendReceivedEmail(env.RESEND_API_KEY.trim(), data.email_id);
     if (!full) {
       return new Response("Failed to fetch received email body; retry requested", {
@@ -204,6 +211,7 @@ export const publishMailWebhook = httpAction(async (ctx, request) => {
     subject = full.subject ?? subject;
     text = full.text ?? text;
     html = full.html ?? html;
+    headers = full.headers ?? headers;
   }
 
   const token = extractNotificationToken(toList);
@@ -230,9 +238,15 @@ export const publishMailWebhook = httpAction(async (ctx, request) => {
   });
   // Always route strictly to the store owning the unique per-app emailToken.
   const store = matched.store;
-  // Only allow verified Apple/Google sender domains to mutate tracked submission state.
-  // Emails from other senders (e.g. manual forwards or external addresses) are stored as read-only notes.
-  const trustedSender = isTrustedStoreEmailSender(store, from);
+  // Require BOTH RFC 5322 Apple/Google sender domain AND cryptographic DMARC/DKIM pass in Authentication-Results
+  // before mutating tracked submission state. Unauthenticated mail is stored strictly as a read-only note.
+  const trustedSender = hasAuthenticatedStoreSender(store, from, headers);
+  const svixId = request.headers.get("svix-id")?.trim();
+  const externalEventId = data.email_id
+    ? `resend:${data.email_id}`
+    : svixId
+      ? `svix:${svixId}`
+      : undefined;
 
   await ctx.runMutation(internal.publish.internal.recordSubmissionUpdateInternal, {
     appId: matched.app._id,
@@ -241,6 +255,9 @@ export const publishMailWebhook = httpAction(async (ctx, request) => {
     ...(trustedSender && parsed.matchedStatus === "rejected" && parsed.comment
       ? { reason: parsed.comment }
       : {}),
+    ...(parsed.versionHint ? { versionHint: parsed.versionHint } : {}),
+    ...(parsed.packageHint ? { packageHint: parsed.packageHint } : {}),
+    ...(externalEventId ? { externalEventId } : {}),
     title: trustedSender ? parsed.title : `[Unverified sender] ${subject || parsed.title}`,
     ...(parsed.comment
       ? {

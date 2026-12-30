@@ -215,6 +215,7 @@ export const publishDraftMachine = defineMachine(
         EDIT: {},
         RECORD_DRY_RUN: { dryRun: publishDryRunSummary },
         SUBMIT: {
+          targetExternalId: v.string(),
           submitForReview: v.boolean(),
           createNewVersionString: v.optional(v.string()),
           attachBuildId: v.optional(v.string()),
@@ -226,6 +227,7 @@ export const publishDraftMachine = defineMachine(
         },
         FAILED: { error: v.string() },
         RETRY: {
+          targetExternalId: v.string(),
           submitForReview: v.boolean(),
           createNewVersionString: v.optional(v.string()),
           attachBuildId: v.optional(v.string()),
@@ -340,6 +342,7 @@ export const publishDraftMachine = defineMachine(
           kind: "pushing",
           revision: state.revision,
           attemptId: crypto.randomUUID(),
+          targetExternalId: event.targetExternalId,
           startedAt: now,
           deadlineAt: now + PUSH_TIMEOUT_MS,
           submitForReview: event.submitForReview,

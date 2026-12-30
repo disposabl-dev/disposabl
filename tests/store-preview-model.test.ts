@@ -528,5 +528,72 @@ describe("storePreviewModel", () => {
     expect(macModel.description.liveValue).toBe("Editable macOS copy");
     expect(macModel.description.value).toBe("Staged macOS description");
     expect(macModel.media.map((m) => m.id)).toEqual(["m-mac"]);
+
+    // Unreleased MAC_OS tab must stay isLive=false even when IOS has a live submission and no macOS version exists
+    const iosOnlyLiveOverview = baseOverview({
+      stores: {
+        apple: {
+          _id: "ps_1" as never,
+          store: "apple",
+          state: {
+            kind: "connected",
+            identifier: "dev.disposabl.orbit",
+            externalId: "673999",
+            snapshotJson: JSON.stringify({
+              fetchedAt: Date.now(),
+              apiVersion: "4.6.1",
+              app: { id: "673999", name: "Orbit", bundleId: "dev.disposabl.orbit", sku: "O", primaryLocale: "en-US" },
+              appInfos: [],
+              versions: [
+                { id: "v-ios-live", platform: "IOS", versionString: "1.0.0", state: "READY_FOR_DISTRIBUTION", isEditable: false, isLive: true, localizations: [] },
+              ],
+              media: [],
+              builds: [],
+              reviewSubmissions: [],
+              monetizationSummary: { inAppPurchaseCount: 0, subscriptionGroupCount: 0, retentionMessageCount: 0, appEventCount: 0, customProductPageCount: 0 },
+            }),
+            syncedAt: Date.now(),
+          },
+          updatedAt: Date.now(),
+        },
+        play: {
+          _id: "ps_2" as never,
+          store: "play",
+          state: {
+            kind: "connected",
+            identifier: "dev.disposabl.orbit",
+            externalId: "dev.disposabl.orbit",
+            snapshotJson: JSON.stringify({
+              fetchedAt: Date.now(),
+              packageName: "dev.disposabl.orbit",
+              details: { defaultLanguage: "en-US" },
+              listings: [],
+              media: [],
+              tracks: [{ track: "internal", releases: [{ status: "completed", versionCodes: ["1"], releaseNotes: [] }] }],
+              bundles: [],
+              monetizationSummary: { subscriptionCount: 0, inAppProductCount: 0 },
+              servingReleases: [{ track: "Internal testing", versionCodes: ["1"] }],
+            }),
+            syncedAt: Date.now(),
+          },
+          updatedAt: Date.now(),
+        },
+      },
+      drafts: {
+        apple: {
+          _id: "pd_mac" as never,
+          store: "apple",
+          changes: [{ resource: "versionLocalization", field: "versionLocalization.description", locale: "en-US", platform: "MAC_OS", op: "set", after: "macOS debut" }],
+          state: { kind: "draft", revision: 1 },
+          updatedAt: Date.now(),
+        },
+        play: null,
+      },
+      submissions: [
+        { _id: "sub_ios" as never, store: "apple", subjectType: "app_version", targetKey: "apple:version:v-ios-live", label: "IOS 1.0.0", state: { kind: "live", liveAt: Date.now(), rawStoreState: "READY_FOR_DISTRIBUTION" }, updatedAt: Date.now() },
+      ],
+    });
+    expect(buildStorePreviewModel(iosOnlyLiveOverview, "apple", "en-US", "MAC_OS").isLive).toBe(false);
+    expect(buildStorePreviewModel(iosOnlyLiveOverview, "play").isLive).toBe(false);
   });
 });

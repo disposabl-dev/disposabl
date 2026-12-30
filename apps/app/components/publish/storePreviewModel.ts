@@ -249,14 +249,58 @@ export function buildStorePreviewModel(
       t.track === 'production' &&
       t.releases.some((r) => r.status === 'completed' || r.status === 'inProgress'),
   )
-  const hasLiveSubmission = overview.submissions.some(
-    (s) => s.store === store && (s.state.kind === 'live' || s.state.kind === 'rolling_out'),
+  const playServingProduction = Boolean(
+    playSnap?.servingReleases?.some(
+      (r) =>
+        r.versionCodes.length > 0 && (!r.track || r.track.trim().toLowerCase() === 'production'),
+    ),
   )
+  const hasLiveSubmissionForPlatform = overview.submissions.some((s) => {
+    if (s.store !== store || (s.state.kind !== 'live' && s.state.kind !== 'rolling_out')) {
+      return false
+    }
+    if (store === 'apple') {
+      const upper = `${s.label} ${s.targetKey}`.toUpperCase()
+      const mentionsKnownPlat =
+        upper.includes('MAC_OS') ||
+        upper.includes('MACOS') ||
+        upper.includes('TV_OS') ||
+        upper.includes('TVOS') ||
+        upper.includes('VISION_OS') ||
+        upper.includes('VISIONOS') ||
+        /\bIOS\b/.test(upper)
+      if (!mentionsKnownPlat) return selectedPlatform === 'IOS'
+      if (selectedPlatform === 'MAC_OS') return upper.includes('MAC_OS') || upper.includes('MACOS')
+      if (selectedPlatform === 'TV_OS') return upper.includes('TV_OS') || upper.includes('TVOS')
+      if (selectedPlatform === 'VISION_OS') {
+        return upper.includes('VISION_OS') || upper.includes('VISIONOS')
+      }
+      return /\bIOS\b/.test(upper)
+    }
+    const lower = `${s.label} ${s.targetKey}`.toLowerCase()
+    if (
+      lower.includes('internal') ||
+      lower.includes('closed') ||
+      lower.includes('alpha') ||
+      lower.includes('beta')
+    ) {
+      return false
+    }
+    return true
+  })
   const isLive =
     isConnected &&
     (store === 'apple'
-      ? Boolean(appleLiveVer || (applePlatformVersions.length === 0 && hasLiveSubmission))
-      : Boolean(playLiveTrack || playSnap?.servingReleases?.length || hasLiveSubmission))
+      ? Boolean(
+          appleLiveVer ||
+          (appleSnap === null && hasLiveSubmissionForPlatform) ||
+          (appleSnap !== null && appleSnap.versions.length === 0 && hasLiveSubmissionForPlatform),
+        )
+      : Boolean(
+          playLiveTrack ||
+          playServingProduction ||
+          (playSnap === null && hasLiveSubmissionForPlatform),
+        ))
 
   const isPlatformScopedField = (field: string) =>
     store === 'apple' &&

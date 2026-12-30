@@ -335,6 +335,7 @@ export const publishDryRunSummary = v.object({
   remoteValidated: v.boolean(),
   rateLimitOk: v.boolean(),
   cooldownRemainingMs: v.number(),
+  targetExternalId: v.optional(v.string()),
   issues: v.array(publishDryRunIssue),
 });
 
@@ -371,6 +372,7 @@ export const publishDraftState = v.union(
     kind: v.literal("pushing"),
     revision: v.number(),
     attemptId: v.string(),
+    targetExternalId: v.optional(v.string()),
     startedAt: v.number(),
     deadlineAt: v.number(),
     submitForReview: v.boolean(),

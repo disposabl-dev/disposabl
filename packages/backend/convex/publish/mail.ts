@@ -94,6 +94,15 @@ export function extractSenderEmail(from: string): string | null {
   return STRICT_EMAIL_RE.test(bare) ? bare : null;
 }
 
+function isTrustedDomainForStore(store: StoreKind, domain: string): boolean {
+  const clean = domain.trim().toLowerCase().replace(/\.+$/, "");
+  if (!clean) return false;
+  if (store === "apple") {
+    return clean === "apple.com" || clean.endsWith(".apple.com");
+  }
+  return clean === "google.com" || clean.endsWith(".google.com");
+}
+
 /**
  * Verify that the email `From` address actually belongs to an official Apple or Google domain
  * before permitting automated submission state transitions (prevents spoofed status changes).
@@ -102,10 +111,76 @@ export function isTrustedStoreEmailSender(store: StoreKind, from: string): boole
   const addr = extractSenderEmail(from);
   if (!addr) return false;
   const domain = addr.split("@")[1] ?? "";
-  if (store === "apple") {
-    return domain === "apple.com" || domain.endsWith(".apple.com");
+  return isTrustedDomainForStore(store, domain);
+}
+
+export type EmailHeaderMap =
+  | Record<string, string | string[] | undefined>
+  | Array<{ name?: string; value?: string }>;
+
+function readAuthResultsHeaders(headers: EmailHeaderMap | undefined): string[] {
+  if (!headers) return [];
+  const out: string[] = [];
+  if (Array.isArray(headers)) {
+    for (const h of headers) {
+      const k = h.name?.trim().toLowerCase();
+      if (
+        (k === "authentication-results" || k === "arc-authentication-results") &&
+        h.value?.trim()
+      ) {
+        out.push(h.value.trim());
+      }
+    }
+    return out;
   }
-  return domain === "google.com" || domain.endsWith(".google.com");
+  for (const [k, val] of Object.entries(headers)) {
+    const key = k.trim().toLowerCase();
+    if (key !== "authentication-results" && key !== "arc-authentication-results") continue;
+    if (typeof val === "string" && val.trim()) out.push(val.trim());
+    else if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === "string" && item.trim()) out.push(item.trim());
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Verify BOTH the RFC 5322 `From:` domain AND cryptographic mail authentication
+ * (`Authentication-Results` DMARC pass or domain-aligned DKIM pass for Apple/Google).
+ * Fails closed when authentication headers are absent or failed so forged `From:` headers
+ * can never mutate tracked submission state.
+ */
+export function hasAuthenticatedStoreSender(
+  store: StoreKind,
+  from: string,
+  headers: EmailHeaderMap | undefined,
+): boolean {
+  if (!isTrustedStoreEmailSender(store, from)) return false;
+  const authHeaders = readAuthResultsHeaders(headers);
+  if (authHeaders.length === 0) return false;
+
+  for (const rawHeader of authHeaders) {
+    // Split RFC 8601 Authentication-Results clauses on `;` (skip authserv-id at index 0)
+    const clauses = rawHeader.split(";").slice(1);
+    for (const rawClause of clauses) {
+      const clause = rawClause.trim().toLowerCase();
+      if (/^dmarc\s*=\s*pass\b/.test(clause)) {
+        const headerFromMatch = /\bheader\.from\s*=\s*([a-z0-9.-]+)/i.exec(clause);
+        if (!headerFromMatch?.[1] || isTrustedDomainForStore(store, headerFromMatch[1])) {
+          return true;
+        }
+      }
+      if (/^dkim\s*=\s*pass\b/.test(clause)) {
+        const headerDMatch = /\bheader\.d\s*=\s*([a-z0-9.-]+)/i.exec(clause);
+        if (headerDMatch?.[1] && isTrustedDomainForStore(store, headerDMatch[1])) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 export function extractNotificationToken(recipients: string[]): string | null {
@@ -382,6 +457,7 @@ export async function fetchResendReceivedEmail(
   subject?: string;
   text?: string | null;
   html?: string | null;
+  headers?: EmailHeaderMap;
 } | null> {
   const res = await fetch(
     `https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`,
@@ -401,5 +477,6 @@ export async function fetchResendReceivedEmail(
     subject?: string;
     text?: string | null;
     html?: string | null;
+    headers?: EmailHeaderMap;
   } | null;
 }

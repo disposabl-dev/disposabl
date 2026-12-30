@@ -973,6 +973,42 @@ export function classifyChangePolicy(params: {
   };
 }
 
+export function normalizeStorePlatform(
+  store: StoreKind,
+  rawPlatform?: string | null,
+): string | null {
+  const trimmed = rawPlatform?.trim();
+  if (!trimmed) return store === "apple" ? "IOS" : "ANDROID";
+  const upper = trimmed.toUpperCase().replaceAll("-", "_");
+  if (store === "play") {
+    return upper === "ANDROID" ? "ANDROID" : null;
+  }
+  if (upper === "IOS") return "IOS";
+  if (upper === "MAC_OS" || upper === "MACOS" || upper === "MAC") return "MAC_OS";
+  if (upper === "TV_OS" || upper === "TVOS") return "TV_OS";
+  if (upper === "VISION_OS" || upper === "VISIONOS") return "VISION_OS";
+  return null;
+}
+
+export function mapAppleVersionAndPhasedReleaseToLifecycle(
+  versionState?: string | null,
+  phasedReleaseState?: string | null,
+): "submitted" | "reviewing" | "approved" | "rolling_out" | "live" | "rejected" | undefined {
+  if (!versionState) return undefined;
+  const lc = mapAppleStateToChangeLifecycle(versionState);
+  if (lc === "live") {
+    if (phasedReleaseState === "ACTIVE" || phasedReleaseState === "PAUSED") {
+      return "rolling_out";
+    }
+    return "live";
+  }
+  if (lc === "approved") return "approved";
+  if (lc === "reviewing") return "reviewing";
+  if (lc === "rejected") return "rejected";
+  if (lc === "waiting_for_review") return "submitted";
+  return undefined;
+}
+
 export interface ValidationIssue {
   severity: "error" | "warning";
   fieldKey: string;
@@ -990,9 +1026,13 @@ export function validateFieldValue(params: {
   const spec = getFieldSpec(params.store, params.fieldKey);
   const val = params.value ?? "";
 
+  if (params.store === "apple" && params.fieldKey === "review.submit") {
+    return issues;
+  }
+
   if (!spec) {
     issues.push({
-      severity: "warning",
+      severity: "error",
       fieldKey: params.fieldKey,
       locale: params.locale,
       message: `Unknown field key "${params.fieldKey}" for ${params.store}.`,

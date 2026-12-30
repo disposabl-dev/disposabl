@@ -1117,7 +1117,12 @@ export async function applyPlayChanges(
         }
         const imageType: PlayImageType = rawImageType;
 
-        if (item.mediaOp === "delete" && item.externalMediaId) {
+        if (item.mediaOp === "delete") {
+          if (!item.externalMediaId) {
+            throw new PlayApiError("Media deletion requires externalMediaId.", {
+              code: "MISSING_EXTERNAL_MEDIA_ID",
+            });
+          }
           await publisher.edits.images.delete({
             packageName,
             editId,
@@ -1126,7 +1131,13 @@ export async function applyPlayChanges(
             imageId: item.externalMediaId,
           });
           appliedIds.push(item.changeItemId);
-        } else if ((item.mediaOp === "upload" || item.mediaOp === "replace") && item.mediaBytes) {
+        } else if (item.mediaOp === "upload" || item.mediaOp === "replace") {
+          if (!item.mediaBytes || item.mediaBytes.byteLength === 0) {
+            throw new PlayApiError(
+              `Media bytes missing for ${item.mediaOp} (${imageType}). Re-upload media and stage again.`,
+              { code: "MISSING_MEDIA_BYTES" },
+            );
+          }
           if (item.mediaOp === "replace") {
             if (imageType === "icon" || imageType === "featureGraphic" || imageType === "tvBanner") {
               await publisher.edits.images
@@ -1160,6 +1171,20 @@ export async function applyPlayChanges(
       } catch (err) {
         const parsed = toPlayApiError(err);
         failedItems.push({ changeItemId: item.changeItemId, error: parsed.message });
+      }
+    }
+
+    // Fail closed on any item that was neither applied nor recorded as failed (e.g. unknown fieldKey)
+    const accounted = new Set<string>([
+      ...appliedIds,
+      ...failedItems.map((f) => f.changeItemId),
+    ]);
+    for (const item of params.items) {
+      if (!accounted.has(item.changeItemId)) {
+        failedItems.push({
+          changeItemId: item.changeItemId,
+          error: `Unsupported or unhandled Google Play change "${item.fieldKey}" (op=${item.mediaOp ?? "set"}).`,
+        });
       }
     }
 
@@ -1227,7 +1252,9 @@ export async function applyPlayChanges(
 }
 
 /**
- * Poll Google Play live status (comparing live listings/details and Reporting API serving releases).
+ * Poll Google Play live status.
+ * Uses Developer Reporting API alone when no expected listing/detail fields are requested
+ * so background status polls never open (and invalidate) an active Android Publisher Edit.
  */
 export async function pollPlayStatus(
   serviceAccountJson: string,
@@ -1241,6 +1268,30 @@ export async function pollPlayStatus(
   servingVersionCodes: string[];
 }> {
   const { publisher, reporting } = createPlayClients(serviceAccountJson);
+  const expectedCount =
+    (params.expectedDetailFields?.length ?? 0) +
+    (params.expectedListingFields?.length ?? 0);
+
+  const fetchServingVersionCodes = async (): Promise<string[]> => {
+    const filterRes = await reporting.apps
+      .fetchReleaseFilterOptions({ name: `apps/${params.packageName}` })
+      .catch(() => ({ data: { tracks: [] } }));
+    const servingVersionCodes: string[] = [];
+    for (const tr of filterRes.data.tracks ?? []) {
+      for (const rel of tr.servingReleases ?? []) {
+        for (const vc of rel.versionCodes ?? []) {
+          servingVersionCodes.push(String(vc));
+        }
+      }
+    }
+    return servingVersionCodes;
+  };
+
+  if (expectedCount === 0) {
+    const servingVersionCodes = await fetchServingVersionCodes();
+    return { fieldsMatched: false, servingVersionCodes };
+  }
+
   const editData = assertPlayOk(
     await publisher.edits.insert({ packageName: params.packageName }),
     `Google Play edits.insert (${params.packageName})`,
@@ -1253,21 +1304,16 @@ export async function pollPlayStatus(
   }
 
   try {
-    const [detailsRes, listingsRes, filterRes] = await Promise.all([
+    const [detailsRes, listingsRes, servingVersionCodes] = await Promise.all([
       publisher.edits.details.get({ packageName: params.packageName, editId }),
       publisher.edits.listings.list({ packageName: params.packageName, editId }),
-      reporting.apps
-        .fetchReleaseFilterOptions({ name: `apps/${params.packageName}` })
-        .catch(() => ({ data: { tracks: [] } })),
+      fetchServingVersionCodes(),
     ]);
 
     const detailsData = assertPlayOk(detailsRes, `Google Play edits.details.get (${params.packageName})`);
     const listingsData = assertPlayOk(listingsRes, `Google Play edits.listings.list (${params.packageName})`);
 
-    const expectedCount =
-      (params.expectedDetailFields?.length ?? 0) +
-      (params.expectedListingFields?.length ?? 0);
-    let fieldsMatched = expectedCount > 0;
+    let fieldsMatched = true;
     for (const exp of params.expectedDetailFields ?? []) {
       const actual = (detailsData as Record<string, unknown>)[exp.field];
       if (String(actual ?? "") !== exp.expectedValue) fieldsMatched = false;
@@ -1276,15 +1322,6 @@ export async function pollPlayStatus(
       const listing = (listingsData.listings ?? []).find((l) => l.language === exp.locale);
       const actual = (listing as Record<string, unknown> | undefined)?.[exp.field];
       if (String(actual ?? "") !== exp.expectedValue) fieldsMatched = false;
-    }
-
-    const servingVersionCodes: string[] = [];
-    for (const tr of filterRes.data.tracks ?? []) {
-      for (const rel of tr.servingReleases ?? []) {
-        for (const vc of rel.versionCodes ?? []) {
-          servingVersionCodes.push(String(vc));
-        }
-      }
     }
 
     return { fieldsMatched, servingVersionCodes };

@@ -808,5 +808,132 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
     expect(recovered.reviewSubmissionError).toBeUndefined();
     expect(timeoutRecoveryOps).toContain("GET /v1/reviewSubmissions/rs-saved");
     expect(timeoutRecoveryOps).not.toContain("PATCH /v1/reviewSubmissions/rs-saved");
+
+    // 6. Stale COMPLETE reviewSubmissionId on a NEW editable version creates and submits a fresh submission
+    const newVerOps: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      newVerOps.push(`${req.method} ${url.pathname}`);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "PREPARE_FOR_SUBMISSION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersions", id: "ver-140", attributes: { platform: "IOS", versionString: "1.4.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-140/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-140", attributes: { locale: "en-US" } }] });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/reviewSubmissions/rs-old-130") {
+        return jsonResponse({
+          data: {
+            type: "reviewSubmissions",
+            id: "rs-old-130",
+            attributes: { state: "COMPLETE" },
+            relationships: {
+              app: { data: { type: "apps", id: "6740000001" } },
+              appStoreVersionForReview: { data: { type: "appStoreVersions", id: "ver-130" } },
+            },
+          },
+          included: [],
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/reviewSubmissions") {
+        return jsonResponse({ data: { type: "reviewSubmissions", id: "rs-new-140" } });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/reviewSubmissionItems") {
+        return jsonResponse({ data: { type: "reviewSubmissionItems", id: "rsi-140" } });
+      }
+      if (req.method === "PATCH" && url.pathname === "/v1/reviewSubmissions/rs-new-140") {
+        return jsonResponse({ data: { type: "reviewSubmissions", id: "rs-new-140" } });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const freshSubRes = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        {
+          changeItemId: "retry-stale",
+          fieldKey: "review.submit",
+          afterValue: JSON.stringify({ versionId: "ver-130", reviewSubmissionId: "rs-old-130" }),
+        },
+      ],
+    });
+    expect(freshSubRes.reviewSubmissionId).toBe("rs-new-140");
+    expect(freshSubRes.appliedIds).toEqual(["retry-stale"]);
+    expect(newVerOps).toContain("POST /v1/reviewSubmissions");
+    expect(newVerOps).toContain("PATCH /v1/reviewSubmissions/rs-new-140");
+
+    // 7. Misspelled category fails explicitly (never PATCHes secondaryCategory), and missing mediaBytes fails explicitly
+    const patchCalls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (req.method === "PATCH") patchCalls.push(url.pathname);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "PREPARE_FOR_SUBMISSION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersions", id: "ver-140", attributes: { platform: "IOS", versionString: "1.4.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-140/appStoreVersionLocalizations") {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-140", attributes: { locale: "en-US" } }] });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const badItemsRes = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        { changeItemId: "typo-cat", fieldKey: "appInfo.primaryCatgory", afterValue: "WEATHER" },
+        { changeItemId: "missing-img", fieldKey: "media.screenshot", locale: "en-US", mediaOp: "upload", displayType: "APP_IPHONE_67" },
+      ],
+    });
+    expect(badItemsRes.appliedIds).toEqual([]);
+    expect(badItemsRes.failedItems.map((f) => f.changeItemId).sort()).toEqual(["missing-img", "typo-cat"]);
+    expect(patchCalls).toEqual([]);
+
+    // 8. pollAppleStatus reads phasedReleaseState so ACTIVE phased release stays rolling_out
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/appStoreVersions/ver-phased") {
+        return jsonResponse({
+          data: {
+            type: "appStoreVersions",
+            id: "ver-phased",
+            attributes: { appVersionState: "READY_FOR_DISTRIBUTION" },
+          },
+          included: [
+            {
+              type: "appStoreVersionPhasedReleases",
+              id: "pr-1",
+              attributes: { phasedReleaseState: "ACTIVE" },
+            },
+          ],
+        });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const { pollAppleStatus } = await import("./index");
+    const { mapAppleVersionAndPhasedReleaseToLifecycle } = await import("../policies");
+    const polled = await pollAppleStatus(TEST_CREDS, {
+      appId: "6740000001",
+      versionId: "ver-phased",
+    });
+    expect(polled.phasedReleaseState).toBe("ACTIVE");
+    expect(
+      mapAppleVersionAndPhasedReleaseToLifecycle(polled.versionState, polled.phasedReleaseState),
+    ).toBe("rolling_out");
   });
 });

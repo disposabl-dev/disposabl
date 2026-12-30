@@ -20,6 +20,7 @@ export const SCOPES = {
   appAndroidPush: (id: Id<"apps">) => `v2:app:${id}:androidPush`,
   appAppleWebhook: (id: Id<"apps">) => `v2:app:${id}:appleWebhook`,
   appPublishMedia: (id: Id<"apps">) => `v2:app:${id}:publishMedia`,
+  appPublishDemoPassword: (id: Id<"apps">) => `v2:app:${id}:publishDemoPassword`,
   appSecret: (id: Id<"apps">, name: string) => `v2:app:${id}:secret:${name}`,
 } as const;
 

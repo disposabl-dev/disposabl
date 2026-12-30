@@ -814,7 +814,7 @@ invalidate prior dry-run results until
 re-validated.
   end note
   state "pushing" as pushing
-  pushing : revision, attemptId, startedAt, deadlineAt, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?
+  pushing : revision, attemptId, targetExternalId?, startedAt, deadlineAt, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?
   note right of pushing
 Actively applying staged changes via the
 store API; times out cleanly if stalled.
@@ -834,11 +834,11 @@ directly or reopened into draft.
   [*] --> draft : OPEN (server) / openDraft
   draft --> draft : EDIT (server) / bumpRevision
   draft --> draft : RECORD_DRY_RUN(dryRun) (server) / saveDryRun
-  draft --> pushing : SUBMIT(submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server) [hasChanges, dryRunCurrent] / startPush, starts job enqueuePush
+  draft --> pushing : SUBMIT(targetExternalId, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server) [hasChanges, dryRunCurrent] / startPush, starts job enqueuePush
   pushing --> pushed : SUCCEEDED(submissionId?, summary) (server) / markPushed
   pushing --> failed : FAILED(error) (server) / markFailed
   pushing --> failed : TIMEOUT at deadlineAt / markTimedOut
-  failed --> pushing : RETRY(submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server) [hasChanges] / startPush, starts job enqueuePush
+  failed --> pushing : RETRY(targetExternalId, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server) [hasChanges] / startPush, starts job enqueuePush
   failed --> draft : REOPEN (server) / reopenDraft
   pushed --> [*]
 ```
@@ -851,7 +851,7 @@ From `draft`:
 
 - `EDIT (server)` stays put. Increment draft revision and clear stale dry-run state after staging an edit.
 - `RECORD_DRY_RUN(dryRun) (server)` stays put. Attach dry-run validation results for the current revision.
-- `SUBMIT(submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server)` [hasChanges, dryRunCurrent] → `pushing`. Begin pushing validated edits to App Store Connect or Google Play.
+- `SUBMIT(targetExternalId, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server)` [hasChanges, dryRunCurrent] → `pushing`. Begin pushing validated edits to App Store Connect or Google Play.
 
 From `pushing`:
 
@@ -862,7 +862,7 @@ From `pushing`:
 
 From `failed`:
 
-- `RETRY(submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server)` [hasChanges] → `pushing`. Retry pushing a failed draft.
+- `RETRY(targetExternalId, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server)` [hasChanges] → `pushing`. Retry pushing a failed draft.
 - `REOPEN (server)` → `draft`. Reopen a failed draft so edits can be adjusted and re-validated.
 
 ## publishSubmission

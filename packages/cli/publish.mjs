@@ -123,24 +123,24 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
     });
     const app = await resolveApp(opts["--app"], callApi);
     const store = normalizeStore(opts["--store"]);
-    return output(
-      await callApi("publish/connect", "POST", {
-        appId: app.appId,
-        store,
-        ...(opts["--identifier"] ? { identifier: opts["--identifier"] } : {}),
-      }),
-    );
+    const res = await callApi("publish/connect", "POST", {
+      appId: app.appId,
+      store,
+      ...(opts["--identifier"] ? { identifier: opts["--identifier"] } : {}),
+    });
+    if (res && res.ok === false) process.exitCode = 1;
+    return output(res);
   }
 
   if (sub === "sync") {
     const { opts } = parseFlags(rest, { "--app": "string", "--store": "string" });
     const app = await resolveApp(opts["--app"], callApi);
-    return output(
-      await callApi("publish/sync", "POST", {
-        appId: app.appId,
-        ...(opts["--store"] ? { store: normalizeStore(opts["--store"]) } : {}),
-      }),
-    );
+    const res = await callApi("publish/sync", "POST", {
+      appId: app.appId,
+      ...(opts["--store"] ? { store: normalizeStore(opts["--store"]) } : {}),
+    });
+    if (res && res.ok === false) process.exitCode = 1;
+    return output(res);
   }
 
   if (sub === "stage") {
@@ -289,14 +289,14 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
     });
     const app = await resolveApp(opts["--app"], callApi);
     const store = normalizeStore(opts["--store"]);
-    return output(
-      await callApi("publish/dryRun", "POST", {
-        appId: app.appId,
-        store,
-        remoteValidate: Boolean(opts["--remote-validate"]),
-        source: "cli",
-      }),
-    );
+    const res = await callApi("publish/dryRun", "POST", {
+      appId: app.appId,
+      store,
+      remoteValidate: Boolean(opts["--remote-validate"]),
+      source: "cli",
+    });
+    if (res && res.ok === false) process.exitCode = 1;
+    return output(res);
   }
 
   if (sub === "submit") {
@@ -314,14 +314,14 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
     const app = await resolveApp(opts["--app"], callApi);
     const store = normalizeStore(opts["--store"]);
     if (opts["--dry-run"]) {
-      return output(
-        await callApi("publish/dryRun", "POST", {
-          appId: app.appId,
-          store,
-          remoteValidate: Boolean(opts["--remote-validate"]),
-          source: "cli",
-        }),
-      );
+      const res = await callApi("publish/dryRun", "POST", {
+        appId: app.appId,
+        store,
+        remoteValidate: Boolean(opts["--remote-validate"]),
+        source: "cli",
+      });
+      if (res && res.ok === false) process.exitCode = 1;
+      return output(res);
     }
     const expectedRevision =
       opts["--expected-revision"] !== undefined ? Number(opts["--expected-revision"]) : undefined;
@@ -455,9 +455,11 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
   if (sub === "check") {
     const { opts } = parseFlags(rest, { "--submission": "string" });
     if (!opts["--submission"]) throw new Error("Missing required option --submission <id>.");
-    return output(
-      await callApi("publish/checkSubmission", "POST", { submissionId: opts["--submission"] }),
-    );
+    const res = await callApi("publish/checkSubmission", "POST", {
+      submissionId: opts["--submission"],
+    });
+    if (res && res.ok === false) process.exitCode = 1;
+    return output(res);
   }
 
   throw new Error(`Unknown publish subcommand "${sub}". Run \`${bin} publish --help\`.`);

@@ -7,12 +7,16 @@ import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
 import {
   extractNotificationToken,
+  hasAuthenticatedStoreSender,
   isTrustedStoreEmailSender,
   parseStoreNotificationEmail,
 } from "../convex/publish/mail";
-import { validateStagedChangesLocal } from "../convex/publish/shared";
+import { sealSecret } from "../convex/lib/core";
+import { SCOPES } from "../convex/lib/crypto";
+import { REDACTED_SECRET_VALUE, validateStagedChangesLocal } from "../convex/publish/shared";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
+process.env.CONNECTIONS_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString("base64");
 
 function createTestEnv() {
   const t = convexTest(schema, modules);
@@ -92,7 +96,7 @@ describe("native publishing backend", () => {
         appId,
         store: "apple",
       }),
-    ).rejects.toThrow("not yet connected to App Store Connect");
+    ).rejects.toThrow("not yet connected to a verified App Store Connect");
 
     // 3. Connect store + persist per-app link on appConnections
     const appleSnapshot = JSON.stringify({
@@ -817,6 +821,328 @@ describe("native publishing backend", () => {
     expect(afterReviewFail.drafts.apple?.changes).toHaveLength(1);
     expect(afterReviewFail.drafts.apple?.changes[0]?.field).toBe("review.submit");
     expect(afterReviewFail.drafts.apple?.changes[0]?.targetId).toBe("rs-123");
+  });
+
+  test("seals & redacts demoAccountPassword, validates email auth/dedup/matching, fences relinks/deletes, checks failed expectedRevision, and cleans superseded replacement blobs", async () => {
+    const t = createTestEnv();
+    const { userId, appId } = await seedApp(t);
+
+    // 1. P0: staging demoAccountPassword seals at rest and redacts in publish.get + dryRun diff
+    const secretStaged = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "apple",
+      changes: [
+        {
+          resource: "reviewDetail",
+          field: "reviewDetail.demoAccountPassword",
+          op: "set",
+          after: "SuperSecretDemoPass!99",
+        },
+      ],
+    });
+    const rawDraft = await t.run((ctx) => ctx.db.get("publishDrafts", secretStaged.draftId));
+    expect(rawDraft?.changes[0]?.after).not.toBe("SuperSecretDemoPass!99");
+    expect(rawDraft?.changes[0]?.after?.length).toBeGreaterThan(20);
+
+    const overview = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(overview.drafts.apple?.changes[0]?.after).toBe(REDACTED_SECRET_VALUE);
+    expect(JSON.stringify(overview)).not.toContain("SuperSecretDemoPass!99");
+    const dryRunLocal = validateStagedChangesLocal({
+      store: "apple",
+      changes: rawDraft!.changes,
+    });
+    expect(dryRunLocal.issues.filter((i) => i.severity === "error")).toEqual([]);
+    expect(dryRunLocal.diff[0]?.after).toBe(REDACTED_SECRET_VALUE);
+
+    // 2. Unknown fields & invalid platforms are rejected fail-closed; valid alias `macos` normalizes to `MAC_OS`
+    await expect(
+      t.mutation(internal.publish.internal.stage, {
+        userId,
+        appId,
+        store: "apple",
+        changes: [
+          {
+            resource: "appInfo",
+            field: "appInfo.primaryCatgory",
+            op: "set",
+            after: "WEATHER",
+          },
+        ],
+      }),
+    ).rejects.toThrow("Unknown field key");
+
+    await expect(
+      t.mutation(internal.publish.internal.stage, {
+        userId,
+        appId,
+        store: "apple",
+        changes: [
+          {
+            resource: "versionLocalization",
+            field: "versionLocalization.description",
+            platform: "linux",
+            op: "set",
+            after: "Desc",
+          },
+        ],
+      }),
+    ).rejects.toThrow("Invalid apple platform");
+
+    const macNorm = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "apple",
+      changes: [
+        {
+          resource: "versionLocalization",
+          field: "versionLocalization.description",
+          platform: "macos",
+          locale: "en-US",
+          op: "set",
+          after: "macOS normalized copy",
+        },
+      ],
+    });
+    const normDoc = await t.run((ctx) => ctx.db.get("publishDrafts", macNorm.draftId));
+    expect(
+      normDoc?.changes.find((c) => c.field === "versionLocalization.description")?.platform,
+    ).toBe("MAC_OS");
+
+    // 3. Deleted blob cannot be restaged with an old sealed mediaUploadToken; restaging replacement cleans superseded blob
+    const { blob1, token1, blob2, token2, deletedBlob, deletedToken } = await t.run(async (ctx) => {
+      const b1 = await ctx.storage.store(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }));
+      const b2 = await ctx.storage.store(new Blob([new Uint8Array([4, 5, 6])], { type: "image/png" }));
+      const bDel = await ctx.storage.store(new Blob([new Uint8Array([7, 8, 9])], { type: "image/png" }));
+      const t1 = await sealSecret(userId, SCOPES.appPublishMedia(appId), b1);
+      const t2 = await sealSecret(userId, SCOPES.appPublishMedia(appId), b2);
+      const tDel = await sealSecret(userId, SCOPES.appPublishMedia(appId), bDel);
+      await ctx.storage.delete(bDel);
+      return { blob1: b1, token1: t1, blob2: b2, token2: t2, deletedBlob: bDel, deletedToken: tDel };
+    });
+
+    await expect(
+      t.mutation(internal.publish.internal.stage, {
+        userId,
+        appId,
+        store: "apple",
+        changes: [
+          {
+            resource: "media",
+            field: "media.screenshot",
+            op: "upload",
+            locale: "en-US",
+            slotType: "APP_IPHONE_67",
+            mediaStorageId: deletedBlob,
+            mediaUploadToken: deletedToken,
+          },
+        ],
+      }),
+    ).rejects.toThrow("no longer exists");
+
+    await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "apple",
+      changes: [
+        {
+          resource: "media",
+          field: "media.screenshot",
+          op: "replace",
+          locale: "en-US",
+          slotType: "APP_IPHONE_67",
+          externalMediaId: "ss-1",
+          mediaStorageId: blob1,
+          mediaUploadToken: token1,
+        },
+      ],
+    });
+    await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "apple",
+      changes: [
+        {
+          resource: "media",
+          field: "media.screenshot",
+          op: "replace",
+          locale: "en-US",
+          slotType: "APP_IPHONE_67",
+          externalMediaId: "ss-1",
+          mediaStorageId: blob2,
+          mediaUploadToken: token2,
+        },
+      ],
+    });
+    const blob1StillThere = await t.run((ctx) => ctx.db.system.get("_storage", blob1));
+    const blob2StillThere = await t.run((ctx) => ctx.db.system.get("_storage", blob2));
+    expect(blob1StillThere).toBeNull();
+    expect(blob2StillThere).not.toBeNull();
+
+    // 4. Relinking invalidates dryRun, fails mismatched pushing drafts, and rejects stale sync writebacks
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "com.example.appA",
+      status: "connected",
+      externalId: "com.example.appA",
+      snapshotJson: "{}",
+      playStoreConn: { packageName: "com.example.appA", emailToken: "tok_a_123456" },
+      source: "play_api",
+    });
+    const playStaged = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "play",
+      changes: [{ resource: "listing", field: "listing.title", locale: "en-US", op: "set", after: "Title A" }],
+    });
+    await t.mutation(internal.publish.internal.recordDryRunInternal, {
+      draftId: playStaged.draftId,
+      dryRun: {
+        revision: playStaged.revision,
+        ok: true,
+        checkedAt: Date.now(),
+        remoteValidated: false,
+        rateLimitOk: true,
+        cooldownRemainingMs: 0,
+        targetExternalId: "com.example.appA",
+        issues: [],
+      },
+      source: "cli",
+    });
+    // Relink to appB -> dryRun invalidated!
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "com.example.appB",
+      status: "connected",
+      externalId: "com.example.appB",
+      snapshotJson: "{}",
+      playStoreConn: { packageName: "com.example.appB", emailToken: "tok_a_123456" },
+      isRelink: true,
+      source: "play_api",
+    });
+    // Stale sync for appA must NOT overwrite appB!
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "com.example.appA",
+      status: "connected",
+      externalId: "com.example.appA",
+      snapshotJson: "{\"stale\":true}",
+      expectedExternalId: "com.example.appA",
+      source: "play_api",
+    });
+    const afterStale = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterStale.stores.play?.state.kind).toBe("connected");
+    if (afterStale.stores.play?.state.kind === "connected") {
+      expect(afterStale.stores.play.state.externalId).toBe("com.example.appB");
+    }
+    expect(afterStale.drafts.play?.state.kind).toBe("draft");
+    if (afterStale.drafts.play?.state.kind === "draft") {
+      expect(afterStale.drafts.play.state.dryRun).toBeUndefined();
+    }
+
+    // 5. Failed draft submit still enforces expectedRevision
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", playStaged.draftId, {
+        state: { kind: "failed", revision: 5, failedAt: Date.now(), error: "boom" },
+      });
+    });
+    await expect(
+      t.mutation(internal.publish.internal.submit, {
+        userId,
+        appId,
+        store: "play",
+        expectedRevision: 4,
+      }),
+    ).rejects.toThrow("expected revision 4, current is 5");
+
+    // 6. Inbound mail authentication, atomic externalEventId dedup, and unambiguous multi-release matching
+    expect(hasAuthenticatedStoreSender("apple", "no_reply@email.apple.com", undefined)).toBe(false);
+    expect(
+      hasAuthenticatedStoreSender("apple", "no_reply@email.apple.com", {
+        "Authentication-Results": "mx.resend.com; dmarc=fail header.from=email.apple.com",
+      }),
+    ).toBe(false);
+    expect(
+      hasAuthenticatedStoreSender("apple", "no_reply@email.apple.com", {
+        "Authentication-Results":
+          "mx.resend.com; dkim=pass header.d=email.apple.com; dmarc=pass header.from=email.apple.com",
+      }),
+    ).toBe(true);
+
+    // Two active Play submissions: ambiguous email with no versionHint must NOT advance either;
+    // version-matched email with duplicate externalEventId advances only once.
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      targetKey: "play:v1",
+      label: "Google Play 1.0.0",
+      status: "submitted",
+      title: "Sub 1.0.0",
+      source: "play_api",
+    });
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      targetKey: "play:v2",
+      label: "Google Play 2.0.0",
+      status: "submitted",
+      title: "Sub 2.0.0",
+      source: "play_api",
+    });
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      status: "live",
+      title: "Ambiguous live email",
+      externalEventId: "resend:ambig-1",
+      source: "resend_email",
+    });
+    let afterMail = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterMail.submissions.filter((s) => s.store === "play" && s.state.kind === "live")).toHaveLength(0);
+
+    // Now send version-targeted email twice with same externalEventId -> only 1.0.0 becomes live, 2.0.0 stays submitted
+    for (let i = 0; i < 2; i++) {
+      await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+        appId,
+        store: "play",
+        status: "live",
+        versionHint: "1.0.0",
+        title: "Play 1.0.0 live",
+        externalEventId: "resend:live-100",
+        source: "resend_email",
+      });
+    }
+    afterMail = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterMail.submissions.find((s) => s.targetKey === "play:v1")?.state.kind).toBe("live");
+    expect(afterMail.submissions.find((s) => s.targetKey === "play:v2")?.state.kind).toBe("submitted");
+
+    // 7. Deleting app blocks getDraftForPushInternal, loadContextInternal, and requireAppRole
+    await t.run(async (ctx) => {
+      await ctx.db.patch("apps", appId, {
+        state: {
+          kind: "deleting",
+          slug: "orbit-weather",
+          githubOwner: "disposabl-dev",
+          githubDeleted: false,
+          deleteSeq: 1,
+          deletingAt: Date.now(),
+        },
+      });
+    });
+    expect(
+      await t.query(internal.publish.internal.getDraftForPushInternal, {
+        draftId: playStaged.draftId,
+      }),
+    ).toBeNull();
+    expect(
+      await t.query(internal.publish.internal.loadContextInternal, { userId, appId }),
+    ).toBeNull();
+    await expect(
+      t.query(internal.publish.internal.get, { userId, appId }),
+    ).rejects.toThrow("being deleted");
   });
 });
 

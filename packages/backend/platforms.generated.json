@@ -8652,6 +8652,9 @@
                                   "cooldownRemainingMs": {
                                     "type": "number"
                                   },
+                                  "targetExternalId": {
+                                    "type": "string"
+                                  },
                                   "issues": {
                                     "type": "array",
                                     "items": {
@@ -8710,6 +8713,9 @@
                                 "type": "number"
                               },
                               "attemptId": {
+                                "type": "string"
+                              },
+                              "targetExternalId": {
                                 "type": "string"
                               },
                               "startedAt": {
@@ -8923,6 +8929,9 @@
                                   "cooldownRemainingMs": {
                                     "type": "number"
                                   },
+                                  "targetExternalId": {
+                                    "type": "string"
+                                  },
                                   "issues": {
                                     "type": "array",
                                     "items": {
@@ -8981,6 +8990,9 @@
                                 "type": "number"
                               },
                               "attemptId": {
+                                "type": "string"
+                              },
+                              "targetExternalId": {
                                 "type": "string"
                               },
                               "startedAt": {

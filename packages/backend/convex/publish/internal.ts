@@ -2,6 +2,8 @@ import type { InternalCtx, JobCtx } from "@convex-dev/state-machines";
 import {
   classifyChangePolicy,
   getFieldSpec,
+  normalizeStorePlatform,
+  validateFieldValue,
   type StoreKind,
 } from "@disposabl/store-clients/policies";
 import { ConvexError, v, type Infer } from "convex/values";
@@ -33,9 +35,11 @@ import {
   dryRunResultView,
   extractLiveFieldValue,
   inferResourceForField,
+  isSecretPublishField,
   notificationEmailForToken,
   previewUrlsForApp,
   publishOverview,
+  redactChangeForClient,
   sanitizeSnapshotJsonForClient,
   stageChangeInput,
   stageResultView,
@@ -156,6 +160,7 @@ async function requireAppRole(
 ): Promise<Doc<"apps">> {
   const app = await ctx.db.get("apps", appId);
   ensure(app, "App not found.", 404);
+  ensure(app.state.kind !== "deleting", "App is being deleted.", 409);
   const access = await resolveAppAccess(ctx, app, userId);
   const allowed =
     minRole === "owner"
@@ -198,6 +203,7 @@ async function upsertSubmissionStatus(
     source: Infer<typeof publishEventSource>;
     title?: string;
     body?: string;
+    externalEventId?: string;
     logIfUnchanged: boolean;
   },
 ): Promise<Id<"publishSubmissions">> {
@@ -280,6 +286,7 @@ async function upsertSubmissionStatus(
       appId: params.appId,
       store: params.store,
       submissionId: createdId,
+      ...(params.externalEventId ? { externalEventId: params.externalEventId } : {}),
       kind: params.source === "resend_email" ? "email" : "status",
       status: params.status,
       title: params.title ?? `${params.label}: ${params.status}`,
@@ -378,6 +385,7 @@ async function upsertSubmissionStatus(
       appId: params.appId,
       store: params.store,
       submissionId: existing._id,
+      ...(params.externalEventId ? { externalEventId: params.externalEventId } : {}),
       kind: params.source === "resend_email" ? "email" : "status",
       status: params.status,
       title: params.title ?? `${params.label}: ${params.status}`,
@@ -421,7 +429,7 @@ export const loadContextInternal = internalQuery({
     submissions: Doc<"publishSubmissions">[];
   } | null> => {
     const app = await ctx.db.get("apps", appId);
-    if (!app) return null;
+    if (!app || app.state.kind === "deleting") return null;
     const access = await resolveAppAccess(ctx, app, userId);
     if (access.kind !== "owner" && access.kind !== "write") return null;
     const accessRole = access.kind;
@@ -476,7 +484,7 @@ export const getDraftForPushInternal = internalQuery({
     const draft = await ctx.db.get("publishDrafts", draftId);
     if (!draft) return null;
     const app = await ctx.db.get("apps", draft.appId);
-    if (!app) return null;
+    if (!app || app.state.kind === "deleting") return null;
     const [account, appConn, storeRow] = await Promise.all([
       ctx.db
         .query("connections")
@@ -520,7 +528,7 @@ export const getSubmissionForPollInternal = internalQuery({
     const submission = await ctx.db.get("publishSubmissions", submissionId);
     if (!submission) return null;
     const app = await ctx.db.get("apps", submission.appId);
-    if (!app) return null;
+    if (!app || app.state.kind === "deleting") return null;
     const [account, appConn, storeRow] = await Promise.all([
       ctx.db
         .query("connections")
@@ -655,12 +663,34 @@ export const upsertStoreStateInternal = internalMutation({
     source: publishEventSource,
     eventTitle: v.optional(v.string()),
     eventBody: v.optional(v.string()),
+    expectedExternalId: v.optional(v.string()),
+    isRelink: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const app = await ctx.db.get("apps", args.appId);
     if (!app || app.state.kind === "deleting") return null;
     const now = Date.now();
+
+    const existingStore = await ctx.db
+      .query("publishStores")
+      .withIndex("by_app_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
+      .unique();
+    const currentVerifiedExternalId =
+      existingStore?.state.kind === "connected" || existingStore?.state.kind === "error"
+        ? existingStore.state.externalId
+        : undefined;
+
+    // Fence stale sync writebacks: if an older sync finishes after the owner relinked to another store app, ignore it.
+    if (
+      !args.isRelink &&
+      args.expectedExternalId &&
+      currentVerifiedExternalId &&
+      currentVerifiedExternalId !== args.expectedExternalId
+    ) {
+      return null;
+    }
+
     if (args.appleStoreConn || args.playStoreConn) {
       const existingConn = await ctx.db
         .query("appConnections")
@@ -674,10 +704,30 @@ export const upsertStoreStateInternal = internalMutation({
       else await ctx.db.insert("appConnections", { appId: args.appId, ...patch });
     }
 
-    const existingStore = await ctx.db
-      .query("publishStores")
-      .withIndex("by_app_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
-      .unique();
+    // Relinking to a different remote store app invalidates prior dry-runs and fences in-flight pushes.
+    const relinkedToDifferentApp =
+      args.status === "connected" &&
+      Boolean(args.externalId) &&
+      Boolean(currentVerifiedExternalId) &&
+      currentVerifiedExternalId !== args.externalId;
+    if (relinkedToDifferentApp) {
+      const storeDrafts = await ctx.db
+        .query("publishDrafts")
+        .withIndex("by_app_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
+        .collect();
+      for (const d of storeDrafts) {
+        if (d.state.kind === "draft" && d.state.dryRun) {
+          await publishDraftMachine.send(ctx, d._id, { type: "EDIT" });
+          await ctx.db.patch("publishDrafts", d._id, { updatedAt: now });
+        } else if (d.state.kind === "pushing" && d.state.targetExternalId !== args.externalId) {
+          await publishDraftMachine.send(ctx, d._id, {
+            type: "FAILED",
+            error: "Store link changed after submit; re-run dry-run and submit again.",
+          });
+          await ctx.db.patch("publishDrafts", d._id, { updatedAt: now });
+        }
+      }
+    }
 
     if (!existingStore) {
       if (args.status === "connected" && args.externalId && args.snapshotJson) {
@@ -1001,17 +1051,34 @@ export const recordSubmissionUpdateInternal = internalMutation({
     body: v.optional(v.string()),
     source: publishEventSource,
     managedPublishingDetected: v.optional(v.boolean()),
+    externalEventId: v.optional(v.string()),
+    versionHint: v.optional(v.string()),
+    packageHint: v.optional(v.string()),
+    deferLivePoll: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const app = await ctx.db.get("apps", args.appId);
     if (!app || app.state.kind === "deleting") return null;
     const now = Date.now();
+
+    // Atomic provider event deduplication so re-delivered Resend/Apple webhooks never advance a second release.
+    if (args.externalEventId) {
+      const dup = await ctx.db
+        .query("publishEvents")
+        .withIndex("by_app_externalEventId", (q) =>
+          q.eq("appId", args.appId).eq("externalEventId", args.externalEventId),
+        )
+        .first();
+      if (dup) return null;
+    }
+
+    const appConn = await ctx.db
+      .query("appConnections")
+      .withIndex("by_appId", (q) => q.eq("appId", args.appId))
+      .unique();
+
     if (args.store === "play" && args.managedPublishingDetected) {
-      const appConn = await ctx.db
-        .query("appConnections")
-        .withIndex("by_appId", (q) => q.eq("appId", args.appId))
-        .unique();
       if (appConn?.playStore && !appConn.playStore.managedPublishingDetected) {
         await ctx.db.patch("appConnections", appConn._id, {
           playStore: { ...appConn.playStore, managedPublishingDetected: true },
@@ -1019,7 +1086,66 @@ export const recordSubmissionUpdateInternal = internalMutation({
       }
     }
 
-    if (args.status) {
+    // For Apple READY_FOR_DISTRIBUTION/READY_FOR_SALE webhooks, check phased release state via API
+    // before marking terminal `live` so active phased releases stay `rolling_out`.
+    if (args.deferLivePoll && args.targetKey) {
+      const existingSub = await ctx.db
+        .query("publishSubmissions")
+        .withIndex("by_app_store_target", (q) =>
+          q.eq("appId", args.appId).eq("store", args.store).eq("targetKey", args.targetKey!),
+        )
+        .unique();
+      const subId = existingSub
+        ? existingSub._id
+        : await upsertSubmissionStatus(ctx, {
+            appId: args.appId,
+            store: args.store,
+            targetKey: args.targetKey,
+            subjectType: args.subjectType ?? "app_version",
+            label: args.label ?? args.targetKey,
+            status: "approved",
+            rawStoreState: args.rawStoreState,
+            source: args.source,
+            title: args.title,
+            body: args.body,
+            externalEventId: args.externalEventId,
+            logIfUnchanged: true,
+          });
+      if (existingSub) {
+        await ctx.db.insert("publishEvents", {
+          appId: args.appId,
+          store: args.store,
+          submissionId: existingSub._id,
+          ...(args.externalEventId ? { externalEventId: args.externalEventId } : {}),
+          kind: "status",
+          status: existingSub.state.kind,
+          title: args.title,
+          ...(args.body ? { body: args.body } : {}),
+          source: args.source,
+          createdAt: now,
+        });
+      }
+      if (!existingSub || existingSub.state.kind !== "live") {
+        await ctx.scheduler.runAfter(0, internal.publish.actions.pollSubmission, {
+          submissionId: subId,
+        });
+      }
+      return null;
+    }
+
+    let effectiveStatus = args.status;
+    // Reject Play inbound email status transitions when the email explicitly names a different package.
+    if (
+      effectiveStatus &&
+      args.store === "play" &&
+      args.packageHint &&
+      appConn?.playStore?.packageName &&
+      args.packageHint.toLowerCase() !== appConn.playStore.packageName.toLowerCase()
+    ) {
+      effectiveStatus = undefined;
+    }
+
+    if (effectiveStatus) {
       let targetKey = args.targetKey;
       let label = args.label;
       let subjectType = args.subjectType ?? "app_version";
@@ -1030,46 +1156,144 @@ export const recordSubmissionUpdateInternal = internalMutation({
             q.eq("appId", args.appId).eq("store", args.store),
           )
           .collect();
-        const active = subs
+        const activeSubs = subs
           .filter((s) => s.state.kind !== "live")
-          .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-        if (active) {
-          targetKey = active.targetKey;
-          label = label ?? active.label;
-          subjectType = active.subjectType;
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+
+        if (activeSubs.length > 0) {
+          if (args.versionHint) {
+            const hint = args.versionHint.toLowerCase();
+            const matches = activeSubs.filter(
+              (s) =>
+                s.label.toLowerCase().includes(hint) || s.targetKey.toLowerCase().includes(hint),
+            );
+            if (matches.length === 1) {
+              const hit = matches[0];
+              targetKey = hit.targetKey;
+              label = label ?? hit.label;
+              subjectType = hit.subjectType;
+            } else {
+              // Ambiguous or unmatched version hint with active releases — record as note instead of guessing.
+              effectiveStatus = undefined;
+            }
+          } else if (activeSubs.length === 1) {
+            const hit = activeSubs[0];
+            targetKey = hit.targetKey;
+            label = label ?? hit.label;
+            subjectType = hit.subjectType;
+          } else {
+            // Multiple active submissions with no version hint — keep as note instead of advancing an unrelated release.
+            effectiveStatus = undefined;
+          }
         } else {
           // Mint a unique key when no active submission exists so future updates never collide with a terminal `live` row.
           targetKey = `${args.store}:${args.source}:${now}:${crypto.randomUUID().slice(0, 8)}`;
-          label = label ?? (args.store === "apple" ? "App Store release" : "Google Play release");
+          label =
+            label ??
+            (args.versionHint
+              ? `${args.store === "apple" ? "App Store" : "Google Play"} ${args.versionHint}`
+              : args.store === "apple"
+                ? "App Store release"
+                : "Google Play release");
         }
       }
-      await upsertSubmissionStatus(ctx, {
-        appId: args.appId,
-        store: args.store,
-        targetKey,
-        subjectType,
-        label: label ?? targetKey,
-        status: args.status,
-        rawStoreState: args.rawStoreState,
-        rolloutPercent: args.rolloutPercent,
-        reason: args.reason,
-        source: args.source,
-        title: args.title,
-        body: args.body,
-        logIfUnchanged: true,
-      });
-      return null;
+
+      if (effectiveStatus && targetKey) {
+        await upsertSubmissionStatus(ctx, {
+          appId: args.appId,
+          store: args.store,
+          targetKey,
+          subjectType,
+          label: label ?? targetKey,
+          status: effectiveStatus,
+          rawStoreState: args.rawStoreState,
+          rolloutPercent: args.rolloutPercent,
+          reason: args.reason,
+          source: args.source,
+          title: args.title,
+          body: args.body,
+          externalEventId: args.externalEventId,
+          logIfUnchanged: true,
+        });
+        return null;
+      }
     }
 
     await ctx.db.insert("publishEvents", {
       appId: args.appId,
       store: args.store,
+      ...(args.externalEventId ? { externalEventId: args.externalEventId } : {}),
       kind: args.source === "resend_email" ? "email" : "status",
       title: args.title,
       ...(args.body ? { body: args.body } : {}),
       source: args.source,
       createdAt: now,
     });
+    return null;
+  },
+});
+
+export const acquirePlayEditLockInternal = internalMutation({
+  args: {
+    appId: v.id("apps"),
+    holder: v.string(),
+    ttlMs: v.number(),
+  },
+  returns: v.object({ acquired: v.boolean(), retryAfterMs: v.number() }),
+  handler: async (
+    ctx,
+    { appId, holder, ttlMs },
+  ): Promise<{ acquired: boolean; retryAfterMs: number }> => {
+    const app = await ctx.db.get("apps", appId);
+    if (!app || app.state.kind === "deleting") {
+      return { acquired: false, retryAfterMs: 0 };
+    }
+    const now = Date.now();
+    let storeRow = await ctx.db
+      .query("publishStores")
+      .withIndex("by_app_store", (q) => q.eq("appId", appId).eq("store", "play"))
+      .unique();
+    if (!storeRow) {
+      const appConn = await ctx.db
+        .query("appConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", appId))
+        .unique();
+      const created = await publishStoreMachine.create(
+        ctx,
+        { appId, store: "play", updatedAt: now },
+        { type: "INIT_UNLINKED", identifier: appConn?.playStore?.packageName ?? app.state.slug },
+      );
+      storeRow = await ctx.db.get("publishStores", created.id);
+    }
+    if (!storeRow) return { acquired: false, retryAfterMs: 0 };
+    if (
+      storeRow.playEditLock &&
+      storeRow.playEditLock.expiresAt > now &&
+      storeRow.playEditLock.holder !== holder
+    ) {
+      return {
+        acquired: false,
+        retryAfterMs: Math.max(100, storeRow.playEditLock.expiresAt - now),
+      };
+    }
+    await ctx.db.patch("publishStores", storeRow._id, {
+      playEditLock: { holder, expiresAt: now + ttlMs },
+    });
+    return { acquired: true, retryAfterMs: 0 };
+  },
+});
+
+export const releasePlayEditLockInternal = internalMutation({
+  args: { appId: v.id("apps"), holder: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { appId, holder }): Promise<null> => {
+    const storeRow = await ctx.db
+      .query("publishStores")
+      .withIndex("by_app_store", (q) => q.eq("appId", appId).eq("store", "play"))
+      .unique();
+    if (storeRow?.playEditLock?.holder === holder) {
+      await ctx.db.patch("publishStores", storeRow._id, { playEditLock: undefined });
+    }
     return null;
   },
 });
@@ -1250,7 +1474,7 @@ export const get = platform.internalQuery({
         ? {
             _id: row._id,
             store: row.store,
-            changes: row.changes,
+            changes: row.changes.map(redactChangeForClient),
             state: row.state,
             updatedAt: row.updatedAt,
           }
@@ -1490,56 +1714,100 @@ export const stage = platform.internalMutation({
 
     const byKey = new Map<string, Infer<typeof publishChangeOp>>();
     const ownedStorageIds = new Set<Id<"_storage">>();
+    const supersededMediaIds: Id<"_storage">[] = [];
     for (const c of existingChanges) {
       byKey.set(changeIdentityKey(c), c);
       if (c.mediaStorageId) ownedStorageIds.add(c.mediaStorageId);
     }
 
     for (const input of args.changes) {
-      if (input.mediaStorageId && !ownedStorageIds.has(input.mediaStorageId)) {
-        const verifiedId = input.mediaUploadToken
-          ? await unsealSecret(
-              app.userId,
-              SCOPES.appPublishMedia(args.appId),
-              input.mediaUploadToken,
-            )
-          : null;
-        ensure(
-          verifiedId === input.mediaStorageId,
-          "Unverified mediaStorageId. Upload media via publish/uploadMedia for this app first.",
-          403,
-        );
-      }
+      const field = input.field.trim();
       const op = input.op ?? (input.mediaStorageId ? "upload" : "set");
       ensure(
         op !== "reorder",
         "Media reordering is not supported yet; upload or replace assets in display order instead.",
         400,
       );
-      const spec = getFieldSpec(args.store, input.field);
+      const spec = getFieldSpec(args.store, field);
+      const isInternalReviewSubmit = args.store === "apple" && field === "review.submit";
+      ensure(
+        Boolean(spec) || isInternalReviewSubmit,
+        `Unknown field key "${field}" for ${args.store}.`,
+        400,
+      );
+      const platformVal = normalizeStorePlatform(args.store, input.platform);
+      ensure(
+        platformVal !== null,
+        `Invalid ${args.store} platform "${input.platform ?? ""}". Expected ${args.store === "apple" ? "IOS, MAC_OS, TV_OS, or VISION_OS" : "ANDROID"}.`,
+        400,
+      );
+
+      if (input.mediaStorageId) {
+        if (!ownedStorageIds.has(input.mediaStorageId)) {
+          const verifiedId = input.mediaUploadToken
+            ? await unsealSecret(
+                app.userId,
+                SCOPES.appPublishMedia(args.appId),
+                input.mediaUploadToken,
+              )
+            : null;
+          ensure(
+            verifiedId === input.mediaStorageId,
+            "Unverified mediaStorageId. Upload media via publish/uploadMedia for this app first.",
+            403,
+          );
+        }
+        const blobMeta = await ctx.db.system.get("_storage", input.mediaStorageId);
+        ensure(
+          Boolean(blobMeta),
+          "Uploaded media blob no longer exists; upload again via publish/uploadMedia.",
+          400,
+        );
+      }
+
       const locale = input.locale ?? (spec?.localized ? "en-US" : undefined);
-      const platformVal = input.platform ?? (args.store === "apple" ? "IOS" : "ANDROID");
+      const isSecret = isSecretPublishField(field);
+      let storedAfter = input.after;
+      if (isSecret && op === "set" && input.after !== undefined) {
+        const secretIssues = validateFieldValue({
+          store: args.store,
+          fieldKey: field,
+          value: input.after,
+          locale,
+        }).filter((i) => i.severity === "error");
+        ensure(
+          secretIssues.length === 0,
+          secretIssues[0]?.message ?? `Invalid value for ${field}.`,
+          400,
+        );
+        storedAfter = await sealSecret(
+          app.userId,
+          SCOPES.appPublishDemoPassword(args.appId),
+          input.after,
+        );
+      }
+
       const before =
-        op === "set"
+        op === "set" && !isSecret
           ? extractLiveFieldValue({
               store: args.store,
               snapshotJson,
-              field: input.field,
+              field,
               locale,
               platform: platformVal,
               track: input.track,
             })
           : undefined;
       const normalized: Infer<typeof publishChangeOp> = {
-        resource: input.resource?.trim() || inferResourceForField(input.field),
-        field: input.field.trim(),
+        resource: input.resource?.trim() || inferResourceForField(field),
+        field,
         ...(locale ? { locale } : {}),
         platform: platformVal,
         ...(input.track ? { track: input.track } : {}),
         ...(input.targetId ? { targetId: input.targetId } : {}),
         op,
         ...(before !== undefined ? { before } : {}),
-        ...(input.after !== undefined ? { after: input.after } : {}),
+        ...(storedAfter !== undefined ? { after: storedAfter } : {}),
         ...(input.slotType ? { slotType: input.slotType } : {}),
         ...(input.mediaStorageId ? { mediaStorageId: input.mediaStorageId } : {}),
         ...(input.mediaFileName ? { mediaFileName: input.mediaFileName } : {}),
@@ -1547,7 +1815,11 @@ export const stage = platform.internalMutation({
         ...(input.externalMediaId ? { externalMediaId: input.externalMediaId } : {}),
       };
       const key = changeIdentityKey(normalized);
-      if (op === "set" && before !== undefined && normalized.after === before) {
+      const prev = byKey.get(key);
+      if (prev?.mediaStorageId && prev.mediaStorageId !== normalized.mediaStorageId) {
+        supersededMediaIds.push(prev.mediaStorageId);
+      }
+      if (op === "set" && !isSecret && before !== undefined && normalized.after === before) {
         byKey.delete(key);
       } else {
         byKey.set(key, normalized);
@@ -1556,6 +1828,9 @@ export const stage = platform.internalMutation({
 
     const nextChanges = [...byKey.values()];
     await ctx.db.patch("publishDrafts", draftId, { changes: nextChanges, updatedAt: now });
+    if (supersededMediaIds.length > 0) {
+      await cleanupUnreferencedDraftMedia(ctx, args.appId, supersededMediaIds, new Set());
+    }
     if (!reopenedFailed) {
       await publishDraftMachine.send(ctx, draftId, { type: "EDIT" });
     }
@@ -1649,17 +1924,31 @@ export const submit = platform.internalMutation({
   returns: submitResultView,
   handler: async (ctx, args): Promise<SubmitResult> => {
     await requireAppRole(ctx, args.appId, args.userId, "write");
-    const storeRow = await ctx.db
-      .query("publishStores")
-      .withIndex("by_app_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
-      .unique();
-    ensure(
+    const [storeRow, appConn] = await Promise.all([
+      ctx.db
+        .query("publishStores")
+        .withIndex("by_app_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
+        .unique(),
+      ctx.db
+        .query("appConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", args.appId))
+        .unique(),
+    ]);
+    const verifiedStoreExternalId =
       storeRow &&
-        (storeRow.state.kind === "connected" ||
-          Boolean(storeRow.state.kind === "error" && storeRow.state.externalId)),
+      (storeRow.state.kind === "connected" ||
+        (storeRow.state.kind === "error" && Boolean(storeRow.state.externalId)))
+        ? storeRow.state.externalId
+        : undefined;
+    const connBoundId =
       args.store === "apple"
-        ? "This app is not yet connected to App Store Connect. Create the app in App Store Connect first (see /docs/publishing) and run `disposabl publish connect --store apple`."
-        : "This app is not yet connected to Google Play Console. Create the app in Play Console first (see /docs/publishing) and run `disposabl publish connect --store play`.",
+        ? appConn?.appleStore?.externalId
+        : appConn?.playStore?.packageName;
+    ensure(
+      verifiedStoreExternalId && (!connBoundId || connBoundId === verifiedStoreExternalId),
+      args.store === "apple"
+        ? "This app is not yet connected to a verified App Store Connect app. Create the app in App Store Connect first (see /docs/publishing) and run `disposabl publish connect --store apple`."
+        : "This app is not yet connected to a verified Google Play package. Create the app in Play Console first (see /docs/publishing) and run `disposabl publish connect --store play`.",
       400,
     );
 
@@ -1678,6 +1967,23 @@ export const submit = platform.internalMutation({
       sorted.find((d) => d.state.kind === "failed");
     ensure(draft, "No staged publishing draft found for this store.", 404);
     ensure(draft.changes.length > 0, "Draft has no staged changes to submit.", 400);
+
+    // Ensure every staged upload/replace still points to an existing storage blob before queueing a push.
+    for (const c of draft.changes) {
+      if (c.op === "upload" || c.op === "replace") {
+        ensure(
+          Boolean(c.mediaStorageId),
+          `Staged media change (${c.field}) is missing its uploaded blob; stage media again.`,
+          400,
+        );
+        const blobMeta = await ctx.db.system.get("_storage", c.mediaStorageId!);
+        ensure(
+          Boolean(blobMeta),
+          `Uploaded media blob for ${c.mediaFileName ?? c.field} no longer exists; re-upload and re-stage it.`,
+          400,
+        );
+      }
+    }
 
     if (args.store === "apple" && args.attachBuildId) {
       const platformsInDraft = new Set(
@@ -1698,12 +2004,14 @@ export const submit = platform.internalMutation({
       );
     }
 
+    const currentRevision = draft.state.revision;
+    if (args.expectedRevision !== undefined && currentRevision !== args.expectedRevision) {
+      throw new ConvexError(
+        `Draft changed since last check (expected revision ${args.expectedRevision}, current is ${currentRevision}). Review and dry-run again before submitting.`,
+      );
+    }
+
     if (draft.state.kind === "draft") {
-      if (args.expectedRevision !== undefined && draft.state.revision !== args.expectedRevision) {
-        throw new ConvexError(
-          `Draft changed since dry run (expected revision ${args.expectedRevision}, current is ${draft.state.revision}). Run dry-run again before submitting.`,
-        );
-      }
       if (
         !draft.state.dryRun ||
         !draft.state.dryRun.ok ||
@@ -1711,6 +2019,14 @@ export const submit = platform.internalMutation({
       ) {
         throw new ConvexError(
           "Dry-run validation must pass on the latest staged changes before submitting. Run `disposabl publish dry-run` first.",
+        );
+      }
+      if (
+        draft.state.dryRun.targetExternalId &&
+        draft.state.dryRun.targetExternalId !== verifiedStoreExternalId
+      ) {
+        throw new ConvexError(
+          "Store link changed since dry-run validation; run `disposabl publish dry-run` again before submitting.",
         );
       }
     }
@@ -1736,6 +2052,7 @@ export const submit = platform.internalMutation({
     }
 
     const submitPayload = {
+      targetExternalId: verifiedStoreExternalId,
       submitForReview: Boolean(args.submitForReview),
       ...(args.createNewVersionString
         ? { createNewVersionString: args.createNewVersionString }
