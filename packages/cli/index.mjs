@@ -41,8 +41,8 @@ try {
         run: runAuthSetupCommand,
       },
       canvas: {
-        usage: "canvas [cmd]",
-        summary: "Manage Disposabl's 10-device cloud Canvas and drive simulators",
+        usage: "canvas [start|status|heartbeat|stop|url]",
+        summary: "Manage your Disposabl cloud Canvas sandbox lifecycle",
         run: ({ bin, tail, showHelp, callApi }) =>
           runCanvasCommand({
             bin,
