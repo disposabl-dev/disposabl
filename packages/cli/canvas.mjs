@@ -12,7 +12,7 @@ Usage:
   ${bin} canvas stop [--port <port>] [--force] [--json]   Disconnect one tunnel or stop sandbox
   ${bin} canvas url [--open]                              Print or open the live Canvas URL
 
-For direct local macOS simulator control in this repo, run \`bun scripts/disposabl-canvas.ts serve --no-open\`.`;
+For direct local macOS simulator control from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed, run \`bun scripts/disposabl-canvas.ts serve --no-open\`.`;
 
 const parseFlag = (args, name, emptyWhenBare = false) => {
   for (let i = 0; i < args.length; i++) {
@@ -171,7 +171,7 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     }
 
     throw new Error(
-      `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were removed; use \`${bin} canvas start|status|heartbeat|stop\` to manage the cloud sandbox, or run \`bun scripts/disposabl-canvas.ts serve --no-open\` locally on macOS.`,
+      `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were removed; use \`${bin} canvas start|status|heartbeat|stop\` to manage the cloud sandbox, or run \`bun scripts/disposabl-canvas.ts serve --no-open\` from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed on macOS.`,
     );
   } catch (err) {
     if (asJson) {
