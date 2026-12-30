@@ -16,9 +16,10 @@ export function MessageMarkdown({ text, streaming }: { text: string; streaming?:
         onLinkPress={
           IS_STORE_MOBILE
             ? (url) => {
-                if (isDirectMobileDownloadUrl(url)) return
+                const trimmed = url.trim()
+                if (!/^https?:\/\//i.test(trimmed) || isDirectMobileDownloadUrl(trimmed)) return
                 hapticSelection()
-                void openExternalUrl(url)
+                void openExternalUrl(trimmed)
               }
             : undefined
         }
