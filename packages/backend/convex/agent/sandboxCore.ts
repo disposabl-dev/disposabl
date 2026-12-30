@@ -782,7 +782,7 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
       `  health="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1`,
       `  printf '%s' "$health" | python3 -c 'import json,sys`,
       `d = json.load(sys.stdin)`,
-      `if not (isinstance(d, dict) and d.get("ok") is True and d.get("tunnels") == [] and d.get("clients", 0) == 0): sys.exit(1)`,
+      `if not (isinstance(d, dict) and d.get("ok") is True and d.get("tunnels") == [] and type(d.get("clients")) is int and d["clients"] == 0): sys.exit(1)`,
       `if d.get("busy") is True: sys.exit(1)`,
       `idle_s = d.get("idleSeconds")`,
       `if isinstance(idle_s, (int, float)) and idle_s < 30: sys.exit(1)`,

@@ -54,8 +54,20 @@ try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())
 except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"
   [ -n "$live_rt" ] && [ "$disk_rt" != "$live_rt" ]
 }
+peach_runtime_current() {
+  [ -r /run/peachd/daemon.json ] || return 1
+  local disk_rt="" live_rt=""
+  for f in /var/lib/peachd/.peach/runtimes/active "$SB_HOME/.peach/runtimes/active"; do
+    [ -r "$f" ] && { disk_rt="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"; [ -n "$disk_rt" ] && break; }
+  done
+  live_rt="$(python3 -c 'import json,sys
+try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())
+except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"
+  [ -n "$live_rt" ] || return 1
+  [ -z "$disk_rt" ] || [ "$disk_rt" = "$live_rt" ]
+}
 reload_pending_peach() {
-  if ! systemctl is-active --quiet peach-bridge.service 2>/dev/null; then
+  if ! systemctl is-active --quiet peach-bridge.service 2>/dev/null && ! canvas_service_running; then
     rm -f "$PEACH_PENDING_FILE"
     return 0
   fi
@@ -88,7 +100,7 @@ reload_pending_peach() {
     fi
     sleep 0.25
   done
-  if [ "$bridge_ok" -eq 1 ] && ! peach_runtime_stale; then
+  if [ "$bridge_ok" -eq 1 ] && peach_runtime_current; then
     rm -f "$PEACH_PENDING_FILE"
   else
     touch "$PEACH_PENDING_FILE" 2>/dev/null || true
