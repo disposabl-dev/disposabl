@@ -1,6 +1,7 @@
 import { platform } from 'one'
 import { Markdown } from 'one/markdown'
-import { sanitizeMobileMarkdownLinks } from '../../lib/appDistribution'
+import { isDirectMobileDownloadUrl, sanitizeMobileMarkdownLinks } from '../../lib/appDistribution'
+import { hapticSelection, openExternalUrl } from '../../lib/native'
 
 const IS_STORE_MOBILE = platform === 'ios' || platform === 'android'
 
@@ -9,7 +10,20 @@ export function MessageMarkdown({ text, streaming }: { text: string; streaming?:
   const source = IS_STORE_MOBILE ? sanitizeMobileMarkdownLinks(text) : text
   return (
     <div className="wrap-anywhere text-[15px] leading-[1.56] text-ds-ink">
-      <Markdown source={source} streaming={streaming} />
+      <Markdown
+        source={source}
+        streaming={streaming}
+        onLinkPress={
+          IS_STORE_MOBILE
+            ? (url) => {
+                const trimmed = url.trim()
+                if (!/^https?:\/\//i.test(trimmed) || isDirectMobileDownloadUrl(trimmed)) return
+                hapticSelection()
+                void openExternalUrl(trimmed)
+              }
+            : undefined
+        }
+      />
     </div>
   )
 }

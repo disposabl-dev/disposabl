@@ -305,6 +305,8 @@ export function NearbyInstallModal(p: Props) {
             <Input
               aria-label="Android Wi-Fi IP and port"
               placeholder="192.168.1.42:37123"
+              autoCapitalize="none"
+              spellCheck={false}
               value={wifi.addr}
               onValueChange={(addr) => setWifi((w) => ({ ...w, addr }))}
               className="min-h-9 font-mono text-xs"
@@ -312,6 +314,8 @@ export function NearbyInstallModal(p: Props) {
             <Input
               aria-label="6-digit pairing code"
               placeholder="123456"
+              inputMode="numeric"
+              autoCapitalize="none"
               value={wifi.code}
               onValueChange={(code) => setWifi((w) => ({ ...w, code }))}
               className="min-h-9 w-28 shrink-0 font-mono text-xs"

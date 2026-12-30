@@ -77,6 +77,7 @@ export function AppsListScreen() {
           }}
           aria-label="Search apps"
           placeholder="Search apps"
+          autoCapitalize="none"
           value={value}
           onValueChange={onChange}
           className="min-h-9 w-full min-w-0 flex-1 border-0 bg-transparent font-sans text-[13px] text-ds-ink caret-ds-ink focus:outline-none"

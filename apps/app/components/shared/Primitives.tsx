@@ -226,6 +226,7 @@ export const SearchBox = (p: SearchProps) => (
         type="search"
         aria-label={p.ariaLabel}
         placeholder={p.placeholder}
+        autoCapitalize="none"
         value={p.value}
         onValueChange={p.onChange}
         className={partClassName(SEARCH_INP, p.inputCls)}
