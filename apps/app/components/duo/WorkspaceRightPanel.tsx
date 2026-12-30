@@ -234,8 +234,7 @@ export function WorkspaceRightPanel({ onClose, compact = false, safeTop = false 
                 aria-label="Preview options"
                 className={cn(
                   ICON_CLS,
-                  ui.annotate &&
-                    'bg-brand/12 text-brand hover:bg-brand/15 hover:text-brand',
+                  ui.annotate && 'bg-brand/12 text-brand hover:bg-brand/15 hover:text-brand',
                 )}
               >
                 <Glyph name="more" size={15} />
