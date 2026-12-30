@@ -41,7 +41,7 @@ try {
         run: runAuthSetupCommand,
       },
       canvas: {
-        usage: "canvas [open|sync|comments|start|status|heartbeat|stop|url]",
+        usage: "canvas [open|sync|view|interact|comments|start|status|heartbeat|stop|url]",
         summary: "Open local Disposabl Canvas studio or manage your cloud mobile sandbox",
         run: ({ bin, tail, showHelp, callApi }) =>
           runCanvasCommand({

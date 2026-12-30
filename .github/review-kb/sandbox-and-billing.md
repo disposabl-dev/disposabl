@@ -1,10 +1,13 @@
 ---
 paths:
-  - packages/backend/convex/sandbox/**
-  - packages/backend/convex/billing/**
   - packages/backend/convex/agent/**
+  - packages/backend/convex/billing.ts
+  - packages/backend/convex/canvas.ts
+  - packages/backend/convex/payments.ts
+  - packages/backend/convex/usage.ts
+  - packages/backend/convex/components/agent/**
   - scripts/disposabl-canvas.ts
-  - scripts/setup-disposabl-sandbox.sh
+  - scripts/sandbox/**
 ---
 # Sandbox Orchestration, Canvas Daemon & Billing Invariants
 
