@@ -16,7 +16,7 @@ try {
   const manifest = loadManifest(pkgDir);
   const argv = process.argv.slice(2);
   const flags = extractGlobalFlags(argv);
-  if (!flags.version && !flags.help && flags.rest[0] !== "update" && flags.rest[0] !== "help") {
+  if (flags.rest[0] !== "update") {
     const update = await maybeSelfUpdate({
       pkg,
       pkgDir,
@@ -24,6 +24,7 @@ try {
       bin: manifest.bin,
       argv,
       flags,
+      cacheOnly: Boolean(flags.version || flags.help || flags.rest[0] === "help"),
     });
     if (update.updated) process.exit(update.exitCode ?? 0);
   }
