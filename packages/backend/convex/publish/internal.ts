@@ -133,6 +133,20 @@ async function cleanupUnreferencedDraftMedia(
   }
 }
 
+function containsExactVersionToken(haystack: string, hint: string): boolean {
+  const escaped = hint.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!escaped) return false;
+  return new RegExp(`(?<![a-z0-9._-])${escaped}(?![a-z0-9._-])`, "i").test(haystack);
+}
+
+function hasAnyVersionToken(label: string): boolean {
+  return (
+    /\b\d+\.\d+(?:\.\d+)?\b/.test(label) ||
+    /\(\s*v?\d+\s*\)/i.test(label) ||
+    /\bversion\s*code\s*\d+\b/i.test(label)
+  );
+}
+
 function changeIdentityKey(c: {
   field: string;
   locale?: string;
@@ -663,7 +677,7 @@ export const upsertStoreStateInternal = internalMutation({
     source: publishEventSource,
     eventTitle: v.optional(v.string()),
     eventBody: v.optional(v.string()),
-    expectedExternalId: v.optional(v.string()),
+    expectedExternalId: v.optional(v.union(v.string(), v.null())),
     isRelink: v.optional(v.boolean()),
   },
   returns: v.null(),
@@ -681,14 +695,13 @@ export const upsertStoreStateInternal = internalMutation({
         ? existingStore.state.externalId
         : undefined;
 
-    // Fence stale sync writebacks: if an older sync finishes after the owner relinked to another store app, ignore it.
-    if (
-      !args.isRelink &&
-      args.expectedExternalId &&
-      currentVerifiedExternalId &&
-      currentVerifiedExternalId !== args.expectedExternalId
-    ) {
-      return null;
+    // Fence stale sync writebacks (including initial syncs started while unlinked, where expectedExternalId is `null`):
+    // if the observed link identity changed before this sync finished, ignore the stale writeback.
+    if (!args.isRelink && args.expectedExternalId !== undefined) {
+      const currentObserved = currentVerifiedExternalId ?? null;
+      if (currentObserved !== args.expectedExternalId) {
+        return null;
+      }
     }
 
     if (args.appleStoreConn || args.playStoreConn) {
@@ -704,7 +717,8 @@ export const upsertStoreStateInternal = internalMutation({
       else await ctx.db.insert("appConnections", { appId: args.appId, ...patch });
     }
 
-    // Relinking to a different remote store app invalidates prior dry-runs and fences in-flight pushes.
+    // Relinking to a different remote store app invalidates prior dry-runs, stops in-flight pushes,
+    // and reopens failed drafts so old changes cannot be retried against the new store app without dry-run.
     const relinkedToDifferentApp =
       args.status === "connected" &&
       Boolean(args.externalId) &&
@@ -724,6 +738,10 @@ export const upsertStoreStateInternal = internalMutation({
             type: "FAILED",
             error: "Store link changed after submit; re-run dry-run and submit again.",
           });
+          await publishDraftMachine.send(ctx, d._id, { type: "REOPEN" });
+          await ctx.db.patch("publishDrafts", d._id, { updatedAt: now });
+        } else if (d.state.kind === "failed" && d.state.targetExternalId !== args.externalId) {
+          await publishDraftMachine.send(ctx, d._id, { type: "REOPEN" });
           await ctx.db.patch("publishDrafts", d._id, { updatedAt: now });
         }
       }
@@ -1078,7 +1096,16 @@ export const recordSubmissionUpdateInternal = internalMutation({
       .withIndex("by_appId", (q) => q.eq("appId", args.appId))
       .unique();
 
-    if (args.store === "play" && args.managedPublishingDetected) {
+    // Check Play package mismatch BEFORE any mutation (including managedPublishingDetected)
+    // so emails referencing another package never alter this app's policy or release state.
+    const playPackageMismatch = Boolean(
+      args.store === "play" &&
+        args.packageHint &&
+        appConn?.playStore?.packageName &&
+        args.packageHint.toLowerCase() !== appConn.playStore.packageName.toLowerCase(),
+    );
+
+    if (!playPackageMismatch && args.store === "play" && args.managedPublishingDetected) {
       if (appConn?.playStore && !appConn.playStore.managedPublishingDetected) {
         await ctx.db.patch("appConnections", appConn._id, {
           playStore: { ...appConn.playStore, managedPublishingDetected: true },
@@ -1133,22 +1160,13 @@ export const recordSubmissionUpdateInternal = internalMutation({
       return null;
     }
 
-    let effectiveStatus = args.status;
-    // Reject Play inbound email status transitions when the email explicitly names a different package.
-    if (
-      effectiveStatus &&
-      args.store === "play" &&
-      args.packageHint &&
-      appConn?.playStore?.packageName &&
-      args.packageHint.toLowerCase() !== appConn.playStore.packageName.toLowerCase()
-    ) {
-      effectiveStatus = undefined;
-    }
+    let effectiveStatus = playPackageMismatch ? undefined : args.status;
 
     if (effectiveStatus) {
       let targetKey = args.targetKey;
       let label = args.label;
       let subjectType = args.subjectType ?? "app_version";
+      let matchedExistingSub: Doc<"publishSubmissions"> | undefined;
       if (!targetKey) {
         const subs = await ctx.db
           .query("publishSubmissions")
@@ -1162,25 +1180,36 @@ export const recordSubmissionUpdateInternal = internalMutation({
 
         if (activeSubs.length > 0) {
           if (args.versionHint) {
-            const hint = args.versionHint.toLowerCase();
-            const matches = activeSubs.filter(
+            const exactMatches = activeSubs.filter(
               (s) =>
-                s.label.toLowerCase().includes(hint) || s.targetKey.toLowerCase().includes(hint),
+                containsExactVersionToken(s.label, args.versionHint!) ||
+                containsExactVersionToken(s.targetKey, args.versionHint!),
             );
-            if (matches.length === 1) {
-              const hit = matches[0];
-              targetKey = hit.targetKey;
-              label = label ?? hit.label;
-              subjectType = hit.subjectType;
+            if (exactMatches.length === 1) {
+              matchedExistingSub = exactMatches[0];
+              targetKey = matchedExistingSub.targetKey;
+              label = label ?? matchedExistingSub.label;
+              subjectType = matchedExistingSub.subjectType;
+            } else if (
+              exactMatches.length === 0 &&
+              activeSubs.length === 1 &&
+              activeSubs[0].subjectType === "listing_update" &&
+              !hasAnyVersionToken(activeSubs[0].label)
+            ) {
+              // Single unversioned metadata-only listing update matches Play review mail naming current serving version.
+              matchedExistingSub = activeSubs[0];
+              targetKey = matchedExistingSub.targetKey;
+              label = label ?? matchedExistingSub.label;
+              subjectType = matchedExistingSub.subjectType;
             } else {
-              // Ambiguous or unmatched version hint with active releases — record as note instead of guessing.
+              // Ambiguous or non-matching version hint (e.g. "1.2" vs "1.20") — record as note instead of guessing.
               effectiveStatus = undefined;
             }
           } else if (activeSubs.length === 1) {
-            const hit = activeSubs[0];
-            targetKey = hit.targetKey;
-            label = label ?? hit.label;
-            subjectType = hit.subjectType;
+            matchedExistingSub = activeSubs[0];
+            targetKey = matchedExistingSub.targetKey;
+            label = label ?? matchedExistingSub.label;
+            subjectType = matchedExistingSub.subjectType;
           } else {
             // Multiple active submissions with no version hint — keep as note instead of advancing an unrelated release.
             effectiveStatus = undefined;
@@ -1196,6 +1225,43 @@ export const recordSubmissionUpdateInternal = internalMutation({
                 ? "App Store release"
                 : "Google Play release");
         }
+      } else {
+        matchedExistingSub =
+          (await ctx.db
+            .query("publishSubmissions")
+            .withIndex("by_app_store_target", (q) =>
+              q.eq("appId", args.appId).eq("store", args.store).eq("targetKey", targetKey!),
+            )
+            .unique()) ?? undefined;
+      }
+
+      // Apple "Ready for Distribution" emails must NOT prematurely end an active/paused phased rollout.
+      // Log the email as a note and trigger a phase-aware Apple API poll on the matched submission.
+      if (
+        effectiveStatus === "live" &&
+        args.store === "apple" &&
+        args.source === "resend_email" &&
+        matchedExistingSub &&
+        (matchedExistingSub.targetKey.startsWith("apple:version:") ||
+          matchedExistingSub.targetKey.startsWith("apple:submission:") ||
+          matchedExistingSub.state.kind === "rolling_out")
+      ) {
+        await ctx.db.insert("publishEvents", {
+          appId: args.appId,
+          store: args.store,
+          submissionId: matchedExistingSub._id,
+          ...(args.externalEventId ? { externalEventId: args.externalEventId } : {}),
+          kind: "email",
+          status: matchedExistingSub.state.kind,
+          title: args.title,
+          ...(args.body ? { body: args.body } : {}),
+          source: args.source,
+          createdAt: now,
+        });
+        await ctx.scheduler.runAfter(0, internal.publish.actions.pollSubmission, {
+          submissionId: matchedExistingSub._id,
+        });
+        return null;
       }
 
       if (effectiveStatus && targetKey) {
@@ -1235,64 +1301,73 @@ export const recordSubmissionUpdateInternal = internalMutation({
 
 export const acquirePlayEditLockInternal = internalMutation({
   args: {
-    appId: v.id("apps"),
+    lockKey: v.string(),
     holder: v.string(),
     ttlMs: v.number(),
   },
   returns: v.object({ acquired: v.boolean(), retryAfterMs: v.number() }),
   handler: async (
     ctx,
-    { appId, holder, ttlMs },
+    { lockKey, holder, ttlMs },
   ): Promise<{ acquired: boolean; retryAfterMs: number }> => {
-    const app = await ctx.db.get("apps", appId);
-    if (!app || app.state.kind === "deleting") {
-      return { acquired: false, retryAfterMs: 0 };
-    }
     const now = Date.now();
-    let storeRow = await ctx.db
-      .query("publishStores")
-      .withIndex("by_app_store", (q) => q.eq("appId", appId).eq("store", "play"))
+    const existing = await ctx.db
+      .query("playEditLocks")
+      .withIndex("by_lockKey", (q) => q.eq("lockKey", lockKey))
       .unique();
-    if (!storeRow) {
-      const appConn = await ctx.db
-        .query("appConnections")
-        .withIndex("by_appId", (q) => q.eq("appId", appId))
-        .unique();
-      const created = await publishStoreMachine.create(
-        ctx,
-        { appId, store: "play", updatedAt: now },
-        { type: "INIT_UNLINKED", identifier: appConn?.playStore?.packageName ?? app.state.slug },
-      );
-      storeRow = await ctx.db.get("publishStores", created.id);
-    }
-    if (!storeRow) return { acquired: false, retryAfterMs: 0 };
-    if (
-      storeRow.playEditLock &&
-      storeRow.playEditLock.expiresAt > now &&
-      storeRow.playEditLock.holder !== holder
-    ) {
+    if (existing && existing.expiresAt > now && existing.holder !== holder) {
       return {
         acquired: false,
-        retryAfterMs: Math.max(100, storeRow.playEditLock.expiresAt - now),
+        retryAfterMs: Math.max(100, existing.expiresAt - now),
       };
     }
-    await ctx.db.patch("publishStores", storeRow._id, {
-      playEditLock: { holder, expiresAt: now + ttlMs },
-    });
+    if (existing) {
+      await ctx.db.patch("playEditLocks", existing._id, {
+        holder,
+        expiresAt: now + ttlMs,
+      });
+    } else {
+      await ctx.db.insert("playEditLocks", {
+        lockKey,
+        holder,
+        expiresAt: now + ttlMs,
+      });
+    }
     return { acquired: true, retryAfterMs: 0 };
   },
 });
 
-export const releasePlayEditLockInternal = internalMutation({
-  args: { appId: v.id("apps"), holder: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { appId, holder }): Promise<null> => {
-    const storeRow = await ctx.db
-      .query("publishStores")
-      .withIndex("by_app_store", (q) => q.eq("appId", appId).eq("store", "play"))
+export const renewPlayEditLockInternal = internalMutation({
+  args: {
+    lockKey: v.string(),
+    holder: v.string(),
+    ttlMs: v.number(),
+  },
+  returns: v.object({ ok: v.boolean() }),
+  handler: async (ctx, { lockKey, holder, ttlMs }): Promise<{ ok: boolean }> => {
+    const now = Date.now();
+    const existing = await ctx.db
+      .query("playEditLocks")
+      .withIndex("by_lockKey", (q) => q.eq("lockKey", lockKey))
       .unique();
-    if (storeRow?.playEditLock?.holder === holder) {
-      await ctx.db.patch("publishStores", storeRow._id, { playEditLock: undefined });
+    if (!existing || existing.holder !== holder || existing.expiresAt <= now) {
+      return { ok: false };
+    }
+    await ctx.db.patch("playEditLocks", existing._id, { expiresAt: now + ttlMs });
+    return { ok: true };
+  },
+});
+
+export const releasePlayEditLockInternal = internalMutation({
+  args: { lockKey: v.string(), holder: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { lockKey, holder }): Promise<null> => {
+    const existing = await ctx.db
+      .query("playEditLocks")
+      .withIndex("by_lockKey", (q) => q.eq("lockKey", lockKey))
+      .unique();
+    if (existing?.holder === holder) {
+      await ctx.db.delete("playEditLocks", existing._id);
     }
     return null;
   },
@@ -1728,6 +1803,19 @@ export const stage = platform.internalMutation({
         "Media reordering is not supported yet; upload or replace assets in display order instead.",
         400,
       );
+      const isMediaField = field.startsWith("media.");
+      ensure(
+        isMediaField ? op !== "set" : op === "set",
+        isMediaField
+          ? `Media field "${field}" requires op="upload", "replace", or "delete".`
+          : `Metadata field "${field}" only supports op="set" (received "${op}").`,
+        400,
+      );
+      ensure(
+        isMediaField || (!input.mediaStorageId && !input.externalMediaId),
+        `Metadata field "${field}" cannot carry mediaStorageId or externalMediaId.`,
+        400,
+      );
       const spec = getFieldSpec(args.store, field);
       const isInternalReviewSubmit = args.store === "apple" && field === "review.submit";
       ensure(
@@ -2027,6 +2115,15 @@ export const submit = platform.internalMutation({
       ) {
         throw new ConvexError(
           "Store link changed since dry-run validation; run `disposabl publish dry-run` again before submitting.",
+        );
+      }
+    } else if (draft.state.kind === "failed") {
+      if (
+        !draft.state.targetExternalId ||
+        draft.state.targetExternalId !== verifiedStoreExternalId
+      ) {
+        throw new ConvexError(
+          "Store link changed since the failed push; reopen the draft and run `disposabl publish dry-run` again before submitting.",
         );
       }
     }

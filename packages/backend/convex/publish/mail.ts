@@ -124,10 +124,8 @@ function readAuthResultsHeaders(headers: EmailHeaderMap | undefined): string[] {
   if (Array.isArray(headers)) {
     for (const h of headers) {
       const k = h.name?.trim().toLowerCase();
-      if (
-        (k === "authentication-results" || k === "arc-authentication-results") &&
-        h.value?.trim()
-      ) {
+      // Per RFC 8601 §1.2, ignore ARC-Authentication-Results unless ARC chain verification is performed.
+      if (k === "authentication-results" && h.value?.trim()) {
         out.push(h.value.trim());
       }
     }
@@ -135,7 +133,7 @@ function readAuthResultsHeaders(headers: EmailHeaderMap | undefined): string[] {
   }
   for (const [k, val] of Object.entries(headers)) {
     const key = k.trim().toLowerCase();
-    if (key !== "authentication-results" && key !== "arc-authentication-results") continue;
+    if (key !== "authentication-results") continue;
     if (typeof val === "string" && val.trim()) out.push(val.trim());
     else if (Array.isArray(val)) {
       for (const item of val) {
@@ -146,11 +144,19 @@ function readAuthResultsHeaders(headers: EmailHeaderMap | undefined): string[] {
   return out;
 }
 
+const TRUSTED_INBOUND_AUTHSERV_RE =
+  /^(?:[a-z0-9-]+\.)*(?:resend\.com|amazonses\.com|amazonaws\.com)$/i;
+
+function isTrustedAuthservId(rawAuthserv: string): boolean {
+  const token = rawAuthserv.trim().split(/\s+/)[0]?.toLowerCase().replace(/\.+$/, "") ?? "";
+  return TRUSTED_INBOUND_AUTHSERV_RE.test(token);
+}
+
 /**
  * Verify BOTH the RFC 5322 `From:` domain AND cryptographic mail authentication
- * (`Authentication-Results` DMARC pass or domain-aligned DKIM pass for Apple/Google).
- * Fails closed when authentication headers are absent or failed so forged `From:` headers
- * can never mutate tracked submission state.
+ * from our trusted inbound provider (`Authentication-Results` with a Resend/SES `authserv-id`).
+ * Fails closed when authentication headers are absent, come from an untrusted verifier,
+ * or report DMARC failure (so an unrelated relay or ARC header can never override DMARC failure).
  */
 export function hasAuthenticatedStoreSender(
   store: StoreKind,
@@ -161,26 +167,38 @@ export function hasAuthenticatedStoreSender(
   const authHeaders = readAuthResultsHeaders(headers);
   if (authHeaders.length === 0) return false;
 
-  for (const rawHeader of authHeaders) {
-    // Split RFC 8601 Authentication-Results clauses on `;` (skip authserv-id at index 0)
+  const trustedHeaders = authHeaders.filter((raw) => {
+    const semiIdx = raw.indexOf(";");
+    if (semiIdx <= 0) return false;
+    return isTrustedAuthservId(raw.slice(0, semiIdx));
+  });
+  if (trustedHeaders.length === 0) return false;
+
+  let sawTrustedDmarcPass = false;
+  let sawTrustedDkimPass = false;
+
+  for (const rawHeader of trustedHeaders) {
     const clauses = rawHeader.split(";").slice(1);
     for (const rawClause of clauses) {
       const clause = rawClause.trim().toLowerCase();
+      if (/^dmarc\s*=\s*(?:fail|temperror|permerror)\b/.test(clause)) {
+        return false; // Explicit DMARC failure from our inbound receiver always fails closed.
+      }
       if (/^dmarc\s*=\s*pass\b/.test(clause)) {
         const headerFromMatch = /\bheader\.from\s*=\s*([a-z0-9.-]+)/i.exec(clause);
         if (!headerFromMatch?.[1] || isTrustedDomainForStore(store, headerFromMatch[1])) {
-          return true;
+          sawTrustedDmarcPass = true;
         }
       }
       if (/^dkim\s*=\s*pass\b/.test(clause)) {
         const headerDMatch = /\bheader\.d\s*=\s*([a-z0-9.-]+)/i.exec(clause);
         if (headerDMatch?.[1] && isTrustedDomainForStore(store, headerDMatch[1])) {
-          return true;
+          sawTrustedDkimPass = true;
         }
       }
     }
   }
-  return false;
+  return sawTrustedDmarcPass || sawTrustedDkimPass;
 }
 
 export function extractNotificationToken(recipients: string[]): string | null {
@@ -248,7 +266,31 @@ export function parseStoreNotificationEmail(input: {
       : undefined;
   const store: StoreKind | undefined = input.expectedStore ?? inferredStore;
 
-  const packageHint = body.match(/\b([a-z][a-z0-9_]*\.[a-z0-9_]+(?:\.[a-z0-9_]+)+)\b/)?.[1];
+  const playUrlPkg = body.match(
+    /https?:\/\/play\.google\.com\/store\/apps\/details\?[^\s"']*?\bid=([a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2,})\b/i,
+  )?.[1];
+  const bodyWithoutUrls = body.replace(/https?:\/\/\S+/gi, " ");
+  const EXCLUDED_HOST_SUFFIXES = [
+    ".google.com",
+    ".googleapis.com",
+    ".googleusercontent.com",
+    ".gstatic.com",
+    ".android.com",
+    ".apple.com",
+    ".icloud.com",
+    ".disposabl.dev",
+  ];
+  let packageHint: string | undefined = playUrlPkg;
+  if (!packageHint) {
+    for (const m of bodyWithoutUrls.matchAll(/\b([a-z][a-z0-9_]*\.[a-z0-9_]+(?:\.[a-z0-9_]+)+)\b/g)) {
+      const candidate = m[1];
+      if (!candidate) continue;
+      const lower = candidate.toLowerCase();
+      if (EXCLUDED_HOST_SUFFIXES.some((sfx) => lower.endsWith(sfx))) continue;
+      packageHint = candidate;
+      break;
+    }
+  }
   const versionHint =
     `${subject} ${body}`.match(/\b(?:version|v)\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b/i)?.[1] ??
     `${subject} ${body}`.match(/\bversion\s*code\s*[:#]?\s*(\d{2,10})\b/i)?.[1];

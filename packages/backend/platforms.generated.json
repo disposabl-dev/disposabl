@@ -8784,6 +8784,9 @@
                               "revision": {
                                 "type": "number"
                               },
+                              "targetExternalId": {
+                                "type": "string"
+                              },
                               "failedAt": {
                                 "type": "number"
                               },
@@ -9060,6 +9063,9 @@
                               },
                               "revision": {
                                 "type": "number"
+                              },
+                              "targetExternalId": {
+                                "type": "string"
                               },
                               "failedAt": {
                                 "type": "number"

@@ -912,7 +912,8 @@ export function isPlayImageType(value: string): value is PlayImageType {
 }
 
 export function getFieldSpec(store: StoreKind, fieldKey: string): FieldSpec | undefined {
-  return store === "apple" ? APPLE_FIELD_SPECS[fieldKey] : PLAY_FIELD_SPECS[fieldKey];
+  const fields = store === "apple" ? APPLE_FIELD_SPECS : PLAY_FIELD_SPECS;
+  return Object.hasOwn(fields, fieldKey) ? fields[fieldKey] : undefined;
 }
 
 export function classifyChangePolicy(params: {
@@ -977,8 +978,11 @@ export function normalizeStorePlatform(
   store: StoreKind,
   rawPlatform?: string | null,
 ): string | null {
-  const trimmed = rawPlatform?.trim();
-  if (!trimmed) return store === "apple" ? "IOS" : "ANDROID";
+  if (rawPlatform === undefined || rawPlatform === null) {
+    return store === "apple" ? "IOS" : "ANDROID";
+  }
+  const trimmed = rawPlatform.trim();
+  if (!trimmed) return null;
   const upper = trimmed.toUpperCase().replaceAll("-", "_");
   if (store === "play") {
     return upper === "ANDROID" ? "ANDROID" : null;

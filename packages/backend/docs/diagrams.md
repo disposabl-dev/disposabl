@@ -826,7 +826,7 @@ Changes were accepted by the store API
 and handed off to submission tracking.
   end note
   state "failed" as failed
-  failed : revision, failedAt, error
+  failed : revision, targetExternalId?, failedAt, error
   note right of failed
 Store API push failed; can be retried
 directly or reopened into draft.

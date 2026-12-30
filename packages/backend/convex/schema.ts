@@ -311,15 +311,14 @@ export default defineSchema({
     appId: v.id("apps"),
     store: publishStoreKind,
     state: publishStoreState,
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- ephemeral Play edit serialization lease optional in all store states
-    playEditLock: v.optional(
-      v.object({
-        holder: v.string(),
-        expiresAt: v.number(),
-      }),
-    ),
     updatedAt: v.number(),
   }).index("by_app_store", ["appId", "store"]),
+
+  playEditLocks: defineTable({
+    lockKey: v.string(),
+    holder: v.string(),
+    expiresAt: v.number(),
+  }).index("by_lockKey", ["lockKey"]),
 
   publishDrafts: defineTable({
     appId: v.id("apps"),

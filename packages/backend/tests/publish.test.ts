@@ -1144,6 +1144,252 @@ describe("native publishing backend", () => {
       t.query(internal.publish.internal.get, { userId, appId }),
     ).rejects.toThrow("being deleted");
   });
+
+  test("enforces strict mail authserv/package/version token matching, blocks non-set metadata ops & blank platforms, fences unlinked initial syncs, serializes Play locks across apps, and defers Apple live mail on active rollouts", async () => {
+    // 1. Untrusted ARC/relay headers cannot override DMARC failure; support URLs don't spoof packageHint
+    expect(
+      hasAuthenticatedStoreSender("apple", "no_reply@email.apple.com", [
+        {
+          name: "Authentication-Results",
+          value: "mx.resend.com; dmarc=fail header.from=email.apple.com",
+        },
+        {
+          name: "ARC-Authentication-Results",
+          value: "i=1; unrelated.relay.example; dmarc=pass header.from=email.apple.com",
+        },
+      ]),
+    ).toBe(false);
+    expect(
+      hasAuthenticatedStoreSender("apple", "no_reply@email.apple.com", {
+        "Authentication-Results": "evil.example.com; dmarc=pass header.from=email.apple.com",
+      }),
+    ).toBe(false);
+    expect(
+      hasAuthenticatedStoreSender("play", "googleplay-noreply@google.com", {
+        "Authentication-Results":
+          "inbound-smtp.us-east-1.amazonaws.com; dkim=pass header.d=google.com; dmarc=pass header.from=google.com",
+      }),
+    ).toBe(true);
+
+    const parsedSupportLink = parseStoreNotificationEmail({
+      from: "googleplay-noreply@google.com",
+      subject: "Update rejected",
+      bodyText: "See https://support.google.com/googleplay/answer/123 for com.example.orbit rejection details.",
+      expectedStore: "play",
+    });
+    expect(parsedSupportLink.packageHint).toBe("com.example.orbit");
+    expect(parsedSupportLink.matchedStatus).toBe("rejected");
+
+    const t = createTestEnv();
+    const { userId, appId } = await seedApp(t);
+
+    // 2. Non-set metadata op (bypassing password sealing), inherited key `constructor`, and blank platform rejected
+    await expect(
+      t.mutation(internal.publish.internal.stage, {
+        userId,
+        appId,
+        store: "apple",
+        changes: [
+          {
+            resource: "reviewDetail",
+            field: "reviewDetail.demoAccountPassword",
+            op: "delete",
+            externalMediaId: "x",
+            after: "plaintext-leak",
+          },
+        ],
+      }),
+    ).rejects.toThrow('only supports op="set"');
+
+    await expect(
+      t.mutation(internal.publish.internal.stage, {
+        userId,
+        appId,
+        store: "apple",
+        changes: [{ resource: "app", field: "constructor", op: "set", after: "x" }],
+      }),
+    ).rejects.toThrow("Unknown field key");
+
+    await expect(
+      t.mutation(internal.publish.internal.stage, {
+        userId,
+        appId,
+        store: "apple",
+        changes: [
+          {
+            resource: "versionLocalization",
+            field: "versionLocalization.description",
+            platform: "   ",
+            op: "set",
+            after: "Blank platform",
+          },
+        ],
+      }),
+    ).rejects.toThrow("Invalid apple platform");
+
+    // 3. Initial unlinked sync (expectedExternalId: null) cannot overwrite a newer connected app B
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "com.example.appB",
+      status: "connected",
+      externalId: "com.example.appB",
+      snapshotJson: "{\"pkg\":\"B\"}",
+      playStoreConn: { packageName: "com.example.appB", emailToken: "tok_b_123456" },
+      isRelink: true,
+      source: "play_api",
+    });
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "com.example.appA",
+      status: "connected",
+      externalId: "com.example.appA",
+      snapshotJson: "{\"pkg\":\"A\"}",
+      playStoreConn: { packageName: "com.example.appA", emailToken: "tok_a_123456" },
+      expectedExternalId: null,
+      source: "play_api",
+    });
+    const afterDelayedInit = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterDelayedInit.appLinks.play?.packageName).toBe("com.example.appB");
+
+    // 4. Mismatched package mail must NOT flip managedPublishingDetected; exact version tokens don't match 1.2 -> 1.20
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      status: "approved",
+      packageHint: "com.other.pkg",
+      managedPublishingDetected: true,
+      title: "Managed publishing ready for com.other.pkg",
+      source: "resend_email",
+    });
+    const afterMismatchMail = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterMismatchMail.appLinks.play?.managedPublishingDetected).toBeUndefined();
+
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      targetKey: "play:v120",
+      label: "Google Play 1.20",
+      status: "submitted",
+      title: "1.20 submitted",
+      source: "play_api",
+    });
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      targetKey: "play:v20",
+      label: "Google Play 2.0",
+      status: "submitted",
+      title: "2.0 submitted",
+      source: "play_api",
+    });
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      status: "live",
+      versionHint: "1.2",
+      title: "Version 1.2 live",
+      source: "resend_email",
+    });
+    const afterTokenCheck = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterTokenCheck.submissions.find((s) => s.targetKey === "play:v120")?.state.kind).toBe("submitted");
+    expect(afterTokenCheck.submissions.find((s) => s.targetKey === "play:v20")?.state.kind).toBe("submitted");
+
+    // 5. Play edit lock serializes by service-account + package across distinct apps, and supports renewal
+    const lockKey = "svc@proj.iam.gserviceaccount.com::com.example.appb";
+    const lock1 = await t.mutation(internal.publish.internal.acquirePlayEditLockInternal, {
+      lockKey,
+      holder: "worker-app-1",
+      ttlMs: 60_000,
+    });
+    expect(lock1.acquired).toBe(true);
+    const lock2 = await t.mutation(internal.publish.internal.acquirePlayEditLockInternal, {
+      lockKey,
+      holder: "worker-app-2",
+      ttlMs: 60_000,
+    });
+    expect(lock2.acquired).toBe(false);
+    expect(
+      (
+        await t.mutation(internal.publish.internal.renewPlayEditLockInternal, {
+          lockKey,
+          holder: "worker-app-1",
+          ttlMs: 60_000,
+        })
+      ).ok,
+    ).toBe(true);
+    await t.mutation(internal.publish.internal.releasePlayEditLockInternal, {
+      lockKey,
+      holder: "worker-app-1",
+    });
+    expect(
+      (
+        await t.mutation(internal.publish.internal.acquirePlayEditLockInternal, {
+          lockKey,
+          holder: "worker-app-2",
+          ttlMs: 60_000,
+        })
+      ).acquired,
+    ).toBe(true);
+
+    // 6. Relinking reopens failed drafts so stale changes cannot retry against new app B without dry-run
+    const failedDraft = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "play",
+      changes: [{ resource: "listing", field: "listing.title", locale: "en-US", op: "set", after: "Old B title" }],
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", failedDraft.draftId, {
+        state: {
+          kind: "failed",
+          revision: 2,
+          targetExternalId: "com.example.appB",
+          failedAt: Date.now(),
+          error: "failed on B",
+        },
+      });
+    });
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "com.example.appC",
+      status: "connected",
+      externalId: "com.example.appC",
+      snapshotJson: "{}",
+      playStoreConn: { packageName: "com.example.appC", emailToken: "tok_b_123456" },
+      isRelink: true,
+      source: "play_api",
+    });
+    await expect(
+      t.mutation(internal.publish.internal.submit, { userId, appId, store: "play" }),
+    ).rejects.toThrow("Dry-run validation must pass");
+
+    // 7. Apple "Ready for Distribution" email does NOT prematurely end an active phased rollout
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "apple",
+      targetKey: "apple:version:ver-roll",
+      label: "iOS 1.2",
+      status: "rolling_out",
+      rolloutPercent: 5,
+      title: "Rolling out 5%",
+      source: "apple_api",
+    });
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "apple",
+      status: "live",
+      versionHint: "1.2",
+      title: "Apple confirmed app is live",
+      source: "resend_email",
+    });
+    const afterAppleMail = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(
+      afterAppleMail.submissions.find((s) => s.targetKey === "apple:version:ver-roll")?.state.kind,
+    ).toBe("rolling_out");
+  });
 });
 
 export type _UnusedId = Id<"apps">;

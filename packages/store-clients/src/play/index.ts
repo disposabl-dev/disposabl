@@ -897,6 +897,7 @@ export async function applyPlayChanges(
     dryRun?: boolean;
     changesNotSentForReview?: boolean;
     items: PlayChangePlanItem[];
+    beforeCommit?: () => Promise<void>;
   },
 ): Promise<PlayApplyResult> {
   const { publisher } = createPlayClients(serviceAccountJson);
@@ -1190,6 +1191,9 @@ export async function applyPlayChanges(
 
     // Always run edits.validate against Google Play!
     if (failedItems.length === 0 && appliedIds.length > 0) {
+      if (params.beforeCommit) {
+        await params.beforeCommit();
+      }
       assertPlayOk(
         await publisher.edits.validate({ packageName, editId }),
         `Google Play edits.validate (${packageName})`,
@@ -1197,6 +1201,9 @@ export async function applyPlayChanges(
       validated = true;
 
       if (!params.dryRun) {
+        if (params.beforeCommit) {
+          await params.beforeCommit();
+        }
         try {
           assertPlayOk(
             await publisher.edits.commit({
@@ -1272,10 +1279,18 @@ export async function pollPlayStatus(
     (params.expectedDetailFields?.length ?? 0) +
     (params.expectedListingFields?.length ?? 0);
 
-  const fetchServingVersionCodes = async (): Promise<string[]> => {
-    const filterRes = await reporting.apps
-      .fetchReleaseFilterOptions({ name: `apps/${params.packageName}` })
-      .catch(() => ({ data: { tracks: [] } }));
+  const fetchServingVersionCodes = async (throwOnError: boolean): Promise<string[]> => {
+    let filterRes;
+    try {
+      filterRes = await reporting.apps.fetchReleaseFilterOptions({
+        name: `apps/${params.packageName}`,
+      });
+    } catch (err) {
+      if (throwOnError) {
+        throw toPlayApiError(err, `Google Play Reporting (${params.packageName})`);
+      }
+      return [];
+    }
     const servingVersionCodes: string[] = [];
     for (const tr of filterRes.data.tracks ?? []) {
       for (const rel of tr.servingReleases ?? []) {
@@ -1288,7 +1303,7 @@ export async function pollPlayStatus(
   };
 
   if (expectedCount === 0) {
-    const servingVersionCodes = await fetchServingVersionCodes();
+    const servingVersionCodes = await fetchServingVersionCodes(true);
     return { fieldsMatched: false, servingVersionCodes };
   }
 
@@ -1307,7 +1322,7 @@ export async function pollPlayStatus(
     const [detailsRes, listingsRes, servingVersionCodes] = await Promise.all([
       publisher.edits.details.get({ packageName: params.packageName, editId }),
       publisher.edits.listings.list({ packageName: params.packageName, editId }),
-      fetchServingVersionCodes(),
+      fetchServingVersionCodes(false),
     ]);
 
     const detailsData = assertPlayOk(detailsRes, `Google Play edits.details.get (${params.packageName})`);

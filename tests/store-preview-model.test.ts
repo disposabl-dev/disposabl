@@ -595,5 +595,35 @@ describe("storePreviewModel", () => {
     });
     expect(buildStorePreviewModel(iosOnlyLiveOverview, "apple", "en-US", "MAC_OS").isLive).toBe(false);
     expect(buildStorePreviewModel(iosOnlyLiveOverview, "play").isLive).toBe(false);
+
+    // Serving release without a track displayName matching only internal track code 2 must NOT appear live
+    const unnamedInternalServing = baseOverview({
+      stores: {
+        apple: null,
+        play: {
+          _id: "ps_3" as never,
+          store: "play",
+          state: {
+            kind: "connected",
+            identifier: "dev.disposabl.orbit",
+            externalId: "dev.disposabl.orbit",
+            snapshotJson: JSON.stringify({
+              fetchedAt: Date.now(),
+              packageName: "dev.disposabl.orbit",
+              details: { defaultLanguage: "en-US" },
+              listings: [],
+              media: [],
+              tracks: [{ track: "internal", releases: [{ status: "completed", versionCodes: ["2"], releaseNotes: [] }] }],
+              bundles: [],
+              monetizationSummary: { subscriptionCount: 0, inAppProductCount: 0 },
+              servingReleases: [{ versionCodes: ["2"] }],
+            }),
+            syncedAt: Date.now(),
+          },
+          updatedAt: Date.now(),
+        },
+      },
+    });
+    expect(buildStorePreviewModel(unnamedInternalServing, "play").isLive).toBe(false);
   });
 });

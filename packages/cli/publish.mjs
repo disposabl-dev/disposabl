@@ -180,13 +180,16 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
       if (after === undefined) {
         throw new Error("Provide either --value <text> or --value-file <path>.");
       }
+      if (opts["--platform"] !== undefined && !opts["--platform"].trim()) {
+        throw new Error("--platform cannot be blank.");
+      }
       changes = [
         {
           field: opts["--field"],
           after,
           ...(opts["--resource"] ? { resource: opts["--resource"] } : {}),
           ...(opts["--locale"] ? { locale: opts["--locale"] } : {}),
-          ...(opts["--platform"] ? { platform: opts["--platform"] } : {}),
+          ...(opts["--platform"] !== undefined ? { platform: opts["--platform"] } : {}),
           ...(opts["--track"] ? { track: opts["--track"] } : {}),
           ...(opts["--target-id"] ? { targetId: opts["--target-id"] } : {}),
         },
@@ -257,6 +260,9 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
             ? "media.preview"
             : "media.screenshot";
 
+    if (opts["--platform"] !== undefined && !opts["--platform"].trim()) {
+      throw new Error("--platform cannot be blank.");
+    }
     return output(
       await callApi("publish/stage", "POST", {
         appId: app.appId,
@@ -268,7 +274,7 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
             op: mediaOp,
             locale: opts["--locale"],
             slotType: opts["--slot"],
-            ...(opts["--platform"] ? { platform: opts["--platform"] } : {}),
+            ...(opts["--platform"] !== undefined ? { platform: opts["--platform"] } : {}),
             ...(mediaStorageId ? { mediaStorageId } : {}),
             ...(mediaUploadToken ? { mediaUploadToken } : {}),
             ...(mediaFileName ? { mediaFileName } : {}),

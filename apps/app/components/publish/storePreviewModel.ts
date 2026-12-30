@@ -249,11 +249,17 @@ export function buildStorePreviewModel(
       t.track === 'production' &&
       t.releases.some((r) => r.status === 'completed' || r.status === 'inProgress'),
   )
+  const playProdVersionCodes = new Set(
+    (playSnap?.tracks ?? [])
+      .filter((t) => t.track === 'production')
+      .flatMap((t) => t.releases.flatMap((r) => r.versionCodes ?? [])),
+  )
   const playServingProduction = Boolean(
-    playSnap?.servingReleases?.some(
-      (r) =>
-        r.versionCodes.length > 0 && (!r.track || r.track.trim().toLowerCase() === 'production'),
-    ),
+    playSnap?.servingReleases?.some((r) => {
+      if (r.versionCodes.length === 0) return false
+      if (r.track) return r.track.trim().toLowerCase() === 'production'
+      return r.versionCodes.some((vc) => playProdVersionCodes.has(vc))
+    }),
   )
   const hasLiveSubmissionForPlatform = overview.submissions.some((s) => {
     if (s.store !== store || (s.state.kind !== 'live' && s.state.kind !== 'rolling_out')) {

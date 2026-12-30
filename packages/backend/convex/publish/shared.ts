@@ -447,7 +447,7 @@ export function validateStagedChangesLocal(params: {
       playManagedPublishing: params.playManagedPublishing,
     });
 
-    if (c.platform && !normalizeStorePlatform(params.store, c.platform)) {
+    if (c.platform !== undefined && !normalizeStorePlatform(params.store, c.platform)) {
       issues.push({
         severity: "error",
         fieldKey: c.field,
@@ -456,7 +456,22 @@ export function validateStagedChangesLocal(params: {
       });
     }
 
-    if (c.op === "set") {
+    const isMediaField = c.field.startsWith("media.");
+    if (!isMediaField && c.op !== "set") {
+      issues.push({
+        severity: "error",
+        fieldKey: c.field,
+        locale: c.locale,
+        message: `Metadata field "${c.field}" only supports op="set" (received "${c.op}").`,
+      });
+    } else if (isMediaField && c.op === "set") {
+      issues.push({
+        severity: "error",
+        fieldKey: c.field,
+        locale: c.locale,
+        message: `Media field "${c.field}" requires op="upload", "replace", or "delete".`,
+      });
+    } else if (c.op === "set") {
       // Secret fields are stored sealed at rest; validate plaintext before sealing on `stage`
       // and avoid running length/format validators on ciphertext or leaking values in dry-run diff.
       if (!isSecretPublishField(c.field)) {

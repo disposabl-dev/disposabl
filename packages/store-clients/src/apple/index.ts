@@ -1875,6 +1875,7 @@ export async function applyAppleChanges(
   // or creates orphaned submissions when blocked.
   let reviewSubmissionId: string | undefined;
   let reviewSubmissionError: string | undefined;
+  let resolvedTargetVersion = activeVersion;
   const shouldSubmitReview = params.submitForReview || reviewSubmitItems.length > 0;
   let existingSubmissionId: string | undefined;
   let savedVersionId: string | undefined;
@@ -1942,13 +1943,15 @@ export async function applyAppleChanges(
           }
           const subState = subCheck.data.attributes?.state;
           const attachedVerId = subCheck.data.relationships?.appStoreVersionForReview?.data?.id;
-          const matchesActiveVersion =
-            !activeVersionId ||
-            attachedVerId === activeVersionId ||
-            (Boolean(savedVersionId) && savedVersionId === activeVersionId);
+          const submittedVerId = attachedVerId ?? savedVersionId;
+          const matchedPlatformVer = submittedVerId
+            ? versions.find((v) => v.id === submittedVerId)
+            : undefined;
+          const matchesNonEditablePlatformVer =
+            Boolean(matchedPlatformVer) || (!submittedVerId && Boolean(activeVersionId));
           if (
             !activeVersionIsEditable &&
-            matchesActiveVersion &&
+            matchesNonEditablePlatformVer &&
             (subState === "WAITING_FOR_REVIEW" ||
               subState === "IN_REVIEW" ||
               subState === "COMPLETING" ||
@@ -1956,6 +1959,7 @@ export async function applyAppleChanges(
           ) {
             reviewSubmissionId = existingSubmissionId;
             alreadySubmitted = true;
+            if (matchedPlatformVer) resolvedTargetVersion = matchedPlatformVer;
           } else if (subState === "READY_FOR_REVIEW" || subState === "UNRESOLVED_ISSUES") {
             reviewSubmissionId = existingSubmissionId;
             if (activeVersionId && attachedVerId === activeVersionId) {
@@ -2054,8 +2058,8 @@ export async function applyAppleChanges(
     appliedIds,
     waitingForReleaseIds,
     failedItems,
-    targetVersionId: activeVersionId,
-    targetVersionState: readAppleVersionState(activeVersion?.attributes),
+    targetVersionId: resolvedTargetVersion?.id ?? activeVersionId,
+    targetVersionState: readAppleVersionState(resolvedTargetVersion?.attributes),
     reviewSubmissionId,
     ...(reviewSubmissionError ? { reviewSubmissionError } : {}),
     rateLimit: getLastRateLimit(),
@@ -2394,20 +2398,21 @@ export async function performAppleStoreAction(
     }
     const ver = await assertVersionOwnedByApp(action.versionId);
     const linkedPrId = ver.relationships?.appStoreVersionPhasedRelease?.data?.id;
-    if (action.phasedReleaseId) {
-      if (linkedPrId !== action.phasedReleaseId) {
-        throw new AppleApiError(
-          `Phased release ${action.phasedReleaseId} does not belong to App Store version ${action.versionId} on linked app ${appId}.`,
-          { status: 403, code: "APP_MISMATCH" },
-        );
-      }
+    if (action.phasedReleaseId && linkedPrId !== action.phasedReleaseId) {
+      throw new AppleApiError(
+        `Phased release ${action.phasedReleaseId} does not belong to App Store version ${action.versionId} on linked app ${appId}.`,
+        { status: 403, code: "APP_MISMATCH" },
+      );
+    }
+    const targetPrId = action.phasedReleaseId ?? linkedPrId;
+    if (targetPrId) {
       assertAppleOk(
         await client.PATCH("/v1/appStoreVersionPhasedReleases/{id}", {
-          params: { path: { id: action.phasedReleaseId } },
+          params: { path: { id: targetPrId } },
           body: {
             data: {
               type: "appStoreVersionPhasedReleases",
-              id: action.phasedReleaseId,
+              id: targetPrId,
               attributes: { phasedReleaseState: action.state },
             },
           },

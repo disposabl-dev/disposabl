@@ -209,5 +209,28 @@ describe("disposabl publish CLI", () => {
     } finally {
       process.exitCode = prevExit;
     }
+
+    // Blank explicit --platform fails instead of silently defaulting to iOS
+    await expect(
+      runPublishCommand({
+        bin: "disposabl",
+        tail: [
+          "stage",
+          "--app",
+          "orbit-weather",
+          "--store",
+          "apple",
+          "--field",
+          "versionLocalization.description",
+          "--value",
+          "Desc",
+          "--platform",
+          "  ",
+        ],
+        showHelp: false,
+        callApi: failingApi,
+        output: () => {},
+      }),
+    ).rejects.toThrow("--platform cannot be blank");
   });
 });

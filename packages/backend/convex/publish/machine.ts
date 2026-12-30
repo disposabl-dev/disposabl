@@ -365,12 +365,14 @@ export const publishDraftMachine = defineMachine(
       markFailed: async (_ctx, { state, event }) => ({
         kind: "failed",
         revision: state.revision,
+        ...(state.targetExternalId ? { targetExternalId: state.targetExternalId } : {}),
         failedAt: Date.now(),
         error: event.error,
       }),
       markTimedOut: async (_ctx, { state }) => ({
         kind: "failed",
         revision: state.revision,
+        ...(state.targetExternalId ? { targetExternalId: state.targetExternalId } : {}),
         failedAt: Date.now(),
         error: "Timed out waiting for store API push to finish.",
       }),

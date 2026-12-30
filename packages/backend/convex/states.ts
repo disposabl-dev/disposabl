@@ -390,6 +390,7 @@ export const publishDraftState = v.union(
   v.object({
     kind: v.literal("failed"),
     revision: v.number(),
+    targetExternalId: v.optional(v.string()),
     failedAt: v.number(),
     error: v.string(),
   }),

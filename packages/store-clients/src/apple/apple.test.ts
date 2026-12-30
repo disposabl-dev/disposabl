@@ -935,5 +935,90 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
     expect(
       mapAppleVersionAndPhasedReleaseToLifecycle(polled.versionState, polled.phasedReleaseState),
     ).toBe("rolling_out");
+
+    // 9. Valid IN_REVIEW retry (v1.1 IN_REVIEW while v1.0 is live) matches v1.1 and recovers cleanly
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "READY_FOR_DISTRIBUTION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [
+            { type: "appStoreVersions", id: "ver-100", attributes: { platform: "IOS", versionString: "1.0.0", appVersionState: "READY_FOR_DISTRIBUTION" } },
+            { type: "appStoreVersions", id: "ver-110", attributes: { platform: "IOS", versionString: "1.1.0", appVersionState: "IN_REVIEW" } },
+          ],
+          included: [],
+        });
+      }
+      if (url.pathname.endsWith("/appStoreVersionLocalizations")) {
+        return jsonResponse({ data: [{ type: "appStoreVersionLocalizations", id: "vl-en", attributes: { locale: "en-US" } }] });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/reviewSubmissions/rs-110") {
+        return jsonResponse({
+          data: {
+            type: "reviewSubmissions",
+            id: "rs-110",
+            attributes: { state: "IN_REVIEW" },
+            relationships: {
+              app: { data: { type: "apps", id: "6740000001" } },
+              appStoreVersionForReview: { data: { type: "appStoreVersions", id: "ver-110" } },
+            },
+          },
+          included: [],
+        });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    const inReviewRetry = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        {
+          changeItemId: "retry-110",
+          fieldKey: "review.submit",
+          afterValue: JSON.stringify({ versionId: "ver-110", reviewSubmissionId: "rs-110" }),
+        },
+      ],
+    });
+    expect(inReviewRetry.appliedIds).toEqual(["retry-110"]);
+    expect(inReviewRetry.reviewSubmissionId).toBe("rs-110");
+    expect(inReviewRetry.targetVersionId).toBe("ver-110");
+    expect(inReviewRetry.targetVersionState).toBe("IN_REVIEW");
+
+    // 10. phased_release action without phasedReleaseId PATCHes existing linkedPrId instead of POSTing a duplicate
+    const prOps: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      prOps.push(`${req.method} ${url.pathname}`);
+      if (req.method === "GET" && url.pathname === "/v1/appStoreVersions/ver-100") {
+        return jsonResponse({
+          data: {
+            type: "appStoreVersions",
+            id: "ver-100",
+            relationships: {
+              app: { data: { type: "apps", id: "6740000001" } },
+              appStoreVersionPhasedRelease: { data: { type: "appStoreVersionPhasedReleases", id: "pr-existing" } },
+            },
+          },
+        });
+      }
+      if (req.method === "PATCH" && url.pathname === "/v1/appStoreVersionPhasedReleases/pr-existing") {
+        return jsonResponse({ data: { type: "appStoreVersionPhasedReleases", id: "pr-existing" } });
+      }
+      return jsonResponse({ data: [] });
+    }) as typeof fetch;
+
+    const prRes = await performAppleStoreAction(TEST_CREDS, "6740000001", {
+      type: "phased_release",
+      versionId: "ver-100",
+      state: "PAUSED",
+    });
+    expect(prRes.ok).toBe(true);
+    expect(prOps).toContain("PATCH /v1/appStoreVersionPhasedReleases/pr-existing");
+    expect(prOps).not.toContain("POST /v1/appStoreVersionPhasedReleases");
   });
 });

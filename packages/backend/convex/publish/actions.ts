@@ -14,6 +14,7 @@ import {
 import {
   applyPlayChanges,
   fetchFullPlayAppSnapshot,
+  parsePlayServiceAccountJson,
   performPlayStoreAction,
   pollPlayStatus,
   verifyPlayPackageAccess,
@@ -78,17 +79,22 @@ function resolveVerifiedExternalId(
   return rowExtId;
 }
 
+function playEditLockKey(serviceAccountJson: string, packageName: string): string {
+  const sa = parsePlayServiceAccountJson(serviceAccountJson);
+  return `${sa.client_email.trim().toLowerCase()}::${packageName.trim().toLowerCase()}`;
+}
+
 async function withPlayEditLock<T>(
   ctx: ActionCtx,
-  appId: Id<"apps">,
-  fn: () => Promise<T>,
+  lockKey: string,
+  fn: (assertLeaseHeld: () => Promise<void>) => Promise<T>,
   ttlMs = 120_000,
 ): Promise<T> {
   const holder = `play-edit-${randomToken(8)}`;
   let acquired = false;
   for (let attempt = 0; attempt < 8; attempt++) {
     const res = await ctx.runMutation(internal.publish.internal.acquirePlayEditLockInternal, {
-      appId,
+      lockKey,
       holder,
       ttlMs,
     });
@@ -101,14 +107,60 @@ async function withPlayEditLock<T>(
   }
   if (!acquired) {
     throw new ConvexError(
-      "Another Google Play edit operation is already in progress for this app; retry in a few seconds.",
+      "Another Google Play edit operation is already in progress for this package; retry in a few seconds.",
     );
   }
+
+  const startedAt = Date.now();
+  const maxHoldMs = 8.5 * 60_000;
+  let leaseLostReason: string | null = null;
+  let renewing = false;
+
+  const renewOnce = async (): Promise<boolean> => {
+    if (Date.now() - startedAt > maxHoldMs) {
+      leaseLostReason = "Google Play edit session exceeded maximum lease lifetime; retry push.";
+      return false;
+    }
+    const res = await ctx.runMutation(internal.publish.internal.renewPlayEditLockInternal, {
+      lockKey,
+      holder,
+      ttlMs,
+    });
+    if (!res.ok) {
+      leaseLostReason = "Lost Google Play edit lock before completing edit; retry push.";
+      return false;
+    }
+    return true;
+  };
+
+  const timer = setInterval(() => {
+    if (renewing || leaseLostReason) return;
+    renewing = true;
+    void renewOnce()
+      .catch(() => {
+        leaseLostReason = "Failed renewing Google Play edit lock; aborting before commit.";
+      })
+      .finally(() => {
+        renewing = false;
+      });
+  }, Math.min(35_000, Math.floor(ttlMs / 3)));
+
+  const assertLeaseHeld = async () => {
+    if (leaseLostReason) throw new ConvexError(leaseLostReason);
+    const ok = await renewOnce();
+    if (!ok) {
+      throw new ConvexError(
+        leaseLostReason ?? "Lost Google Play edit lock before completing edit; retry push.",
+      );
+    }
+  };
+
   try {
-    return await fn();
+    return await fn(assertLeaseHeld);
   } finally {
+    clearInterval(timer);
     await ctx
-      .runMutation(internal.publish.internal.releasePlayEditLockInternal, { appId, holder })
+      .runMutation(internal.publish.internal.releasePlayEditLockInternal, { lockKey, holder })
       .catch(() => {});
   }
 }
@@ -196,7 +248,10 @@ function extractAppleReconcileSubmissions(snap: AppleFullSnapshot) {
     const phased = ver.phasedRelease;
     let status = mapAppleLifecycleToSubmissionStatus(ver.state, false);
     let rolloutPercent: number | undefined;
-    if (status === "live" && phased?.phasedReleaseState === "ACTIVE") {
+    if (
+      status === "live" &&
+      (phased?.phasedReleaseState === "ACTIVE" || phased?.phasedReleaseState === "PAUSED")
+    ) {
       status = "rolling_out";
       const day = phased.currentDayNumber ?? 1;
       rolloutPercent = [1, 2, 5, 10, 20, 50, 100][Math.min(Math.max(day - 1, 0), 6)];
@@ -312,7 +367,7 @@ async function runAppleSync(
         identifier: params.identifier,
         status: "error",
         errorMessage: lookup.errorMessage ?? "App Store Connect lookup failed.",
-        ...(existingVerifiedExternalId ? { expectedExternalId: existingVerifiedExternalId } : {}),
+        ...(!params.isRelink ? { expectedExternalId: existingVerifiedExternalId ?? null } : {}),
         ...(params.isRelink ? { isRelink: true } : {}),
         source: params.source,
         eventTitle: "App Store Connect sync failed",
@@ -359,7 +414,7 @@ async function runAppleSync(
         bundleId: params.identifier,
         emailToken,
       },
-      ...(existingVerifiedExternalId ? { expectedExternalId: existingVerifiedExternalId } : {}),
+      ...(!params.isRelink ? { expectedExternalId: existingVerifiedExternalId ?? null } : {}),
       ...(params.isRelink ? { isRelink: true } : {}),
       source: params.source,
       eventTitle: `App "${params.identifier}" not created in App Store Connect yet`,
@@ -424,9 +479,7 @@ async function runAppleSync(
       emailToken,
     },
     reconcileSubmissions: extractAppleReconcileSubmissions(snap),
-    ...(existingVerifiedExternalId && !params.isRelink
-      ? { expectedExternalId: existingVerifiedExternalId }
-      : {}),
+    ...(!params.isRelink ? { expectedExternalId: existingVerifiedExternalId ?? null } : {}),
     ...(params.isRelink ? { isRelink: true } : {}),
     source: params.source,
     eventTitle: `Synced App Store Connect (${snap.app.name || params.identifier})`,
@@ -459,9 +512,11 @@ async function runPlaySync(
     skipLock?: boolean;
   },
 ): Promise<ConnectResult> {
+  const sa = await unsealPlaySa(params.app.userId, params.account);
+  const lockKey = playEditLockKey(sa, params.identifier);
+
   const exec = async (): Promise<ConnectResult> => {
     const urls = previewUrlsForApp(params.app._id);
-    const sa = await unsealPlaySa(params.app.userId, params.account);
     const emailToken = params.appConn?.playStore?.emailToken ?? randomToken();
     const notificationEmail = notificationEmailForToken(emailToken);
     const existingVerifiedPkg = resolveVerifiedExternalId("play", params.appConn, params.storeRow);
@@ -513,9 +568,7 @@ async function runPlaySync(
               },
             }
           : {}),
-        ...(existingVerifiedPkg && !params.isRelink
-          ? { expectedExternalId: existingVerifiedPkg }
-          : {}),
+        ...(!params.isRelink ? { expectedExternalId: existingVerifiedPkg ?? null } : {}),
         ...(params.isRelink ? { isRelink: true } : {}),
         source: params.source,
         eventTitle: isNotCreated
@@ -552,9 +605,7 @@ async function runPlaySync(
         emailToken,
       },
       reconcileSubmissions: extractPlayReconcileSubmissions(snap),
-      ...(existingVerifiedPkg && !params.isRelink
-        ? { expectedExternalId: existingVerifiedPkg }
-        : {}),
+      ...(!params.isRelink ? { expectedExternalId: existingVerifiedPkg ?? null } : {}),
       ...(params.isRelink ? { isRelink: true } : {}),
       source: params.source,
       eventTitle: `Synced Google Play (${params.identifier})`,
@@ -572,7 +623,7 @@ async function runPlaySync(
     };
   };
 
-  return params.skipLock ? exec() : withPlayEditLock(ctx, params.app._id, exec);
+  return params.skipLock ? exec() : withPlayEditLock(ctx, lockKey, () => exec());
 }
 
 export const connectStoreNode = internalAction({
@@ -860,8 +911,13 @@ export const dryRunNode = internalAction({
             };
           }),
         );
-        const res = await withPlayEditLock(ctx, args.appId, () =>
-          applyPlayChanges(sa, { packageName, dryRun: true, items }),
+        const res = await withPlayEditLock(ctx, playEditLockKey(sa, packageName), (assertLeaseHeld) =>
+          applyPlayChanges(sa, {
+            packageName,
+            dryRun: true,
+            items,
+            beforeCommit: assertLeaseHeld,
+          }),
         );
         remoteValidated = res.validated;
         for (const f of res.failedItems) {
@@ -1029,6 +1085,21 @@ export const pushDraft = internalAction({
           );
           if (bucket.length === 0) continue;
           const bucketHadReviewSubmit = bucket.some((it) => it.fieldKey === "review.submit");
+          // Re-verify attempt & store link right before making remote Apple writes (fences relinks/deletes).
+          const liveCheck = await ctx.runQuery(
+            internal.publish.internal.getDraftForPushInternal,
+            { draftId },
+          );
+          if (
+            !liveCheck ||
+            liveCheck.draft.state.kind !== "pushing" ||
+            liveCheck.draft.state.attemptId !== attemptId ||
+            resolveVerifiedExternalId("apple", liveCheck.appConn, liveCheck.storeRow) !== externalId
+          ) {
+            throw new Error(
+              "App was deleted or Apple store link changed before remote push; aborted safely.",
+            );
+          }
           try {
             const submittedReviewForBucket = pushState.submitForReview || bucketHadReviewSubmit;
             const res = await applyAppleChanges(creds, {
@@ -1075,8 +1146,12 @@ export const pushDraft = internalAction({
               const platAppliedChanges = res.appliedIds
                 .map((id) => draft.changes[Number(id)])
                 .filter((c): c is (typeof draft.changes)[number] => Boolean(c));
+              const targetIsActuallyLive =
+                res.targetVersionState === "READY_FOR_DISTRIBUTION" ||
+                res.targetVersionState === "READY_FOR_SALE";
               const platAutoOnly =
                 !didSubmitReview &&
+                targetIsActuallyLive &&
                 platAppliedChanges.length > 0 &&
                 platAppliedChanges.every(
                   (c) =>
@@ -1229,12 +1304,34 @@ export const pushDraft = internalAction({
         }),
       );
 
-      await withPlayEditLock(ctx, draft.appId, async () => {
+      const lockKey = playEditLockKey(sa, packageName);
+      await withPlayEditLock(ctx, lockKey, async (assertLeaseHeld) => {
+        // Re-read attempt & verified target INSIDE the lease before opening any remote Google Play edit
+        // so a concurrent relink or app deletion between worker load and lease acquisition cannot write to A.
+        const verifyStillActive = async () => {
+          await assertLeaseHeld();
+          const fresh = await ctx.runQuery(internal.publish.internal.getDraftForPushInternal, {
+            draftId,
+          });
+          if (
+            !fresh ||
+            fresh.draft.state.kind !== "pushing" ||
+            fresh.draft.state.attemptId !== attemptId ||
+            resolveVerifiedExternalId("play", fresh.appConn, fresh.storeRow) !== packageName
+          ) {
+            throw new Error(
+              "App was deleted or Google Play package link changed before push; aborted safely.",
+            );
+          }
+        };
+        await verifyStillActive();
+
         const res = await applyPlayChanges(sa, {
           packageName,
           dryRun: false,
           changesNotSentForReview: pushState.changesNotSentForReview,
           items,
+          beforeCommit: verifyStillActive,
         });
 
         if (!res.committed || res.appliedIds.length === 0) {
@@ -1244,10 +1341,54 @@ export const pushDraft = internalAction({
         }
 
         const hasTrack = draft.changes.some((c) => c.field.startsWith("track."));
+        // Extract version info (from staged track.rollout or synced Play snapshot) so versioned Play emails match cleanly.
+        let versionTag: string | undefined;
+        const rolloutChange = draft.changes.find((c) => c.field === "track.rollout" && c.after);
+        if (rolloutChange?.after) {
+          try {
+            const parsed = JSON.parse(rolloutChange.after) as {
+              name?: string;
+              versionCodes?: string[];
+            };
+            const parts = [
+              parsed.name?.trim(),
+              parsed.versionCodes?.[0] ? `(${parsed.versionCodes[0]})` : undefined,
+            ].filter(Boolean);
+            if (parts.length > 0) versionTag = parts.join(" ");
+          } catch {
+            // ignore non-JSON rollout value
+          }
+        }
+        if (
+          !versionTag &&
+          storeRow &&
+          (storeRow.state.kind === "connected" || storeRow.state.kind === "error") &&
+          storeRow.state.snapshotJson
+        ) {
+          try {
+            const snap = JSON.parse(storeRow.state.snapshotJson) as PlayFullSnapshot;
+            const targetTrack =
+              snap.tracks.find((t) => t.track === (rolloutChange?.track ?? "production")) ??
+              snap.tracks[0];
+            const rel = targetTrack?.releases[0];
+            const parts = [
+              rel?.name?.trim(),
+              rel?.versionCodes?.[0] ? `(${rel.versionCodes[0]})` : undefined,
+            ].filter(Boolean);
+            if (parts.length > 0) versionTag = parts.join(" ");
+          } catch {
+            // ignore malformed snapshot
+          }
+        }
+
         const playSubmission = {
           targetKey: `play:draft:${draft._id}`,
           subjectType: hasTrack ? ("track_rollout" as const) : ("listing_update" as const),
-          label: hasTrack ? "Google Play release update" : "Google Play listing update",
+          label: versionTag
+            ? `${hasTrack ? "Google Play release" : "Google Play listing update"} ${versionTag}`
+            : hasTrack
+              ? "Google Play release update"
+              : "Google Play listing update",
           status: "submitted" as const,
           rawStoreState: res.changesNotSentForReview ? "CHANGES_NOT_SENT_FOR_REVIEW" : "COMMITTED",
         };
@@ -1471,7 +1612,7 @@ export const performStoreActionNode = internalAction({
       });
     const res =
       storeAction.type === "play_rollout"
-        ? await withPlayEditLock(ctx, appId, runAction)
+        ? await withPlayEditLock(ctx, playEditLockKey(sa, packageName), () => runAction())
         : await runAction();
     await ctx.runMutation(internal.publish.internal.appendEventInternal, {
       appId,
