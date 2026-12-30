@@ -12,8 +12,10 @@ import {
 } from "libfx";
 import { components, internal } from "../_generated/api";
 import { internalAction, type ActionCtx } from "../_generated/server";
+import { journalWriteKey, type JournalRecoveryMode } from "../components/agent/journal";
 import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
 import { convexErrorMessage, detectImageMime } from "../lib/core";
+import { createAppTool } from "./createApp";
 import { createImageGenerationTool } from "./imageGen";
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
 import { createSandboxRuntime, prepareTurn } from "./sandbox";
@@ -25,6 +27,7 @@ import {
 
 const INLINE_MAX = 32 * 1024,
   YIELD_BUDGET_MS = 270_000,
+  TOOLS_PER_STEP = 12,
   HALT_POLL_MS = 1_500,
   MAX_OUTPUT_CONTINUATIONS = 16,
   REFUSED_TEXT = "Request was refused by the model.";
@@ -73,7 +76,11 @@ async function buildPromptBlocks(
   return blocks.filter((b): b is FxPromptBlock => b !== null);
 }
 
-const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => {
+const createPersistence = (ctx: ActionCtx, threadId: string, turnId: string) => {
+  let recoveryMode: JournalRecoveryMode = "none";
+  let cursor: string | null = null;
+  let bytes = 0;
+
   const fetchBytes = async (url: string) => {
     const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`Blob download failed (${r.status})`);
@@ -94,15 +101,20 @@ const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => {
   };
   const deleteBlob = (storageId: string) =>
     ctx.runMutation(components.agent.persistence.deleteUpload, { storageId }).catch(() => {});
-  return {
+  const store: Persistence = {
     async load() {
       const state = await ctx.runQuery(components.agent.persistence.load, { threadId });
+      const head = state.records.at(-1)?.cursor ?? state.checkpointThrough;
+      if (recoveryMode !== "none" && cursor !== head)
+        throw new FxFencedError("Journal changed during recovery");
+      cursor = head;
+      const includeCheckpoint = recoveryMode !== "full";
       const [cpData, journal] = await Promise.all([
-        state.checkpointUrl && state.checkpointThrough
+        includeCheckpoint && state.checkpointUrl && state.checkpointThrough
           ? fetchBytes(state.checkpointUrl)
           : Promise.resolve(undefined),
         Promise.all(
-          state.records.map(async (r) => {
+          (recoveryMode !== "none" ? [] : state.records).map(async (r) => {
             const bytes = r.data
               ? new Uint8Array(r.data)
               : r.url
@@ -121,6 +133,7 @@ const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => {
             checkpoint: { through: state.checkpointThrough, data: cpData },
           }),
         ...(valid.length && { journal: valid }),
+        head,
       };
     },
     async append({ expected, idempotencyKey, data }) {
@@ -132,7 +145,9 @@ const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => {
         res = await ctx.runMutation(components.agent.persistence.append, {
           threadId,
           expected,
-          idempotencyKey,
+          // A new prompt can atomically supersede an unreadable tail (or an
+          // oversized checkpoint). Keep prior records until the next checkpoint.
+          idempotencyKey: journalWriteKey(turnId, idempotencyKey, recoveryMode),
           ...(big ? { storageId } : { data: buf }),
         });
       } catch (err) {
@@ -140,6 +155,8 @@ const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => {
         throw err;
       }
       if (!res.ok) throw new FxFencedError(`Session ${threadId} was taken over by another worker`);
+      recoveryMode = "none";
+      bytes += data.byteLength;
       return { cursor: res.cursor };
     },
     async saveCheckpoint({ through, data }) {
@@ -154,6 +171,13 @@ const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => {
         await deleteBlob(storageId);
         throw err;
       }
+    },
+  };
+  return {
+    store,
+    bytesWritten: () => bytes,
+    recover: (dropCheckpoint = false) => {
+      recoveryMode = dropCheckpoint ? "full" : "tail";
     },
   };
 };
@@ -291,10 +315,22 @@ export const runStep = internalAction({
     },
   ) => {
     const done = { kind: "done" as const };
-    const nextStep = (next: { assistantMessageId: string; order: number; resume: boolean }) => ({
+    let activeOrder = order,
+      activeUserMessageId = userMessageId,
+      yieldRequested = false,
+      continuing = false,
+      lastPoll = Date.now();
+    const nextStep = (next: {
+      assistantMessageId: string;
+      order: number;
+      resume: boolean;
+      userMessageId?: string;
+    }) => ({
       kind: "continue" as const,
-      userMessageId,
-      ...next,
+      userMessageId: next.userMessageId ?? activeUserMessageId,
+      assistantMessageId: next.assistantMessageId,
+      order: next.order,
+      resume: next.resume,
       nextStepIndex: stepIndex + 1,
       outputContinuations: outputContinuations + (next.resume ? 0 : 1),
     });
@@ -392,6 +428,7 @@ export const runStep = internalAction({
     const sandbox = createSandboxRuntime({ ctx, userId, login, isHalted }),
       parallelApiKey = getParallelApiKey();
     const tools = [
+      createAppTool(ctx, userId, () => activeUserMessageId, isHalted),
       ...sandbox.tools,
       createImageGenerationTool({
         ctx,
@@ -418,19 +455,24 @@ export const runStep = internalAction({
         : []),
     ];
     const yieldAt = Date.now() + YIELD_BUDGET_MS;
-    const engine = await createFxEngine({
+    const turnId = `order_${order}_s${stepIndex}`;
+    const journal = createPersistence(ctx, threadId, turnId);
+    const openEngine = () => createFxEngine({
       provider: openRouter.definition,
-      model: { id: MODEL_ID, effort: "max" },
+      model: { id: MODEL_ID, effort: "low" },
       sessionId: threadId,
       instructions: BASE_INSTRUCTIONS,
       tools,
       credentials: async () => ({ apiKey: openRouter.apiKey }),
       fetch: openRouter.fetch,
       observe: openRouter.observe,
-      persistence: createPersistence(ctx, threadId),
+      persistence: journal.store,
+      checkpointAfterBytes: 256 * 1024,
     });
 
+    let engine: Awaited<ReturnType<typeof openEngine>> | undefined;
     let fxTurn: FxEngineTurn | null = null;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const streamer = new DeltaStreamer(
       { streams: initialCtx.streams } as unknown as AgentComponent,
       ctx,
@@ -459,10 +501,6 @@ export const runStep = internalAction({
         return done;
       },
       output = collectOutput(streamer, stepIndex);
-    let activeOrder = order,
-      yieldRequested = false,
-      continuing = false,
-      lastPoll = Date.now();
     const pollControl = async () => {
       const state = await ctx.runQuery(components.agent.workflow.getTurnContext, {
         threadId,
@@ -483,6 +521,33 @@ export const runStep = internalAction({
     };
 
     try {
+      try {
+        engine = await openEngine();
+      } catch (err) {
+        const isTooLarge = (e: unknown) =>
+          e instanceof Error && "code" in e && e.code === "FX_JOURNAL_TOO_LARGE";
+        if (!isTooLarge(err)) throw err;
+        // Never replay a continuation as a new prompt. User-visible messages
+        // and files survive independently of the engine's private journal.
+        if (resume || outputContinuations > 0)
+          return fail(
+            "This run grew too large. Send a new message to continue from your saved files.",
+          );
+        journal.recover(false);
+        try {
+          engine = await openEngine();
+        } catch (cpErr) {
+          if (!isTooLarge(cpErr)) throw cpErr;
+          // The saved checkpoint itself exceeded libfx's limit; start a clean
+          // engine state while preserving existing workspace files and apps.
+          journal.recover(true);
+          engine = await openEngine();
+        }
+        promptBlocks.unshift({
+          type: "text",
+          text: "The previous run exceeded its history limit. Inspect the existing workspace and app records before continuing. Do not repeat provisioning.",
+        });
+      }
       await streamer.getStreamId();
       const onAmbiguous = () => undefined;
       fxTurn = resume ? engine.resume({ yieldAt, signal: ctrl.signal, onAmbiguous }) : null;
@@ -493,13 +558,24 @@ export const runStep = internalAction({
           return done;
         }
         fxTurn = engine.prompt(promptBlocks, {
-          turnId: `order_${order}_s${stepIndex}`,
+          turnId,
           yieldAt,
           signal: ctrl.signal,
           onAmbiguous,
         });
       }
+      const requestYield = () => {
+        if (yieldRequested || !fxTurn) return;
+        yieldRequested = true;
+        void fxTurn.yield().catch(() => { yieldRequested = false; });
+      };
+      deadline = setTimeout(requestYield, Math.max(0, yieldAt - Date.now()));
       for await (const ev of fxTurn) {
+        // Advance create_app's request key only when libfx actually injects the
+        // steered user message into the turn (after any in-flight tool batch).
+        if (ev.type === "user_message" && typeof ev.id === "string" && ev.id) {
+          activeUserMessageId = ev.id;
+        }
         await output.push(ev);
         if (ev.type === "tool_end") {
           lastPoll = Date.now();
@@ -508,10 +584,8 @@ export const runStep = internalAction({
             ctrl.abort(STOPPED_TEXT);
             break;
           }
-          if (!yieldRequested && Date.now() >= yieldAt) {
-            yieldRequested = true;
-            void fxTurn.yield().catch(() => {});
-          }
+          if (Date.now() >= yieldAt || output.toolResults.length >= TOOLS_PER_STEP ||
+              journal.bytesWritten() >= 512 * 1024) requestYield();
         }
         if (
           ctrl.signal.aborted ||
@@ -616,7 +690,8 @@ export const runStep = internalAction({
       throw cause;
     } finally {
       await openRouter.drain().catch(() => {});
-      await engine.close().catch(() => {});
+      clearTimeout(deadline);
+      await engine?.close().catch(() => {});
       if (!continuing)
         await ctx.scheduler
           .runAfter(5_000, internal.agent.sandbox.stopIfIdle, { userId })

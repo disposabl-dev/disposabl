@@ -216,7 +216,12 @@ export const getTurnContext = query({
   returns: v.object({
     stopped: v.boolean(),
     replay: v.optional(
-      v.object({ assistantMessageId: v.string(), order: v.number(), resume: v.boolean() }),
+      v.object({
+        assistantMessageId: v.string(),
+        order: v.number(),
+        resume: v.boolean(),
+        userMessageId: v.optional(v.string()),
+      }),
     ),
     promptContent: v.optional(v.any()),
     metadata: v.optional(vMetadata),
@@ -244,15 +249,23 @@ export const getTurnContext = query({
       state?.kind !== "running" ||
       state.assistantMessageId !== assistantMessageId ||
       stoppedThrough >= assistantMsg.order;
-    const replay =
+    let replay:
+      | { assistantMessageId: string; order: number; resume: boolean; userMessageId?: string }
+      | undefined;
+    if (
       state?.kind === "running" &&
       state.continuation?.previousAssistantMessageId === assistantMessageId
-        ? {
-            assistantMessageId: state.assistantMessageId,
-            order: state.activeOrder,
-            resume: state.continuation.resume,
-          }
-        : undefined;
+    ) {
+      const activeUserMsg = (await queuedMessages(ctx, threadId, state.activeOrder - 1)).find(
+        (m) => m.order === state.activeOrder,
+      );
+      replay = {
+        assistantMessageId: state.assistantMessageId,
+        order: state.activeOrder,
+        resume: state.continuation.resume,
+        ...(activeUserMsg && { userMessageId: activeUserMsg.id }),
+      };
+    }
     const queuedUserMessages = [];
     if (!stopped && afterOrder !== undefined) {
       for (const m of await queuedMessages(ctx, threadId, Math.max(afterOrder, stoppedThrough))) {

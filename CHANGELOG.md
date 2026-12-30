@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-31
+
+### More reliable app creation and Canvas previews
+Platforms: Web, iOS, Android, Mac
+
+Chat can now create a private app at the start of a build and report its progress. Cloud Canvas previews reliably reach the running board, navigate all native mobile screens, and use a compact single-row header on mobile web.
+
 ## 2026-12-30
 
 ### Native App Store and Google Play publishing with live store previews

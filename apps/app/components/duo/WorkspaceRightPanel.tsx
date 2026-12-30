@@ -274,10 +274,7 @@ export function WorkspaceRightPanel({
     const canvasAppSwitcher =
       app && ws.apps.length > 0 ? (
         <M.Root>
-          <M.Trigger
-            aria-label="Switch inspected app"
-            className={cn(appTrigCls, isNarrowHeader && '-ms-2')}
-          >
+          <M.Trigger aria-label="Switch inspected app" className={appTrigCls}>
             <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={18} />
             <span className="truncate text-xs font-medium text-muted-foreground">{app.name}</span>
             <Glyph name="chevron-down" size={11} color="var(--muted-foreground)" />
@@ -313,32 +310,54 @@ export function WorkspaceRightPanel({
       >
         <div className={hdrCls} style={hdrStyle}>
           <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex min-w-0 items-center gap-2 text-[13.5px] font-semibold text-foreground">
-              {ws.sandboxCanvas.boardReady ? (
-                <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ds-emerald" />
-              ) : (
-                <DisposablInlineLoader />
-              )}
-              <span className="truncate">Canvas</span>
-              {ws.sandboxCanvas.boardReady ? (
-                compact ? (
-                  <span className="sr-only">Live</span>
+            {isNarrowHeader && app ? (
+              <div className="flex min-w-0 items-center gap-1.5">
+                {ws.sandboxCanvas.boardReady ? (
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full bg-ds-emerald"
+                  />
                 ) : (
-                  <span className="inline-flex shrink-0 items-center rounded-full border border-ds-border bg-ds-emerald-soft px-2 py-0.5 text-[11px] leading-tight font-medium text-ds-emerald">
-                    Live
-                  </span>
-                )
-              ) : (
-                <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                  Starting…
+                  <DisposablInlineLoader />
+                )}
+                <span className="sr-only">
+                  {ws.sandboxCanvas.boardReady ? 'Canvas live' : 'Canvas starting'}
                 </span>
-              )}
-            </span>
-            {!isNarrowHeader ? canvasAppSwitcher : null}
+                {canvasAppSwitcher}
+              </div>
+            ) : (
+              <>
+                <span className="inline-flex min-w-0 items-center gap-2 text-[13.5px] font-semibold text-foreground">
+                  {ws.sandboxCanvas.boardReady ? (
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 shrink-0 rounded-full bg-ds-emerald"
+                    />
+                  ) : (
+                    <DisposablInlineLoader />
+                  )}
+                  <span className="truncate">Canvas</span>
+                  {ws.sandboxCanvas.boardReady ? (
+                    compact ? (
+                      <span className="sr-only">Live</span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-ds-border bg-ds-emerald-soft px-2 py-0.5 text-[11px] leading-tight font-medium text-ds-emerald">
+                        Live
+                      </span>
+                    )
+                  ) : (
+                    <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                      Starting…
+                    </span>
+                  )}
+                </span>
+                {!isNarrowHeader ? canvasAppSwitcher : null}
+              </>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {!isNarrowHeader && app ? (
+            {app ? (
               <ModeToggle mode={mode} onChange={switchPreviewMode} target={touchTarget} />
             ) : null}
             {isNarrowHeader ? (
@@ -388,13 +407,6 @@ export function WorkspaceRightPanel({
             {closeBtn}
           </div>
         </div>
-
-        {isNarrowHeader && app ? (
-          <div className={subBarCls} style={subBarStyle}>
-            <div className="flex min-w-0 flex-1 items-center">{canvasAppSwitcher}</div>
-            <ModeToggle mode={mode} onChange={switchPreviewMode} target={touchTarget} />
-          </div>
-        ) : null}
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <SandboxCanvasFrame

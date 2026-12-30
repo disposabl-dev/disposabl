@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { journalDropsCheckpoint, journalTail } from "./journal";
 import { mutation, query, type QueryCtx } from "./_generated/server.js";
 
 async function currentHead(ctx: Pick<QueryCtx, "db">, threadId: string) {
@@ -57,16 +58,18 @@ export const load = query({
         .order("asc")
         .collect(),
     ]);
+    const checkpointThrough = checkpoint ? String(checkpoint.through) : null;
+    const dropCheckpoint = journalDropsCheckpoint(rows, checkpointThrough);
     const records = await Promise.all(
-      rows.map(async (r) => ({
+      journalTail(rows).map(async (r) => ({
         cursor: String(r.seq),
         data: r.data ?? null,
         url: r.storageId ? await ctx.storage.getUrl(r.storageId) : null,
       })),
     );
     return {
-      checkpointThrough: checkpoint ? String(checkpoint.through) : null,
-      checkpointUrl,
+      checkpointThrough: dropCheckpoint ? null : checkpointThrough,
+      checkpointUrl: dropCheckpoint ? null : checkpointUrl,
       records,
     };
   },
