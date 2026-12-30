@@ -22,8 +22,8 @@ try {
 }
 
 const argv = Bun.argv.slice(2);
-const noCanvas = process.env.DISPOSABL_CANVAS === "0" || argv.includes("--no-canvas");
-const noOpen = Boolean(process.env.CI) || process.env.BROWSER === "none" || argv.includes("--no-open");
+const noCanvas = argv.includes("--no-canvas");
+const noOpen = Boolean(process.env.CI) || argv.includes("--no-open");
 
 function findExplicitPort(args: string[]): number | null {
   for (let i = 0; i < args.length; i++) {
@@ -57,13 +57,20 @@ async function pickFreePort(preferred: number): Promise<number> {
 }
 
 function openBrowserTab(url: string) {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return;
   try {
     const cmd =
       process.platform === "darwin"
-        ? ["open", url]
+        ? ["open", u.href]
         : process.platform === "win32"
-          ? ["cmd", "/c", "start", "", url]
-          : ["xdg-open", url];
+          ? ["rundll32.exe", "url.dll,FileProtocolHandler", u.href]
+          : ["xdg-open", u.href];
     const c = Bun.spawn(cmd, { stdio: ["ignore", "ignore", "ignore"], detached: true });
     c.unref();
   } catch {

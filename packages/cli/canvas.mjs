@@ -154,13 +154,20 @@ const parseTtlArg = (raw) => {
   return n;
 };
 
-const openInBrowser = (url) => {
+const openInBrowser = (rawUrl) => {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    return;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return;
   const [cmd, args] =
     process.platform === "darwin"
-      ? ["open", [url]]
+      ? ["open", [u.href]]
       : process.platform === "win32"
-        ? ["cmd", ["/c", "start", "", url]]
-        : ["xdg-open", [url]];
+        ? ["rundll32.exe", ["url.dll,FileProtocolHandler", u.href]]
+        : ["xdg-open", [u.href]];
   try {
     spawn(cmd, args, { stdio: "ignore", detached: true }).unref();
   } catch {
