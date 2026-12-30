@@ -6,6 +6,11 @@ import { env, type ActionCtx } from "../_generated/server";
 import { checkCredits, OUT_OF_CREDITS_MESSAGE } from "../billing";
 import { encodeUtf8Base64 } from "../lib/core";
 import {
+  buildEnsureStudioProxyCommand,
+  CANVAS_STUDIO_PREVIEW_CACHE_FILE,
+  CANVAS_STUDIO_PROXY_PORT,
+} from "./canvasStudioProxy";
+import {
   CUBICLE_DEFAULT_API_URL,
   CubicleClient,
   cubicleBoxName,
@@ -623,21 +628,26 @@ type CanvasHealthProbe = {
 const clampCanvasTtl = (rawTtl?: number) =>
   Math.max(300, Math.min(7200, Math.floor(rawTtl ?? SANDBOX_IDLE_SECONDS)));
 
-async function getOrCreateCubicleCanvasPreview(client: CubicleClient, boxId: string) {
+async function getOrCreateCubiclePreview(
+  client: CubicleClient,
+  boxId: string,
+  port: number,
+  cacheFile: string,
+) {
   try {
     const [raw, active] = await Promise.all([
-      client.readFile(boxId, CANVAS_PREVIEW_CACHE_FILE, "utf8").catch(() => null),
+      client.readFile(boxId, cacheFile, "utf8").catch(() => null),
       client.listPreviews(boxId).catch(() => []),
     ]);
     if (raw) {
       const c = JSON.parse(raw) as Partial<CachedCanvasPreview>;
       if (
-        c.port === 7670 &&
+        c.port === port &&
         c.url &&
         c.browserUrl &&
         c.token &&
         (!c.expiresAt || Date.parse(c.expiresAt) > Date.now() + 60_000) &&
-        active.some((p) => p.port === 7670 && p.url === c.url)
+        active.some((p) => p.port === port && p.url === c.url)
       ) {
         return { url: c.url, browserUrl: c.browserUrl, token: c.token };
       }
@@ -645,19 +655,20 @@ async function getOrCreateCubicleCanvasPreview(client: CubicleClient, boxId: str
   } catch {
     /* recreate */
   }
-  const created = await client.createPreview(boxId, { port: 7670 });
+  const created = await client.createPreview(boxId, { port });
   const payload: CachedCanvasPreview = {
-    port: 7670,
+    port,
     url: created.url,
     browserUrl: created.browserUrl,
     token: created.token,
     ...(created.expiresAt && { expiresAt: created.expiresAt }),
   };
-  await client
-    .writeFile(boxId, CANVAS_PREVIEW_CACHE_FILE, JSON.stringify(payload), "utf8")
-    .catch(() => {});
+  await client.writeFile(boxId, cacheFile, JSON.stringify(payload), "utf8").catch(() => {});
   return { url: created.url, browserUrl: created.browserUrl, token: created.token };
 }
+
+const getOrCreateCubicleCanvasPreview = (client: CubicleClient, boxId: string) =>
+  getOrCreateCubiclePreview(client, boxId, 7670, CANVAS_PREVIEW_CACHE_FILE);
 
 async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthProbe> {
   const empty = (verifiedIdle = false): CanvasHealthProbe => ({
@@ -754,12 +765,37 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
         bootstrapLine = `  if [ -x /usr/local/sbin/peach-bridge-bootstrap ] && [ -r '${CUBICLE_PEACH_KEY_FILE}' ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < '${CUBICLE_PEACH_KEY_FILE}'; fi; rm -f '${CUBICLE_PEACH_KEY_FILE}';`;
       } else bootstrapLine = `  ${boatPeachBootstrap(encodeUtf8Base64(peachKey))[0]}`;
     }
+    const hasReloadKeyExpr = peachKey ? "true" : "[ -r /run/ascii-secrets/env.sh ]";
     const checkCmd = [
       ...(box && peachKey ? [`trap 'rm -f "${CUBICLE_PEACH_KEY_FILE}"' EXIT`] : []),
       `is_ready() { curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
-      `if ! is_ready; then exec 9>/tmp/disposabl-canvas-start.lock; flock -w 40 9 || exit 1; if ! is_ready; then`,
-      bootstrapLine,
-      `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true`,
+      `runtime_stale_and_idle() {`,
+      `  ${hasReloadKeyExpr} || return 1`,
+      `  [ -r /run/peachd/daemon.json ] || return 1`,
+      `  local disk_rt="" live_rt="" health=""`,
+      `  for f in /var/lib/peachd/.peach/runtimes/active /home/*/.peach/runtimes/active; do [ -r "$f" ] && { disk_rt="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"; [ -n "$disk_rt" ] && break; }; done`,
+      `  [ -n "$disk_rt" ] || return 1`,
+      `  live_rt="$(python3 -c 'import json,sys`,
+      `try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())`,
+      `except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"`,
+      `  [ -n "$live_rt" ] && [ "$disk_rt" != "$live_rt" ] || return 1`,
+      `  health="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1`,
+      `  printf '%s' "$health" | python3 -c 'import json,sys`,
+      `d = json.load(sys.stdin)`,
+      `if not (isinstance(d, dict) and d.get("ok") is True and d.get("tunnels") == [] and type(d.get("clients")) is int and d["clients"] == 0): sys.exit(1)`,
+      `if d.get("busy") is True: sys.exit(1)`,
+      `idle_s = d.get("idleSeconds")`,
+      `if isinstance(idle_s, (int, float)) and idle_s < 30: sys.exit(1)`,
+      `items = d.get("items")`,
+      `if isinstance(items, list) and any(isinstance(i, dict) and i.get("status") == "booting" for i in items): sys.exit(1)` +
+        `' >/dev/null 2>&1`,
+      `}`,
+      `if ! is_ready || runtime_stale_and_idle; then exec 9>/tmp/disposabl-canvas-start.lock; flock -w 40 9 || exit 1; if ! is_ready || runtime_stale_and_idle; then`,
+      `    need_sync_restart=0`,
+      `    if runtime_stale_and_idle; then need_sync_restart=1; sudo systemctl stop peach-bridge.service >/dev/null 2>&1 9>&- || true; fi`,
+      `    (${bootstrapLine}) 9>&-`,
+      `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+      `    if [ "$need_sync_restart" -eq 1 ]; then sudo systemctl restart disposabl-canvas.service >/dev/null 2>&1 9>&- || true; else sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true; fi`,
       `    for _ in $(seq 1 40); do is_ready && break; sleep 0.5; done; fi; fi; is_ready`,
     ].join("\n");
     if ((await adapter.exec(checkCmd, 45)).exitCode !== 0)
@@ -829,6 +865,101 @@ export async function statusCanvasSandbox(ctx: ActionCtx, userId: Id<"users">) {
     ...base,
     tunnels: health.tunnels,
     slots: health.slots,
+  };
+}
+
+export async function getStudioCanvasSession(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  opts?: { appSlug?: string; repoName?: string; passiveOnly?: boolean },
+) {
+  const provider = getSandboxProvider(),
+    ref = sandboxRefFor(userId);
+  const stopped = (state = "stopped") => ({
+    running: false,
+    boardReady: false,
+    boardStarting: false,
+    studioUrl: null as string | null,
+    appId: null as string | null,
+    state,
+    provider,
+  });
+  let state: string | null;
+  let box: CubicleBox | null;
+  try {
+    const resolved = await resolveProviderState(ctx, ref, provider);
+    state = resolved.state;
+    box = resolved.box;
+  } catch {
+    return stopped("unavailable");
+  }
+  if (!state || !READY_STATES.has(state)) return stopped(state ?? "stopped");
+
+  // Passive-only polls check control-plane metadata without running in-box exec/readFile
+  // commands, preserving Cubicle pauseOnIdleSeconds auto-pause.
+  if (opts?.passiveOnly) {
+    return {
+      running: true,
+      boardReady: false,
+      boardStarting: false,
+      studioUrl: null as string | null,
+      appId: null as string | null,
+      state,
+      provider,
+    };
+  }
+
+  const adapter = createSandboxAdapter(ctx, ref, box);
+  let boardReady = false;
+  let boardStarting = false;
+  let appId: string | null = null;
+  const proxyRes = await adapter.exec(buildEnsureStudioProxyCommand(opts), 25).catch(() => null);
+  if (proxyRes && proxyRes.exitCode === 0 && proxyRes.stdout.trim()) {
+    try {
+      const parsed = JSON.parse(proxyRes.stdout.trim()) as {
+        boardReady?: unknown;
+        boardStarting?: unknown;
+        appId?: unknown;
+      };
+      boardReady = parsed.boardReady === true;
+      boardStarting = parsed.boardStarting === true;
+      appId = typeof parsed.appId === "string" && parsed.appId ? parsed.appId : null;
+    } catch {
+      /* ignore malformed status */
+    }
+  }
+
+  let studioUrl: string | null;
+  try {
+    if (box) {
+      const preview = await getOrCreateCubiclePreview(
+        getCubicleClient(),
+        box.id,
+        CANVAS_STUDIO_PROXY_PORT,
+        CANVAS_STUDIO_PREVIEW_CACHE_FILE,
+      );
+      studioUrl = preview.browserUrl || preview.url;
+    } else {
+      const hosted = await boat.host(ctx, {
+        ...ref,
+        port: CANVAS_STUDIO_PROXY_PORT,
+        public: false,
+        title: "Disposabl Canvas",
+      });
+      studioUrl = hosted.url;
+    }
+  } catch {
+    studioUrl = null;
+  }
+
+  return {
+    running: true,
+    boardReady,
+    boardStarting,
+    studioUrl,
+    appId,
+    state,
+    provider,
   };
 }
 

@@ -11,6 +11,16 @@ Prepare, validate, submit, and track App Store and Google Play releases directly
 - Added pre-submit dry-run validation, rate-limit guardrails, Apple real-time status webhooks, and Google Play inbound email tracking so review stages and reviewer comments stay logged in one timeline.
 - Added Disposabl CLI, API, and MCP publishing commands so developers and coding agents can stage launch-ready store listings automatically from the start.
 
+### Automatic Canvas preview in chat, custom-domain live previews, and mobile quick preview
+Platforms: Web, iOS, Android, Mac
+
+Disposabl Chat now automatically opens your infinite Canvas workspace alongside chat whenever a cloud sandbox is running, and opens your app's live site when the sandbox is off.
+
+- Opens a 30% chat and 70% Canvas preview split automatically on desktop and tablets whenever a sandbox is running, with a resizable divider and a sidebar you can keep open or collapsed.
+- Shows your app's live production site — preferring your connected custom domain when verified — whenever you open Preview while the sandbox is off, and lets you switch cleanly between Canvas and Live while running.
+- Displays Canvas automatically on the right pane of iPhone Duo, and adds a compact floating Open Preview pill above chat on phones whenever a sandbox is running.
+- Retires the legacy 10-device cloud browser view in favor of the infinite Canvas workspace.
+
 ### Smoother Disposabl Canvas navigation, live interactive commenting, and automatic dev sign-in
 Platforms: Web, iOS, Android, Mac
 

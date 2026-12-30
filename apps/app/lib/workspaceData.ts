@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
 import { inferAttachmentKind } from './attachments'
+import { computeStudioPollPlan } from './studioPoll'
 import type {
   AppAccessLevel,
   AppDeployment,
@@ -13,6 +14,7 @@ import type {
   ChatToolStep,
   ConnectionsState,
   PlatformKey,
+  SandboxCanvasState,
 } from './types'
 import { isEmbeddedFrame } from './urlSync'
 
@@ -182,6 +184,8 @@ export type WorkspaceBackendData = {
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
   openCheckout: (productId: string) => Promise<string | null>
   refreshBalance: () => Promise<void>
+  sandboxCanvas: SandboxCanvasState
+  refreshSandboxCanvas: (opts?: { attach?: boolean; force?: boolean }) => Promise<void>
   chatActive: boolean
   credits: number | null
   activePlan: string | null
@@ -449,6 +453,15 @@ const EMPTY_CHAT: WorkspaceChatData = {
   loadEarlierMessages: () => {},
   chatLoading: false,
 }
+const EMPTY_SANDBOX_CANVAS: SandboxCanvasState = {
+  running: false,
+  boardReady: false,
+  boardStarting: false,
+  studioUrl: null,
+  appId: null,
+  state: 'stopped',
+  loading: false,
+}
 const NOOP_ASYNC = async () => {}
 const NULL_ASYNC = async () => null
 
@@ -480,6 +493,8 @@ export function useOfflineWorkspaceData(
       connectProvider: NULL_ASYNC,
       openCheckout: NULL_ASYNC,
       refreshBalance: NOOP_ASYNC,
+      sandboxCanvas: EMPTY_SANDBOX_CANVAS,
+      refreshSandboxCanvas: NOOP_ASYNC,
       chatActive: false,
       credits: null,
       activePlan: null,
@@ -595,9 +610,19 @@ function useActiveStreams(activeThreadId: string | null, startOrder: number): Ch
 /** Live Convex backend hook (ONLY mount inside a confirmed ConvexProvider). */
 export function useLiveWorkspaceData(
   selectedAppKey: string | null,
-  options: { chatVisible?: boolean; previewsVisible?: boolean; authReady?: boolean } = {},
+  options: {
+    chatVisible?: boolean
+    previewsVisible?: boolean
+    studioPreviewOpen?: boolean
+    authReady?: boolean
+  } = {},
 ): WorkspaceBackendData {
-  const { chatVisible = true, previewsVisible = true, authReady = true } = options
+  const {
+    chatVisible = true,
+    previewsVisible = true,
+    studioPreviewOpen = false,
+    authReady = true,
+  } = options
   const lastHistoryRef = useRef<{
     messages: ChatMessageItem[]
     hasMore: boolean
@@ -618,6 +643,7 @@ export function useLiveWorkspaceData(
   const startFlow = useAction(api.connections.index.startFlow)
   const openPaymentCheckout = useAction(api.payments.open)
   const fetchPaymentStatus = useAction(api.payments.current)
+  const fetchStudioSession = useAction(api.canvas.getStudioSession)
   const submitFeedback = useMutation(api.feedback.submit)
   const sendMutation = useMutation(api.agent.index.sendMessage)
   const stopMutation = useMutation(api.agent.index.stopMessage)
@@ -722,6 +748,7 @@ export function useLiveWorkspaceData(
         ...(e.app.packageName && { packageName: e.app.packageName }),
         ...(e.app.iconUrl && { iconUrl: e.app.iconUrl }),
         ...(e.app.url && { url: e.app.url }),
+        ...(e.app.customDomain && { customDomain: e.app.customDomain }),
         platforms: e.app.platforms as PlatformKey[],
         features: e.app.features.filter((f): f is 'authentication' => f === 'authentication'),
         ...(e.app.github && {
@@ -794,6 +821,91 @@ export function useLiveWorkspaceData(
     [liveConnections],
   )
 
+  const [sandboxCanvas, setSandboxCanvas] = useState<SandboxCanvasState>(EMPTY_SANDBOX_CANVAS)
+  const [idleAttachAttempts, setIdleAttachAttempts] = useState(0)
+  const studioReqSeqRef = useRef(0)
+  const studioAttachInFlightRef = useRef(false)
+  const lastStudioProbeRef = useRef(0)
+  const chatActive = Boolean(effectiveHistory?.isActive)
+  const chatActiveRef = useRef(chatActive)
+  chatActiveRef.current = chatActive
+  const activeStudioAppSlug = activeLiveApp?.slug
+  const activeStudioRepoName = activeLiveApp?.githubRepoName
+  const studioAppKey = `${activeStudioAppSlug ?? ''}:${activeStudioRepoName ?? ''}`
+
+  const refreshSandboxCanvas = useCallback(
+    async (opts?: { attach?: boolean; force?: boolean }) => {
+      if (!authReady) return
+      const passiveOnly = !opts?.attach
+      const force = Boolean(opts?.force)
+      if (studioAttachInFlightRef.current && !force) return
+      if (!passiveOnly && force) setIdleAttachAttempts(0)
+      const seq = ++studioReqSeqRef.current
+      if (!passiveOnly) studioAttachInFlightRef.current = true
+      lastStudioProbeRef.current = Date.now()
+      setSandboxCanvas((prev) => (prev.loading ? prev : { ...prev, loading: true }))
+      try {
+        const res = await fetchStudioSession({
+          ...(activeStudioAppSlug ? { appSlug: activeStudioAppSlug } : {}),
+          ...(activeStudioRepoName ? { repoName: activeStudioRepoName } : {}),
+          ...(passiveOnly ? { passiveOnly: true } : {}),
+        })
+        if (seq !== studioReqSeqRef.current) return
+        const isRunning = Boolean(res?.running)
+        const nextReady = Boolean(res?.boardReady)
+        const nextUrl = res?.studioUrl ?? null
+        if (!passiveOnly) {
+          if (!isRunning || (nextReady && nextUrl) || chatActiveRef.current) {
+            setIdleAttachAttempts(0)
+          } else {
+            setIdleAttachAttempts((n) => n + 1)
+          }
+        }
+        setSandboxCanvas((prev) => {
+          if (!isRunning) {
+            return {
+              running: false,
+              boardReady: false,
+              boardStarting: false,
+              studioUrl: null,
+              appId: null,
+              state: res?.state ?? 'stopped',
+              loading: false,
+            }
+          }
+          if (passiveOnly) {
+            return {
+              ...prev,
+              running: true,
+              state: res?.state ?? prev.state,
+              loading: false,
+            }
+          }
+          return {
+            running: true,
+            boardReady: nextReady,
+            boardStarting: Boolean(res?.boardStarting),
+            studioUrl: nextUrl,
+            appId: res?.appId ?? null,
+            state: res?.state ?? 'running',
+            loading: false,
+          }
+        })
+      } catch {
+        if (seq !== studioReqSeqRef.current) return
+        if (!passiveOnly && !chatActiveRef.current) {
+          setIdleAttachAttempts((n) => n + 1)
+        }
+        setSandboxCanvas((prev) => ({ ...prev, loading: false }))
+      } finally {
+        if (!passiveOnly && seq === studioReqSeqRef.current) {
+          studioAttachInFlightRef.current = false
+        }
+      }
+    },
+    [activeStudioAppSlug, activeStudioRepoName, authReady, fetchStudioSession],
+  )
+
   const lastRefreshRef = useRef(0)
   const refreshBalance = useCallback(async () => {
     if (!authReady) return
@@ -809,14 +921,48 @@ export function useLiveWorkspaceData(
   }, [authReady, fetchPaymentStatus])
 
   const prevActiveRef = useRef(false)
+  const attemptedAttachRef = useRef(false)
+  const lastAttachedAppKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!authReady) setBalance(null)
-    else void refreshBalance()
+    if (!authReady) {
+      setBalance(null)
+      return
+    }
+    void refreshBalance()
   }, [authReady, liveAccount?.label, refreshBalance])
+  useEffect(() => {
+    if (!authReady) {
+      studioReqSeqRef.current++
+      studioAttachInFlightRef.current = false
+      attemptedAttachRef.current = false
+      lastAttachedAppKeyRef.current = null
+      setIdleAttachAttempts(0)
+      setSandboxCanvas(EMPTY_SANDBOX_CANVAS)
+      return
+    }
+    void refreshSandboxCanvas({ attach: false })
+  }, [authReady, liveAccount?.label, refreshSandboxCanvas])
+  useEffect(() => {
+    if (!authReady || !sandboxCanvas.running || !studioPreviewOpen) {
+      attemptedAttachRef.current = false
+      setIdleAttachAttempts(0)
+      if (!sandboxCanvas.running) lastAttachedAppKeyRef.current = null
+      return
+    }
+    if (attemptedAttachRef.current && lastAttachedAppKeyRef.current === studioAppKey) return
+    attemptedAttachRef.current = true
+    lastAttachedAppKeyRef.current = studioAppKey
+    void refreshSandboxCanvas({ attach: true, force: true })
+  }, [authReady, refreshSandboxCanvas, sandboxCanvas.running, studioAppKey, studioPreviewOpen])
   useRefreshOnSpend(refreshBalance, authReady)
   useEffect(() => {
     if (!authReady || typeof window === 'undefined' || typeof document === 'undefined') return
-    const maybe = () => Date.now() - lastRefreshRef.current >= 10_000 && void refreshBalance()
+    const maybe = () => {
+      if (Date.now() - lastRefreshRef.current >= 10_000) void refreshBalance()
+      if (Date.now() - lastStudioProbeRef.current >= 15_000) {
+        void refreshSandboxCanvas({ attach: false })
+      }
+    }
     const onVis = () => document.visibilityState === 'visible' && maybe()
     window.addEventListener('focus', maybe)
     document.addEventListener('visibilitychange', onVis)
@@ -824,12 +970,45 @@ export function useLiveWorkspaceData(
       window.removeEventListener('focus', maybe)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [authReady, refreshBalance])
+  }, [authReady, refreshBalance, refreshSandboxCanvas])
   useEffect(() => {
-    const active = Boolean(effectiveHistory?.isActive)
-    if (prevActiveRef.current && !active) void refreshBalance()
-    prevActiveRef.current = active
-  }, [effectiveHistory?.isActive, refreshBalance])
+    if (!authReady) return
+    if (prevActiveRef.current && !chatActive) {
+      setIdleAttachAttempts(0)
+      void refreshBalance()
+      void refreshSandboxCanvas({ attach: false })
+    } else if (!prevActiveRef.current && chatActive) {
+      setIdleAttachAttempts(0)
+      void refreshSandboxCanvas({ attach: false })
+    }
+    prevActiveRef.current = chatActive
+  }, [authReady, chatActive, refreshBalance, refreshSandboxCanvas])
+  useEffect(() => {
+    if (!authReady) return
+    const plan = computeStudioPollPlan({
+      running: sandboxCanvas.running,
+      boardReady: sandboxCanvas.boardReady,
+      studioUrl: sandboxCanvas.studioUrl,
+      chatActive,
+      studioPreviewOpen,
+      idleAttachAttempts,
+    })
+    if (!plan.intervalMs) return
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void refreshSandboxCanvas({ attach: plan.attach })
+    }, plan.intervalMs)
+    return () => clearInterval(timer)
+  }, [
+    authReady,
+    chatActive,
+    idleAttachAttempts,
+    refreshSandboxCanvas,
+    sandboxCanvas.boardReady,
+    sandboxCanvas.running,
+    sandboxCanvas.studioUrl,
+    studioPreviewOpen,
+  ])
 
   const loadEarlierMessages = useCallback(
     () => paginationStatus === 'CanLoadMore' && loadMore(HISTORY_PAGE_SIZE),
@@ -869,7 +1048,9 @@ export function useLiveWorkspaceData(
     connectProvider: (provider) => startFlow({ provider }),
     openCheckout: async (productId) => (await openPaymentCheckout({ productId }))?.url ?? null,
     refreshBalance,
-    chatActive: Boolean(effectiveHistory?.isActive),
+    sandboxCanvas,
+    refreshSandboxCanvas,
+    chatActive,
     credits: balance?.credits ?? null,
     activePlan: balance?.plan ?? null,
     sendChatMessage: async (text, attachments = []) => {

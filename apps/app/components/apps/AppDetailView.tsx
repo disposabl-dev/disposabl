@@ -20,6 +20,7 @@ import { hapticNotification, hapticSelection, openExternalUrl } from '../../lib/
 import {
   formatRelativeTime,
   humanizePreviewSlug,
+  resolveAppLiveUrl,
   type AppDeployment,
   type AppItem,
   type AppPreviewItem,
@@ -384,7 +385,7 @@ export function AppDetailView({
       !(IS_STORE && k === 'macos') &&
       (Boolean(depOf(app.deployments, k)) || app.platforms.includes(k)),
   )
-  const liveUrl = (webDep?.status === 'success' ? webDep.url : undefined) ?? app.url
+  const liveUrl = resolveAppLiveUrl(app)
   const platSummary = prodPlats.map((k) => PLATFORM_DISPLAY_NAMES[k] ?? k).join(' · ')
   const badge =
     access === 'read'
@@ -492,7 +493,7 @@ export function AppDetailView({
           </header>
           <LivePreview
             app={app}
-            url={webDep?.url}
+            url={liveUrl}
             building={webDep?.status === 'building' || webDep?.status === 'pending'}
             isDemo={ws.isDemo}
           />
@@ -628,13 +629,13 @@ export function AppDetailView({
         className="flex w-full flex-col border-t border-border"
       >
         <ReleaseRow
-          selected={Boolean(split && (!selUrl || (webDep?.url && selUrl === webDep.url)))}
+          selected={Boolean(split && (!selUrl || (liveUrl && selUrl === liveUrl)))}
           status={depStatus(app.deployments)}
           title="Production"
           meta={<span className="font-mono">main · {formatRelativeTime(app.lastActivityAt)}</span>}
           onClick={tap(() => {
-            if (split && onSelUrl) onSelUrl(webDep?.url ?? null, null)
-            else if (webDep?.url) void openExternalUrl(webDep.url)
+            if (split && onSelUrl) onSelUrl(liveUrl ?? null, null)
+            else if (liveUrl) void openExternalUrl(liveUrl)
           })}
           trailing={prodPlats.map((plat) => {
             const dep = depOf(app.deployments, plat)

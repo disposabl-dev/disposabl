@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** Disposabl Canvas — 10-device local simulator canvas (4 iOS + 4 Android + 2 Foldable iPhone Duos). */
+/** Disposabl Mobile Simulator Service — headless iOS, Android, and Foldable Duo simulator daemon for Disposabl Canvas. */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -24,13 +24,7 @@ export type DeviceSlot = {
 export const SLOTS: DeviceSlot[] = (
   [
     ["ios-17-pro", "iPhone 17 Pro", "ios", "iphone-17-pro", "402×874", 402, 874],
-    ["ios-16", "iPhone 16", "ios", "iphone-16", "393×852", 393, 852],
-    ["ios-se", "iPhone SE", "ios", "iphone-se", "375×667", 375, 667],
-    ["ios-ipad-11", 'iPad Pro 11"', "ios", "ipad-pro-11", "834×1210", 834, 1210],
     ["and-pixel-10", "Pixel 10", "android", "pixel-10", "360×808", 360, 808],
-    ["and-pixel-8-3btn", "Pixel 8 (3-Btn)", "android", "pixel-8-three-button", "411×914", 411, 914],
-    ["and-s24", "Galaxy S24", "android", "galaxy-s24", "360×780", 360, 780],
-    ["and-s24-ultra", "Galaxy S24 Ultra", "android", "galaxy-s24-ultra", "384×832", 384, 832],
     [
       "ios-duo-closed",
       "iPhone Duo (Closed)",
@@ -165,6 +159,16 @@ export function selectEvictionVictims<
     .slice(0, excess);
 }
 
+export function viewportForSlot(
+  slot: Pick<DeviceSlot, "foldable">,
+  posture?: Posture,
+): { width: number; height: number } {
+  if (slot.foldable && posture && posture !== "closed") {
+    return { width: 1120, height: 900 };
+  }
+  return { width: 520, height: 960 };
+}
+
 export function buildChromiumLaunchArgs(platform: string, spki?: string): string[] {
   return [
     "--no-sandbox",
@@ -271,9 +275,9 @@ async function runRuntime(
   }
 }
 
-const HELP = `Disposabl Canvas — 10-device local simulator canvas (4 iOS + 4 Android + 2 Foldable Duos)
+const HELP = `Disposabl Mobile Simulator Service — headless iOS, Android, and Foldable Duo simulator API for Disposabl Canvas
 Usage:
-  disposabl-canvas [serve] [--port 7670] [--app-port <port>] [--resolution low|medium|high] [--max-active <n>] [--no-open]
+  disposabl-canvas [serve] [--port 7670] [--app-port <port>] [--resolution low|medium|high] [--max-active <n>]
   disposabl-canvas status|load|clear|capture|record|stop [options]
   disposabl-canvas [slotId] <sim-cmd> [args...] | --slots <sel> <sim-cmd> [args...]`;
 
@@ -419,11 +423,6 @@ function startCanvasServer(rawArgv: string[]) {
     getFlag(args, "--host") ?? (process.platform === "linux" ? "0.0.0.0" : "127.0.0.1");
   const resolution = (getFlag(args, "--resolution") ??
     (process.platform === "linux" ? "low" : "medium")) as "low" | "medium" | "high";
-  const shouldOpen = args.includes("--open")
-    ? true
-    : args.includes("--no-open")
-      ? false
-      : process.platform === "darwin";
   const maxActive = Math.max(
     1,
     Math.min(
@@ -436,6 +435,7 @@ function startCanvasServer(rawArgv: string[]) {
     goto: (u: string, o?: Record<string, unknown>) => Promise<unknown>;
     title: () => Promise<string>;
     bringToFront: () => Promise<void>;
+    setViewportSize?: (s: { width: number; height: number }) => Promise<void>;
     screenshot: (o?: Record<string, unknown>) => Promise<Buffer>;
     close: () => Promise<void>;
   };
@@ -464,7 +464,7 @@ function startCanvasServer(rawArgv: string[]) {
     frameHash?: bigint;
     busy: Promise<void>;
   };
-  type WsData = { kind: "ui" } | { kind: "tunnel"; port: number; tunnelId: string };
+  type WsData = { kind: "tunnel"; port: number; tunnelId: string };
   type TunnelEntry = {
     port: number;
     tunnelId: string;
@@ -515,13 +515,14 @@ function startCanvasServer(rawArgv: string[]) {
       },
     ]),
   );
-  const clients = new Set<ServerWebSocket<WsData>>(),
-    tunnels = new Map<number, TunnelEntry>();
-  let focusedSlotId: string | null = null,
-    sharedBrowser: PwBrowser | null = null,
+  const tunnels = new Map<number, TunnelEntry>();
+  let sharedBrowser: PwBrowser | null = null,
     browserLaunchPromise: Promise<void> | null = null,
     shuttingDown = false,
+    activeRequests = 0,
+    lastActivityAt = 0,
     contextGate: Promise<void> = Promise.resolve();
+  let server: ReturnType<typeof Bun.serve<WsData>> | null = null;
   const withContextGate = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = contextGate.then(fn, fn);
     contextGate = next.then(
@@ -581,15 +582,7 @@ function startCanvasServer(rawArgv: string[]) {
     error: st.error ?? null,
     ...(includeFrame ? { frame: st.frameBase64 ?? null } : {}),
   });
-  const pushSlot = (st: SlotState, includeFrame = false) => {
-    const payload = JSON.stringify({ type: "slot", ...serializeSlot(st, includeFrame) });
-    for (const ws of clients)
-      try {
-        ws.send(payload);
-      } catch {
-        clients.delete(ws);
-      }
-  };
+  const pushSlot = (_st: SlotState, _includeFrame = false) => {};
   const runSim = (simId: string, simArgs: string[], timeoutMs = 25000) =>
     runRuntime(["--sim", simId, "--port", String(bridgeMeta!.bridgePort), ...simArgs], timeoutMs);
 
@@ -709,10 +702,11 @@ function startCanvasServer(rawArgv: string[]) {
     target: string | null,
   ) {
     const baseOrigin = `http://${Buffer.from(meta.activeRuntime).toString("hex")}.runtime.localhost:${meta.bridgePort}`;
+    const bundlePlatform = slot.platform === "android" ? "android" : "ios";
     const qs = new URLSearchParams({
       device: slot.device,
       renderResolution: resolution,
-      orientation: posture === "open" ? "landscape" : "portrait",
+      orientation: posture && posture !== "closed" ? "landscape" : "portrait",
       landscapeSide: "left",
     });
     if (posture) {
@@ -722,7 +716,10 @@ function startCanvasServer(rawArgv: string[]) {
     if (meta.fetchProxyPort) qs.set("fetchProxyOrigin", `https://127.0.0.1:${meta.fetchProxyPort}`);
     if (!target) return `${baseOrigin}/?${qs}`;
     if (/^\d+$/.test(target)) {
-      qs.set("bundle", `http://127.0.0.1:${target}/native.bundle?host=peach&hot=false`);
+      qs.set(
+        "bundle",
+        `http://127.0.0.1:${target}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`,
+      );
       return `${baseOrigin}/rn/${target}?${qs}`;
     }
     const u = new URL(target);
@@ -730,7 +727,7 @@ function startCanvasServer(rawArgv: string[]) {
       "bundle",
       u.pathname && u.pathname !== "/"
         ? target
-        : `${target.replace(/\/+$/, "")}/native.bundle?host=peach&hot=false`,
+        : `${target.replace(/\/+$/, "")}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`,
     );
     return `${baseOrigin}${u.port ? `/rn/${u.port}` : "/rn"}?${qs}`;
   }
@@ -792,7 +789,7 @@ function startCanvasServer(rawArgv: string[]) {
     }
     return bytes;
   };
-  async function captureSlotFrame(st: SlotState, preferInProcess = true): Promise<Buffer | null> {
+  async function captureSlotFrame(st: SlotState, preferInProcess = false): Promise<Buffer | null> {
     if (!bridgeMeta) return null;
     const shotPage = async () => {
       if (!st.page) return null;
@@ -809,7 +806,8 @@ function startCanvasServer(rawArgv: string[]) {
     }
     if (st.simId) {
       const out = `/tmp/disposabl-canvas-${canvasPort}-${st.slot.id}.png`;
-      if ((await runSim(st.simId, ["screenshot", out], 12000)).ok && existsSync(out)) {
+      rmSync(out, { force: true });
+      if ((await runSim(st.simId, ["screenshot", "--output", out], 12000)).ok && existsSync(out)) {
         const b = Buffer.from(await Bun.file(out).arrayBuffer());
         if (b.byteLength > 1000) return commitFrame(st, b);
       }
@@ -866,7 +864,7 @@ function startCanvasServer(rawArgv: string[]) {
             if (liveCount - victims.length >= maxActive) return false;
           }
           st.context = await sharedBrowser!.newContext({
-            viewport: { width: 460, height: 920 },
+            viewport: viewportForSlot(st.slot, st.posture),
             ignoreHTTPSErrors: true,
             deviceScaleFactor: resolution === "low" ? 1 : 2,
           });
@@ -892,6 +890,10 @@ function startCanvasServer(rawArgv: string[]) {
           const nextId = await waitForSimId(st.page!, 3000);
           if (nextId && nextId !== st.simId) st.simId = nextId;
           await Bun.sleep(800);
+        }
+        if (st.slot.foldable && st.posture && st.posture !== "closed") {
+          await runSim(st.simId, ["device", "posture", st.posture], 8000);
+          await Bun.sleep(260);
         }
       } else await Bun.sleep(1800);
       const frame = await captureSlotFrame(st);
@@ -924,6 +926,7 @@ function startCanvasServer(rawArgv: string[]) {
     s.ptW = posture === "closed" ? 466 : 951;
     s.ptH = posture === "closed" ? 678 : 669;
     if ((await ensureSlotActive(s)) && s.simId && bridgeMeta) {
+      await s.page?.setViewportSize?.(viewportForSlot(s.slot, posture)).catch(() => {});
       const res = await runSim(s.simId, ["device", "posture", posture]);
       await Bun.sleep(260);
       await captureSlotFrame(s);
@@ -934,6 +937,9 @@ function startCanvasServer(rawArgv: string[]) {
   async function handleShutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    try {
+      server?.stop(true);
+    } catch {}
     if (sharedBrowser) {
       await sharedBrowser.close().catch(() => {});
       sharedBrowser = null;
@@ -943,41 +949,10 @@ function startCanvasServer(rawArgv: string[]) {
   }
   process.on("SIGINT", handleShutdown);
   process.on("SIGTERM", handleShutdown);
-  setInterval(() => {
-    if (clients.size && focusedSlotId) {
-      const st = slotStates.get(focusedSlotId);
-      if (st?.status === "ready") void enqueueSlot(st.slot.id, (s) => captureSlotFrame(s, true));
-    }
-  }, 600);
-  setInterval(() => {
-    if (clients.size)
-      for (const st of slotStates.values())
-        if (st.slot.id !== focusedSlotId && st.status === "ready")
-          void enqueueSlot(st.slot.id, (s) => captureSlotFrame(s, true));
-  }, 4000);
-
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Disposabl · 10-Device Canvas</title><style>:root{--bg:#141418;--dot:rgba(255,255,255,.085);--panel:rgba(24,24,30,.94);--pb:rgba(255,255,255,.11);--sb:rgba(255,255,255,.025);--sbr:rgba(255,255,255,.09);--tx:#f4f4f7;--mu:#9898a8;--ac:#0d99ff;--as:rgba(13,153,255,.18);--ios:#38bdf8;--and:#4ade80;--duo:#c084fc;--bz:#0a0a0d;--br:rgba(255,255,255,.16);--sh:0 26px 64px rgba(0,0,0,.55)}body.light{--bg:#eaebef;--dot:rgba(0,0,0,.11);--panel:rgba(255,255,255,.94);--pb:rgba(0,0,0,.1);--sb:rgba(255,255,255,.45);--sbr:rgba(0,0,0,.09);--tx:#16161a;--mu:#606070;--bz:#18181f;--br:rgba(0,0,0,.2);--sh:0 20px 50px rgba(15,23,42,.18)}*{box-sizing:border-box;user-select:none}button,input{font-family:inherit}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Inter","SF Pro Text",sans-serif;-webkit-font-smoothing:antialiased}#viewport{position:fixed;inset:0;overflow:hidden;cursor:grab;background:var(--bg) radial-gradient(circle,var(--dot) 1.25px,transparent 1.25px);background-size:24px 24px}#viewport.panning{cursor:grabbing}#world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}.section-box{position:absolute;border-radius:28px;background:var(--sb);border:1.5px solid var(--sbr);pointer-events:none}.section-label{position:absolute;top:-40px;left:4px;display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:13px;line-height:1;color:var(--tx);background:var(--panel);border:1px solid var(--pb);padding:6px 14px;border-radius:999px;backdrop-filter:blur(14px)}.section-dot{width:8px;height:8px;border-radius:999px}.device-frame{position:absolute;display:flex;flex-direction:column}.device-frame.selected .bezel{outline:2.5px solid var(--ac);outline-offset:6px}.device-frame.interactive .bezel{outline:3px solid #22c55e;outline-offset:6px}.frame-header{height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px;cursor:move}.frame-title-wrap,.frame-actions{display:flex;align-items:center;gap:6px;min-width:0}.frame-actions{gap:4px;flex-shrink:0}.live-dot{width:7px;height:7px;border-radius:999px;background:#64748b;flex-shrink:0}.live-dot.booting{background:#f59e0b;animation:pulse 1s ease-in-out infinite}.live-dot.ready{background:#22c55e;box-shadow:0 0 8px rgba(34,197,94,.7)}.live-dot.standby{background:#38bdf8;box-shadow:0 0 6px rgba(56,189,248,.55)}.live-dot.error{background:#ef4444}@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes ripple{to{transform:translate(-50%,-50%) scale(1.7);opacity:0}}.platform-pill{font-weight:700;font-size:10px;line-height:1.2;text-transform:uppercase;letter-spacing:.05em;padding:2px 6px;border-radius:6px;flex-shrink:0}.platform-pill.ios{background:rgba(56,189,248,.16);color:var(--ios)}.platform-pill.android{background:rgba(74,222,128,.16);color:var(--and)}.platform-pill.duo{background:rgba(192,132,252,.18);color:var(--duo)}.app-pill{font-weight:600;font-size:10px;line-height:1.2;padding:2px 6px;border-radius:6px;background:rgba(128,128,150,.16);color:var(--mu);white-space:nowrap}.app-pill.loaded{background:var(--as);color:var(--ac)}.frame-title{font-weight:600;font-size:13px;line-height:1.2;white-space:nowrap}.frame-spec{font-size:11px;color:var(--mu);white-space:nowrap}.mini-btn{appearance:none;border:1px solid var(--pb);background:var(--panel);color:var(--tx);font-weight:600;font-size:11px;line-height:1.2;padding:3px 7px;border-radius:7px;cursor:pointer}.mini-btn:hover,.mini-btn.active{border-color:var(--ac);color:var(--ac)}.mini-btn.active{background:var(--as)}.bezel{position:relative;padding:10px;border-radius:34px;background:var(--bz);border:1.5px solid var(--br);box-shadow:var(--sh);transition:width .2s,height .2s}.bezel.tablet{border-radius:26px;padding:12px}.bezel.foldable{border-radius:24px}.screen-wrap{position:relative;width:100%;height:100%;border-radius:24px;overflow:hidden;background:#121218}.bezel.tablet .screen-wrap{border-radius:16px}.bezel.foldable .screen-wrap{border-radius:14px}.screen-wrap img.screen{display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}.device-frame.interactive .screen-wrap{cursor:pointer}.stage-overlay{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--mu);font-size:12px;background:rgba(16,16,22,.82);padding:16px;text-align:center}.stage-overlay.hidden{display:none}.spinner{width:22px;height:22px;border-radius:999px;border:2px solid var(--pb);border-top-color:var(--ac);animation:spin .75s linear infinite}.enter-hint{position:absolute;bottom:14px;left:50%;transform:translateX(-50%) translateY(4px);opacity:0;transition:opacity .15s,transform .15s;background:rgba(16,16,22,.92);color:#fff;font-weight:600;font-size:11px;line-height:1.2;padding:5px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.16);pointer-events:none;white-space:nowrap;z-index:6}.screen-wrap:hover .enter-hint{opacity:1;transform:translateX(-50%)}.device-frame.interactive .enter-hint{display:none}.tap-ripple{position:absolute;width:28px;height:28px;border-radius:999px;border:2px solid #22c55e;background:rgba(34,197,94,.25);transform:translate(-50%,-50%) scale(.5);pointer-events:none;z-index:10;animation:ripple .4s ease-out forwards}#topbar{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:100;display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:14px;background:var(--panel);border:1px solid var(--pb);backdrop-filter:blur(18px);box-shadow:0 12px 32px rgba(0,0,0,.34);max-width:calc(100vw - 24px);flex-wrap:wrap}.brand{display:flex;align-items:center;gap:7px;padding:0 6px 0 4px;font-weight:700;font-size:13px;line-height:1;white-space:nowrap}.brand-dot{width:9px;height:9px;border-radius:999px;background:#22c55e;box-shadow:0 0 10px rgba(34,197,94,.7)}.sep{width:1px;height:20px;background:var(--pb)}.seg{display:inline-flex;background:rgba(128,128,150,.12);padding:2px;border-radius:9px;gap:2px}.seg button,.tool-btn{appearance:none;border:0;background:transparent;color:var(--mu);font-weight:600;font-size:12px;line-height:1;padding:5px 9px;border-radius:7px;cursor:pointer;white-space:nowrap}.seg button:hover,.tool-btn:hover{color:var(--tx)}.seg button.active{background:var(--ac);color:#fff}.tool-btn{border:1px solid var(--pb);color:var(--tx)}.app-input{width:112px;padding:5px 8px;border-radius:7px;font-size:12px;border:1px solid var(--pb);background:rgba(128,128,150,.12);color:var(--tx);user-select:text}#hud{position:fixed;bottom:14px;left:14px;right:14px;z-index:100;display:flex;align-items:center;justify-content:space-between;pointer-events:none}.hud-pill{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:12px;background:var(--panel);border:1px solid var(--pb);backdrop-filter:blur(18px);font-size:12px;color:var(--mu);box-shadow:0 8px 24px rgba(0,0,0,.25)}.hud-pill strong{color:var(--tx)}.zoom-val{min-width:44px;text-align:center;font-weight:700;color:var(--tx);font-variant-numeric:tabular-nums}#interact-banner{display:none;position:fixed;bottom:62px;left:50%;transform:translateX(-50%);z-index:110;background:rgba(22,163,74,.94);color:#fff;font-weight:600;font-size:12px;line-height:1;padding:7px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.35);align-items:center;gap:10px}#interact-banner.show{display:inline-flex}#interact-banner button{border:0;background:rgba(255,255,255,.22);color:#fff;font-weight:700;font-size:11px;line-height:1;padding:3px 9px;border-radius:999px;cursor:pointer}</style></head><body><div id="topbar"><div class="brand"><span class="brand-dot"></span><span>Disposabl Canvas</span></div><div class="sep"></div><div class="seg" id="filter-seg"><button data-filter="all" class="active">All (10)</button><button data-filter="ios">iOS (4)</button><button data-filter="android">Android (4)</button><button data-filter="duo">iPhone Duo (2)</button></div><div class="sep"></div><input id="app-target-input" class="app-input" placeholder="Port (e.g. 3100)" value="${appTarget ?? ""}"/><button id="load-app-btn" class="tool-btn">Load App</button><button id="clear-app-btn" class="tool-btn">Blank</button><div class="sep"></div><button id="refresh-all-btn" class="tool-btn">↻ Refresh</button><button id="fit-btn" class="tool-btn">Fit All</button><button id="bg-btn" class="tool-btn">Dark</button></div><div id="interact-banner"><span id="interact-label">Interacting with device</span><button id="exit-interact-btn">Done (Esc)</button></div><div id="viewport"><div id="world"></div></div><div id="hud"><div class="hud-pill"><strong id="boot-status">Booting 10 simulators...</strong><span>·</span><span>Disposabl Canvas · 10 Live Simulators</span><span>·</span><span>Double-click any device to tap/swipe/type · Esc exit</span></div><div class="hud-pill"><button class="mini-btn" id="zoom-out">−</button><span class="zoom-val" id="zoom-val">40%</span><button class="mini-btn" id="zoom-in">+</button><button class="mini-btn" id="zoom-100">100%</button><button class="mini-btn" id="reset-layout">Reset</button></div></div><script>
-const SLOTS=${JSON.stringify(SLOTS)},$=id=>document.getElementById(id),vp=$('viewport'),world=$('world'),zVal=$('zoom-val'),bStat=$('boot-status'),iBan=$('interact-banner'),iLbl=$('interact-label'),appIn=$('app-target-input');
-const st={filter:'all',tx:40,ty:90,scale:.4,sel:null,act:null,pos:{},slots:{}},frames=new Map(),secs=[];let ws,pan=false,px=0,py=0,ox=0,oy=0;
-const lDims=s=>{const p=st.slots[s.id]?.posture??s.posture;return s.foldable?(p==='closed'?{ptW:466,ptH:678}:{ptW:951,ptH:669}):{ptW:s.ptW,ptH:s.ptH}},vDims=s=>{const{ptW,ptH}=lDims(s),h=s.device.startsWith('ipad')?690:s.foldable?520:660;return{w:Math.round(ptW*(h/ptH))+20,h:h+20}},visSlots=()=>st.filter==='all'?SLOTS:SLOTS.filter(d=>d.platform===st.filter),send=o=>{if(ws?.readyState===1)ws.send(JSON.stringify(o))};
-const connect=()=>{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.onmessage=ev=>{const m=JSON.parse(ev.data);if(m.type==='snapshot')m.items.forEach(applySlot);else if(m.type==='slot')applySlot(m);updBoot()};ws.onclose=()=>setTimeout(connect,1200)};
-function applySlot(msg){const prev=st.slots[msg.id]||{},pc=msg.posture&&prev.posture&&msg.posture!==prev.posture,c=st.slots[msg.id]={...prev,...msg,frame:msg.frame!==undefined?msg.frame:prev.frame},e=frames.get(msg.id);if(!e)return;const mkOvBtn=(txt)=>{const bt=document.createElement('button');bt.className='mini-btn';bt.textContent=txt;for(const evName of['mousedown','mouseup','dblclick'])bt.addEventListener(evName,ev=>ev.stopPropagation());bt.onclick=ev=>{ev.stopPropagation();send({type:'refresh',id:e.slot.id})};return bt};e.dot.className='live-dot '+c.status;e.appPill.textContent=c.appLabel||'Blank';e.appPill.className='app-pill'+(c.appLabel?' loaded':'');if(c.status==='error'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const hd=document.createElement('span');hd.style.color='#f87171';hd.style.fontWeight='600';hd.textContent='Error';const tx=document.createElement('span');tx.textContent=c.error||'';e.ov.append(hd,tx,mkOvBtn('Retry'))}else if(c.frame){e.img.src='data:image/png;base64,'+c.frame;e.ov.classList.add('hidden')}else if(c.status==='booting'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const sp=document.createElement('div');sp.className='spinner';const lb=document.createElement('span');lb.textContent='Starting '+e.slot.name+'...';e.ov.append(sp,lb)}else if(c.status==='standby'){e.ov.classList.remove('hidden');e.ov.replaceChildren();const lb=document.createElement('span');lb.textContent='Standby · '+e.slot.name;e.ov.append(lb,mkOvBtn('Load screen'))}if(c.posture&&e.slot.foldable){e.hdr.querySelectorAll('[data-posture]').forEach(b=>b.classList.toggle('active',b.dataset.posture===c.posture));e.spec.textContent=(c.posture==='closed'?'466×678':'951×669')+' · '+c.posture;if(pc){const d=vDims(e.slot);e.bz.style.width=d.w+'px';e.bz.style.height=d.h+'px'}}}
-const updBoot=()=>{const v=visSlots(),r=v.filter(s=>{const x=st.slots[s.id];return x?.status==='ready'||(x?.status==='standby'&&Boolean(x.frame))}).length,l=v.filter(s=>st.slots[s.id]?.status==='ready').length;bStat.textContent=r>=v.length?(l<r?r+'/'+v.length+' Ready ('+l+' Live)':r+'/'+v.length+' Live'):'Booting '+r+'/'+v.length+'...'},applyXf=()=>{world.style.transform='translate('+st.tx+'px,'+st.ty+'px) scale('+st.scale+')';const s=Math.max(12,24*st.scale);vp.style.backgroundSize=s+'px '+s+'px';vp.style.backgroundPosition=(st.tx%s)+'px '+(st.ty%s)+'px';zVal.textContent=Math.round(st.scale*100)+'%'},zoomAt=(f,cx,cy)=>{const p=st.scale,n=Math.max(.12,Math.min(2.4,p*f)),r=n/p;st.tx=cx-(cx-st.tx)*r;st.ty=cy-(cy-st.ty)*r;st.scale=n;applyXf()};
-function fitAll(){let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;for(const s of visSlots()){const p=st.pos[s.id];if(!p)continue;const d=vDims(s);x0=Math.min(x0,p.x-56);y0=Math.min(y0,p.y-84);x1=Math.max(x1,p.x+d.w+56);y1=Math.max(y1,p.y+d.h+72)}if(!isFinite(x0))return;const vw=innerWidth,vh=innerHeight-130,sc=Math.max(.14,Math.min(1,Math.min(vw/(x1-x0),vh/(y1-y0))*.94));st.scale=sc;st.tx=(vw-(x1-x0)*sc)/2-x0*sc;st.ty=76+(vh-(y1-y0)*sc)/2-y0*sc;applyXf()}
-function setAct(id){if(st.act&&frames.has(st.act))frames.get(st.act).el.classList.remove('interactive');st.act=id;send({type:'focus',id:id??null});if(id&&frames.has(id)){const e=frames.get(id);e.el.classList.add('interactive','selected');st.sel=id;iLbl.textContent='Live control: '+e.slot.name+' (tap, drag to scroll, type)';iBan.classList.add('show')}else iBan.classList.remove('show')}
-const mapPt=(e,cx,cy)=>{const r=e.sw.getBoundingClientRect(),{ptW,ptH}=lDims(e.slot),rx=Math.max(0,Math.min(1,(cx-r.left)/r.width)),ry=Math.max(0,Math.min(1,(cy-r.top)/r.height));return{x:Math.round(rx*ptW),y:Math.round(ry*ptH),rx,ry}},ripple=(w,rx,ry)=>{const r=document.createElement('div');r.className='tap-ripple';r.style.left=rx*100+'%';r.style.top=ry*100+'%';w.appendChild(r);setTimeout(()=>r.remove(),420)};
-function buildWorld(reset=false){const slots=visSlots(),layout={},boxes=[];let cy=40;secs.splice(0).forEach(s=>s.remove());for(const g of [['ios','iOS Simulators','var(--ios)'],['android','Android Emulators','var(--and)'],['duo','Foldable iPhone Duos','var(--duo)']].map(([k,t,c])=>({list:slots.filter(d=>d.platform===k),t,c}))){if(!g.list.length)continue;let x=56,y=cy+56,rh=0,mx=0;for(const s of g.list){const d=vDims(s);layout[s.id]={x,y};mx=Math.max(mx,x+d.w);x+=d.w+48;rh=Math.max(rh,d.h+42)}const ey=y+rh+56;boxes.push({t:g.t+' ('+g.list.length+')',c:g.c,x:0,y:cy,w:Math.max(mx+56,880),h:ey-cy});cy=ey+96}for(const b of boxes){const el=document.createElement('div');el.className='section-box';Object.assign(el.style,{left:b.x+'px',top:b.y+'px',width:b.w+'px',height:b.h+'px'});el.innerHTML='<div class="section-label"><span class="section-dot" style="background:'+b.c+'"></span>'+b.t+'</div>';world.appendChild(el);secs.push(el)}const vis=new Set(slots.map(s=>s.id));for(const[id,e]of frames)e.el.style.display=vis.has(id)?'flex':'none';for(const slot of slots){if(reset||!st.pos[slot.id])st.pos[slot.id]={...layout[slot.id]};const pos=st.pos[slot.id],dims=vDims(slot);let e=frames.get(slot.id);if(!e){const el=document.createElement('div');el.className='device-frame';const hdr=document.createElement('div');hdr.className='frame-header';hdr.innerHTML='<div class="frame-title-wrap"><span class="live-dot"></span><span class="platform-pill '+slot.platform+'">'+slot.platform+'</span><span class="frame-title">'+slot.name+'</span><span class="app-pill">Blank</span><span class="frame-spec">'+slot.spec+'</span></div><div class="frame-actions"></div>';const dot=hdr.querySelector('.live-dot'),appPill=hdr.querySelector('.app-pill'),spec=hdr.querySelector('.frame-spec'),acts=hdr.querySelector('.frame-actions'),mk=(t,fn,x='')=>{const b=document.createElement('button');b.className='mini-btn'+x;b.textContent=t;b.onclick=ev=>{ev.stopPropagation();fn()};acts.appendChild(b);return b};if(slot.foldable)for(const p of['closed','book','open','laptop','tent'])mk(p,()=>send({type:'posture',id:slot.id,posture:p}),slot.posture===p?' active':'').dataset.posture=p;mk('↻',()=>send({type:'refresh',id:slot.id}));mk('Interact',()=>setAct(st.act===slot.id?null:slot.id));const bz=document.createElement('div');bz.className='bezel'+(slot.device.startsWith('ipad')?' tablet':slot.foldable?' foldable':'');const sw=document.createElement('div');sw.className='screen-wrap';const img=document.createElement('img');img.className='screen';img.draggable=false;const ov=document.createElement('div');ov.className='stage-overlay';ov.innerHTML='<div class="spinner"></div><span>Starting '+slot.name+'...</span>';const hint=document.createElement('div');hint.className='enter-hint';hint.textContent='Double-click to drive '+slot.name;let dp=null;sw.onmousedown=ev=>{if(st.act===slot.id){ev.stopPropagation();dp=mapPt(e,ev.clientX,ev.clientY)}};sw.onmouseup=ev=>{if(st.act!==slot.id||!dp)return;ev.stopPropagation();const u=mapPt(e,ev.clientX,ev.clientY);ripple(sw,u.rx,u.ry);Math.hypot(u.x-dp.x,u.y-dp.y)<12?send({type:'tap',id:slot.id,x:u.x,y:u.y}):send({type:'swipe',id:slot.id,x1:dp.x,y1:dp.y,x2:u.x,y2:u.y});dp=null};sw.addEventListener('wheel',ev=>{if(st.act!==slot.id||ev.ctrlKey||ev.metaKey)return;ev.preventDefault();ev.stopPropagation();const pt=mapPt(e,ev.clientX,ev.clientY),dy=Math.max(-280,Math.min(280,-ev.deltaY*1.4));if(Math.abs(dy)>10)send({type:'swipe',id:slot.id,x1:pt.x,y1:pt.y,x2:pt.x,y2:Math.round(pt.y+dy)})},{passive:false});sw.onclick=ev=>{ev.stopPropagation();if(st.act===slot.id)return;frames.forEach(f=>f.el.classList.remove('selected'));el.classList.add('selected');st.sel=slot.id;if(st.act)setAct(null)};sw.ondblclick=ev=>{ev.stopPropagation();setAct(slot.id);if(st.scale<.72){const p=st.pos[slot.id],d=vDims(slot);st.scale=.88;st.tx=innerWidth/2-(p.x+d.w/2)*st.scale;st.ty=innerHeight/2-(p.y+d.h/2)*st.scale;applyXf()}};hdr.onmousedown=ev=>{if(ev.target.closest('button'))return;ev.stopPropagation();const sx=ev.clientX,sy=ev.clientY,bx=st.pos[slot.id].x,by=st.pos[slot.id].y,mv=m=>{st.pos[slot.id].x=bx+(m.clientX-sx)/st.scale;st.pos[slot.id].y=by+(m.clientY-sy)/st.scale;el.style.left=st.pos[slot.id].x+'px';el.style.top=st.pos[slot.id].y+'px'},up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up)};addEventListener('mousemove',mv);addEventListener('mouseup',up)};sw.append(img,ov,hint);bz.appendChild(sw);el.append(hdr,bz);world.appendChild(el);e={slot,el,hdr,dot,appPill,spec,bz,sw,img,ov};frames.set(slot.id,e)}e.el.style.left=pos.x+'px';e.el.style.top=pos.y+'px';e.bz.style.width=dims.w+'px';e.bz.style.height=dims.h+'px'}updBoot()}
-vp.onmousedown=e=>{if(st.act&&e.target.closest('.device-frame.interactive'))return;if(st.act)setAct(null);pan=true;px=e.clientX;py=e.clientY;ox=st.tx;oy=st.ty;vp.classList.add('panning')};addEventListener('mousemove',e=>{if(pan){st.tx=ox+e.clientX-px;st.ty=oy+e.clientY-py;applyXf()}});addEventListener('mouseup',()=>{pan=false;vp.classList.remove('panning')});
-vp.addEventListener('wheel',e=>{if(st.act&&!e.ctrlKey&&!e.metaKey)return;e.preventDefault();if(e.ctrlKey||e.metaKey)zoomAt(Math.exp(-e.deltaY*.008),e.clientX,e.clientY);else{st.tx-=e.deltaX;st.ty-=e.deltaY;applyXf()}},{passive:false});
-addEventListener('keydown',e=>{if(document.activeElement===appIn)return;if(e.key==='Escape')return setAct(null);if(st.act&&!e.metaKey&&!e.ctrlKey){e.preventDefault();if(e.key==='Backspace')send({type:'key',id:st.act,key:'delete'});else if(e.key==='Enter')send({type:'key',id:st.act,key:'return'});else if(e.key.length===1)send({type:'type',id:st.act,text:e.key})}});
-const postApi=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-$('filter-seg').onclick=e=>{const b=e.target.closest('button[data-filter]');if(!b)return;document.querySelectorAll('#filter-seg button').forEach(x=>x.classList.remove('active'));b.classList.add('active');st.filter=b.dataset.filter;buildWorld(true);fitAll()};
-$('load-app-btn').onclick=()=>{const t=appIn.value.trim();if(t)postApi('/api/load',{target:t,slots:st.sel?[st.sel]:st.filter})};$('clear-app-btn').onclick=()=>postApi('/api/clear',{slots:st.sel?[st.sel]:st.filter});$('refresh-all-btn').onclick=()=>send({type:'refreshAll'});$('fit-btn').onclick=fitAll;$('reset-layout').onclick=()=>{buildWorld(true);fitAll()};$('bg-btn').onclick=e=>{e.target.textContent=document.body.classList.toggle('light')?'Light':'Dark'};$('zoom-in').onclick=()=>zoomAt(1.25,innerWidth/2,innerHeight/2);$('zoom-out').onclick=()=>zoomAt(.8,innerWidth/2,innerHeight/2);$('zoom-100').onclick=()=>{st.scale=1;applyXf()};$('exit-interact-btn').onclick=()=>setAct(null);
-buildWorld(true);fitAll();connect();</script></body></html>`;
 
   const jsonBody = <T>(req: Request) => req.json().catch(() => ({})) as Promise<T>;
   const errRes = (error: string, status = 400) => Response.json({ error }, { status });
-  const server = Bun.serve<WsData>({
+  server = Bun.serve<WsData>({
     port: canvasPort,
     hostname: canvasHost,
     idleTimeout: 120,
@@ -985,10 +960,6 @@ buildWorld(true);fitAll();connect();</script></body></html>`;
       const url = new URL(req.url),
         p = url.pathname,
         post = req.method === "POST";
-      if (p === "/ws")
-        return srv.upgrade(req, { data: { kind: "ui" } })
-          ? undefined
-          : new Response("Upgrade failed", { status: 400 });
       if (p === "/tunnel") {
         const port = Number(url.searchParams.get("port") ?? 3100);
         if (
@@ -1015,12 +986,27 @@ buildWorld(true);fitAll();connect();</script></body></html>`;
           apiSim: true,
           canvasPort,
           bridgePort: bridgeMeta?.bridgePort ?? bridgePort,
+          activeRuntime: bridgeMeta?.activeRuntime ?? null,
+          busy: activeRequests > 0,
+          idleSeconds: lastActivityAt ? Math.floor((Date.now() - lastActivityAt) / 1000) : null,
           total: SLOTS.length,
           maxActive,
-          clients: clients.size,
+          clients: 0,
           tunnels: [...tunnels.keys()],
           items: [...slotStates.values()].map((s) => serializeSlot(s, false)),
         });
+      const isTrackedOp =
+        post &&
+        (p === "/api/load" ||
+          p === "/api/clear" ||
+          p === "/api/capture" ||
+          p === "/api/record" ||
+          p === "/api/sim");
+      if (isTrackedOp) {
+        activeRequests += 1;
+        lastActivityAt = Date.now();
+      }
+      try {
       if ((p === "/api/load" || p === "/api/clear") && post) {
         const isLoad = p === "/api/load",
           body = await jsonBody<{ target?: string; slots?: string | string[]; appName?: string }>(
@@ -1292,139 +1278,89 @@ buildWorld(true);fitAll();connect();</script></body></html>`;
         setTimeout(() => void handleShutdown(), 50);
         return Response.json({ ok: true });
       }
-      return new Response(html, {
-        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
-      });
+      return Response.json(
+        {
+          ok: true,
+          service: "disposabl-mobile-simulators",
+          apiSim: true,
+          slots: SLOTS.map((s) => s.id),
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+      } finally {
+        if (isTrackedOp) {
+          activeRequests = Math.max(0, activeRequests - 1);
+          lastActivityAt = Date.now();
+        }
+      }
     },
     websocket: {
       maxPayloadLength: 64 * 1024 * 1024,
       open(ws) {
-        if (ws.data?.kind === "tunnel") {
-          try {
-            startTunnel(ws.data.port, ws.data.tunnelId, ws);
-          } catch (err) {
-            ws.send(
-              JSON.stringify({
-                type: "error",
-                message: err instanceof Error ? err.message : String(err),
-              }),
-            );
-            ws.close(1011, "tunnel bind failed");
-          }
-          return;
+        try {
+          startTunnel(ws.data.port, ws.data.tunnelId, ws);
+        } catch (err) {
+          ws.send(
+            JSON.stringify({
+              type: "error",
+              message: err instanceof Error ? err.message : String(err),
+            }),
+          );
+          ws.close(1011, "tunnel bind failed");
         }
-        clients.add(ws);
-        ws.send(
-          JSON.stringify({
-            type: "snapshot",
-            items: [...slotStates.values()].map((st) => serializeSlot(st, true)),
-          }),
-        );
       },
       close(ws) {
-        if (ws.data?.kind === "tunnel") stopTunnel(ws.data.port, { expectedWs: ws });
-        else clients.delete(ws);
+        stopTunnel(ws.data.port, { expectedWs: ws });
       },
       async message(ws, raw) {
         try {
           const msg = JSON.parse(String(raw)) as Record<string, unknown>;
-          if (ws.data?.kind === "tunnel") {
-            if (msg.type === "ping") return void ws.send(JSON.stringify({ type: "pong" }));
-            if (msg.type === "res" && typeof msg.id === "string") {
-              const entry = tunnels.get(ws.data.port),
-                pending = entry?.pending.get(msg.id);
-              if (pending) {
-                entry!.pending.delete(msg.id);
-                clearTimeout(pending.timer);
-                const h = new Headers();
-                for (const [k, v] of Object.entries((msg.headers ?? {}) as Record<string, string>))
-                  if (!HOP_HEADERS.has(k.toLowerCase()) && typeof v === "string") h.set(k, v);
-                pending.resolve(
-                  new Response(
-                    typeof msg.bodyBase64 === "string" && msg.bodyBase64
-                      ? Buffer.from(msg.bodyBase64, "base64")
-                      : null,
-                    { status: Number(msg.status ?? 200), headers: h },
-                  ),
-                );
-              }
+          if (msg.type === "ping") return void ws.send(JSON.stringify({ type: "pong" }));
+          if (msg.type === "res" && typeof msg.id === "string") {
+            const entry = tunnels.get(ws.data.port),
+              pending = entry?.pending.get(msg.id);
+            if (pending) {
+              entry!.pending.delete(msg.id);
+              clearTimeout(pending.timer);
+              const h = new Headers();
+              for (const [k, v] of Object.entries((msg.headers ?? {}) as Record<string, string>))
+                if (!HOP_HEADERS.has(k.toLowerCase()) && typeof v === "string") h.set(k, v);
+              pending.resolve(
+                new Response(
+                  typeof msg.bodyBase64 === "string" && msg.bodyBase64
+                    ? Buffer.from(msg.bodyBase64, "base64")
+                    : null,
+                  { status: Number(msg.status ?? 200), headers: h },
+                ),
+              );
             }
-            return;
           }
-          if (msg.type === "refreshAll") {
-            if (!bridgeMeta) return;
-            void runPool([...slotStates.values()], (st) =>
-              enqueueSlot(st.slot.id, async (s) => {
-                if (await ensureSlotActive(s)) await captureSlotFrame(s);
-              }),
-            );
-            return;
-          }
-          if (msg.type === "focus") {
-            focusedSlotId = msg.id ? String(msg.id) : null;
-            if (focusedSlotId && slotStates.has(focusedSlotId))
-              void enqueueSlot(focusedSlotId, (s) => captureSlotFrame(s));
-            return;
-          }
-          const st = slotStates.get(String(msg.id ?? ""));
-          if (!st || !bridgeMeta) return;
-          await enqueueSlot(st.slot.id, async (s) => {
-            if (msg.type === "refresh") {
-              if (await ensureSlotActive(s)) await captureSlotFrame(s);
-              return;
-            }
-            if (msg.type === "posture" && POSTURES.has(String(msg.posture) as Posture)) {
-              await applyPosture(s, String(msg.posture) as Posture);
-              return;
-            }
-            if (!(await ensureSlotActive(s)) || !s.simId) return;
-            const action = (
-              {
-                tap: [["do", "tap", String(msg.x), String(msg.y)], 120],
-                swipe: [
-                  ["do", "swipe", String(msg.x1), String(msg.y1), String(msg.x2), String(msg.y2)],
-                  150,
-                ],
-                type: [["do", "type", String(msg.text)], 100],
-                key: [["do", "key", String(msg.key)], 100],
-              } as Record<string, [string[], number]>
-            )[String(msg.type)];
-            if (action) {
-              await runSim(s.simId, action[0]);
-              await Bun.sleep(action[1]);
-              await captureSlotFrame(s);
-            }
-          });
         } catch {}
       },
     },
   });
 
-  const canvasUrl = `http://localhost:${server.port}`;
-  console.log(`Disposabl Canvas running at ${canvasUrl} (4 iOS + 4 Android + 2 Foldable Duos)`);
-  if (shouldOpen && process.platform === "darwin")
-    Bun.spawn(["open", canvasUrl], { stdout: "ignore", stderr: "ignore" });
-  void (async () => {
-    const appUp = appTarget
-      ? await fetch(/^\d+$/.test(appTarget) ? `http://127.0.0.1:${appTarget}/` : appTarget, {
-          signal: AbortSignal.timeout(1500),
-        }).then(
-          (r) => r.status < 500,
-          () => false,
-        )
-      : false;
-    const initial = appUp ? appTarget : null;
-    await ensureSharedBrowser();
-    const toBoot = [...slotStates.values()];
-    await runPool(toBoot, (st) =>
-      enqueueSlot(st.slot.id, async (s) => {
-        if (!s.touched) await navigateSlot(s, initial, appName);
-      }),
-    );
-    console.log(
-      `  Booted ${toBoot.length}/${SLOTS.length} simulators (maxActive=${maxActive}, ${initial ? `loaded ${initial}` : "blank OS Home Screen"}).`,
-    );
-  })();
+  console.log(
+    `Disposabl mobile simulator daemon running on http://127.0.0.1:${server.port} (${SLOTS.length} on-demand slots)`,
+  );
+  if (appTarget) {
+    void (async () => {
+      const appUp = await fetch(
+        /^\d+$/.test(appTarget) ? `http://127.0.0.1:${appTarget}/` : appTarget,
+        { signal: AbortSignal.timeout(1500) },
+      ).then(
+        (r) => r.status < 500,
+        () => false,
+      );
+      if (!appUp) return;
+      await ensureSharedBrowser();
+      await runPool([...slotStates.values()], (st) =>
+        enqueueSlot(st.slot.id, async (s) => {
+          if (!s.touched) await navigateSlot(s, appTarget, appName);
+        }),
+      );
+    })();
+  }
 }
 
 if (import.meta.main) {
