@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
-import { tmpdir } from 'node:os'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   clampSplitPercent,
@@ -256,6 +256,16 @@ describe('Sandbox Canvas Studio embed proxy', () => {
         return
       }
       if (req.url === '/api/dev-server/ensure' && req.method === 'POST') {
+        if (req.headers['x-test-target'] === 'ios') {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({
+            devUrl: `http://127.0.0.1:${devPort}`,
+            liveKind: 'peach',
+            interactive: true,
+            liveUrl: 'http://abc.runtime.localhost:7668/rn/4320',
+          }))
+          return
+        }
         res.writeHead(200, { 'Content-Type': 'application/json', 'X-Frame-Options': 'DENY' })
         res.end(
           JSON.stringify({
@@ -349,6 +359,17 @@ describe('Sandbox Canvas Studio embed proxy', () => {
       expect(devProxied.headers.get('x-frame-options')).toBeNull()
       expect(devProxied.headers.get('referrer-policy')).toBe('same-origin')
 
+      const mobile = await fetch(`${base}/api/dev-server/ensure`, {
+        method: 'POST',
+        headers: { 'x-test-target': 'ios' },
+      })
+      expect(await mobile.json()).toEqual({
+        devUrl: `/__dev__/${devPort}`,
+        liveKind: 'remote-sandbox',
+        interactive: false,
+        liveUrl: null,
+      })
+
       // Root-relative dev assets route to the active dev server even without a Referer header
       const assetRes = await fetch(`${base}/assets/app.js`)
       expect(assetRes.status).toBe(200)
@@ -366,6 +387,42 @@ describe('Sandbox Canvas Studio embed proxy', () => {
       boardServer.close()
       devServer.close()
       rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  test('Cubicle reaches the guest interface only through the assigned preview host', async () => {
+    const guest = Object.values(networkInterfaces()).flat().find(
+      (addr) => addr?.family === 'IPv4' && !addr.internal,
+    )?.address
+    if (!guest) return
+    const home = mkdtempSync(join(tmpdir(), 'dsp-studio-guest-'))
+    const port = await pickPort(7740)
+    const script = join(home, 'proxy.mjs')
+    writeFileSync(script, CANVAS_STUDIO_PROXY_SCRIPT)
+    const host = 'studio.preview.example'
+    const proc = spawn(process.execPath, [script], {
+      env: {
+        ...process.env,
+        HOME: home,
+        CANVAS_STUDIO_PROXY_PORT: String(port),
+        CANVAS_STUDIO_PROXY_PID_FILE: join(home, 'proxy.pid'),
+        CANVAS_STUDIO_CUBICLE_HOST: host,
+      },
+      stdio: 'ignore',
+    })
+    try {
+      const local = `http://127.0.0.1:${port}`
+      const external = `http://${guest}:${port}`
+      await waitForJson(`${local}/__proxy_health`)
+      const headers = { Host: host, 'X-Forwarded-Proto': 'https' }
+      expect((await fetch(external, { headers })).status).toBe(200)
+      expect((await fetch(external)).status).toBe(403)
+      expect((await fetch(external, { headers: { ...headers, Host: 'other.example' } })).status).toBe(403)
+      expect((await fetch(`${external}/__proxy_select`, { headers, method: 'POST' })).status).toBe(403)
+      expect((await fetch(`${local}/__proxy_select`, { method: 'POST' })).status).toBe(200)
+    } finally {
+      proc.kill('SIGTERM')
+      rmSync(home, { recursive: true, force: true })
     }
   })
 

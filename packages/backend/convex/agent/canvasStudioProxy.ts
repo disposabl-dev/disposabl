@@ -1,7 +1,7 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
 export const CANVAS_STUDIO_PROXY_PORT = 7672;
-export const CANVAS_STUDIO_PROXY_VERSION = "v2";
+export const CANVAS_STUDIO_PROXY_VERSION = "v3";
 export const CANVAS_STUDIO_PROXY_MARKER = `# disposabl-canvas-studio-proxy ${CANVAS_STUDIO_PROXY_VERSION}`;
 export const CANVAS_STUDIO_PROXY_PATH = "/tmp/disposabl-canvas-studio-proxy.mjs";
 export const CANVAS_STUDIO_PROXY_PID_FILE = "/tmp/disposabl-canvas-studio-proxy.pid";
@@ -12,12 +12,13 @@ export const CANVAS_STUDIO_FRAME_ANCESTORS =
 const quoteShell = (val: string) => `'${val.replace(/'/g, "'\\''")}'`;
 
 /**
- * Self-contained loopback reverse proxy (127.0.0.1:7672) that exposes the active
+ * Self-contained reverse proxy (port 7672) that exposes the active
  * `@disposabl/kit` infinite Canvas board inside a running sandbox for embedding
  * in disposabl.dev (Web iframe + native iOS/Android/macOS WebView).
  *
  * Security invariants:
- * - Binds strictly to 127.0.0.1:7672 (external access is authenticated by Cubicle/Boat).
+ * - Boat uses loopback. Cubicle routes authenticated requests to the guest interface.
+ * - Only the assigned private preview host may reach the Cubicle listener remotely.
  * - Injects the local board's `X-Canvas-Token` + loopback `Host`/`Cookie` only on upstream loopback calls.
  * - Replaces `X-Frame-Options: DENY` with a strict `Content-Security-Policy: frame-ancestors ...` allowlist.
  * - Proxies `/__dev__/<port>` ONLY to the exact `devPort` currently owned by the active Canvas board.
@@ -35,6 +36,7 @@ const PID_FILE = process.env.CANVAS_STUDIO_PROXY_PID_FILE || ${JSON.stringify(CA
 const VERSION = ${JSON.stringify(CANVAS_STUDIO_PROXY_VERSION)};
 const FRAME_ANCESTORS = ${JSON.stringify(CANVAS_STUDIO_FRAME_ANCESTORS)};
 const HOME = os.homedir();
+const CUBICLE_HOST = process.env.CANVAS_STUDIO_CUBICLE_HOST || "";
 const SKIP_DIRS = new Set([
   "node_modules",
   ".git",
@@ -324,6 +326,17 @@ function rewriteLoopbackUrl(rawUrl) {
   return \`/__dev__/\${port}\${u.pathname === "/" ? "" : u.pathname}\${u.search}\${u.hash}\`;
 }
 
+function rewriteLiveTarget(json) {
+  if (!json || typeof json !== "object") return json;
+  const devUrl = rewriteLoopbackUrl(json.devUrl);
+  // Browser-local Peach URLs resolve on the viewer's machine. Use the kit's
+  // remote controls and /api/interact in the guest instead.
+  if (json.liveKind === "peach") {
+    return { ...json, devUrl, liveKind: "remote-sandbox", liveUrl: null, interactive: false };
+  }
+  return { ...json, devUrl, liveUrl: rewriteLoopbackUrl(json.liveUrl) };
+}
+
 function readBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolveBody, rejectBody) => {
     const chunks = [];
@@ -401,6 +414,7 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
   for (const [k, v] of Object.entries(req.headers)) {
     const lk = k.toLowerCase();
     if (HOP_HEADERS.has(lk) || lk === "host" || lk === "accept-encoding" || lk === "origin" || lk === "sec-fetch-site") continue;
+    if (lk === "cookie" || lk === "authorization" || lk === "x-cubicle-preview-token") continue;
     if (v !== undefined) headers[k] = v;
   }
   headers.host = \`127.0.0.1:\${port}\`;
@@ -415,7 +429,7 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
       method: req.method,
       path: pathAndQuery,
       headers,
-      timeout: 30_000,
+      timeout: /^\\/api\\/(sync|interact)\\b/.test(pathAndQuery) ? 180_000 : 30_000,
     },
     (upRes) => {
       const outHeaders = {};
@@ -471,6 +485,7 @@ async function getStatusPayload({ autoStart = false } = {}) {
     return {
       ok: true,
       version: VERSION,
+      cubicleHost: CUBICLE_HOST,
       pid: process.pid,
       boardReady: true,
       boardStarting: false,
@@ -486,6 +501,7 @@ async function getStatusPayload({ autoStart = false } = {}) {
   return {
     ok: true,
     version: VERSION,
+    cubicleHost: CUBICLE_HOST,
     pid: process.pid,
     boardReady: false,
     boardStarting,
@@ -500,6 +516,14 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const p = url.pathname;
+    const local = req.socket.remoteAddress === "127.0.0.1";
+    if (!local && (
+      !CUBICLE_HOST || req.headers.host !== CUBICLE_HOST ||
+      req.headers["x-forwarded-proto"] !== "https" || p === "/__proxy_select" ||
+      (req.method !== "GET" && req.headers.origin && req.headers.origin !== "https://" + CUBICLE_HOST)
+    )) {
+      return sendJson(res, 403, { error: "Invalid Canvas preview request" });
+    }
     if (p === "/__proxy_health" && req.method === "GET") {
       return sendJson(res, 200, await getStatusPayload({ autoStart: false }));
     }
@@ -566,13 +590,7 @@ const server = http.createServer(async (req, res) => {
       },
       transformJson:
         p === "/api/dev-server/ensure"
-          ? (json) => ({
-              ...json,
-              ...(typeof json?.devUrl === "string" && { devUrl: rewriteLoopbackUrl(json.devUrl) }),
-              ...(typeof json?.liveUrl === "string" && {
-                liveUrl: rewriteLoopbackUrl(json.liveUrl),
-              }),
-            })
+          ? rewriteLiveTarget
           : p === "/api/state"
             ? (json) => {
                 const dp = extractLoopbackPort(json?.devUrl);
@@ -589,7 +607,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, "127.0.0.1", () => {
+server.listen(PORT, CUBICLE_HOST ? "0.0.0.0" : "127.0.0.1", () => {
   try {
     writeFileSync(PID_FILE, String(process.pid), "utf8");
   } catch {}
@@ -599,6 +617,7 @@ server.listen(PORT, "127.0.0.1", () => {
 export function buildEnsureStudioProxyCommand(opts?: {
   appSlug?: string;
   repoName?: string;
+  cubicleHost?: string;
 }): string {
   const b64 = encodeUtf8Base64(CANVAS_STUDIO_PROXY_SCRIPT);
   const selectPayload = JSON.stringify({
@@ -612,7 +631,9 @@ export function buildEnsureStudioProxyCommand(opts?: {
     `PID_FILE=${quoteShell(CANVAS_STUDIO_PROXY_PID_FILE)}`,
     `PORT=${CANVAS_STUDIO_PROXY_PORT}`,
     `VER=${quoteShell(CANVAS_STUDIO_PROXY_VERSION)}`,
+    `export CANVAS_STUDIO_CUBICLE_HOST=${quoteShell(opts?.cubicleHost ?? "")}`,
     `health() { curl -sf --max-time 2 "http://127.0.0.1:$PORT/__proxy_health" 2>/dev/null || true; }`,
+    `current_proxy() { printf '%s' "$H" | grep -Fq "\\"version\\":\\"$VER\\"" && printf '%s' "$H" | grep -Fq "\\"cubicleHost\\":\\"$CANVAS_STUDIO_CUBICLE_HOST\\""; }`,
     `stop_old_proxy() {`,
     `  local pid="$1"`,
     `  [ -n "$pid" ] || return 0`,
@@ -628,11 +649,11 @@ export function buildEnsureStudioProxyCommand(opts?: {
     `  esac`,
     `}`,
     `H="$(health)"`,
-    `if ! printf '%s' "$H" | grep -Fq "\\"version\\":\\"$VER\\""; then`,
+    `if ! current_proxy; then`,
     `  exec 9>/tmp/disposabl-canvas-studio-proxy.lock`,
     `  if command -v flock >/dev/null 2>&1; then flock -w 10 9 || true; fi`,
     `  H="$(health)"`,
-    `  if ! printf '%s' "$H" | grep -Fq "\\"version\\":\\"$VER\\""; then`,
+    `  if ! current_proxy; then`,
     `    FILE_PID=""`,
     `    if [ -r "$PID_FILE" ]; then FILE_PID="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"; fi`,
     `    HEALTH_PID="$(printf '%s' "$H" | sed -n 's/.*"pid":\\([0-9][0-9]*\\).*/\\1/p')"`,
@@ -646,6 +667,7 @@ export function buildEnsureStudioProxyCommand(opts?: {
     `    for _ in $(seq 1 20); do H="$(health)"; printf '%s' "$H" | grep -Fq '"ok":true' && break; sleep 0.2; done`,
     `  fi`,
     `fi`,
+    `H="$(health)" && current_proxy || exit 1`,
     `curl -sf --max-time 8 -X POST "http://127.0.0.1:$PORT/__proxy_select" -H 'Content-Type: application/json' -d ${quoteShell(selectPayload)}`,
   ].join("\n");
 }

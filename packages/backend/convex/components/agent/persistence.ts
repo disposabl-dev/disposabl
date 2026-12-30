@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { journalTail } from "./journal";
 import { mutation, query, type QueryCtx } from "./_generated/server.js";
 
 async function currentHead(ctx: Pick<QueryCtx, "db">, threadId: string) {
@@ -58,7 +59,7 @@ export const load = query({
         .collect(),
     ]);
     const records = await Promise.all(
-      rows.map(async (r) => ({
+      journalTail(rows).map(async (r) => ({
         cursor: String(r.seq),
         data: r.data ?? null,
         url: r.storageId ? await ctx.storage.getUrl(r.storageId) : null,

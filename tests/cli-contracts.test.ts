@@ -719,3 +719,10 @@ describe('Bundled CLI startup and self-update contracts', () => {
     }
   })
 })
+
+test('Canvas accepts only a relative native route and keeps the debug console private', () => {
+  expect(validateSimArgs(['canvas-route', '/rooms?code=ABC123']).ok).toBe(true)
+  for (const args of [['debug', 'js', '1'], ['canvas-route', '/a', '/b'], ['canvas-route', '//host'], ['canvas-route', 'https://host'], ['canvas-route', '/\\host']]) {
+    expect(validateSimArgs(args).ok).toBe(false)
+  }
+})

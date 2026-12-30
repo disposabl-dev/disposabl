@@ -221,6 +221,13 @@ export function validateSimArgs(
       };
     args.push(item);
   }
+  if (args[0] === "canvas-route") {
+    const route = args[1] ?? "";
+    if (args.length !== 2 || route.length > 2048 || !/^\/(?!\/)/.test(route) ||
+        /[\\\x00-\x1f\x7f#]/.test(route))
+      return { ok: false, error: "Expected one app-relative Canvas route." };
+    return { ok: true, args };
+  }
   return SIM_VERBS.has(args[0]!)
     ? { ok: true, args }
     : { ok: false, error: `Unsupported simulator command "${args[0]}".` };
@@ -586,6 +593,70 @@ function startCanvasServer(rawArgv: string[]) {
   const runSim = (simId: string, simArgs: string[], timeoutMs = 25000) =>
     runRuntime(["--sim", simId, "--port", String(bridgeMeta!.bridgePort), ...simArgs], timeoutMs);
 
+  // One's development module ids include the compiler install path. Resolve
+  // the router from this device's bundle, never from a client-supplied module.
+  const routerModuleCache = new Map<string, string>();
+  async function resolveRouterModuleId(port: number, platform: "android" | "ios", fresh = false) {
+    const cacheKey = `${port}:${platform}`;
+    if (!fresh) {
+      const cached = routerModuleCache.get(cacheKey);
+      if (cached) return cached;
+    }
+    const res = await fetch(
+      `http://127.0.0.1:${port}/native.bundle?host=peach&hot=false&platform=${platform}`,
+      { redirect: "error", signal: AbortSignal.timeout(12_000) },
+    );
+    if (!res.ok) throw new Error(`Native bundle failed (HTTP ${res.status}).`);
+    const moduleId = (await res.text()).match(
+      /\{id:"([^"\r\n]+\/router\/routeContext\.tsx?)",format:/,
+    )?.[1];
+    if (!moduleId) throw new Error("This bundle does not expose a One native router.");
+    routerModuleCache.set(cacheKey, moduleId);
+    return moduleId;
+  }
+
+  async function navigateRoute(st: SlotState, route: string) {
+    const port = Number(st.appTarget);
+    if (!st.simId || !Number.isInteger(port) || port < 3000 || port > 9999)
+      throw new Error("Native routes require a local One dev server.");
+    const platform = st.slot.platform === "android" ? "android" : "ios";
+    const read = async (expr: string) => {
+      const result = await runSim(st.simId!, ["debug", "js", expr, "--tenant"], 6000);
+      if (!result.ok) throw new Error("Native router unavailable.");
+      const value = JSON.parse(result.stdout);
+      if (!value.ok) throw new Error("Native route could not be opened.");
+      return value.value;
+    };
+    const matchesRoute = (cur: unknown) =>
+      cur === route || (route === "/" && (cur === "/" || cur === "/index"));
+    let moduleId = await resolveRouterModuleId(port, platform, false);
+    const makeRouter = (id: string) => `globalThis.__oneNative.require(${JSON.stringify(id)})`;
+    // Keep debug out of the public command allowlist. Both dynamic values
+    // are quoted data, and the only supported operation is in-app navigation.
+    let router = makeRouter(moduleId);
+    let currentHref: unknown;
+    try {
+      currentHref = await read(`${router}.routerStore.routeInfo.unstable_globalHref`);
+    } catch {
+      moduleId = await resolveRouterModuleId(port, platform, true);
+      router = makeRouter(moduleId);
+      currentHref = await read(`${router}.routerStore.routeInfo.unstable_globalHref`);
+    }
+    const href = `${router}.routerStore.routeInfo.unstable_globalHref`;
+    if (!matchesRoute(currentHref)) {
+      await read(`(${router}.router.replace(${JSON.stringify(route)}),true)`);
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await Bun.sleep(300);
+        if (matchesRoute(await read(href))) {
+          await Bun.sleep(350);
+          await captureSlotFrame(st);
+          return;
+        }
+      }
+      throw new Error(`Native app did not open ${route}.`);
+    }
+  }
+
   function stopTunnel(
     port: number,
     optsStop?: {
@@ -886,7 +957,7 @@ function startCanvasServer(rawArgv: string[]) {
       if (st.simId && target) {
         await Bun.sleep(600);
         for (let a = 0; a < 2; a++) {
-          if ((await runSim(st.simId, ["wait", "ready", "--max-ms", "20000"], 25000)).ok) break;
+          if ((await runSim(st.simId, ["wait", "ready", "--max-ms", "6000"], 9000)).ok) break;
           const nextId = await waitForSimId(st.page!, 3000);
           if (nextId && nextId !== st.simId) st.simId = nextId;
           await Bun.sleep(800);
@@ -1191,6 +1262,15 @@ function startCanvasServer(rawArgv: string[]) {
                   ok: false,
                   output: `slot '${s.slot.id}' failed to activate`,
                 });
+                return;
+              }
+              if (simArgs[0] === "canvas-route") {
+                try {
+                  await navigateRoute(s, simArgs[1]!);
+                  byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: true, output: simArgs[1]! });
+                } catch (err) {
+                  byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: false, output: err instanceof Error ? err.message : "Navigation failed" });
+                }
                 return;
               }
               const r = await runSim(s.simId, simArgs);

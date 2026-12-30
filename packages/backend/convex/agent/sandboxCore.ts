@@ -647,7 +647,8 @@ async function getOrCreateCubiclePreview(
         c.browserUrl &&
         c.token &&
         (!c.expiresAt || Date.parse(c.expiresAt) > Date.now() + 60_000) &&
-        active.some((p) => p.port === port && p.url === c.url)
+        active.some((p) => p.port === port && p.url === c.url) &&
+        new URL(c.browserUrl).origin === new URL(c.url).origin
       ) {
         return { url: c.url, browserUrl: c.browserUrl, token: c.token };
       }
@@ -868,6 +869,30 @@ export async function statusCanvasSandbox(ctx: ActionCtx, userId: Id<"users">) {
   };
 }
 
+// Probe through the same authenticated guest route as the iframe. A successful
+// loopback curl alone cannot distinguish a healthy board from a gateway 502.
+export async function studioPreviewReady(
+  preview: { url: string; token: string },
+  request: typeof fetch = fetch,
+) {
+  try {
+    const res = await request(new URL("/__proxy_health", preview.url), {
+      headers: { "X-Cubicle-Preview-Token": preview.token },
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) {
+      console.warn("Canvas preview health failed", res.status);
+      return false;
+    }
+    const health = await res.json();
+    return health?.ok === true && health.boardReady === true;
+  } catch {
+    console.warn("Canvas preview health unavailable");
+    return false;
+  }
+}
+
 export async function getStudioCanvasSession(
   ctx: ActionCtx,
   userId: Id<"users">,
@@ -913,43 +938,42 @@ export async function getStudioCanvasSession(
   let boardReady = false;
   let boardStarting = false;
   let appId: string | null = null;
-  const proxyRes = await adapter.exec(buildEnsureStudioProxyCommand(opts), 25).catch(() => null);
-  if (proxyRes && proxyRes.exitCode === 0 && proxyRes.stdout.trim()) {
-    try {
-      const parsed = JSON.parse(proxyRes.stdout.trim()) as {
-        boardReady?: unknown;
-        boardStarting?: unknown;
-        appId?: unknown;
-      };
-      boardReady = parsed.boardReady === true;
-      boardStarting = parsed.boardStarting === true;
-      appId = typeof parsed.appId === "string" && parsed.appId ? parsed.appId : null;
-    } catch {
-      /* ignore malformed status */
-    }
-  }
-
-  let studioUrl: string | null;
+  let studioUrl: string | null = null;
   try {
-    if (box) {
-      const preview = await getOrCreateCubiclePreview(
-        getCubicleClient(),
-        box.id,
-        CANVAS_STUDIO_PROXY_PORT,
-        CANVAS_STUDIO_PREVIEW_CACHE_FILE,
-      );
-      studioUrl = preview.browserUrl || preview.url;
-    } else {
-      const hosted = await boat.host(ctx, {
-        ...ref,
-        port: CANVAS_STUDIO_PROXY_PORT,
-        public: false,
-        title: "Disposabl Canvas",
-      });
-      studioUrl = hosted.url;
+    const preview = box
+      ? await getOrCreateCubiclePreview(
+          getCubicleClient(),
+          box.id,
+          CANVAS_STUDIO_PROXY_PORT,
+          CANVAS_STUDIO_PREVIEW_CACHE_FILE,
+        )
+      : null;
+    const command = buildEnsureStudioProxyCommand({
+      ...opts,
+      cubicleHost: preview ? new URL(preview.url).host : undefined,
+    });
+    const proxyRes = await adapter.exec(command, 25);
+    if (proxyRes.exitCode === 0) {
+      const parsed = JSON.parse(proxyRes.stdout.trim());
+      boardReady = parsed?.ok === true && parsed.boardReady === true;
+      boardStarting = parsed?.boardStarting === true;
+      appId = typeof parsed?.appId === "string" && parsed.appId ? parsed.appId : null;
+      if (boardReady && preview) boardReady = await studioPreviewReady(preview);
+      if (boardReady) {
+        studioUrl = preview
+          ? preview.browserUrl
+          : (await boat.host(ctx, {
+              ...ref,
+              port: CANVAS_STUDIO_PROXY_PORT,
+              public: false,
+              title: "Disposabl Canvas",
+            })).url;
+      }
     }
   } catch {
-    studioUrl = null;
+    console.warn("Canvas studio attach failed", provider);
+    // An unfinished attach is retried by the client while the preview is open.
+    boardReady = false;
   }
 
   return {
