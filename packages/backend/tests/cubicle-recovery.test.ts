@@ -77,17 +77,21 @@ function makeMockClient(overrides: Partial<NonNullable<EnsureCubicleDeps["client
 describe("Cubicle failed-box self-healing", () => {
   const ref = { ownerId: "user-1", key: "user-1:disposabl-environment" };
 
-  test("deletes an existing failed Cubicle box and recreates a fresh running box, scheduling onStarting only after recovery", async () => {
+  test("deletes an existing failed Cubicle box and recreates a fresh running box, preserving startup compute timestamp and cleanup tracking", async () => {
     const failedBox = makeBox({ id: "box-failed", state: "failed", failure: "vm_crashed" });
     const freshBox = makeBox({ id: "box-fresh", state: "running" });
     const { client, calls } = makeMockClient();
+    const startEvents: Array<{ sid: string; opts?: { sinceMs?: number; deferTick?: boolean } }> =
+      [];
     let createdCount = 0;
+    const beforeMs = Date.now();
 
     const result = await ensureCubicle(
       ref,
       async () => false,
-      async (sid) => {
-        calls.push(`onStarting:${sid}`);
+      async (sid, opts) => {
+        startEvents.push({ sid, opts });
+        calls.push(opts?.deferTick ? `markStart:${sid}` : `scheduleTick:${sid}`);
       },
       {
         client,
@@ -104,12 +108,50 @@ describe("Cubicle failed-box self-healing", () => {
     expect(createdCount).toBe(1);
     expect(result.id).toBe("box-fresh");
     expect(result.state).toBe("running");
-    expect(calls[0]).toBe("delete:box-failed:true");
+    // Startup is marked before deletion (so cleanup runs if anything fails mid-recovery),
+    // while the usage tick is scheduled only after updateBox labels the replacement box,
+    // carrying the pre-startup `sinceMs` timestamp so setup compute is still billed.
+    expect(calls[0]).toStartWith("markStart:");
+    expect(calls[1]).toBe("delete:box-failed:true");
     const updateIdx = calls.indexOf("update:box-fresh");
-    const onStartIdx = calls.findIndex((c) => c.startsWith("onStarting:"));
-    expect(updateIdx).toBeGreaterThan(0);
-    expect(onStartIdx).toBeGreaterThan(updateIdx);
+    const scheduleIdx = calls.findIndex((c) => c.startsWith("scheduleTick:"));
+    expect(updateIdx).toBeGreaterThan(1);
+    expect(scheduleIdx).toBeGreaterThan(updateIdx);
+    expect(startEvents).toHaveLength(2);
+    expect(startEvents[0]?.opts?.deferTick).toBe(true);
+    expect(startEvents[1]?.opts?.deferTick).toBeUndefined();
+    expect(startEvents[1]?.opts?.sinceMs).toBeGreaterThanOrEqual(beforeMs);
     expect(calls).toContain("exec:box-fresh");
+  });
+
+  test("marks startup attempted even if updateBox fails so callers still clean up the resumed box", async () => {
+    const pausedBox = makeBox({ id: "box-paused", state: "paused" });
+    const { client } = makeMockClient({
+      updateBox: async () => {
+        throw new Error("updateBox boom");
+      },
+    });
+    let markedStarted = false;
+    let tickScheduled = false;
+
+    await expect(
+      ensureCubicle(
+        ref,
+        async () => false,
+        async (_sid, opts) => {
+          markedStarted = true;
+          if (!opts?.deferTick) tickScheduled = true;
+        },
+        {
+          client,
+          getExisting: async () => pausedBox,
+          peachApiKey: "",
+        },
+      ),
+    ).rejects.toThrow("updateBox boom");
+
+    expect(markedStarted).toBe(true);
+    expect(tickScheduled).toBe(false);
   });
 
   test("handles box transitioning to deleting during startup wait by including deleting in target states", async () => {

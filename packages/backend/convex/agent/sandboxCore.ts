@@ -180,13 +180,16 @@ export function scheduleNextTick(
 export function createTickStarter(ctx: ActionCtx, userId: Id<"users">, provider: SandboxProvider) {
   let started = false,
     tickScheduled = false;
-  const onStarting = async (sessionId?: string, opts?: { warm?: boolean }) => {
+  const onStarting = async (
+    sessionId?: string,
+    opts?: { warm?: boolean; sinceMs?: number; deferTick?: boolean },
+  ) => {
     if (!opts?.warm) started = true;
-    if (tickScheduled) return;
+    if (opts?.deferTick || tickScheduled) return;
     tickScheduled = true;
     const now = Date.now();
     await scheduleNextTick(ctx, userId, provider, Math.floor(now / SLOT_MS) + 1, {
-      sinceMs: now,
+      sinceMs: opts?.sinceMs ?? now,
       sessionId,
     });
   };
@@ -442,15 +445,24 @@ export type EnsureCubicleDeps = {
 export async function ensureCubicle(
   ref: SandboxRef,
   halted: () => Promise<boolean>,
-  onStarting: (sessionId: string) => Promise<void>,
+  onStarting: (
+    sessionId: string,
+    opts?: { sinceMs?: number; deferTick?: boolean },
+  ) => Promise<void>,
   deps?: EnsureCubicleDeps,
 ) {
   const client = deps?.client ?? getCubicleClient(),
     existing = deps?.getExisting ? await deps.getExisting(ref) : await getCubicle(ref),
     create = deps?.create ?? createCubicle,
-    sid = crypto.randomUUID();
+    sid = crypto.randomUUID(),
+    startupAtMs = Date.now();
   if (existing && existing.labels.owner !== ref.ownerId)
     throw new ConvexError("Unexpected Cubicle owner.");
+  if (!existing || existing.state !== "running" || !existing.labels.session) {
+    // Mark startup immediately so catch-block cleanup runs if create/resume/updateBox fails,
+    // while deferring the usage tick until the new running box has `labels.session === sid`.
+    await onStarting(sid, { deferTick: true });
+  }
 
   let recreated = false;
   const recreateDeadBox = async (dead: CubicleBox | null): Promise<CubicleBox> => {
@@ -532,7 +544,7 @@ export async function ensureCubicle(
       ...(needsSession && { labels: { session: sid } }),
       ...(needsIdleCap && { pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS }),
     });
-  if (needsSession) await onStarting(sid);
+  if (needsSession) await onStarting(sid, { sinceMs: startupAtMs });
   if (!wasRunning) {
     const key =
       (deps?.peachApiKey !== undefined ? deps.peachApiKey : env.PEACH_API_KEY)?.trim() || "";
