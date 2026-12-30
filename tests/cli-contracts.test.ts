@@ -566,12 +566,15 @@ describe('Bundled CLI startup and self-update contracts', () => {
 
     const emptyDir = mkdtempSync(join(tmpdir(), 'dsp-cli-bundle-'))
     const profile = { userId: 'u_123', username: 'alice', label: 'alice' }
+    let latestVersion = '99.0.0'
+    let latestHits = 0
     const server = Bun.serve({
       port: 0,
       fetch(req) {
         const url = new URL(req.url)
         if (url.pathname === '/%40disposabl%2Fcli/latest' || url.pathname === '/@disposabl/cli/latest') {
-          return Response.json({ version: '99.0.0' })
+          latestHits += 1
+          return Response.json({ version: latestVersion })
         }
         if (url.pathname === '/api/users/profile' && req.headers.get('authorization') === 'Bearer dsp_test_key') {
           return Response.json(profile)
@@ -597,10 +600,18 @@ describe('Bundled CLI startup and self-update contracts', () => {
     }
 
     try {
-      const versionRun = await runNode(['--version'])
+      const origin = `http://127.0.0.1:${server.port}`
+      const versionRun = await runNode(['--version'], {
+        CI: '',
+        DISPOSABL_NO_AUTO_UPDATE: '',
+        DISPOSABL_UPDATED: '',
+        DISPOSABL_FORCE_AUTO_UPDATE: '1',
+        DISPOSABL_UPDATE_REGISTRY: origin,
+      })
       expect(versionRun.exitCode).toBe(0)
       expect(versionRun.stdout.trim()).toBe(cliPkg.version)
       expect(versionRun.stderr).toBe('')
+      expect(latestHits).toBe(0)
       expect(readdirSync(emptyDir)).toEqual([])
 
       const helpRun = await runNode(['--help'])
@@ -608,7 +619,6 @@ describe('Bundled CLI startup and self-update contracts', () => {
       expect(helpRun.stdout).toContain('Disposabl CLI')
       expect(readdirSync(emptyDir)).toEqual([])
 
-      const origin = `http://127.0.0.1:${server.port}`
       const updateRun = await runNode(['whoami', '--origin', origin], {
         CI: '',
         DISPOSABL_NO_AUTO_UPDATE: '',
@@ -621,6 +631,22 @@ describe('Bundled CLI startup and self-update contracts', () => {
       expect(updateRun.exitCode).toBe(0)
       expect(updateRun.stderr).toContain(`Updating @disposabl/cli ${cliPkg.version} -> 99.0.0`)
       expect(JSON.parse(updateRun.stdout)).toEqual(profile)
+      expect(latestHits).toBe(1)
+
+      // Second consecutive run checks npm again (every-run self-update, no 12h TTL cache)
+      latestVersion = cliPkg.version
+      const currentRun = await runNode(['whoami', '--origin', origin], {
+        CI: '',
+        DISPOSABL_NO_AUTO_UPDATE: '',
+        DISPOSABL_UPDATED: '',
+        DISPOSABL_API_KEY: 'dsp_test_key',
+        DISPOSABL_FORCE_AUTO_UPDATE: '1',
+        DISPOSABL_UPDATE_REGISTRY: origin,
+      })
+      expect(currentRun.exitCode).toBe(0)
+      expect(currentRun.stderr).toBe('')
+      expect(JSON.parse(currentRun.stdout)).toEqual(profile)
+      expect(latestHits).toBe(2)
       expect(readdirSync(emptyDir)).toEqual([])
     } finally {
       server.stop(true)
