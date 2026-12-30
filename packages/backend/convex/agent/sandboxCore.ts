@@ -40,7 +40,9 @@ export const BOAT_OPTS = {
 export const READY_STATES = READY_SANDBOX_STATES,
   BROKEN_STATES = BROKEN_SANDBOX_STATES;
 export const CUBICLE_RUNNING = new Set<CubicleBoxState>(["running"]);
-const CUBICLE_PAUSED_OR_RUNNING = new Set<CubicleBoxState>(["paused", "running"]);
+const CUBICLE_STARTUP_STOP = new Set<CubicleBoxState>(["running", "deleting"]);
+const CUBICLE_PAUSED_OR_RUNNING = new Set<CubicleBoxState>(["paused", "running", "deleting"]);
+const CUBICLE_NONE = new Set<CubicleBoxState>();
 export const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
 export const SANDBOX_SETUP_URL =
   "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
@@ -173,13 +175,16 @@ export function scheduleNextTick(
 export function createTickStarter(ctx: ActionCtx, userId: Id<"users">, provider: SandboxProvider) {
   let started = false,
     tickScheduled = false;
-  const onStarting = async (sessionId?: string, opts?: { warm?: boolean }) => {
+  const onStarting = async (
+    sessionId?: string,
+    opts?: { warm?: boolean; sinceMs?: number; deferTick?: boolean },
+  ) => {
     if (!opts?.warm) started = true;
-    if (tickScheduled) return;
+    if (opts?.deferTick || tickScheduled) return;
     tickScheduled = true;
     const now = Date.now();
     await scheduleNextTick(ctx, userId, provider, Math.floor(now / SLOT_MS) + 1, {
-      sinceMs: now,
+      sinceMs: opts?.sinceMs ?? now,
       sessionId,
     });
   };
@@ -415,36 +420,130 @@ async function createCubicle(ref: SandboxRef, sessionId: string): Promise<Cubicl
   return box;
 }
 
+export type EnsureCubicleDeps = {
+  client?: Pick<
+    CubicleClient,
+    | "getBox"
+    | "deleteBox"
+    | "startBox"
+    | "pauseBox"
+    | "waitForBoxState"
+    | "updateBox"
+    | "writeFile"
+    | "execCommand"
+  >;
+  getExisting?: (ref: SandboxRef) => Promise<CubicleBox | null>;
+  create?: (ref: SandboxRef, sessionId: string) => Promise<CubicleBox>;
+  peachApiKey?: string;
+};
+
 export async function ensureCubicle(
   ref: SandboxRef,
   halted: () => Promise<boolean>,
-  onStarting: (sessionId: string) => Promise<void>,
+  onStarting: (
+    sessionId: string,
+    opts?: { sinceMs?: number; deferTick?: boolean },
+  ) => Promise<void>,
+  deps?: EnsureCubicleDeps,
 ) {
-  const client = getCubicleClient(),
-    existing = await getCubicle(ref),
+  const client = deps?.client ?? getCubicleClient(),
+    existing = deps?.getExisting ? await deps.getExisting(ref) : await getCubicle(ref),
+    create = deps?.create ?? createCubicle,
     sid = crypto.randomUUID();
-  if (!existing || existing.state !== "running" || !existing.labels.session) await onStarting(sid);
-  let box = existing ?? (await createCubicle(ref, sid));
-  if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
-  if (box.state === "pausing")
-    box = (await client.waitForBoxState(box.id, CUBICLE_PAUSED_OR_RUNNING, { halted })) ?? box;
-  if (box.state === "paused") box = await startCubicleSafe(client, box.id);
-  if (box.state !== "running") {
-    const ready = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { halted });
-    if (!ready || ready.state !== "running") throw new ConvexError("Cubicle could not start.");
-    box = ready;
+  let startupAtMs = Date.now();
+  if (existing && existing.labels.owner !== ref.ownerId)
+    throw new ConvexError("Unexpected Cubicle owner.");
+  if (!existing || existing.state !== "running" || !existing.labels.session) {
+    // Mark startup immediately so catch-block cleanup runs if create/resume/updateBox fails,
+    // while deferring the usage tick until the new running box has `labels.session === sid`.
+    await onStarting(sid, { deferTick: true });
   }
-  const needsSession = existing?.state !== "running" || !box.labels.session;
+
+  let recreated = false;
+  const recreateDeadBox = async (dead: CubicleBox | null): Promise<CubicleBox> => {
+    if (dead) {
+      if (dead.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
+      if (dead.state === "deleting") {
+        const rem = await client.waitForBoxState(dead.id, CUBICLE_NONE, { halted });
+        if (await halted()) throw new ConvexError("Cubicle could not start.");
+        if (rem && BROKEN_STATES.has(rem.state)) await client.deleteBox(rem.id, { wait: true });
+      } else {
+        await client.deleteBox(dead.id, { wait: true });
+      }
+    }
+    if (await halted()) throw new ConvexError("Cubicle could not start.");
+    recreated = true;
+    startupAtMs = Date.now();
+    return create(ref, sid);
+  };
+
+  let box: CubicleBox;
+  if (!existing) {
+    box = await create(ref, sid);
+  } else if (BROKEN_STATES.has(existing.state) || existing.state === "deleting") {
+    box = await recreateDeadBox(existing);
+  } else {
+    box = existing;
+  }
+
+  if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
+  if (box.state === "pausing") {
+    const settled = await client.waitForBoxState(box.id, CUBICLE_PAUSED_OR_RUNNING, { halted });
+    if (settled) box = settled;
+    else if (!recreated && !(await halted())) box = await recreateDeadBox(null);
+  }
+  if (box.state === "paused") {
+    try {
+      box = await startCubicleSafe(client as CubicleClient, box.id);
+    } catch (err) {
+      const latest = await client.getBox(box.id).catch(() => null);
+      if (
+        !recreated &&
+        !(await halted()) &&
+        (!latest || BROKEN_STATES.has(latest.state) || latest.state === "deleting")
+      ) {
+        box = await recreateDeadBox(latest);
+      } else {
+        throw err;
+      }
+    }
+  }
+  if (box.state !== "running") {
+    const ready = await client.waitForBoxState(box.id, CUBICLE_STARTUP_STOP, { halted });
+    if (ready && ready.state === "running") {
+      box = ready;
+    } else if (
+      !recreated &&
+      !(await halted()) &&
+      (!ready || BROKEN_STATES.has(ready.state) || ready.state === "deleting")
+    ) {
+      box = await recreateDeadBox(ready);
+      if (box.state !== "running") {
+        const ready2 = await client.waitForBoxState(box.id, CUBICLE_STARTUP_STOP, { halted });
+        if (!ready2 || ready2.state !== "running")
+          throw new ConvexError("Cubicle could not start.");
+        box = ready2;
+      }
+    } else {
+      throw new ConvexError("Cubicle could not start.");
+    }
+  }
+  if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
+
+  const wasRunning = !recreated && existing?.state === "running";
+  const needsSession = !wasRunning || !box.labels.session;
   const needsIdleCap =
-    existing?.state !== "running" &&
+    !wasRunning &&
     (box.pauseOnIdleSeconds === null || box.pauseOnIdleSeconds > SANDBOX_IDLE_SECONDS);
   if (needsSession || needsIdleCap)
     box = await client.updateBox(box.id, {
       ...(needsSession && { labels: { session: sid } }),
       ...(needsIdleCap && { pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS }),
     });
-  if (existing?.state !== "running") {
-    const key = env.PEACH_API_KEY?.trim() || "";
+  if (needsSession) await onStarting(sid, { sinceMs: startupAtMs });
+  if (!wasRunning) {
+    const key =
+      (deps?.peachApiKey !== undefined ? deps.peachApiKey : env.PEACH_API_KEY)?.trim() || "";
     if (key) await client.writeFile(box.id, CUBICLE_PEACH_KEY_FILE, key, "utf8");
     const cmds = [
       ...(key
@@ -473,12 +572,19 @@ export async function stopProvider(
   provider: SandboxProvider,
   existing?: CubicleBox | null,
   expectedSessionId?: string,
+  cubicleClient?: Pick<CubicleClient, "pauseBox" | "deleteBox">,
 ): Promise<boolean> {
   if (provider === "cubicle") {
     const box = expectedSessionId ? await getCubicle(ref) : (existing ?? (await getCubicle(ref)));
     if (!box || (expectedSessionId && box.labels.session !== expectedSessionId)) return false;
-    if (box.state !== "paused")
-      await getCubicleClient().pauseBox(box.id, { includeMemory: true, wait: true });
+    if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
+    const client = cubicleClient ?? getCubicleClient();
+    if (BROKEN_STATES.has(box.state)) {
+      await client.deleteBox(box.id, { wait: true });
+      return true;
+    }
+    if (box.state === "deleting") return true;
+    if (box.state !== "paused") await client.pauseBox(box.id, { includeMemory: true, wait: true });
     return true;
   }
   await boat.stop(ctx, ref).catch((e) => {
