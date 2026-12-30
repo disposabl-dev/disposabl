@@ -31,7 +31,7 @@ cp .env.example .env.local # set CONVEX_DEPLOYMENT and VITE_CONVEX_URL
 Common commands from the repository root:
 
 ```sh
-# Run the full workspace (app + Convex platform watcher + CLI link)
+# Run the full workspace (app + Disposabl Canvas studio + Convex platform watcher + CLI link)
 bun run dev
 
 # Run only the web app

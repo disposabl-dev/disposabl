@@ -348,6 +348,85 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
         }),
       ).rejects.toThrow(/Unsupported argument "--port"/)
 
+      // `status --local`, `view`, `interact`, and pinned `comments add` delegate cleanly to local kit
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['status', '--local', '--app=demo', '--json'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['status', '--app', 'demo', '--json'],
+        cwd: nested,
+      })
+
+      await expect(
+        runCanvasCommand({
+          bin: 'disposabl',
+          tail: ['status', '--local', '--port', '4355'],
+          showHelp: false,
+          cwd: nested,
+          callCanvasApi: async () => ({ ok: true }),
+        }),
+      ).rejects.toThrow(/Unsupported argument "--port"/)
+
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['view', '--route=/pricing', '--target=web-mobile', '--theme=dark', '--live'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['view', '--route', '/pricing', '--target', 'web-mobile', '--theme', 'dark', '--live'],
+        cwd: nested,
+      })
+
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['interact', '--route=/', '--steps=[{"action":"scroll","y":100}]', '--json'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['interact', '--route', '/', '--steps', '[{"action":"scroll","y":100}]', '--json'],
+        cwd: nested,
+      })
+
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['comments', 'add', '--route=/', '--x=0.25', '--y=0.75', '--session=signed-in', '--state=Dropdown open', '--body=Fix'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['comments', 'add', '--route', '/', '--x', '0.25', '--y', '0.75', '--session', 'signed-in', '--state', 'Dropdown open', '--body', 'Fix'],
+        cwd: nested,
+      })
+
       // Explicit cloud commands still hit cloud API even inside a repo with @disposabl/kit
       await runCanvasCommand({
         bin: 'disposabl',
