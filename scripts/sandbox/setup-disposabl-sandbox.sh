@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unified Disposabl sandbox setup script (Boat & Cubicle).
-# Installs build + visual QA + Peach simulator stack for Boat (/home/user) & Cubicle (/home/cubicle).
+# Installs build + visual QA + 10-device Disposabl Canvas stack for Boat (/home/user) & Cubicle (/home/cubicle).
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
@@ -14,7 +14,10 @@ PEACH_KEY="${PEACH_API_KEY:-}"; unset PEACH_API_KEY
 cleanup() { unset PEACH_KEY; rm -f /var/lib/peachd/.init.key /run/disposabl-toolchain-sync.key /tmp/chrome.deb /tmp/peach-install.sh /tmp/peach-runtime.log; }
 trap cleanup EXIT
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DISPOSABL_CANVAS_SRC="${DISPOSABL_CANVAS_SRC:-$SCRIPT_DIR/../disposabl-canvas.ts}"
 PEACH_BRIDGE_PORT="${PEACH_BRIDGE_PORT:-7668}"
+DISPOSABL_CANVAS_PORT="${DISPOSABL_CANVAS_PORT:-7670}"
 as_sb() { sudo -u "$SB_USER" -H env HOME="$SB_HOME" PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
 echo "[disposabl-setup] user=$SB_USER home=$SB_HOME"
 
@@ -86,7 +89,7 @@ else
   fi
 fi
 
-# 4. `@disposabl/cli`, `visual-capture`, and Playwright
+# 4. `@disposabl/cli`, `visual-capture`, Playwright, and Disposabl Canvas
 if [ "${INSTALL_DISPOSABL:-1}" = "1" ] && ! command -v disposabl >/dev/null 2>&1; then
   as_sb bun install -g @disposabl/cli >/dev/null 2>&1 || true
   [ -x "$SB_HOME/.bun/bin/disposabl" ] && ln -sfn "$SB_HOME/.bun/bin/disposabl" /usr/local/bin/disposabl
@@ -117,8 +120,19 @@ if ! find "$PW_BASE" -maxdepth 4 -path '*/node_modules/playwright-core/package.j
   as_sb bash -lc "cd '$PW_DIR' && npm init -y >/dev/null 2>&1 && npm install --no-audit --no-fund playwright-core@$PW_VER >/dev/null && ./node_modules/.bin/playwright-core install chromium >/dev/null"
 fi
 
-systemctl disable --now disposabl-canvas.service peach-canvas.service >/dev/null 2>&1 || true
-rm -f /etc/systemd/system/disposabl-canvas.service /etc/systemd/system/peach-canvas.service /usr/local/bin/disposabl-canvas /usr/local/lib/disposabl-canvas.ts /usr/local/bin/peach-canvas /usr/local/lib/peach-canvas.ts
+if [ -f "$DISPOSABL_CANVAS_SRC" ]; then install -m 0644 "$DISPOSABL_CANVAS_SRC" /usr/local/lib/disposabl-canvas.ts
+elif [ -n "${DISPOSABL_CANVAS_URL:-}" ]; then curl -fsSL "$DISPOSABL_CANVAS_URL" -o /usr/local/lib/disposabl-canvas.ts && chmod 0644 /usr/local/lib/disposabl-canvas.ts
+else echo "[disposabl-setup] WARNING: disposabl-canvas.ts not found (set DISPOSABL_CANVAS_SRC or DISPOSABL_CANVAS_URL)" >&2; fi
+
+cat > /usr/local/bin/disposabl-canvas <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:$PATH"
+exec /usr/local/bin/bun /usr/local/lib/disposabl-canvas.ts "$@"
+EOF
+chmod 0755 /usr/local/bin/disposabl-canvas
+systemctl disable --now peach-canvas.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/peach-canvas.service /usr/local/bin/peach-canvas /usr/local/lib/peach-canvas.ts
 
 # 5. Isolated peach-bridge-run, peach-bridge-bootstrap, and systemd units
 cat > /usr/local/sbin/peach-bridge-run <<'EOF'
@@ -146,15 +160,16 @@ cat > /usr/local/sbin/peach-bridge-bootstrap <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 PORT="${PEACH_BRIDGE_PORT:-7668}"; KEY=""; [ ! -t 0 ] && KEY="$(cat)"
+start_canvas() { systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true; }
 bridge_ready() { (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null && [ -r /run/peachd/daemon.json ]; }
-if systemctl is-active --quiet peach-bridge.service && bridge_ready; then exit 0; fi
+if systemctl is-active --quiet peach-bridge.service && bridge_ready; then start_canvas; exit 0; fi
 if [ -n "$KEY" ]; then
   mkdir -p /var/lib/peachd && chown peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd
   (umask 077; printf "%s" "$KEY" > /var/lib/peachd/.init.key; chown peachd:peachd /var/lib/peachd/.init.key; chmod 0600 /var/lib/peachd/.init.key)
   unset KEY
 fi
 systemctl reset-failed peach-bridge.service >/dev/null 2>&1 || true; systemctl restart peach-bridge.service
-for _ in $(seq 1 60); do bridge_ready && exit 0; sleep 0.25; done
+for _ in $(seq 1 60); do bridge_ready && { start_canvas; exit 0; }; sleep 0.25; done
 echo "peach-bridge-bootstrap: bridge did not become ready on :$PORT" >&2; exit 1
 EOF
 chmod 0755 /usr/local/sbin/peach-bridge-run /usr/local/sbin/peach-bridge-bootstrap
@@ -181,8 +196,29 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
+cat > /etc/systemd/system/disposabl-canvas.service <<EOF
+[Unit]
+Description=Disposabl Canvas (4 iOS + 4 Android + 2 Foldable Duos)
+After=peach-bridge.service network-online.target
+Wants=peach-bridge.service
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=${SB_USER}
+Group=${SB_USER}
+Environment=HOME=${SB_HOME}
+Environment=PEACH_HOME=${SB_HOME}/.peach
+Environment=PATH=${SB_HOME}/.bun/bin:${SB_HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/bin/sh -c 'for i in \$(seq 1 40); do [ -r /run/peachd/daemon.json ] && exit 0; sleep 0.5; done; exit 1'
+ExecStart=/usr/local/bin/bun /usr/local/lib/disposabl-canvas.ts serve --port ${DISPOSABL_CANVAS_PORT} --resolution low --no-open
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload 2>/dev/null || true
-systemctl enable peach-bridge.service 2>/dev/null || true
+systemctl enable peach-bridge.service disposabl-canvas.service 2>/dev/null || true
 apt-get clean -qq || true
 rm -rf /var/lib/apt/lists/* /var/lib/peachd/.init.key /dev/shm/disposabl-env.sh
 rm -f "$SB_HOME/.bash_history" /root/.bash_history

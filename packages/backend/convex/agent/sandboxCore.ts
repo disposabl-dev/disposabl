@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { env, type ActionCtx } from "../_generated/server";
+import { checkCredits, OUT_OF_CREDITS_MESSAGE } from "../billing";
 import { encodeUtf8Base64 } from "../lib/core";
 import {
   CUBICLE_DEFAULT_API_URL,
@@ -19,6 +20,7 @@ import {
 } from "./cubicleClient";
 import {
   BROKEN_SANDBOX_STATES,
+  formatProviderLabel,
   getActiveSnapshot,
   getSandboxProvider,
   PAUSED_SANDBOX_STATES,
@@ -44,8 +46,11 @@ const CUBICLE_STARTUP_STOP = new Set<CubicleBoxState>(["running", "deleting"]);
 const CUBICLE_PAUSED_OR_RUNNING = new Set<CubicleBoxState>(["paused", "running", "deleting"]);
 const CUBICLE_NONE = new Set<CubicleBoxState>();
 export const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
+const CANVAS_PREVIEW_CACHE_FILE = "/dev/shm/.disposabl-canvas-preview.json";
 export const SANDBOX_SETUP_URL =
   "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
+export const DISPOSABL_CANVAS_URL =
+  "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/disposabl-canvas.ts";
 const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const TEMPLATE_CLEANUP_LABELS: Record<string, null> = {
   role: null,
@@ -403,7 +408,7 @@ async function createCubicle(ref: SandboxRef, sessionId: string): Promise<Cubicl
       `trap 'rm -f "$TMP_SETUP"' EXIT`,
       `curl -fsSL --retry 2 --connect-timeout 15 '${SANDBOX_SETUP_URL}' -o "$TMP_SETUP"`,
       `chmod 0755 "$TMP_SETUP"`,
-      `sudo env SANDBOX_USER=cubicle bash "$TMP_SETUP"`,
+      `sudo env SANDBOX_USER=cubicle DISPOSABL_CANVAS_URL='${DISPOSABL_CANVAS_URL}' bash "$TMP_SETUP"`,
     ].join("\n");
     const res = await client.execCommand(box.id, {
       argv: ["bash", "-lc", cmd],
@@ -593,17 +598,382 @@ export async function stopProvider(
   return true;
 }
 
-export async function stopIdleSandbox(ctx: ActionCtx, userId: Id<"users">): Promise<void> {
+type CachedCanvasPreview = {
+  port: number;
+  url: string;
+  browserUrl: string;
+  token: string;
+  expiresAt?: string;
+};
+type CanvasHealthSlot = {
+  id: string;
+  name: string;
+  platform: string;
+  status: string;
+  appLabel: string | null;
+  posture: string | null;
+};
+type CanvasHealthProbe = {
+  ready: boolean;
+  clients: number;
+  tunnels: number[];
+  slots: CanvasHealthSlot[];
+  verifiedIdle: boolean;
+};
+const clampCanvasTtl = (rawTtl?: number) =>
+  Math.max(300, Math.min(7200, Math.floor(rawTtl ?? SANDBOX_IDLE_SECONDS)));
+
+async function getOrCreateCubicleCanvasPreview(client: CubicleClient, boxId: string) {
+  try {
+    const [raw, active] = await Promise.all([
+      client.readFile(boxId, CANVAS_PREVIEW_CACHE_FILE, "utf8").catch(() => null),
+      client.listPreviews(boxId).catch(() => []),
+    ]);
+    if (raw) {
+      const c = JSON.parse(raw) as Partial<CachedCanvasPreview>;
+      if (
+        c.port === 7670 &&
+        c.url &&
+        c.browserUrl &&
+        c.token &&
+        (!c.expiresAt || Date.parse(c.expiresAt) > Date.now() + 60_000) &&
+        active.some((p) => p.port === 7670 && p.url === c.url)
+      ) {
+        return { url: c.url, browserUrl: c.browserUrl, token: c.token };
+      }
+    }
+  } catch {
+    /* recreate */
+  }
+  const created = await client.createPreview(boxId, { port: 7670 });
+  const payload: CachedCanvasPreview = {
+    port: 7670,
+    url: created.url,
+    browserUrl: created.browserUrl,
+    token: created.token,
+    ...(created.expiresAt && { expiresAt: created.expiresAt }),
+  };
+  await client
+    .writeFile(boxId, CANVAS_PREVIEW_CACHE_FILE, JSON.stringify(payload), "utf8")
+    .catch(() => {});
+  return { url: created.url, browserUrl: created.browserUrl, token: created.token };
+}
+
+async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthProbe> {
+  const empty = (verifiedIdle = false): CanvasHealthProbe => ({
+    ready: false,
+    clients: 0,
+    tunnels: [],
+    slots: [],
+    verifiedIdle,
+  });
+  const probe = await adapter
+    .exec(
+      "out=$(curl -sS --max-time 3 http://127.0.0.1:7670/health 2>/dev/null); rc=$?; if [ $rc -eq 0 ]; then printf '%s' \"$out\"; elif [ $rc -eq 7 ]; then printf '__NOT_RUNNING__'; else exit $rc; fi",
+      10,
+    )
+    .catch(() => null);
+  if (!probe || probe.exitCode !== 0) return empty();
+  const body = probe.stdout.trim();
+  if (body === "__NOT_RUNNING__") return empty(true);
+  if (!body) return empty();
+  try {
+    const p = JSON.parse(body) as {
+      ok?: unknown;
+      clients?: unknown;
+      tunnels?: unknown;
+      items?: unknown;
+    };
+    const validClients =
+        typeof p.clients === "number" && Number.isFinite(p.clients) && p.clients >= 0,
+      clients = validClients ? Math.floor(p.clients as number) : 0;
+    const rawTunnels = Array.isArray(p.tunnels) ? p.tunnels : null,
+      tunnels = rawTunnels
+        ? rawTunnels.filter((n): n is number => typeof n === "number" && Number.isInteger(n))
+        : [];
+    const str = (v: unknown, fb = "") => (typeof v === "string" ? v : fb);
+    const slots: CanvasHealthSlot[] = Array.isArray(p.items)
+      ? p.items
+          .filter((i): i is Record<string, unknown> => Boolean(i && typeof i === "object"))
+          .map((i) => ({
+            id: str(i.id),
+            name: str(i.name),
+            platform: str(i.platform),
+            status: str(i.status, "idle"),
+            appLabel: typeof i.appLabel === "string" ? i.appLabel : null,
+            posture: typeof i.posture === "string" ? i.posture : null,
+          }))
+          .filter((s) => Boolean(s.id))
+      : [];
+    return {
+      ready: p.ok === true,
+      clients,
+      tunnels,
+      slots,
+      verifiedIdle:
+        p.ok === true &&
+        validClients &&
+        rawTunnels !== null &&
+        clients === 0 &&
+        tunnels.length === 0,
+    };
+  } catch {
+    return empty();
+  }
+}
+
+export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, rawTtl?: number) {
+  const ttlSeconds = clampCanvasTtl(rawTtl);
+  await checkCredits(ctx, userId);
+  const provider = getSandboxProvider(),
+    providerLabel = formatProviderLabel(provider),
+    ref = sandboxRefFor(userId);
+  const tickStarter = createTickStarter(ctx, userId, provider);
+  let box: CubicleBox | null = null;
+  try {
+    let sandboxId: string;
+    if (provider === "cubicle") {
+      box = await ensureCubicle(ref, async () => false, tickStarter.onStarting);
+      sandboxId = box.id;
+    } else {
+      const b = await ensureBoat(ctx, ref, async () => false, tickStarter.onStarting);
+      if (!b.ready)
+        throw new ConvexError(`Failed to start ${providerLabel} sandbox for Disposabl Canvas.`);
+      await b.peachReady;
+      const row = await ctx.runQuery(components.boat.sandboxes.get, ref);
+      if (!row?.sandboxId) throw new ConvexError(`${providerLabel} sandbox is missing after boot.`);
+      sandboxId = row.sandboxId;
+    }
+    const adapter = createSandboxAdapter(ctx, ref, box),
+      peachKey = env.PEACH_API_KEY?.trim(),
+      client = box ? getCubicleClient() : null;
+    let bootstrapLine = `  sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true;`;
+    if (peachKey) {
+      if (box && client) {
+        await client.writeFile(box.id, CUBICLE_PEACH_KEY_FILE, peachKey, "utf8");
+        bootstrapLine = `  if [ -x /usr/local/sbin/peach-bridge-bootstrap ] && [ -r '${CUBICLE_PEACH_KEY_FILE}' ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < '${CUBICLE_PEACH_KEY_FILE}'; fi; rm -f '${CUBICLE_PEACH_KEY_FILE}';`;
+      } else bootstrapLine = `  ${boatPeachBootstrap(encodeUtf8Base64(peachKey))[0]}`;
+    }
+    const checkCmd = [
+      ...(box && peachKey ? [`trap 'rm -f "${CUBICLE_PEACH_KEY_FILE}"' EXIT`] : []),
+      `is_ready() { curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
+      `if ! is_ready; then exec 9>/tmp/disposabl-canvas-start.lock; flock -w 40 9 || exit 1; if ! is_ready; then`,
+      bootstrapLine,
+      `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true; sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true`,
+      `    for _ in $(seq 1 40); do is_ready && break; sleep 0.5; done; fi; fi; is_ready`,
+    ].join("\n");
+    if ((await adapter.exec(checkCmd, 45)).exitCode !== 0)
+      throw new ConvexError(
+        `Disposabl Canvas (:7670) did not become ready inside the ${providerLabel} sandbox.`,
+      );
+    if (box && client) {
+      await adapter.updateTtl(ttlSeconds);
+      const preview = await getOrCreateCubicleCanvasPreview(client, box.id);
+      return {
+        canvasUrl: preview.url,
+        browserUrl: preview.browserUrl,
+        previewToken: preview.token,
+        authMode: "cubicle_token" as const,
+        provider: "cubicle" as const,
+        sandboxId,
+        snapshot: getActiveSnapshot(),
+        ttlSeconds,
+      };
+    }
+    await adapter.updateTtl(ttlSeconds).catch(() => {});
+    const hosted = await boat.host(ctx, {
+      ...ref,
+      port: 7670,
+      public: false,
+      title: "Disposabl Canvas",
+    });
+    return {
+      canvasUrl: hosted.url,
+      authMode: "boat_cookie" as const,
+      provider: "boat" as const,
+      sandboxId,
+      snapshot: getActiveSnapshot(),
+      ttlSeconds,
+    };
+  } catch (err) {
+    if (tickStarter.hasStarted()) await stopProvider(ctx, ref, provider, box).catch(() => {});
+    throw err;
+  }
+}
+
+export async function statusCanvasSandbox(ctx: ActionCtx, userId: Id<"users">) {
   const provider = getSandboxProvider(),
     ref = sandboxRefFor(userId);
+  const [activeAgent, { box, state, sandboxId }] = await Promise.all([
+    ctx.runQuery(components.agent.messages.getStatus, { userId }).then((s) => Boolean(s.isActive)),
+    resolveProviderState(ctx, ref, provider),
+  ]);
+  const base = {
+    state: state ?? "stopped",
+    provider,
+    ...(sandboxId && { sandboxId }),
+    activeAgent,
+  };
+  if (!state || !READY_STATES.has(state))
+    return {
+      running: false,
+      canvasReady: false,
+      ...base,
+      tunnels: [] as number[],
+      slots: [] as CanvasHealthSlot[],
+    };
+  const health = await probeCanvasHealth(createSandboxAdapter(ctx, ref, box));
+  return {
+    running: true,
+    canvasReady: health.ready,
+    ...base,
+    tunnels: health.tunnels,
+    slots: health.slots,
+  };
+}
+
+export async function heartbeatCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, rawTtl?: number) {
+  const ttlSeconds = clampCanvasTtl(rawTtl),
+    provider = getSandboxProvider(),
+    ref = sandboxRefFor(userId);
+  try {
+    await checkCredits(ctx, userId);
+  } catch (err) {
+    if (err instanceof ConvexError && err.data === OUT_OF_CREDITS_MESSAGE) {
+      const box = provider === "cubicle" ? await getCubicle(ref).catch(() => null) : null;
+      await ctx.scheduler
+        .runAfter(0, internal.agent.sandbox.stop, {
+          userId,
+          provider,
+          ...(box?.labels.session && { sessionId: box.labels.session }),
+          reason: "out_of_credits",
+        })
+        .catch(() => {});
+    }
+    throw err;
+  }
+  const { box, state, sandboxId } = await resolveProviderState(ctx, ref, provider);
+  if (provider === "cubicle" ? !box || state !== "running" : !sandboxId)
+    return { ok: false, ttlSeconds };
+  await createSandboxAdapter(ctx, ref, box).updateTtl(ttlSeconds);
+  return { ok: true, ttlSeconds };
+}
+
+export async function stopCanvasSandbox(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  opts?: { force?: boolean; port?: number; keepSlots?: boolean; auto?: boolean },
+) {
+  const { force, port, keepSlots, auto } = opts ?? {},
+    provider = getSandboxProvider(),
+    providerLabel = formatProviderLabel(provider),
+    ref = sandboxRefFor(userId);
   const { box, state } = await resolveProviderState(ctx, ref, provider);
-  if (!state || PAUSED_SANDBOX_STATES.has(state) || !READY_STATES.has(state)) return;
+  if (!state || PAUSED_SANDBOX_STATES.has(state))
+    return { ok: true, stopped: false, reason: "already_stopped" };
+  const adapter = createSandboxAdapter(ctx, ref, box);
+
+  if (port !== undefined) {
+    if (!Number.isInteger(port) || port < 3000 || port > 9999)
+      throw new ConvexError(`Invalid tunnel port ${port} (expected 3000-9999).`);
+    if (!READY_STATES.has(state))
+      return {
+        ok: true,
+        stopped: false,
+        disconnected: false,
+        port,
+        clearedSlots: [] as string[],
+        reason: "not_running",
+      };
+    const res = await adapter
+      .exec(
+        `curl -sf --max-time 15 -X POST http://127.0.0.1:7670/api/tunnel/stop -H 'Content-Type: application/json' -d ${quote(JSON.stringify({ port, clearSlots: !keepSlots }))}`,
+        20,
+      )
+      .catch(() => null);
+    if (!res || res.exitCode !== 0 || !res.stdout.trim())
+      return {
+        ok: false,
+        stopped: false,
+        disconnected: false,
+        port,
+        clearedSlots: [] as string[],
+        reason: "Failed to disconnect tunnel on running Canvas.",
+      };
+    try {
+      const parsed = JSON.parse(res.stdout) as {
+        ok?: boolean;
+        disconnected?: boolean;
+        clearedSlots?: unknown;
+      };
+      return {
+        ok: parsed.ok !== false,
+        stopped: false,
+        disconnected: Boolean(parsed.disconnected),
+        port,
+        clearedSlots: Array.isArray(parsed.clearedSlots)
+          ? parsed.clearedSlots.filter((s): s is string => typeof s === "string")
+          : [],
+      };
+    } catch {
+      return {
+        ok: false,
+        stopped: false,
+        disconnected: false,
+        port,
+        clearedSlots: [] as string[],
+        reason: "Invalid Canvas response while disconnecting tunnel.",
+      };
+    }
+  }
 
   const isAgentActive = () =>
     ctx.runQuery(components.agent.messages.getStatus, { userId }).then((s) => Boolean(s.isActive));
-  if (await isAgentActive()) return;
+  const agentBusyReason = `Refusing to stop shared ${providerLabel} sandbox: a Disposabl cloud agent run is currently using it. Pass \`--force\` to stop it anyway.`;
+  if (!force) {
+    if (!READY_STATES.has(state))
+      return {
+        ok: false,
+        stopped: false,
+        reason: `Refusing to stop ${providerLabel} sandbox while it is ${state}. Pass \`--force\` to stop it anyway.`,
+      };
+    if (await isAgentActive())
+      return {
+        ok: false,
+        stopped: false,
+        reason: agentBusyReason,
+        activeTunnels: [],
+        activeAgent: true,
+      };
+    const health = await probeCanvasHealth(adapter);
+    if (auto && !health.verifiedIdle)
+      return {
+        ok: false,
+        stopped: false,
+        reason: `Skipping automatic stop of shared ${providerLabel} sandbox: could not confirm Canvas is idle.`,
+        activeTunnels: health.tunnels,
+        activeAgent: false,
+      };
+    const activeTunnels = health.tunnels,
+      activeAgent = await isAgentActive();
+    if (activeTunnels.length > 0 || activeAgent) {
+      const tunnelSummary =
+        activeTunnels.length === 1
+          ? `active tunnel on port ${activeTunnels[0]}`
+          : activeTunnels.length > 1
+            ? `active tunnels on ports ${activeTunnels.join(", ")}`
+            : "";
+      const reason =
+        tunnelSummary && activeAgent
+          ? `Refusing to stop shared ${providerLabel} sandbox: ${tunnelSummary} and a Disposabl cloud agent run are still active. Disconnect one app with \`disposabl canvas stop --port <port>\` or pass \`--force\` to stop it anyway.`
+          : tunnelSummary
+            ? `Refusing to stop shared ${providerLabel} sandbox: ${tunnelSummary} ${activeTunnels.length === 1 ? "is" : "are"} still connected. Disconnect one app with \`disposabl canvas stop --port ${activeTunnels.length === 1 ? activeTunnels[0] : "<port>"}\` or pass \`--force\` to stop the sandbox for all apps.`
+            : agentBusyReason;
+      return { ok: false, stopped: false, reason, activeTunnels, activeAgent };
+    }
+  }
 
-  const expectedSessionId = box?.labels.session || undefined;
+  const expectedSessionId = !force && box?.labels.session ? box.labels.session : undefined;
   if (
     !(await stopProvider(
       ctx,
@@ -613,16 +983,29 @@ export async function stopIdleSandbox(ctx: ActionCtx, userId: Id<"users">): Prom
       expectedSessionId,
     ))
   ) {
-    return;
+    return {
+      ok: false,
+      stopped: false,
+      reason: `Refusing to stop shared ${providerLabel} sandbox: session changed while stopping.`,
+      activeTunnels: [],
+      activeAgent: true,
+    };
   }
-  if (await isAgentActive().catch(() => false)) {
+  if (!force && (await isAgentActive().catch(() => false))) {
     if (provider === "cubicle" && box)
       await getCubicleClient()
         .startBox(box.id, { wait: true })
         .catch(() => {});
     else if (provider === "boat")
       await boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } }).catch(() => {});
-    return;
+    return {
+      ok: false,
+      stopped: false,
+      reason: `Aborted stopping shared ${providerLabel} sandbox because a follow-up agent run started.`,
+      activeTunnels: [],
+      activeAgent: true,
+    };
   }
   await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId }).catch(() => {});
+  return { ok: true, stopped: true };
 }
