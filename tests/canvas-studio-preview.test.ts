@@ -183,6 +183,7 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('peach_runtime_stale')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('PEACH_PENDING_FILE=')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('reload_pending_peach')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('if [ "$bridge_ok" -eq 1 ] && ! peach_runtime_stale')
     const check = Bun.spawnSync(['bash', '-n'], {
       stdin: new TextEncoder().encode(SANDBOX_TOOLCHAIN_SYNC_SCRIPT),
     })

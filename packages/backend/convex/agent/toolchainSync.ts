@@ -80,9 +80,20 @@ reload_pending_peach() {
   fi
   systemctl reset-failed peach-bridge.service >/dev/null 2>&1 || true
   systemctl restart peach-bridge.service >/dev/null 2>&1 || true
-  for _ in $(seq 1 60); do (exec 3<>/dev/tcp/127.0.0.1/7668) 2>/dev/null && [ -r /run/peachd/daemon.json ] && break; sleep 0.25; done
-  if ! peach_runtime_stale; then
+  local bridge_ok=0
+  for _ in $(seq 1 60); do
+    if (exec 3<>/dev/tcp/127.0.0.1/7668) 2>/dev/null && [ -r /run/peachd/daemon.json ]; then
+      bridge_ok=1
+      break
+    fi
+    sleep 0.25
+  done
+  if [ "$bridge_ok" -eq 1 ] && ! peach_runtime_stale; then
     rm -f "$PEACH_PENDING_FILE"
+  else
+    touch "$PEACH_PENDING_FILE" 2>/dev/null || true
+    log "peach: bridge did not confirm latest runtime after restart; keeping pending reload"
+    return 1
   fi
   systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true
   if systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1; then rm -f "$CANVAS_PENDING_FILE"; fi
@@ -102,6 +113,14 @@ canvas_is_idle() {
 import json, os, sys
 d = json.load(sys.stdin)
 if not (isinstance(d, dict) and d.get("ok") is True and isinstance(d.get("tunnels"), list) and len(d["tunnels"]) == 0):
+    sys.exit(1)
+if d.get("busy") is True:
+    sys.exit(1)
+idle_s = d.get("idleSeconds")
+if isinstance(idle_s, (int, float)) and idle_s < 30:
+    sys.exit(1)
+items = d.get("items")
+if isinstance(items, list) and any(isinstance(i, dict) and i.get("status") == "booting" for i in items):
     sys.exit(1)
 if "clients" in d:
     sys.exit(0 if type(d["clients"]) is int and d["clients"] == 0 else 1)

@@ -765,10 +765,12 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
         bootstrapLine = `  if [ -x /usr/local/sbin/peach-bridge-bootstrap ] && [ -r '${CUBICLE_PEACH_KEY_FILE}' ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < '${CUBICLE_PEACH_KEY_FILE}'; fi; rm -f '${CUBICLE_PEACH_KEY_FILE}';`;
       } else bootstrapLine = `  ${boatPeachBootstrap(encodeUtf8Base64(peachKey))[0]}`;
     }
+    const hasReloadKeyExpr = peachKey ? "true" : "[ -r /run/ascii-secrets/env.sh ]";
     const checkCmd = [
       ...(box && peachKey ? [`trap 'rm -f "${CUBICLE_PEACH_KEY_FILE}"' EXIT`] : []),
       `is_ready() { curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
       `runtime_stale_and_idle() {`,
+      `  ${hasReloadKeyExpr} || return 1`,
       `  [ -r /run/peachd/daemon.json ] || return 1`,
       `  local disk_rt="" live_rt="" health=""`,
       `  for f in /var/lib/peachd/.peach/runtimes/active /home/*/.peach/runtimes/active; do [ -r "$f" ] && { disk_rt="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"; [ -n "$disk_rt" ] && break; }; done`,
@@ -777,13 +779,23 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
       `try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())`,
       `except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"`,
       `  [ -n "$live_rt" ] && [ "$disk_rt" != "$live_rt" ] || return 1`,
-      `  health="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null || true)"`,
-      `  [ -z "$health" ] || printf '%s' "$health" | grep -Fq '"tunnels":[]'`,
+      `  health="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1`,
+      `  printf '%s' "$health" | python3 -c 'import json,sys`,
+      `d = json.load(sys.stdin)`,
+      `if not (isinstance(d, dict) and d.get("ok") is True and d.get("tunnels") == [] and d.get("clients", 0) == 0): sys.exit(1)`,
+      `if d.get("busy") is True: sys.exit(1)`,
+      `idle_s = d.get("idleSeconds")`,
+      `if isinstance(idle_s, (int, float)) and idle_s < 30: sys.exit(1)`,
+      `items = d.get("items")`,
+      `if isinstance(items, list) and any(isinstance(i, dict) and i.get("status") == "booting" for i in items): sys.exit(1)` +
+        `' >/dev/null 2>&1`,
       `}`,
       `if ! is_ready || runtime_stale_and_idle; then exec 9>/tmp/disposabl-canvas-start.lock; flock -w 40 9 || exit 1; if ! is_ready || runtime_stale_and_idle; then`,
-      `    if runtime_stale_and_idle && (${peachKey ? "true" : "[ -r /run/ascii-secrets/env.sh ]"}); then sudo systemctl stop peach-bridge.service >/dev/null 2>&1 9>&- || true; fi`,
+      `    need_sync_restart=0`,
+      `    if runtime_stale_and_idle; then need_sync_restart=1; sudo systemctl stop peach-bridge.service >/dev/null 2>&1 9>&- || true; fi`,
       `    (${bootstrapLine}) 9>&-`,
-      `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true; sudo systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+      `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+      `    if [ "$need_sync_restart" -eq 1 ]; then sudo systemctl restart disposabl-canvas.service >/dev/null 2>&1 9>&- || true; else sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true; fi`,
       `    for _ in $(seq 1 40); do is_ready && break; sleep 0.5; done; fi; fi; is_ready`,
     ].join("\n");
     if ((await adapter.exec(checkCmd, 45)).exitCode !== 0)

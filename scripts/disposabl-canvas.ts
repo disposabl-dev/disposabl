@@ -519,7 +519,10 @@ function startCanvasServer(rawArgv: string[]) {
   let sharedBrowser: PwBrowser | null = null,
     browserLaunchPromise: Promise<void> | null = null,
     shuttingDown = false,
+    activeRequests = 0,
+    lastActivityAt = 0,
     contextGate: Promise<void> = Promise.resolve();
+  let server: ReturnType<typeof Bun.serve<WsData>> | null = null;
   const withContextGate = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = contextGate.then(fn, fn);
     contextGate = next.then(
@@ -934,6 +937,9 @@ function startCanvasServer(rawArgv: string[]) {
   async function handleShutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    try {
+      server?.stop(true);
+    } catch {}
     if (sharedBrowser) {
       await sharedBrowser.close().catch(() => {});
       sharedBrowser = null;
@@ -946,7 +952,7 @@ function startCanvasServer(rawArgv: string[]) {
 
   const jsonBody = <T>(req: Request) => req.json().catch(() => ({})) as Promise<T>;
   const errRes = (error: string, status = 400) => Response.json({ error }, { status });
-  const server = Bun.serve<WsData>({
+  server = Bun.serve<WsData>({
     port: canvasPort,
     hostname: canvasHost,
     idleTimeout: 120,
@@ -981,12 +987,26 @@ function startCanvasServer(rawArgv: string[]) {
           canvasPort,
           bridgePort: bridgeMeta?.bridgePort ?? bridgePort,
           activeRuntime: bridgeMeta?.activeRuntime ?? null,
+          busy: activeRequests > 0,
+          idleSeconds: lastActivityAt ? Math.floor((Date.now() - lastActivityAt) / 1000) : null,
           total: SLOTS.length,
           maxActive,
           clients: 0,
           tunnels: [...tunnels.keys()],
           items: [...slotStates.values()].map((s) => serializeSlot(s, false)),
         });
+      const isTrackedOp =
+        post &&
+        (p === "/api/load" ||
+          p === "/api/clear" ||
+          p === "/api/capture" ||
+          p === "/api/record" ||
+          p === "/api/sim");
+      if (isTrackedOp) {
+        activeRequests += 1;
+        lastActivityAt = Date.now();
+      }
+      try {
       if ((p === "/api/load" || p === "/api/clear") && post) {
         const isLoad = p === "/api/load",
           body = await jsonBody<{ target?: string; slots?: string | string[]; appName?: string }>(
@@ -1267,6 +1287,12 @@ function startCanvasServer(rawArgv: string[]) {
         },
         { headers: { "Cache-Control": "no-store" } },
       );
+      } finally {
+        if (isTrackedOp) {
+          activeRequests = Math.max(0, activeRequests - 1);
+          lastActivityAt = Date.now();
+        }
+      }
     },
     websocket: {
       maxPayloadLength: 64 * 1024 * 1024,
