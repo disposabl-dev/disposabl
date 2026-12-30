@@ -993,6 +993,7 @@ export interface AppleApplyResult {
   waitingForReleaseIds: string[];
   failedItems: Array<{ changeItemId: string; error: string }>;
   targetVersionId?: string;
+  targetVersionString?: string;
   targetVersionState?: string;
   reviewSubmissionId?: string;
   reviewSubmissionError?: string;
@@ -2059,6 +2060,8 @@ export async function applyAppleChanges(
     waitingForReleaseIds,
     failedItems,
     targetVersionId: resolvedTargetVersion?.id ?? activeVersionId,
+    targetVersionString:
+      resolvedTargetVersion?.attributes?.versionString ?? activeVersion?.attributes?.versionString,
     targetVersionState: readAppleVersionState(resolvedTargetVersion?.attributes),
     reviewSubmissionId,
     ...(reviewSubmissionError ? { reviewSubmissionError } : {}),

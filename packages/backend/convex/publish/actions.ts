@@ -234,6 +234,54 @@ function mapAppleLifecycleToSubmissionStatus(
   return null;
 }
 
+function observedStoreExternalId(
+  storeRow: Doc<"publishStores"> | null | undefined,
+): string | null {
+  if (storeRow?.state.kind === "connected" || storeRow?.state.kind === "error") {
+    return storeRow.state.externalId ?? null;
+  }
+  return null;
+}
+
+function formatApplePlatformLabel(platform: string): string {
+  switch (platform) {
+    case "MAC_OS":
+      return "macOS";
+    case "TV_OS":
+      return "tvOS";
+    case "VISION_OS":
+      return "visionOS";
+    default:
+      return "iOS";
+  }
+}
+
+function formatPlayTrackTargetKey(track: string, versionCodes: string[]): string {
+  return `play:track:${track}:${versionCodes.join(",") || "latest"}`;
+}
+
+function formatPlayTrackLabel(
+  track: string,
+  name: string | undefined,
+  versionCodes: string[],
+): string {
+  const trimmedName = name?.trim();
+  const primaryCode = versionCodes[0]?.trim();
+  const nameHasCode = Boolean(
+    trimmedName &&
+      primaryCode &&
+      new RegExp(
+        `(^|[^0-9])${primaryCode.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^0-9]|$)`,
+      ).test(trimmedName),
+  );
+  const verLabel = trimmedName
+    ? primaryCode && !nameHasCode
+      ? `${trimmedName} (${primaryCode})`
+      : trimmedName
+    : primaryCode || track;
+  return `Google Play ${track} (${verLabel})`;
+}
+
 function extractAppleReconcileSubmissions(snap: AppleFullSnapshot) {
   const out: Array<{
     targetKey: string;
@@ -260,7 +308,7 @@ function extractAppleReconcileSubmissions(snap: AppleFullSnapshot) {
     out.push({
       targetKey: `apple:version:${ver.id}`,
       subjectType: "app_version",
-      label: `${ver.platform === "MAC_OS" ? "macOS" : "iOS"} ${ver.versionString}`,
+      label: `${formatApplePlatformLabel(ver.platform)} ${ver.versionString}`,
       status,
       rawStoreState: ver.state,
       ...(rolloutPercent !== undefined ? { rolloutPercent } : {}),
@@ -284,7 +332,10 @@ function extractAppleReconcileSubmissions(snap: AppleFullSnapshot) {
   return out;
 }
 
-function extractPlayReconcileSubmissions(snap: PlayFullSnapshot) {
+function extractPlayReconcileSubmissions(
+  snap: PlayFullSnapshot,
+  skipLiveTargetKeys?: ReadonlySet<string>,
+) {
   const out: Array<{
     targetKey: string;
     subjectType: PublishSubjectType;
@@ -294,22 +345,34 @@ function extractPlayReconcileSubmissions(snap: PlayFullSnapshot) {
     rolloutPercent?: number;
   }> = [];
 
+  const servingVersionCodes = new Set(
+    (snap.servingReleases ?? []).flatMap((r) => r.versionCodes ?? []),
+  );
+
   for (const tr of snap.tracks) {
     const rel = tr.releases[0];
     if (!rel || !rel.status || rel.status === "draft") continue;
+    const targetKey = formatPlayTrackTargetKey(tr.track, rel.versionCodes);
+    const isFreshlyPushedOrUnservedCompleted =
+      rel.status === "completed" &&
+      (Boolean(skipLiveTargetKeys?.has(targetKey)) ||
+        (tr.track === "production" &&
+          servingVersionCodes.size > 0 &&
+          !rel.versionCodes.some((vc) => servingVersionCodes.has(vc))));
     const status: SubmissionStatus =
       rel.status === "completed"
-        ? "live"
+        ? isFreshlyPushedOrUnservedCompleted
+          ? "submitted"
+          : "live"
         : rel.status === "inProgress"
           ? "rolling_out"
           : rel.status === "halted"
             ? "rejected"
             : "submitted";
-    const verLabel = rel.name || rel.versionCodes[0] || tr.track;
     out.push({
-      targetKey: `play:track:${tr.track}:${rel.versionCodes.join(",") || "latest"}`,
+      targetKey,
       subjectType: "track_rollout",
-      label: `Google Play ${tr.track} (${verLabel})`,
+      label: formatPlayTrackLabel(tr.track, rel.name, rel.versionCodes),
       status,
       rawStoreState: rel.status,
       ...(rel.userFraction !== undefined
@@ -329,7 +392,6 @@ async function runAppleSync(
     storeRow?: Doc<"publishStores"> | null;
     identifier: string;
     source: "api" | "apple_api";
-    isRelink?: boolean;
   },
 ): Promise<ConnectResult> {
   const urls = previewUrlsForApp(params.app._id);
@@ -341,6 +403,7 @@ async function runAppleSync(
     params.appConn,
     params.storeRow,
   );
+  const expectedExternalId = observedStoreExternalId(params.storeRow);
   const isChangingLink = Boolean(
     existingVerifiedExternalId &&
       params.appConn?.appleStore?.bundleId &&
@@ -367,8 +430,7 @@ async function runAppleSync(
         identifier: params.identifier,
         status: "error",
         errorMessage: lookup.errorMessage ?? "App Store Connect lookup failed.",
-        ...(!params.isRelink ? { expectedExternalId: existingVerifiedExternalId ?? null } : {}),
-        ...(params.isRelink ? { isRelink: true } : {}),
+        expectedExternalId,
         source: params.source,
         eventTitle: "App Store Connect sync failed",
         eventBody: lookup.errorMessage,
@@ -414,8 +476,7 @@ async function runAppleSync(
         bundleId: params.identifier,
         emailToken,
       },
-      ...(!params.isRelink ? { expectedExternalId: existingVerifiedExternalId ?? null } : {}),
-      ...(params.isRelink ? { isRelink: true } : {}),
+      expectedExternalId,
       source: params.source,
       eventTitle: `App "${params.identifier}" not created in App Store Connect yet`,
       eventBody:
@@ -479,8 +540,7 @@ async function runAppleSync(
       emailToken,
     },
     reconcileSubmissions: extractAppleReconcileSubmissions(snap),
-    ...(!params.isRelink ? { expectedExternalId: existingVerifiedExternalId ?? null } : {}),
-    ...(params.isRelink ? { isRelink: true } : {}),
+    expectedExternalId,
     source: params.source,
     eventTitle: `Synced App Store Connect (${snap.app.name || params.identifier})`,
   });
@@ -508,8 +568,8 @@ async function runPlaySync(
     storeRow?: Doc<"publishStores"> | null;
     identifier: string;
     source: "api" | "play_api";
-    isRelink?: boolean;
     skipLock?: boolean;
+    skipLiveTargetKeys?: ReadonlySet<string>;
   },
 ): Promise<ConnectResult> {
   const sa = await unsealPlaySa(params.app.userId, params.account);
@@ -520,6 +580,7 @@ async function runPlaySync(
     const emailToken = params.appConn?.playStore?.emailToken ?? randomToken();
     const notificationEmail = notificationEmailForToken(emailToken);
     const existingVerifiedPkg = resolveVerifiedExternalId("play", params.appConn, params.storeRow);
+    const expectedExternalId = observedStoreExternalId(params.storeRow);
     const isChangingLink = Boolean(existingVerifiedPkg && existingVerifiedPkg !== params.identifier);
 
     const check = await verifyPlayPackageAccess(sa, params.identifier);
@@ -568,8 +629,7 @@ async function runPlaySync(
               },
             }
           : {}),
-        ...(!params.isRelink ? { expectedExternalId: existingVerifiedPkg ?? null } : {}),
-        ...(params.isRelink ? { isRelink: true } : {}),
+        expectedExternalId,
         source: params.source,
         eventTitle: isNotCreated
           ? `App "${params.identifier}" not created in Google Play Console yet`
@@ -604,9 +664,8 @@ async function runPlaySync(
           : {}),
         emailToken,
       },
-      reconcileSubmissions: extractPlayReconcileSubmissions(snap),
-      ...(!params.isRelink ? { expectedExternalId: existingVerifiedPkg ?? null } : {}),
-      ...(params.isRelink ? { isRelink: true } : {}),
+      reconcileSubmissions: extractPlayReconcileSubmissions(snap, params.skipLiveTargetKeys),
+      expectedExternalId,
       source: params.source,
       eventTitle: `Synced Google Play (${params.identifier})`,
     });
@@ -680,7 +739,6 @@ export const connectStoreNode = internalAction({
           storeRow,
           identifier,
           source: "api",
-          isRelink: true,
         })
       : runPlaySync(ctx, {
           app: data.app,
@@ -689,7 +747,6 @@ export const connectStoreNode = internalAction({
           storeRow,
           identifier,
           source: "api",
-          isRelink: true,
         });
   },
 });
@@ -1163,23 +1220,39 @@ export const pushDraft = internalAction({
               // without `--submit-for-review` stay reflected via the synced editable-version snapshot
               // instead of creating a phantom `submitted` / in-review submission row.
               if (didSubmitReview || platAutoOnly) {
-                const targetKey = res.reviewSubmissionId
-                  ? `apple:submission:${res.reviewSubmissionId}`
-                  : res.targetVersionId
+                const platLabel = formatApplePlatformLabel(plat);
+                if (didSubmitReview) {
+                  // Reuse the canonical `apple:version:<id>` key (matching `extractAppleReconcileSubmissions`
+                  // and `appleWebhook`) so sync reconciliation never creates a duplicate active row that
+                  // causes versioned review emails to collide.
+                  const verStr = res.targetVersionString ?? pushState.createNewVersionString;
+                  const targetKey = res.targetVersionId
                     ? `apple:version:${res.targetVersionId}`
-                    : `apple:draft:${draft._id}:${plat}`;
-                const label = pushState.createNewVersionString
-                  ? `${plat} ${pushState.createNewVersionString}`
-                  : didSubmitReview
-                    ? `${plat} App Store review submission`
-                    : `${plat} App Store live listing update`;
-                platformSubmissions.push({
-                  targetKey,
-                  subjectType: didSubmitReview ? "app_version" : "listing_update",
-                  label,
-                  status: platAutoOnly ? "live" : "submitted",
-                  ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
-                });
+                    : res.reviewSubmissionId
+                      ? `apple:submission:${res.reviewSubmissionId}`
+                      : `apple:draft:${draft._id}:${plat}`;
+                  const label = verStr
+                    ? `${platLabel} ${verStr}`
+                    : `${platLabel} App Store review submission`;
+                  platformSubmissions.push({
+                    targetKey,
+                    subjectType: "app_version",
+                    label,
+                    status: "submitted",
+                    ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
+                  });
+                } else {
+                  // Live auto-approved listing updates (e.g. promotionalText / supportUrl) must use a
+                  // draft-scoped targetKey so they never overwrite an active phased rollout (`rolling_out`)
+                  // tracked on `apple:version:<id>` with terminal `live`.
+                  platformSubmissions.push({
+                    targetKey: `apple:draft:${draft._id}:${plat}`,
+                    subjectType: "listing_update",
+                    label: `${platLabel} App Store live listing update`,
+                    status: "live",
+                    ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
+                  });
+                }
               }
             }
           } catch (err) {
@@ -1340,58 +1413,79 @@ export const pushDraft = internalAction({
           );
         }
 
-        const hasTrack = draft.changes.some((c) => c.field.startsWith("track."));
-        // Extract version info (from staged track.rollout or synced Play snapshot) so versioned Play emails match cleanly.
-        let versionTag: string | undefined;
-        const rolloutChange = draft.changes.find((c) => c.field === "track.rollout" && c.after);
-        if (rolloutChange?.after) {
-          try {
-            const parsed = JSON.parse(rolloutChange.after) as {
-              name?: string;
-              versionCodes?: string[];
-            };
-            const parts = [
-              parsed.name?.trim(),
-              parsed.versionCodes?.[0] ? `(${parsed.versionCodes[0]})` : undefined,
-            ].filter(Boolean);
-            if (parts.length > 0) versionTag = parts.join(" ");
-          } catch {
-            // ignore non-JSON rollout value
+        const rawStoreState = res.changesNotSentForReview
+          ? "CHANGES_NOT_SENT_FOR_REVIEW"
+          : "COMMITTED";
+
+        const playSubmissions: Array<{
+          targetKey: string;
+          subjectType: "track_rollout" | "listing_update";
+          label: string;
+          status: "submitted";
+          rawStoreState: string;
+        }> = [];
+
+        if (res.updatedTracks && res.updatedTracks.length > 0) {
+          // Reuse canonical `play:track:<track>:<versionCodes>` target keys matching
+          // `extractPlayReconcileSubmissions` so the post-push `runPlaySync` updates the same row
+          // instead of creating a duplicate active submission that drops inbound Play review emails.
+          for (const ut of res.updatedTracks) {
+            playSubmissions.push({
+              targetKey: formatPlayTrackTargetKey(ut.track, ut.versionCodes),
+              subjectType: "track_rollout",
+              label: formatPlayTrackLabel(ut.track, ut.name, ut.versionCodes),
+              status: "submitted",
+              rawStoreState,
+            });
           }
-        }
-        if (
-          !versionTag &&
-          storeRow &&
-          (storeRow.state.kind === "connected" || storeRow.state.kind === "error") &&
-          storeRow.state.snapshotJson
-        ) {
-          try {
-            const snap = JSON.parse(storeRow.state.snapshotJson) as PlayFullSnapshot;
-            const targetTrack =
-              snap.tracks.find((t) => t.track === (rolloutChange?.track ?? "production")) ??
-              snap.tracks[0];
-            const rel = targetTrack?.releases[0];
-            const parts = [
-              rel?.name?.trim(),
-              rel?.versionCodes?.[0] ? `(${rel.versionCodes[0]})` : undefined,
-            ].filter(Boolean);
-            if (parts.length > 0) versionTag = parts.join(" ");
-          } catch {
-            // ignore malformed snapshot
+        } else {
+          // Listing/details/media-only update: borrow the live production version tag only when no
+          // active (`inProgress`/`halted`) track release shares that version (avoiding email ambiguity).
+          let versionTag: string | undefined;
+          if (
+            storeRow &&
+            (storeRow.state.kind === "connected" || storeRow.state.kind === "error") &&
+            storeRow.state.snapshotJson
+          ) {
+            try {
+              const snap = JSON.parse(storeRow.state.snapshotJson) as PlayFullSnapshot;
+              const targetTrack =
+                snap.tracks.find((t) => t.track === "production") ?? snap.tracks[0];
+              const rel = targetTrack?.releases[0];
+              if (rel && rel.status === "completed") {
+                const candidateName = rel.name?.trim();
+                const candidateCodes = new Set(rel.versionCodes ?? []);
+                const hasActiveTrackConflict = snap.tracks.some((t) => {
+                  const r = t.releases[0];
+                  if (!r || (r.status !== "inProgress" && r.status !== "halted")) return false;
+                  if (candidateName && r.name?.trim() === candidateName) return true;
+                  return (r.versionCodes ?? []).some((vc) => candidateCodes.has(vc));
+                });
+                if (!hasActiveTrackConflict) {
+                  const parts = [
+                    candidateName,
+                    rel.versionCodes?.[0] ? `(${rel.versionCodes[0]})` : undefined,
+                  ].filter(Boolean);
+                  if (parts.length > 0) versionTag = parts.join(" ");
+                }
+              }
+            } catch {
+              // ignore malformed snapshot
+            }
           }
+
+          playSubmissions.push({
+            targetKey: `play:draft:${draft._id}`,
+            subjectType: "listing_update",
+            label: versionTag
+              ? `Google Play listing update ${versionTag}`
+              : "Google Play listing update",
+            status: "submitted",
+            rawStoreState,
+          });
         }
 
-        const playSubmission = {
-          targetKey: `play:draft:${draft._id}`,
-          subjectType: hasTrack ? ("track_rollout" as const) : ("listing_update" as const),
-          label: versionTag
-            ? `${hasTrack ? "Google Play release" : "Google Play listing update"} ${versionTag}`
-            : hasTrack
-              ? "Google Play release update"
-              : "Google Play listing update",
-          status: "submitted" as const,
-          rawStoreState: res.changesNotSentForReview ? "CHANGES_NOT_SENT_FOR_REVIEW" : "COMMITTED",
-        };
+        const [primaryPlaySub, ...extraPlaySubs] = playSubmissions;
 
         if (res.failedItems.length > 0) {
           const remainingIndices = res.failedItems
@@ -1404,7 +1498,8 @@ export const pushDraft = internalAction({
             summary: `Partially committed ${res.appliedIds.length} Google Play change(s); ${res.failedItems.length} failed.`,
             error: `Partially committed ${res.appliedIds.length} change(s), but ${res.failedItems.length} failed: ${res.failedItems.map((f) => f.error).join("; ")}`,
             remainingChangeIndices: remainingIndices,
-            submission: playSubmission,
+            ...(primaryPlaySub ? { submission: primaryPlaySub } : {}),
+            ...(extraPlaySubs.length > 0 ? { extraSubmissions: extraPlaySubs } : {}),
             source: "play_api",
           });
         } else {
@@ -1415,11 +1510,17 @@ export const pushDraft = internalAction({
             summary:
               res.commitMessage ??
               `Committed ${res.appliedIds.length} Google Play change(s) to ${packageName}.`,
-            submission: playSubmission,
+            ...(primaryPlaySub ? { submission: primaryPlaySub } : {}),
+            ...(extraPlaySubs.length > 0 ? { extraSubmissions: extraPlaySubs } : {}),
             source: "play_api",
           });
         }
 
+        const pushedTrackKeys = new Set(
+          playSubmissions
+            .filter((s) => s.subjectType === "track_rollout")
+            .map((s) => s.targetKey),
+        );
         await runPlaySync(ctx, {
           app,
           account,
@@ -1428,6 +1529,7 @@ export const pushDraft = internalAction({
           identifier: packageName,
           source: "play_api",
           skipLock: true,
+          ...(pushedTrackKeys.size > 0 ? { skipLiveTargetKeys: pushedTrackKeys } : {}),
         });
       });
     } catch (err) {

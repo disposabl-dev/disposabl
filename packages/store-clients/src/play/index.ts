@@ -823,6 +823,14 @@ export interface PlayChangePlanItem {
   mediaMimeType?: string;
 }
 
+export interface PlayUpdatedTrackSummary {
+  track: string;
+  versionCodes: string[];
+  name?: string;
+  status?: string;
+  userFraction?: number;
+}
+
 export interface PlayApplyResult {
   appliedIds: string[];
   failedItems: Array<{ changeItemId: string; error: string }>;
@@ -830,6 +838,7 @@ export interface PlayApplyResult {
   committed: boolean;
   changesNotSentForReview: boolean;
   commitMessage?: string;
+  updatedTracks?: PlayUpdatedTrackSummary[];
 }
 
 export interface PlayTrackRolloutPayload {
@@ -920,6 +929,7 @@ export async function applyPlayChanges(
   let commitMessage: string | undefined;
   const appliedIds: string[] = [];
   const failedItems: Array<{ changeItemId: string; error: string }> = [];
+  const updatedTracks: PlayUpdatedTrackSummary[] = [];
 
   try {
     // Load existing details & listings so partial edits preserve untouched fields
@@ -1090,6 +1100,18 @@ export async function applyPlayChanges(
             `Google Play edits.tracks.update (${packageName}/${trackName})`,
           );
           appliedIds.push(...mergedItemIds);
+          const primaryRel = releases[0];
+          if (primaryRel) {
+            updatedTracks.push({
+              track: trackName,
+              versionCodes: (primaryRel.versionCodes ?? []).map(String),
+              ...(primaryRel.name ? { name: primaryRel.name } : {}),
+              ...(primaryRel.status ? { status: primaryRel.status } : {}),
+              ...(typeof primaryRel.userFraction === "number"
+                ? { userFraction: primaryRel.userFraction }
+                : {}),
+            });
+          }
         } catch (err) {
           const parsed = toPlayApiError(err);
           for (const id of mergedItemIds) {
@@ -1250,6 +1272,7 @@ export async function applyPlayChanges(
       committed,
       changesNotSentForReview,
       commitMessage,
+      ...(updatedTracks.length > 0 ? { updatedTracks } : {}),
     };
   } finally {
     if (!committed) {

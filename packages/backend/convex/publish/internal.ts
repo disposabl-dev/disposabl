@@ -678,7 +678,6 @@ export const upsertStoreStateInternal = internalMutation({
     eventTitle: v.optional(v.string()),
     eventBody: v.optional(v.string()),
     expectedExternalId: v.optional(v.union(v.string(), v.null())),
-    isRelink: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
@@ -695,9 +694,10 @@ export const upsertStoreStateInternal = internalMutation({
         ? existingStore.state.externalId
         : undefined;
 
-    // Fence stale sync writebacks (including initial syncs started while unlinked, where expectedExternalId is `null`):
-    // if the observed link identity changed before this sync finished, ignore the stale writeback.
-    if (!args.isRelink && args.expectedExternalId !== undefined) {
+    // Fence stale connect/sync writebacks (including initial connects/syncs started while unlinked,
+    // where expectedExternalId is `null`): if the observed link identity changed before this operation
+    // finished, ignore the stale writeback unconditionally.
+    if (args.expectedExternalId !== undefined) {
       const currentObserved = currentVerifiedExternalId ?? null;
       if (currentObserved !== args.expectedExternalId) {
         return null;

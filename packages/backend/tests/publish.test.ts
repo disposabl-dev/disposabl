@@ -1019,7 +1019,7 @@ describe("native publishing backend", () => {
       externalId: "com.example.appB",
       snapshotJson: "{}",
       playStoreConn: { packageName: "com.example.appB", emailToken: "tok_a_123456" },
-      isRelink: true,
+      expectedExternalId: "com.example.appA",
       source: "play_api",
     });
     // Stale sync for appA must NOT overwrite appB!
@@ -1227,7 +1227,7 @@ describe("native publishing backend", () => {
       }),
     ).rejects.toThrow("Invalid apple platform");
 
-    // 3. Initial unlinked sync (expectedExternalId: null) cannot overwrite a newer connected app B
+    // 3. Initial unlinked sync/connect (expectedExternalId: null) cannot overwrite a newer connected app B
     await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
       appId,
       store: "play",
@@ -1236,7 +1236,7 @@ describe("native publishing backend", () => {
       externalId: "com.example.appB",
       snapshotJson: "{\"pkg\":\"B\"}",
       playStoreConn: { packageName: "com.example.appB", emailToken: "tok_b_123456" },
-      isRelink: true,
+      expectedExternalId: null,
       source: "play_api",
     });
     await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
@@ -1250,8 +1250,26 @@ describe("native publishing backend", () => {
       expectedExternalId: null,
       source: "play_api",
     });
+    // Delayed unlinked/error connect writeback (e.g. typo bundle/package) must NOT wipe appB or its connection credentials
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "com.example.typo",
+      status: "unlinked",
+      playStoreConn: { packageName: "com.example.typo", emailToken: "tok_typo_123456" },
+      expectedExternalId: null,
+      source: "api",
+    });
     const afterDelayedInit = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(afterDelayedInit.stores.play?.state.kind).toBe("connected");
     expect(afterDelayedInit.appLinks.play?.packageName).toBe("com.example.appB");
+    const playConnRow = await t.run((ctx) =>
+      ctx.db
+        .query("appConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", appId))
+        .unique(),
+    );
+    expect(playConnRow?.playStore?.emailToken).toBe("tok_b_123456");
 
     // 4. Mismatched package mail must NOT flip managedPublishingDetected; exact version tokens don't match 1.2 -> 1.20
     await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
@@ -1359,14 +1377,15 @@ describe("native publishing backend", () => {
       externalId: "com.example.appC",
       snapshotJson: "{}",
       playStoreConn: { packageName: "com.example.appC", emailToken: "tok_b_123456" },
-      isRelink: true,
+      expectedExternalId: "com.example.appB",
       source: "play_api",
     });
     await expect(
       t.mutation(internal.publish.internal.submit, { userId, appId, store: "play" }),
     ).rejects.toThrow("Dry-run validation must pass");
 
-    // 7. Apple "Ready for Distribution" email does NOT prematurely end an active phased rollout
+    // 7. Apple "Ready for Distribution" email does NOT prematurely end an active phased rollout,
+    //    and a live auto-approved listing push uses a draft-scoped key so `apple:version:*` stays `rolling_out`.
     await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
       appId,
       store: "apple",
@@ -1385,10 +1404,159 @@ describe("native publishing backend", () => {
       title: "Apple confirmed app is live",
       source: "resend_email",
     });
+    // Live auto-approved listing push writes `status: "live"` to `apple:draft:<id>:IOS`, NOT `apple:version:ver-roll`
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "apple",
+      targetKey: "apple:draft:draft-promo:IOS",
+      subjectType: "listing_update",
+      label: "iOS App Store live listing update",
+      status: "live",
+      rawStoreState: "READY_FOR_DISTRIBUTION",
+      title: "Applied 1 live App Store change(s).",
+      source: "apple_api",
+    });
     const afterAppleMail = await t.query(internal.publish.internal.get, { userId, appId });
     expect(
       afterAppleMail.submissions.find((s) => s.targetKey === "apple:version:ver-roll")?.state.kind,
     ).toBe("rolling_out");
+    expect(
+      afterAppleMail.submissions.find((s) => s.targetKey === "apple:draft:draft-promo:IOS")?.state
+        .kind,
+    ).toBe("live");
+  });
+
+  test("canonical track/version submission keys avoid duplicate active rows so versioned Play & Apple emails match cleanly", async () => {
+    const t = createTestEnv();
+    const { userId, appId } = await seedApp(t);
+
+    // 1. Play track push + immediate sync reconcile share `play:track:production:43` (1 active row, not 2)
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      targetKey: "play:track:production:43",
+      subjectType: "track_rollout",
+      label: "Google Play production (1.3.0 (43))",
+      status: "submitted",
+      title: "Committed 1 Google Play change(s)",
+      source: "play_api",
+    });
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "play",
+      identifier: "dev.disposabl.orbit",
+      status: "connected",
+      externalId: "dev.disposabl.orbit",
+      snapshotJson: "{}",
+      playStoreConn: { packageName: "dev.disposabl.orbit", emailToken: "tok_play_canon_1" },
+      reconcileSubmissions: [
+        {
+          targetKey: "play:track:production:43",
+          subjectType: "track_rollout",
+          label: "Google Play production (1.3.0 (43))",
+          status: "rolling_out",
+          rawStoreState: "inProgress",
+          rolloutPercent: 25,
+        },
+      ],
+      expectedExternalId: null,
+      source: "play_api",
+    });
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      status: "live",
+      versionHint: "1.3.0",
+      title: "Google Play 1.3.0 is live",
+      externalEventId: "resend:play-130-live",
+      source: "resend_email",
+    });
+
+    // 2. Apple version push + immediate sync reconcile share `apple:version:ver-130` (1 active row, not 2)
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "apple",
+      targetKey: "apple:version:ver-130",
+      subjectType: "app_version",
+      label: "iOS 1.3.0",
+      status: "submitted",
+      title: "Submitted for App Review",
+      source: "apple_api",
+    });
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "apple",
+      identifier: "dev.disposabl.orbit",
+      status: "connected",
+      externalId: "673999",
+      snapshotJson: "{}",
+      appleStoreConn: {
+        bundleId: "dev.disposabl.orbit",
+        externalId: "673999",
+        webhookId: "wh_real_1",
+        webhookToken: "whtok_real_1",
+        webhookSecret: "sealed_secret_1",
+        emailToken: "tok_apple_canon_1",
+      },
+      reconcileSubmissions: [
+        {
+          targetKey: "apple:version:ver-130",
+          subjectType: "app_version",
+          label: "iOS 1.3.0",
+          status: "submitted",
+          rawStoreState: "WAITING_FOR_REVIEW",
+        },
+      ],
+      expectedExternalId: null,
+      source: "apple_api",
+    });
+    // Delayed unlinked Apple connect with typo must NOT wipe `appleStore` webhook credentials or connected state
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId,
+      store: "apple",
+      identifier: "dev.disposabl.typo",
+      status: "unlinked",
+      appleStoreConn: {
+        bundleId: "dev.disposabl.typo",
+        emailToken: "tok_apple_typo_1",
+      },
+      expectedExternalId: null,
+      source: "api",
+    });
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "apple",
+      status: "reviewing",
+      versionHint: "1.3.0",
+      title: "iOS 1.3.0 is now In Review",
+      externalEventId: "resend:apple-130-reviewing",
+      source: "resend_email",
+    });
+
+    const overview = await t.query(internal.publish.internal.get, { userId, appId });
+    const playSubs = overview.submissions.filter((s) => s.store === "play");
+    expect(playSubs).toHaveLength(1);
+    expect(playSubs[0]?.targetKey).toBe("play:track:production:43");
+    expect(playSubs[0]?.state.kind).toBe("live");
+
+    const appleSubs = overview.submissions.filter((s) => s.store === "apple");
+    expect(appleSubs).toHaveLength(1);
+    expect(appleSubs[0]?.targetKey).toBe("apple:version:ver-130");
+    expect(appleSubs[0]?.state.kind).toBe("reviewing");
+
+    // Verify Apple connected link + webhook credentials survived delayed typo connect
+    expect(overview.stores.apple?.state.kind).toBe("connected");
+    expect(overview.appLinks.apple?.bundleId).toBe("dev.disposabl.orbit");
+    expect(overview.appLinks.apple?.externalId).toBe("673999");
+    expect(overview.appLinks.apple?.webhookActive).toBe(true);
+    const appleConnRow = await t.run((ctx) =>
+      ctx.db
+        .query("appConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", appId))
+        .unique(),
+    );
+    expect(appleConnRow?.appleStore?.webhookToken).toBe("whtok_real_1");
+    expect(appleConnRow?.appleStore?.webhookSecret).toBe("sealed_secret_1");
   });
 });
 

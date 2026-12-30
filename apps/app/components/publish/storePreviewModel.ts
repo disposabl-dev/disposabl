@@ -252,7 +252,9 @@ export function buildStorePreviewModel(
   const playProdVersionCodes = new Set(
     (playSnap?.tracks ?? [])
       .filter((t) => t.track === 'production')
-      .flatMap((t) => t.releases.flatMap((r) => r.versionCodes ?? [])),
+      .flatMap((t) =>
+        t.releases.filter((r) => r.status !== 'draft').flatMap((r) => r.versionCodes ?? []),
+      ),
   )
   const playServingProduction = Boolean(
     playSnap?.servingReleases?.some((r) => {

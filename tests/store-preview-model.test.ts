@@ -625,5 +625,38 @@ describe("storePreviewModel", () => {
       },
     });
     expect(buildStorePreviewModel(unnamedInternalServing, "play").isLive).toBe(false);
+
+    // Promoting an internal-only serving build (code 2) to an unsubmitted production *draft* release must NOT mark the app live
+    const prodDraftInternalServing = baseOverview({
+      stores: {
+        apple: null,
+        play: {
+          _id: "ps_4" as never,
+          store: "play",
+          state: {
+            kind: "connected",
+            identifier: "dev.disposabl.orbit",
+            externalId: "dev.disposabl.orbit",
+            snapshotJson: JSON.stringify({
+              fetchedAt: Date.now(),
+              packageName: "dev.disposabl.orbit",
+              details: { defaultLanguage: "en-US" },
+              listings: [],
+              media: [],
+              tracks: [
+                { track: "internal", releases: [{ status: "completed", versionCodes: ["2"], releaseNotes: [] }] },
+                { track: "production", releases: [{ status: "draft", versionCodes: ["2"], releaseNotes: [] }] },
+              ],
+              bundles: [],
+              monetizationSummary: { subscriptionCount: 0, inAppProductCount: 0 },
+              servingReleases: [{ versionCodes: ["2"] }],
+            }),
+            syncedAt: Date.now(),
+          },
+          updatedAt: Date.now(),
+        },
+      },
+    });
+    expect(buildStorePreviewModel(prodDraftInternalServing, "play").isLive).toBe(false);
   });
 });
