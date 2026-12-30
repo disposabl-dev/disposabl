@@ -431,14 +431,16 @@ process.exit(0);
 await runCanvasCommand({ bin: "disposabl", tail: ["open"], showHelp: false, cwd: ${JSON.stringify(tmp)}, callCanvasApi: async () => ({}) });
 `,
     )
+    let parent: ReturnType<typeof spawn> | undefined
+    let exited: Promise<number> | undefined
     try {
-      const parent = spawn('node', [runner], {
+      parent = spawn('node', [runner], {
         cwd: tmp,
         detached: true,
         stdio: ['ignore', 'ignore', 'pipe'],
       })
-      const exited = new Promise<number>((res) => {
-        parent.once('exit', (code, sig) => res(sig ? 1 : (code ?? 0)))
+      exited = new Promise<number>((res) => {
+        parent!.once('exit', (code, sig) => res(sig ? 1 : (code ?? 0)))
       })
       const deadline = Date.now() + 5000
       while (Date.now() < deadline && !readdirSync(tmp).includes('ready.txt')) {
@@ -454,6 +456,16 @@ await runCanvasCommand({ bin: "disposabl", tail: ["open"], showHelp: false, cwd:
       expect(exitCode).toBe(0)
       expect(readFileSync(marker, 'utf8')).toBe('cleaned')
     } finally {
+      if (parent?.pid && parent.exitCode === null && parent.signalCode === null) {
+        try {
+          process.kill(-parent.pid, 'SIGKILL')
+        } catch {
+          /* already exited */
+        }
+        if (exited) {
+          await Promise.race([exited, new Promise((r) => setTimeout(r, 1000))])
+        }
+      }
       rmSync(tmp, { recursive: true, force: true })
     }
   })
