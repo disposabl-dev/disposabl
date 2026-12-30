@@ -6,6 +6,7 @@ import { extractGlobalFlags, loadManifest, maybeSelfUpdate, runCli } from "@disp
 import { runAuthSetupCommand } from "./auth-setup.mjs";
 import { runCanvasCommand } from "./canvas.mjs";
 import { runNotificationsCommand } from "./notifications.mjs";
+import { runPublishCommand } from "./publish.mjs";
 
 const entryPath = fileURLToPath(import.meta.url);
 const selfDir = dirname(entryPath);
@@ -57,6 +58,11 @@ try {
         usage: "notifications [cmd]",
         summary: "Check status, connect providers, and enable app push notifications",
         run: runNotificationsCommand,
+      },
+      publish: {
+        usage: "publish [status|preview|connect|sync|stage|upload-media|dry-run|submit|discard|action|comment|check]",
+        summary: "Stage, preview, dry-run, submit, and monitor App Store & Google Play releases",
+        run: runPublishCommand,
       },
     },
   });

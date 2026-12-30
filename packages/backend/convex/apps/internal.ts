@@ -45,6 +45,9 @@ import {
   domainMachine,
   notificationProviderMachine,
   previewMachine,
+  publishDraftMachine,
+  publishStoreMachine,
+  publishSubmissionMachine,
 } from "../machines";
 import { bumpNotificationConfigSeq } from "../notifications/internal";
 import { closedPreviewBranches } from "../previews/internal";
@@ -501,25 +504,65 @@ export async function purgeAppRecordsBatch(ctx: PurgeCtx, userId: Id<"users">, a
   if (closures.length === 50 || secrets.length === 50 || members.length === 50)
     return { done: false, ...counts };
 
-  const [appConn, notifProviders, domains] = await Promise.all([
-    readAppConn(ctx, appId),
-    ctx.db
-      .query("notificationProviders")
-      .withIndex("by_app_and_provider", (q) => q.eq("appId", appId))
-      .take(25),
-    ctx.db
-      .query("domains")
-      .withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId))
-      .take(25),
-  ]);
+  const [appConn, notifProviders, domains, pubStores, pubDrafts, pubSubs, pubEvents] =
+    await Promise.all([
+      readAppConn(ctx, appId),
+      ctx.db
+        .query("notificationProviders")
+        .withIndex("by_app_and_provider", (q) => q.eq("appId", appId))
+        .take(25),
+      ctx.db
+        .query("domains")
+        .withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId))
+        .take(25),
+      ctx.db
+        .query("publishStores")
+        .withIndex("by_app_store", (q) => q.eq("appId", appId))
+        .take(25),
+      ctx.db
+        .query("publishDrafts")
+        .withIndex("by_app_store", (q) => q.eq("appId", appId))
+        .take(25),
+      ctx.db
+        .query("publishSubmissions")
+        .withIndex("by_app_store_target", (q) => q.eq("appId", appId))
+        .take(25),
+      ctx.db
+        .query("publishEvents")
+        .withIndex("by_app_time", (q) => q.eq("appId", appId))
+        .take(50),
+    ]);
   await Promise.all([
     ...(appConn ? [ctx.db.delete("appConnections", appConn._id)] : []),
+    ...pubEvents.map((e) => ctx.db.delete("publishEvents", e._id)),
     ctx.runMutation(internal.notifications.relay.purgeAppReceipts, { appId }),
   ]);
   for (const np of notifProviders)
     await notificationProviderMachine.purge(ctx, np._id, { force: true });
   for (const dom of domains) await domainMachine.purge(ctx, dom._id, { force: true });
-  if (notifProviders.length === 25 || domains.length === 25) return { done: false, ...counts };
+  for (const ps of pubStores) await publishStoreMachine.purge(ctx, ps._id, { force: true });
+  const draftMediaToDelete = new Set<Id<"_storage">>();
+  for (const pd of pubDrafts) {
+    for (const ch of pd.changes) {
+      if (ch.mediaStorageId) draftMediaToDelete.add(ch.mediaStorageId);
+    }
+    await publishDraftMachine.purge(ctx, pd._id, { force: true });
+  }
+  for (const sid of draftMediaToDelete) {
+    if (await ctx.db.system.get("_storage", sid)) {
+      await ctx.storage.delete(sid);
+    }
+  }
+  for (const psub of pubSubs) await publishSubmissionMachine.purge(ctx, psub._id, { force: true });
+  if (
+    notifProviders.length === 25 ||
+    domains.length === 25 ||
+    pubStores.length === 25 ||
+    pubDrafts.length === 25 ||
+    pubSubs.length === 25 ||
+    pubEvents.length === 50
+  )
+    return { done: false, ...counts };
 
   if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId)))
     await ctx.storage.delete(app.iconStorageId);

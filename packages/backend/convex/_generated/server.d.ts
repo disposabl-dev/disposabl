@@ -81,6 +81,8 @@ type Env = {
   readonly R2_ENDPOINT: string | undefined;
   readonly R2_SECRET_ACCESS_KEY: string | undefined;
   readonly RESEND_API_KEY: string | undefined;
+  readonly RESEND_INBOUND_DOMAIN: string | undefined;
+  readonly RESEND_WEBHOOK_SECRET: string | undefined;
   readonly STORE_WEBHOOK_SECRET: string | undefined;
 };
 

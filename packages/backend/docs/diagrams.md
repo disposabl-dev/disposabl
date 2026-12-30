@@ -13,6 +13,9 @@ flowchart LR
   deployment["deployment<br/>deployments.state"]
   domain["domain<br/>domains.state"]
   notificationProvider["notificationProvider<br/>notificationProviders.state"]
+  publishStore["publishStore<br/>publishStores.state"]
+  publishDraft["publishDraft<br/>publishDrafts.state"]
+  publishSubmission["publishSubmission<br/>publishSubmissions.state"]
 ```
 
 ## desktopRequest
@@ -728,3 +731,257 @@ From `ready`:
 - `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
 - `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, canAutoRetry] → `retry_wait`. Schedules an automatic retry if post-race GitHub secret reconciliation fails transiently.
 - `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp] → `needs_attention`. Pauses with attention needed if post-race GitHub secret reconciliation fails permanently.
+
+## publishStore
+
+Tracks whether an app is linked to Apple App Store or Google Play and holds its latest cached store snapshot.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "unlinked" as unlinked
+  unlinked : identifier
+  note right of unlinked
+App is not yet created or linked on this
+store; listing metadata and screenshots
+can still be staged locally.
+  end note
+  state "connected" as connected
+  connected : identifier, externalId, snapshotJson, syncedAt
+  note right of connected
+Linked to a live Apple App Store or
+Google Play app with a synced snapshot.
+  end note
+  state "error" as error
+  error : identifier, externalId?, snapshotJson?, syncedAt?, errorMessage, failedAt
+  note right of error
+Last store sync or link attempt failed;
+preserves any previous live snapshot
+until retried.
+  end note
+  [*] --> unlinked : INIT_UNLINKED(identifier) (server) / enterUnlinked
+  [*] --> connected : CONNECT(identifier, externalId, snapshotJson, syncedAt) (server) / enterConnected
+  unlinked --> unlinked : INIT_UNLINKED(identifier) (server) / enterUnlinked
+  unlinked --> connected : CONNECT(identifier, externalId, snapshotJson, syncedAt) (server) / enterConnected
+  unlinked --> error : SYNC_ERROR(errorMessage) (server) / enterErrorFromUnlinked
+  connected --> connected : CONNECT(identifier, externalId, snapshotJson, syncedAt) (server) / enterConnected
+  connected --> connected : SYNC_OK(externalId, snapshotJson, syncedAt) (server) / refreshConnected
+  connected --> error : SYNC_ERROR(errorMessage) (server) / enterErrorFromConnected
+  connected --> unlinked : UNLINK (server) / unlinkFromConnected
+  error --> connected : CONNECT(identifier, externalId, snapshotJson, syncedAt) (server) / enterConnected
+  error --> connected : SYNC_OK(externalId, snapshotJson, syncedAt) (server) / recoverConnected
+  error --> error : SYNC_ERROR(errorMessage) (server) / updateError
+  error --> unlinked : UNLINK (server) / unlinkFromError
+```
+
+How a row is born:
+
+- `INIT_UNLINKED(identifier) (server)` → `unlinked`. Initialize an unlinked store record so local metadata can be staged before first submission.
+- `CONNECT(identifier, externalId, snapshotJson, syncedAt) (server)` → `connected`. Connect directly to an existing App Store or Google Play listing with an initial live snapshot.
+
+From `unlinked`:
+
+- `INIT_UNLINKED(identifier) (server)` stays put. Update the target bundle ID or package name while unlinked.
+- `CONNECT(identifier, externalId, snapshotJson, syncedAt) (server)` → `connected`. Link to the live store app and save its first snapshot.
+- `SYNC_ERROR(errorMessage) (server)` → `error`. Record a connection or permission error while trying to link.
+
+From `connected`:
+
+- `CONNECT(identifier, externalId, snapshotJson, syncedAt) (server)` stays put. Update store linkage and refresh the cached live snapshot.
+- `SYNC_OK(externalId, snapshotJson, syncedAt) (server)` stays put. Replace the cached snapshot after a successful store sync.
+- `SYNC_ERROR(errorMessage) (server)` → `error`. Record a sync error while keeping the last known live snapshot.
+- `UNLINK (server)` → `unlinked`. Disconnect from the remote store listing while keeping the app identifier.
+
+From `error`:
+
+- `CONNECT(identifier, externalId, snapshotJson, syncedAt) (server)` → `connected`. Reconnect and replace the snapshot after fixing credentials or permissions.
+- `SYNC_OK(externalId, snapshotJson, syncedAt) (server)` → `connected`. Recover to connected once a sync succeeds.
+- `SYNC_ERROR(errorMessage) (server)` stays put. Record an updated sync error message.
+- `UNLINK (server)` → `unlinked`. Reset back to unlinked.
+
+## publishDraft
+
+Lifecycle of staged store listing, media, and release edits before and during API submission.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "draft" as draft
+  draft : revision, dryRun?
+  note right of draft
+Collecting staged edits locally; edits
+invalidate prior dry-run results until
+re-validated.
+  end note
+  state "pushing" as pushing
+  pushing : revision, attemptId, targetExternalId?, startedAt, deadlineAt, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?
+  note right of pushing
+Actively applying staged changes via the
+store API; times out cleanly if stalled.
+  end note
+  state "pushed" as pushed
+  pushed : revision, pushedAt, submissionId?, summary
+  note right of pushed
+Changes were accepted by the store API
+and handed off to submission tracking.
+  end note
+  state "failed" as failed
+  failed : revision, targetExternalId?, failedAt, error
+  note right of failed
+Store API push failed; can be retried
+directly or reopened into draft.
+  end note
+  [*] --> draft : OPEN (server) / openDraft
+  draft --> draft : EDIT (server) / bumpRevision
+  draft --> draft : RECORD_DRY_RUN(dryRun) (server) / saveDryRun
+  draft --> pushing : SUBMIT(targetExternalId, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server) [hasChanges, dryRunCurrent] / startPush, starts job enqueuePush
+  pushing --> pushed : SUCCEEDED(submissionId?, summary) (server) / markPushed
+  pushing --> failed : FAILED(error) (server) / markFailed
+  pushing --> failed : TIMEOUT at deadlineAt / markTimedOut
+  failed --> pushing : RETRY(targetExternalId, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server) [hasChanges] / startPush, starts job enqueuePush
+  failed --> draft : REOPEN (server) / reopenDraft
+  pushed --> [*]
+```
+
+How a row is born:
+
+- `OPEN (server)` → `draft`. Open a new staged publishing draft for an app and store.
+
+From `draft`:
+
+- `EDIT (server)` stays put. Increment draft revision and clear stale dry-run state after staging an edit.
+- `RECORD_DRY_RUN(dryRun) (server)` stays put. Attach dry-run validation results for the current revision.
+- `SUBMIT(targetExternalId, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server)` [hasChanges, dryRunCurrent] → `pushing`. Begin pushing validated edits to App Store Connect or Google Play.
+
+From `pushing`:
+
+- The clock sends `TIMEOUT` at deadlineAt. Marks a stalled push failed if the store API action never completes.
+- `SUCCEEDED(submissionId?, summary) (server)` → `pushed`. Store API accepted the changes.
+- `FAILED(error) (server)` → `failed`. Store API rejected or failed the push.
+- `TIMEOUT at deadlineAt` → `failed`. Push timed out before receiving a store API response.
+
+From `failed`:
+
+- `RETRY(targetExternalId, submitForReview, createNewVersionString?, attachBuildId?, changesNotSentForReview?) (server)` [hasChanges] → `pushing`. Retry pushing a failed draft.
+- `REOPEN (server)` → `draft`. Reopen a failed draft so edits can be adjusted and re-validated.
+
+## publishSubmission
+
+Tracks any Apple App Store or Google Play submission through review, approval, rollout, and live states.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "submitted" as submitted
+  submitted : submittedAt, pollAt, pollCount, rawStoreState
+  note right of submitted
+Submitted to the store and waiting for
+review or propagation.
+  end note
+  state "reviewing" as reviewing
+  reviewing : startedAt, pollAt, pollCount, rawStoreState
+  note right of reviewing
+Actively under Apple App Review or
+Google Play policy review.
+  end note
+  state "approved" as approved
+  approved : approvedAt, pollAt, pollCount, rawStoreState
+  note right of approved
+Approved by store review and waiting for
+developer or scheduled release.
+  end note
+  state "rolling_out" as rolling_out
+  rolling_out : startedAt, pollAt, pollCount, rolloutPercent?, rawStoreState
+  note right of rolling_out
+Gradually rolling out to users via Apple
+Phased Release or Google Play staged
+rollout.
+  end note
+  state "live" as live
+  live : liveAt, rawStoreState
+  note right of live
+Confirmed live on the public App Store
+or Google Play storefront.
+  end note
+  state "rejected" as rejected
+  rejected : rejectedAt, reason, rawStoreState
+  note right of rejected
+Rejected by store review; can be
+resubmitted once issues are fixed.
+  end note
+  [*] --> submitted : START(rawStoreState?) (server) / enterSubmitted
+  [*] --> reviewing : ENTER_REVIEWING(rawStoreState?) (server) / enterReviewing
+  [*] --> approved : MARK_APPROVED(rawStoreState?) (server) / enterApproved
+  [*] --> rolling_out : START_ROLLOUT(rolloutPercent?, rawStoreState?) (server) / enterRollingOut
+  [*] --> live : MARK_LIVE(rawStoreState?) (server) / enterLive
+  [*] --> rejected : MARK_REJECTED(reason, rawStoreState?) (server) / enterRejected
+  submitted --> submitted : POLL_DUE at pollAt / bumpSubmittedPoll, starts job enqueuePoll
+  submitted --> reviewing : ENTER_REVIEWING(rawStoreState?) (server) / enterReviewing
+  submitted --> approved : MARK_APPROVED(rawStoreState?) (server) / enterApproved
+  submitted --> rolling_out : START_ROLLOUT(rolloutPercent?, rawStoreState?) (server) / enterRollingOut
+  submitted --> live : MARK_LIVE(rawStoreState?) (server) / enterLive
+  submitted --> rejected : MARK_REJECTED(reason, rawStoreState?) (server) / enterRejected
+  reviewing --> reviewing : POLL_DUE at pollAt / bumpReviewingPoll, starts job enqueuePoll
+  reviewing --> approved : MARK_APPROVED(rawStoreState?) (server) / enterApproved
+  reviewing --> rolling_out : START_ROLLOUT(rolloutPercent?, rawStoreState?) (server) / enterRollingOut
+  reviewing --> live : MARK_LIVE(rawStoreState?) (server) / enterLive
+  reviewing --> rejected : MARK_REJECTED(reason, rawStoreState?) (server) / enterRejected
+  reviewing --> submitted : RESUBMIT(rawStoreState?) (server) / enterSubmitted
+  approved --> approved : POLL_DUE at pollAt / bumpApprovedPoll, starts job enqueuePoll
+  approved --> rolling_out : START_ROLLOUT(rolloutPercent?, rawStoreState?) (server) / enterRollingOut
+  approved --> live : MARK_LIVE(rawStoreState?) (server) / enterLive
+  approved --> submitted : RESUBMIT(rawStoreState?) (server) / enterSubmitted
+  rolling_out --> rolling_out : POLL_DUE at pollAt / bumpRollingOutPoll, starts job enqueuePoll
+  rolling_out --> rolling_out : START_ROLLOUT(rolloutPercent?, rawStoreState?) (server) / updateRollout
+  rolling_out --> live : MARK_LIVE(rawStoreState?) (server) / enterLive
+  rejected --> submitted : RESUBMIT(rawStoreState?) (server) / enterSubmitted
+  live --> [*]
+```
+
+How a row is born:
+
+- `START(rawStoreState?) (server)` → `submitted`. Start tracking a newly submitted change or release.
+- `ENTER_REVIEWING(rawStoreState?) (server)` → `reviewing`. Start tracking a submission discovered already in review.
+- `MARK_APPROVED(rawStoreState?) (server)` → `approved`. Start tracking a submission discovered already approved.
+- `START_ROLLOUT(rolloutPercent?, rawStoreState?) (server)` → `rolling_out`. Start tracking a release discovered already rolling out.
+- `MARK_LIVE(rawStoreState?) (server)` → `live`. Record a submission discovered already live.
+- `MARK_REJECTED(reason, rawStoreState?) (server)` → `rejected`. Record a submission discovered rejected.
+
+From `submitted`:
+
+- The clock sends `POLL_DUE` at pollAt. Run a contextual backoff status poll against the store API.
+- `POLL_DUE at pollAt` stays put. Advance backoff deadline and schedule a store status check.
+- `ENTER_REVIEWING(rawStoreState?) (server)` → `reviewing`. Store reviewers began reviewing this submission.
+- `MARK_APPROVED(rawStoreState?) (server)` → `approved`. Store approved this submission.
+- `START_ROLLOUT(rolloutPercent?, rawStoreState?) (server)` → `rolling_out`. Submission entered phased or staged rollout.
+- `MARK_LIVE(rawStoreState?) (server)` → `live`. Confirmed live on the store.
+- `MARK_REJECTED(reason, rawStoreState?) (server)` → `rejected`. Rejected during store screening or review.
+
+From `reviewing`:
+
+- The clock sends `POLL_DUE` at pollAt. Check whether active store review has completed.
+- `POLL_DUE at pollAt` stays put. Advance backoff deadline and schedule a store review status check.
+- `MARK_APPROVED(rawStoreState?) (server)` → `approved`. Passed store review and pending release.
+- `START_ROLLOUT(rolloutPercent?, rawStoreState?) (server)` → `rolling_out`. Passed store review and started phased/staged rollout.
+- `MARK_LIVE(rawStoreState?) (server)` → `live`. Passed store review and confirmed live.
+- `MARK_REJECTED(reason, rawStoreState?) (server)` → `rejected`. Rejected during store review.
+- `RESUBMIT(rawStoreState?) (server)` → `submitted`. Reset review tracking after committing new changes before publication.
+
+From `approved`:
+
+- The clock sends `POLL_DUE` at pollAt. Check whether an approved release has begun rolling out or gone live.
+- `POLL_DUE at pollAt` stays put. Advance backoff deadline and schedule an approval status check.
+- `START_ROLLOUT(rolloutPercent?, rawStoreState?) (server)` → `rolling_out`. Approved release entered phased or staged rollout.
+- `MARK_LIVE(rawStoreState?) (server)` → `live`. Approved release is now live for all users.
+- `RESUBMIT(rawStoreState?) (server)` → `submitted`. Reset review tracking after committing new changes before publication.
+
+From `rolling_out`:
+
+- The clock sends `POLL_DUE` at pollAt. Check phased or staged rollout progress until 100% live.
+- `POLL_DUE at pollAt` stays put. Advance backoff deadline and schedule a rollout progress check.
+- `START_ROLLOUT(rolloutPercent?, rawStoreState?) (server)` stays put. Update rollout percentage or raw store status while rolling out.
+- `MARK_LIVE(rawStoreState?) (server)` → `live`. Rollout reached 100% and is live.
+
+From `rejected`:
+
+- `RESUBMIT(rawStoreState?) (server)` → `submitted`. Resubmit after addressing reviewer feedback.

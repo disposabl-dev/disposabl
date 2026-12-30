@@ -1,7 +1,7 @@
 import type { TabId } from './types'
 
 export type InstallQueryTarget = 'ios' | 'android'
-export type AppSection = 'details' | 'settings'
+export type AppSection = 'details' | 'settings' | 'app-store' | 'play-store'
 export type InitialRoute = {
   tab: TabId
   hasExplicitTab: boolean
@@ -23,8 +23,15 @@ const DEFAULT_ROUTE: InitialRoute = {
 export const appShareUrl = (appId: string) =>
   `https://www.disposabl.dev/apps/${encodeURIComponent(appId)}`
 
+export const appStorePreviewUrl = (appId: string, store: 'apple' | 'play') =>
+  `https://www.disposabl.dev/apps/${encodeURIComponent(appId)}/stores/${store === 'apple' ? 'app-store' : 'play-store'}`
+
+export const publishingDocsUrl = () => 'https://www.disposabl.dev/docs/publishing'
+
 export function extractAppIdFromPath(pathname: string): string | null {
-  const m = /^\/apps\/([^/]+)(?:\/settings)?$/i.exec(pathname.replace(/\/+$/, '') || '/')
+  const m = /^\/apps\/([^/]+)(?:\/settings|\/stores\/(?:app-store|play-store))?$/i.exec(
+    pathname.replace(/\/+$/, '') || '/',
+  )
   if (!m?.[1]) return null
   try {
     return decodeURIComponent(m[1])

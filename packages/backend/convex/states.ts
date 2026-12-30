@@ -280,3 +280,181 @@ export const notificationProviderState = v.union(
     verifiedAt: v.number(),
   }),
 );
+
+export const publishStoreKind = v.union(v.literal("apple"), v.literal("play"));
+
+export const publishSubjectType = v.union(
+  v.literal("app_version"),
+  v.literal("listing_update"),
+  v.literal("in_app_event"),
+  v.literal("custom_product_page"),
+  v.literal("experiment"),
+  v.literal("iap"),
+  v.literal("subscription"),
+  v.literal("beta_build"),
+  v.literal("background_asset"),
+  v.literal("track_rollout"),
+);
+
+export const publishChangeOpKind = v.union(
+  v.literal("set"),
+  v.literal("upload"),
+  v.literal("replace"),
+  v.literal("delete"),
+  v.literal("reorder"),
+);
+
+export const publishChangeOp = v.object({
+  resource: v.string(),
+  field: v.string(),
+  locale: v.optional(v.string()),
+  platform: v.optional(v.string()),
+  track: v.optional(v.string()),
+  targetId: v.optional(v.string()),
+  op: publishChangeOpKind,
+  before: v.optional(v.string()),
+  after: v.optional(v.string()),
+  slotType: v.optional(v.string()),
+  mediaStorageId: v.optional(v.id("_storage")),
+  mediaFileName: v.optional(v.string()),
+  mediaMimeType: v.optional(v.string()),
+  externalMediaId: v.optional(v.string()),
+});
+
+export const publishDryRunIssue = v.object({
+  severity: v.union(v.literal("error"), v.literal("warning")),
+  fieldKey: v.string(),
+  locale: v.optional(v.string()),
+  message: v.string(),
+});
+
+export const publishDryRunSummary = v.object({
+  revision: v.number(),
+  ok: v.boolean(),
+  checkedAt: v.number(),
+  remoteValidated: v.boolean(),
+  rateLimitOk: v.boolean(),
+  cooldownRemainingMs: v.number(),
+  targetExternalId: v.optional(v.string()),
+  issues: v.array(publishDryRunIssue),
+});
+
+export const publishStoreState = v.union(
+  v.object({
+    kind: v.literal("unlinked"),
+    identifier: v.string(),
+  }),
+  v.object({
+    kind: v.literal("connected"),
+    identifier: v.string(),
+    externalId: v.string(),
+    snapshotJson: v.string(),
+    syncedAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("error"),
+    identifier: v.string(),
+    externalId: v.optional(v.string()),
+    snapshotJson: v.optional(v.string()),
+    syncedAt: v.optional(v.number()),
+    errorMessage: v.string(),
+    failedAt: v.number(),
+  }),
+);
+
+export const publishDraftState = v.union(
+  v.object({
+    kind: v.literal("draft"),
+    revision: v.number(),
+    dryRun: v.optional(publishDryRunSummary),
+  }),
+  v.object({
+    kind: v.literal("pushing"),
+    revision: v.number(),
+    attemptId: v.string(),
+    targetExternalId: v.optional(v.string()),
+    startedAt: v.number(),
+    deadlineAt: v.number(),
+    submitForReview: v.boolean(),
+    createNewVersionString: v.optional(v.string()),
+    attachBuildId: v.optional(v.string()),
+    changesNotSentForReview: v.optional(v.boolean()),
+  }),
+  v.object({
+    kind: v.literal("pushed"),
+    revision: v.number(),
+    pushedAt: v.number(),
+    submissionId: v.optional(v.id("publishSubmissions")),
+    summary: v.string(),
+  }),
+  v.object({
+    kind: v.literal("failed"),
+    revision: v.number(),
+    targetExternalId: v.optional(v.string()),
+    failedAt: v.number(),
+    error: v.string(),
+  }),
+);
+
+export const publishSubmissionState = v.union(
+  v.object({
+    kind: v.literal("submitted"),
+    submittedAt: v.number(),
+    pollAt: v.number(),
+    pollCount: v.number(),
+    rawStoreState: v.string(),
+  }),
+  v.object({
+    kind: v.literal("reviewing"),
+    startedAt: v.number(),
+    pollAt: v.number(),
+    pollCount: v.number(),
+    rawStoreState: v.string(),
+  }),
+  v.object({
+    kind: v.literal("approved"),
+    approvedAt: v.number(),
+    pollAt: v.number(),
+    pollCount: v.number(),
+    rawStoreState: v.string(),
+  }),
+  v.object({
+    kind: v.literal("rolling_out"),
+    startedAt: v.number(),
+    pollAt: v.number(),
+    pollCount: v.number(),
+    rolloutPercent: v.optional(v.number()),
+    rawStoreState: v.string(),
+  }),
+  v.object({
+    kind: v.literal("live"),
+    liveAt: v.number(),
+    rawStoreState: v.string(),
+  }),
+  v.object({
+    kind: v.literal("rejected"),
+    rejectedAt: v.number(),
+    reason: v.string(),
+    rawStoreState: v.string(),
+  }),
+);
+
+export const publishEventKind = v.union(
+  v.literal("edit"),
+  v.literal("dry_run"),
+  v.literal("status"),
+  v.literal("comment"),
+  v.literal("email"),
+  v.literal("error"),
+);
+
+export const publishEventSource = v.union(
+  v.literal("web"),
+  v.literal("cli"),
+  v.literal("mcp"),
+  v.literal("api"),
+  v.literal("apple_webhook"),
+  v.literal("apple_api"),
+  v.literal("play_api"),
+  v.literal("resend_email"),
+);

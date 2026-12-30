@@ -57,6 +57,8 @@ const app = defineApp({
     CLOUDFLARE_ACCOUNT_ID: opt,
     GOOGLE_CLOUD_OAUTH_CLIENT_ID: opt,
     GOOGLE_CLOUD_OAUTH_CLIENT_SECRET: opt,
+    RESEND_WEBHOOK_SECRET: opt,
+    RESEND_INBOUND_DOMAIN: opt,
   },
 });
 installAuth(app, { auth, password, email, resend, username, google, apple });

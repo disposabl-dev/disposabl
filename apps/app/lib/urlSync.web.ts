@@ -20,8 +20,26 @@ export function appShareUrl(appId: string): string {
   return `${origin}/apps/${encodeURIComponent(appId)}`
 }
 
+export function appStorePreviewUrl(appId: string, store: 'apple' | 'play'): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://www.disposabl.dev'
+  return `${origin}/apps/${encodeURIComponent(appId)}/stores/${store === 'apple' ? 'app-store' : 'play-store'}`
+}
+
+export function publishingDocsUrl(): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://www.disposabl.dev'
+  return `${origin}/docs/publishing`
+}
+
 export function extractAppIdFromPath(pathname: string): string | null {
-  const m = /^\/apps\/([^/]+)(?:\/settings)?$/i.exec(pathname.replace(/\/+$/, '') || '/')
+  const m = /^\/apps\/([^/]+)(?:\/settings|\/stores\/(?:app-store|play-store))?$/i.exec(
+    pathname.replace(/\/+$/, '') || '/',
+  )
   if (!m?.[1]) return null
   try {
     return decodeURIComponent(m[1])
@@ -45,13 +63,24 @@ export function readInitialRoute(): InitialRoute {
     const pathname = window.location.pathname.replace(/\/+$/, '') || '/'
     const params = new URLSearchParams(window.location.search)
     const demoRequested = params.get('demo') === '1' || params.get('demo') === 'true'
-    const appMatch = /^\/apps\/([^/]+)(\/settings)?$/i.exec(pathname)
+    const appMatch = /^\/apps\/([^/]+)(\/settings|\/stores\/(app-store|play-store))?$/i.exec(
+      pathname,
+    )
     if (appMatch?.[1]) {
+      const sub = appMatch[2]?.toLowerCase()
+      const section: AppSection =
+        sub === '/settings'
+          ? 'settings'
+          : sub === '/stores/app-store'
+            ? 'app-store'
+            : sub === '/stores/play-store'
+              ? 'play-store'
+              : 'details'
       return {
         tab: 'apps',
         hasExplicitTab: true,
         appSlug: decodeURIComponent(appMatch[1]),
-        appSection: appMatch[2] ? 'settings' : 'details',
+        appSection: section,
         installTarget: null,
         demoRequested,
       }
@@ -82,16 +111,26 @@ export function syncRouteUrl(tab: TabId, appSlug: string | null, section: AppSec
     const url = new URL(window.location.href)
     const preserveDemo = url.searchParams.get('demo') === '1'
     if (tab === 'apps' && appSlug) {
-      const next = new URL(
-        `/apps/${encodeURIComponent(appSlug)}${section === 'settings' ? '/settings' : ''}`,
-        url.origin,
-      )
+      const suffix =
+        section === 'settings'
+          ? '/settings'
+          : section === 'app-store'
+            ? '/stores/app-store'
+            : section === 'play-store'
+              ? '/stores/play-store'
+              : ''
+      const next = new URL(`/apps/${encodeURIComponent(appSlug)}${suffix}`, url.origin)
       if (preserveDemo) next.searchParams.set('demo', '1')
       const href = next.pathname + next.search
       if (url.pathname + url.search !== href) window.history.pushState(null, '', href)
       return
     }
-    if (!/^\/(?:$|apps(?:\/[^/]+(?:\/settings)?)?$|guides$)/i.test(url.pathname)) return
+    if (
+      !/^\/(?:$|apps(?:\/[^/]+(?:\/settings|\/stores\/(?:app-store|play-store))?)?$|guides$)/i.test(
+        url.pathname,
+      )
+    )
+      return
     const next = new URL(tab === 'chat' ? '/' : `/${tab}`, url.origin)
     if (preserveDemo) next.searchParams.set('demo', '1')
     const href = next.pathname + next.search + url.hash

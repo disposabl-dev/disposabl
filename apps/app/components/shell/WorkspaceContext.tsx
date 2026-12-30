@@ -105,7 +105,7 @@ const findAppByKey = (apps: readonly AppItem[], key: string | null | undefined) 
   return apps.find((a) => a._id === key || a.slug.toLowerCase() === lower) ?? null
 }
 const safeSection = (app: AppItem | null | undefined, section: AppSection): AppSection =>
-  (app?.access ?? 'owner') === 'owner' ? section : 'details'
+  section === 'settings' && (app?.access ?? 'owner') !== 'owner' ? 'details' : section
 
 export type WorkspaceActionsValue = Pick<
   WorkspaceBackendData,
@@ -261,7 +261,7 @@ function WorkspaceProviderInner(
     [],
   )
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null)
-  const [demoWorkspaceOpen, setDemoWorkspaceOpen] = useState(() => readInitialRoute().demoRequested)
+  const [demoWorkspaceOpen, setDemoWorkspaceOpen] = useState(false)
   const [appSection, setAppSection] = useState<AppSection>('details')
   const [appInspectionSeq, setAppInspectionSeq] = useState(0)
   const [pendingInstallTarget, setPendingInstallTarget] = useState<{

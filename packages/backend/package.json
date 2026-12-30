@@ -34,6 +34,7 @@
     "@convex-dev/workflow": "0.5.1",
     "@convex-dev/workpool": "0.5.1",
     "@disposabl/kit": "^1.28.0",
+    "@disposabl/store-clients": "workspace:*",
     "@octokit/auth-app": "^8.3.1",
     "@octokit/webhooks-methods": "^6.0.0",
     "@openrouter/ai-sdk-provider": "3.1.0",

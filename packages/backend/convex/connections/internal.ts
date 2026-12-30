@@ -53,12 +53,14 @@ import schema, {
   appleIosCert,
   appleMacosCert,
   applePushConnection,
+  appleStoreAppConnection,
   cloudflareConnection,
   convexConnection,
   githubConnection,
   googleAuthConnection,
   googleCloudConnection,
   playConnection,
+  playStoreAppConnection,
   secretTarget,
 } from "../schema";
 import { oauthProvider, platform as platformValidator } from "../states";
@@ -83,6 +85,8 @@ const APP_SLOTS = [
   "androidKeystore",
   "androidPush",
   "applePush",
+  "appleStore",
+  "playStore",
   "notificationPlatforms",
 ] as const;
 
@@ -205,6 +209,42 @@ export const presentAndroidPush = (
         hasGoogleServicesJson: Boolean(c.googleServicesJson),
       }
     : null;
+export const appleStoreLinkView = v.object({
+  bundleId: v.string(),
+  externalId: v.optional(v.string()),
+  webhookActive: v.boolean(),
+  webhookWarning: v.optional(v.string()),
+  emailToken: v.optional(v.string()),
+});
+export const playStoreLinkView = v.object({
+  packageName: v.string(),
+  managedPublishingDetected: v.optional(v.boolean()),
+  emailToken: v.optional(v.string()),
+});
+export const presentAppleStoreLink = (
+  c: Doc<"appConnections">["appleStore"],
+): Infer<typeof appleStoreLinkView> | null =>
+  c
+    ? {
+        bundleId: c.bundleId,
+        ...(c.externalId ? { externalId: c.externalId } : {}),
+        webhookActive: Boolean(c.webhookId),
+        ...(c.webhookWarning ? { webhookWarning: c.webhookWarning } : {}),
+        ...(c.emailToken ? { emailToken: c.emailToken } : {}),
+      }
+    : null;
+export const presentPlayStoreLink = (
+  c: Doc<"appConnections">["playStore"],
+): Infer<typeof playStoreLinkView> | null =>
+  c
+    ? {
+        packageName: c.packageName,
+        ...(c.managedPublishingDetected !== undefined
+          ? { managedPublishingDetected: c.managedPublishingDetected }
+          : {}),
+        ...(c.emailToken ? { emailToken: c.emailToken } : {}),
+      }
+    : null;
 export const appView = v.object({
   appId: v.id("apps"),
   callbacks: v.object({
@@ -230,6 +270,8 @@ export const appView = v.object({
   play: v.object({ ready: v.boolean(), keystoreAlias: v.optional(v.string()) }),
   androidPush: v.optional(v.union(androidPushView, v.null())),
   applePush: v.optional(v.union(applePushConnection, v.null())),
+  appleStore: v.optional(v.union(appleStoreLinkView, v.null())),
+  playStore: v.optional(v.union(playStoreLinkView, v.null())),
   secrets: v.array(v.object({ _id: v.id("appSecrets"), name: v.string(), target: secretTarget })),
 });
 export const syncView = v.object({
@@ -590,6 +632,8 @@ export const patchApp = internalMutation({
     androidKeystore: v.optional(v.union(androidKeystore, v.null())),
     androidPush: v.optional(v.union(androidPushConnection, v.null())),
     applePush: v.optional(v.union(applePushConnection, v.null())),
+    appleStore: v.optional(v.union(appleStoreAppConnection, v.null())),
+    playStore: v.optional(v.union(playStoreAppConnection, v.null())),
     notificationPlatforms: v.optional(v.union(v.array(platformValidator), v.null())),
   },
   returns: v.null(),
@@ -817,6 +861,8 @@ export const getApp = platform.internalQuery({
       },
       androidPush: presentAndroidPush(appConn?.androidPush),
       applePush: appConn?.applePush ?? null,
+      appleStore: presentAppleStoreLink(appConn?.appleStore),
+      playStore: presentPlayStoreLink(appConn?.playStore),
       secrets: secrets
         .map(({ _id, name, target }) => ({ _id, name, target }))
         .sort((a, b) => a.name.localeCompare(b.name)),

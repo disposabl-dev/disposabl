@@ -17,4 +17,5 @@ _Versioned guides synced directly from `@disposabl/kit` for building, verifying,
 - [Verify, test & ship](/docs/agent/verify-and-ship) — Affected-surface verification matrix, local `e2e`, worktree Disposabl Canvas (screen control, `interact`, comments & mobile simulators), Proof v2, and `CHANGELOG.md`.
 - [Workflow](/docs/agent/workflow) — Isolated `disposabl/<slug>` worktrees, Disposabl Canvas subagent verification & comment-resolution loop, parallel CI + fresh-subagent PR review, and cleanup.
 - [Code review](/docs/agent/code-review) — Lightweight stack, visual proof, and completeness review guide.
-- [Publishing](/docs/agent/publishing) — npm Trusted Publishing (OIDC) for CLI & SDK packages and app distribution flows.
+- [App Store & Google Play Publishing](/docs/publishing) — Native store previews, dry-run validation, CLI/MCP submissions, Apple webhooks, and Play review emails.
+- [Publishing packages](/docs/agent/publishing) — npm Trusted Publishing (OIDC) for CLI & SDK packages and app distribution flows.
