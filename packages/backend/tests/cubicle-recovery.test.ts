@@ -77,7 +77,7 @@ function makeMockClient(overrides: Partial<NonNullable<EnsureCubicleDeps["client
 describe("Cubicle failed-box self-healing", () => {
   const ref = { ownerId: "user-1", key: "user-1:disposabl-environment" };
 
-  test("deletes an existing failed Cubicle box and recreates a fresh running box", async () => {
+  test("deletes an existing failed Cubicle box and recreates a fresh running box, scheduling onStarting only after recovery", async () => {
     const failedBox = makeBox({ id: "box-failed", state: "failed", failure: "vm_crashed" });
     const freshBox = makeBox({ id: "box-fresh", state: "running" });
     const { client, calls } = makeMockClient();
@@ -86,12 +86,15 @@ describe("Cubicle failed-box self-healing", () => {
     const result = await ensureCubicle(
       ref,
       async () => false,
-      async () => {},
+      async (sid) => {
+        calls.push(`onStarting:${sid}`);
+      },
       {
         client,
         getExisting: async () => failedBox,
         create: async (_r, sid) => {
           createdCount++;
+          calls.push(`create:${sid}`);
           return { ...freshBox, labels: { ...freshBox.labels, session: sid } };
         },
         peachApiKey: "",
@@ -102,8 +105,43 @@ describe("Cubicle failed-box self-healing", () => {
     expect(result.id).toBe("box-fresh");
     expect(result.state).toBe("running");
     expect(calls[0]).toBe("delete:box-failed:true");
-    expect(calls).toContain("update:box-fresh");
+    const updateIdx = calls.indexOf("update:box-fresh");
+    const onStartIdx = calls.findIndex((c) => c.startsWith("onStarting:"));
+    expect(updateIdx).toBeGreaterThan(0);
+    expect(onStartIdx).toBeGreaterThan(updateIdx);
     expect(calls).toContain("exec:box-fresh");
+  });
+
+  test("handles box transitioning to deleting during startup wait by including deleting in target states", async () => {
+    const startingBox = makeBox({ id: "box-starting", state: "starting" });
+    const freshBox = makeBox({ id: "box-after-del", state: "running" });
+    const seenTargets: Array<string[]> = [];
+    const { client, calls } = makeMockClient({
+      waitForBoxState: async (id, targets) => {
+        seenTargets.push([...targets]);
+        calls.push(`wait:${id}:${[...targets].sort().join(",")}`);
+        if (id === "box-starting" && targets.has("deleting")) {
+          return makeBox({ id, state: "deleting" });
+        }
+        return null;
+      },
+    });
+
+    const result = await ensureCubicle(
+      ref,
+      async () => false,
+      async () => {},
+      {
+        client,
+        getExisting: async () => startingBox,
+        create: async (_r, sid) => ({ ...freshBox, labels: { ...freshBox.labels, session: sid } }),
+        peachApiKey: "",
+      },
+    );
+
+    expect(result.id).toBe("box-after-del");
+    expect(seenTargets[0]).toContain("deleting");
+    expect(seenTargets[0]).toContain("running");
   });
 
   test("refuses to delete a failed Cubicle box owned by another user", async () => {

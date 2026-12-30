@@ -42,7 +42,8 @@ export const BOAT_OPTS = {
 export const READY_STATES = READY_SANDBOX_STATES,
   BROKEN_STATES = BROKEN_SANDBOX_STATES;
 export const CUBICLE_RUNNING = new Set<CubicleBoxState>(["running"]);
-const CUBICLE_PAUSED_OR_RUNNING = new Set<CubicleBoxState>(["paused", "running"]);
+const CUBICLE_STARTUP_STOP = new Set<CubicleBoxState>(["running", "deleting"]);
+const CUBICLE_PAUSED_OR_RUNNING = new Set<CubicleBoxState>(["paused", "running", "deleting"]);
 const CUBICLE_NONE = new Set<CubicleBoxState>();
 export const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
 const CANVAS_PREVIEW_CACHE_FILE = "/dev/shm/.disposabl-canvas-preview.json";
@@ -450,7 +451,6 @@ export async function ensureCubicle(
     sid = crypto.randomUUID();
   if (existing && existing.labels.owner !== ref.ownerId)
     throw new ConvexError("Unexpected Cubicle owner.");
-  if (!existing || existing.state !== "running" || !existing.labels.session) await onStarting(sid);
 
   let recreated = false;
   const recreateDeadBox = async (dead: CubicleBox | null): Promise<CubicleBox> => {
@@ -489,7 +489,11 @@ export async function ensureCubicle(
       box = await startCubicleSafe(client as CubicleClient, box.id);
     } catch (err) {
       const latest = await client.getBox(box.id).catch(() => null);
-      if (!recreated && !(await halted()) && (!latest || BROKEN_STATES.has(latest.state))) {
+      if (
+        !recreated &&
+        !(await halted()) &&
+        (!latest || BROKEN_STATES.has(latest.state) || latest.state === "deleting")
+      ) {
         box = await recreateDeadBox(latest);
       } else {
         throw err;
@@ -497,7 +501,7 @@ export async function ensureCubicle(
     }
   }
   if (box.state !== "running") {
-    const ready = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { halted });
+    const ready = await client.waitForBoxState(box.id, CUBICLE_STARTUP_STOP, { halted });
     if (ready && ready.state === "running") {
       box = ready;
     } else if (
@@ -507,7 +511,7 @@ export async function ensureCubicle(
     ) {
       box = await recreateDeadBox(ready);
       if (box.state !== "running") {
-        const ready2 = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { halted });
+        const ready2 = await client.waitForBoxState(box.id, CUBICLE_STARTUP_STOP, { halted });
         if (!ready2 || ready2.state !== "running")
           throw new ConvexError("Cubicle could not start.");
         box = ready2;
@@ -528,6 +532,7 @@ export async function ensureCubicle(
       ...(needsSession && { labels: { session: sid } }),
       ...(needsIdleCap && { pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS }),
     });
+  if (needsSession) await onStarting(sid);
   if (!wasRunning) {
     const key =
       (deps?.peachApiKey !== undefined ? deps.peachApiKey : env.PEACH_API_KEY)?.trim() || "";
