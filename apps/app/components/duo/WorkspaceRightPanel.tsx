@@ -1,7 +1,7 @@
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { platform, useSafeAreaInsets } from 'one'
 import { Menu as M, Scroll } from 'one/ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { resolveAppLiveUrl } from '../../lib/types'
 import { AppDetailView } from '../apps/AppDetailView'
@@ -221,16 +221,40 @@ export function WorkspaceRightPanel({
     reload: 0,
     preview: null,
   })
+  const viewingSecrets =
+    ws.appSection === 'settings' &&
+    Boolean(ws.activeApp) &&
+    (ws.activeApp?.access ?? 'owner') === 'owner'
   const [mode, setMode] = useState<PreviewMode>(() =>
-    ws.sandboxCanvas.running ? 'canvas' : 'live',
+    ws.sandboxCanvas.running && !viewingSecrets ? 'canvas' : 'live',
   )
+  const prevRunningRef = useRef(ws.sandboxCanvas.running)
+  const lastInspectionSeqRef = useRef(ws.appInspectionSeq)
   const patch = (p: Partial<Ui>) => setUi((s) => ({ ...s, ...p }))
   const reload = () => setUi((s) => ({ ...s, reload: s.reload + 1 }))
+  const switchPreviewMode = (next: PreviewMode) => {
+    if (next === 'canvas' && viewingSecrets) {
+      ws.resetAppSectionToDetails()
+    }
+    setMode(next)
+  }
 
   useEffect(() => setUi((s) => ({ ...s, preview: null, annotate: false })), [ws.activeApp?.slug])
   useEffect(() => {
-    setMode(ws.sandboxCanvas.running ? 'canvas' : 'live')
-  }, [ws.sandboxCanvas.running])
+    if (ws.appInspectionSeq === lastInspectionSeqRef.current) return
+    lastInspectionSeqRef.current = ws.appInspectionSeq
+    setMode('live')
+  }, [ws.appInspectionSeq])
+  useEffect(() => {
+    const prev = prevRunningRef.current
+    prevRunningRef.current = ws.sandboxCanvas.running
+    if (prev === ws.sandboxCanvas.running) return
+    if (!ws.sandboxCanvas.running) {
+      setMode('live')
+    } else if (!viewingSecrets) {
+      setMode('canvas')
+    }
+  }, [viewingSecrets, ws.sandboxCanvas.running])
 
   const slug = ws.selectedAppSlug
   const sharedId =
@@ -242,7 +266,7 @@ export function WorkspaceRightPanel({
       : null
   const closeBtn = onClose ? navIcon('Close preview', 'close', onClose, iconCls) : null
 
-  const showCanvas = ws.sandboxCanvas.running && mode === 'canvas' && !sharedId
+  const showCanvas = ws.sandboxCanvas.running && mode === 'canvas' && !sharedId && !viewingSecrets
 
   if (showCanvas) {
     const app = ws.activeApp
@@ -278,7 +302,7 @@ export function WorkspaceRightPanel({
     const reloadCanvas = () => {
       hapticSelection()
       reload()
-      void ws.refreshSandboxCanvas()
+      void ws.refreshSandboxCanvas({ attach: true })
     }
 
     return (
@@ -314,7 +338,7 @@ export function WorkspaceRightPanel({
 
           <div className="flex shrink-0 items-center gap-1">
             {!isNarrowHeader && app ? (
-              <ModeToggle mode={mode} onChange={setMode} target={touchTarget} />
+              <ModeToggle mode={mode} onChange={switchPreviewMode} target={touchTarget} />
             ) : null}
             {isNarrowHeader ? (
               <M.Root>
@@ -367,7 +391,7 @@ export function WorkspaceRightPanel({
         {isNarrowHeader && app ? (
           <div className={subBarCls} style={subBarStyle}>
             <div className="flex min-w-0 flex-1 items-center">{canvasAppSwitcher}</div>
-            <ModeToggle mode={mode} onChange={setMode} target={touchTarget} />
+            <ModeToggle mode={mode} onChange={switchPreviewMode} target={touchTarget} />
           </div>
         ) : null}
 
@@ -379,7 +403,7 @@ export function WorkspaceRightPanel({
             reloadKey={ui.reload}
             onRetry={() => {
               hapticSelection()
-              void ws.refreshSandboxCanvas()
+              void ws.refreshSandboxCanvas({ attach: true })
             }}
           />
         </div>
@@ -496,7 +520,11 @@ export function WorkspaceRightPanel({
 
         <div className="flex shrink-0 items-center gap-1">
           {ws.sandboxCanvas.running && !useLiveSubBar ? (
-            <ModeToggle mode={mode} onChange={setMode} target={touchTarget} />
+            <ModeToggle
+              mode={viewingSecrets ? 'live' : mode}
+              onChange={switchPreviewMode}
+              target={touchTarget}
+            />
           ) : null}
           {isDesktop ? (
             <div
@@ -652,7 +680,11 @@ export function WorkspaceRightPanel({
       {useLiveSubBar ? (
         <div className={subBarCls} style={subBarStyle}>
           <div className="flex min-w-0 flex-1 items-center">{liveAppSwitcher}</div>
-          <ModeToggle mode={mode} onChange={setMode} target={touchTarget} />
+          <ModeToggle
+            mode={viewingSecrets ? 'live' : mode}
+            onChange={switchPreviewMode}
+            target={touchTarget}
+          />
         </div>
       ) : null}
 

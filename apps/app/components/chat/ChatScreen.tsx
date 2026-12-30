@@ -242,13 +242,8 @@ function ChatComposer(p: {
 }) {
   const { chatActive, isDemo, sandboxCanvas } = useWorkspaceApps()
   const { isSplit } = useWorkspaceUI()
-  const {
-    sendChatMessage,
-    stopChatMessage,
-    generateUploadUrl,
-    setPreviewSheetOpen,
-    showToast,
-  } = useWorkspaceActions()
+  const { sendChatMessage, stopChatMessage, generateUploadUrl, setPreviewSheetOpen, showToast } =
+    useWorkspaceActions()
   const { chatDraft, setChatDraft } = useChatDraft()
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
   const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
@@ -488,6 +483,7 @@ function ChatComposer(p: {
   )
 
   const showCanvasPill = p.showMobileCanvasOverlay && !isSplit && sandboxCanvas.running
+  const canvasPillStarting = sandboxCanvas.boardStarting && !sandboxCanvas.boardReady
   const canvasPillBtn = showCanvasPill ? (
     <button
       type="button"
@@ -496,23 +492,21 @@ function ChatComposer(p: {
         'gap-2 rounded-full border-0 bg-transparent px-4 text-[13px] font-medium text-ds-ink',
         platform === 'android' ? 'min-h-12' : 'min-h-11',
       )}
-      aria-label={
-        sandboxCanvas.boardReady ? 'Open Canvas preview' : 'Open Canvas preview (starting)'
-      }
+      aria-label={canvasPillStarting ? 'Open Canvas preview (starting)' : 'Open Canvas preview'}
       onClick={() => {
         hapticSelection()
         setPreviewSheetOpen(true)
       }}
     >
-      {sandboxCanvas.boardReady ? (
-        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ds-emerald" />
-      ) : (
+      {canvasPillStarting ? (
         <DisposablInlineLoader />
+      ) : (
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ds-emerald" />
       )}
       <Glyph name="split" size={14} color="var(--ds-ink-secondary)" />
       <span>Open Preview</span>
       <span className="text-xs font-normal text-ds-ink-muted">
-        {sandboxCanvas.boardReady ? 'Canvas' : 'Starting…'}
+        {canvasPillStarting ? 'Starting…' : 'Canvas'}
       </span>
       {platform !== 'android' ? (
         <Glyph name="chevron-right" size={13} color="var(--ds-ink-muted)" />

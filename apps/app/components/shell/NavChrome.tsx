@@ -673,11 +673,7 @@ export function TopChromeBar(p: {
             className={cn(
               BTN,
               'min-w-0 gap-1.5 rounded-full border-0 bg-transparent ps-0.5 pe-2 text-ds-ink hover:bg-ds-hover',
-              platform === 'android'
-                ? 'min-h-12'
-                : platform === 'macos'
-                  ? 'min-h-9'
-                  : 'min-h-11',
+              platform === 'android' ? 'min-h-12' : platform === 'macos' ? 'min-h-9' : 'min-h-11',
             )}
             aria-label={`Back to ${p.title}`}
             onClick={p.onBack}
@@ -705,11 +701,7 @@ export function TopChromeBar(p: {
             className={cn(
               BTN,
               'gap-[5px] rounded-lg border border-ds-border bg-ds-surface-2 px-2.5 text-[12.5px] font-medium text-ds-ink hover:bg-ds-surface-3',
-              platform === 'android'
-                ? 'min-h-12'
-                : platform === 'macos'
-                  ? 'min-h-8'
-                  : 'min-h-11',
+              platform === 'android' ? 'min-h-12' : platform === 'macos' ? 'min-h-8' : 'min-h-11',
             )}
             aria-label="New prompt in Chat"
             onClick={() => {

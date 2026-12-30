@@ -67,10 +67,14 @@ export const getStudioSession = action({
   args: {
     appSlug: v.optional(v.string()),
     repoName: v.optional(v.string()),
+    passiveOnly: v.optional(v.boolean()),
   },
   returns: studioSessionReturns,
-  handler: async (ctx, { appSlug, repoName }): Promise<Infer<typeof studioSessionReturns>> =>
-    getStudioCanvasSession(ctx, await requireUserId(ctx), { appSlug, repoName }),
+  handler: async (
+    ctx,
+    { appSlug, repoName, passiveOnly },
+  ): Promise<Infer<typeof studioSessionReturns>> =>
+    getStudioCanvasSession(ctx, await requireUserId(ctx), { appSlug, repoName, passiveOnly }),
 });
 
 export const start = platform.internalAction({

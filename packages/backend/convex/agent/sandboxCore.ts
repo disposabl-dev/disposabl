@@ -846,7 +846,7 @@ export async function statusCanvasSandbox(ctx: ActionCtx, userId: Id<"users">) {
 export async function getStudioCanvasSession(
   ctx: ActionCtx,
   userId: Id<"users">,
-  opts?: { appSlug?: string; repoName?: string },
+  opts?: { appSlug?: string; repoName?: string; passiveOnly?: boolean },
 ) {
   const provider = getSandboxProvider(),
     ref = sandboxRefFor(userId);
@@ -869,6 +869,20 @@ export async function getStudioCanvasSession(
     return stopped("unavailable");
   }
   if (!state || !READY_STATES.has(state)) return stopped(state ?? "stopped");
+
+  // Passive-only polls check control-plane metadata without running in-box exec/readFile
+  // commands, preserving Cubicle pauseOnIdleSeconds auto-pause.
+  if (opts?.passiveOnly) {
+    return {
+      running: true,
+      boardReady: false,
+      boardStarting: false,
+      studioUrl: null as string | null,
+      appId: null as string | null,
+      state,
+      provider,
+    };
+  }
 
   const adapter = createSandboxAdapter(ctx, ref, box);
   let boardReady = false;

@@ -10,7 +10,7 @@ import schema from "../convex/schema";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
 
-function setupTest() {
+function setupTest(opts?: { boatSandbox?: { sandboxId: string; state: string } | null }) {
   const t = convexTest(schema, modules);
   registerStateMachines(t);
   rateLimiterTest.register(t);
@@ -28,7 +28,7 @@ function setupTest() {
     "./sandboxes.ts": async () => ({
       get: queryGeneric({
         args: { ownerId: v.string(), key: v.string() },
-        handler: async () => null,
+        handler: async () => opts?.boatSandbox ?? null,
       }),
     }),
   });
@@ -168,6 +168,27 @@ describe("custom domain live URL resolution & passive Canvas studio session", ()
       studioUrl: null,
       appId: null,
       state: "stopped",
+      provider: "boat",
+    });
+  });
+
+  test("api.canvas.getStudioSession with passiveOnly skips in-box exec/host when sandbox is running", async () => {
+    const t = setupTest({ boatSandbox: { sandboxId: "sb_running", state: "running" } });
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: `${userId}|${userId}` });
+
+    // Boat mock omits exec/host — any in-box command or host call would throw
+    const session = await authed.action(api.canvas.getStudioSession, {
+      appSlug: "orbit",
+      passiveOnly: true,
+    });
+    expect(session).toEqual({
+      running: true,
+      boardReady: false,
+      boardStarting: false,
+      studioUrl: null,
+      appId: null,
+      state: "running",
       provider: "boat",
     });
   });

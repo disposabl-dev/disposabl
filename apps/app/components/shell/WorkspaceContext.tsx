@@ -26,7 +26,13 @@ import {
   readStorage,
   writeStorage,
 } from '../../lib/native'
-import { resolveAppLiveUrl, type AppDeployment, type AppItem, type PlatformKey, type TabId } from '../../lib/types'
+import {
+  resolveAppLiveUrl,
+  type AppDeployment,
+  type AppItem,
+  type PlatformKey,
+  type TabId,
+} from '../../lib/types'
 import {
   loadDraftPrompt,
   readInitialRoute,
@@ -122,6 +128,7 @@ export type WorkspaceActionsValue = Pick<
   setActiveTab: (tab: TabId) => void
   selectApp: (slug: string | null, openAppsTab?: boolean) => void
   openAppSection: (appOrSlug: AppItem | string, section: AppSection) => void
+  resetAppSectionToDetails: () => void
   focusAppsSearch: () => void
   consumeAppsSearchFocus: () => void
   setChatDraft: (next: string | ((prev: string) => string)) => void
@@ -153,7 +160,12 @@ export type WorkspaceActionsValue = Pick<
 export type WorkspaceAppsValue = Pick<
   WorkspaceBackendData,
   'activeAppPreviews' | 'apps' | 'appsLoading' | 'isDemo' | 'chatActive' | 'sandboxCanvas'
-> & { selectedAppSlug: string | null; appSection: AppSection; activeApp: AppItem | null }
+> & {
+  selectedAppSlug: string | null
+  appSection: AppSection
+  appInspectionSeq: number
+  activeApp: AppItem | null
+}
 
 export type WorkspaceBillingValue = Pick<
   WorkspaceBackendData,
@@ -251,6 +263,7 @@ function WorkspaceProviderInner(
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null)
   const [demoWorkspaceOpen, setDemoWorkspaceOpen] = useState(() => readInitialRoute().demoRequested)
   const [appSection, setAppSection] = useState<AppSection>('details')
+  const [appInspectionSeq, setAppInspectionSeq] = useState(0)
   const [pendingInstallTarget, setPendingInstallTarget] = useState<{
     slug: string
     target: InstallQueryTarget
@@ -425,11 +438,19 @@ function WorkspaceProviderInner(
     })
     setSelectedAppSlug(routeKey)
     setAppSection(allowed)
+    setAppInspectionSeq((n) => n + 1)
     if (!p.isSplit) {
       setActiveTabState('apps')
       p.onNavigateTab?.('apps')
     }
     queueMicrotask(() => syncRouteUrl('apps', routeKey, allowed))
+  }
+
+  const resetAppSectionToDetails = () => {
+    setAppSection('details')
+    if (selectedAppSlug) {
+      queueMicrotask(() => syncRouteUrl(effectiveTab, selectedAppSlug, 'details'))
+    }
   }
 
   const latestActionsRef = useRef<WorkspaceActionsValue>(null!)
@@ -442,6 +463,7 @@ function WorkspaceProviderInner(
     },
     selectApp,
     openAppSection,
+    resetAppSectionToDetails,
     focusAppsSearch: () => {
       selectApp(null, true)
       setPendingAppsSearchFocus(true)
@@ -516,7 +538,10 @@ function WorkspaceProviderInner(
       const isStoreMobile = runtimePlatform === 'ios' || runtimePlatform === 'android'
       if (target === 'web') {
         void openExternalUrl(
-          opts?.dep?.url ?? resolveAppLiveUrl(app) ?? dep?.url ?? `https://${app.slug}.disposabl.xyz`,
+          opts?.dep?.url ??
+            resolveAppLiveUrl(app) ??
+            dep?.url ??
+            `https://${app.slug}.disposabl.xyz`,
         )
       } else if (target === 'ios' || target === 'android') {
         if (isStoreMobile) {
@@ -566,6 +591,7 @@ function WorkspaceProviderInner(
     () => ({
       selectedAppSlug,
       appSection,
+      appInspectionSeq,
       activeApp,
       activeAppPreviews,
       apps,
@@ -577,6 +603,7 @@ function WorkspaceProviderInner(
     [
       selectedAppSlug,
       appSection,
+      appInspectionSeq,
       activeApp,
       activeAppPreviews,
       apps,
@@ -661,6 +688,7 @@ function LiveWorkspaceHost({
   const backend = useLiveWorkspaceData(host.selectedAppSlug, {
     chatVisible: tab === 'chat' || Boolean(props.isSplit),
     previewsVisible: tab === 'apps' || Boolean(props.isSplit) || host.previewSheetOpen,
+    studioPreviewOpen: Boolean(props.isSplit) || host.previewSheetOpen,
     authReady: liveAuthenticated,
   })
   return <WorkspaceProviderInner {...props} host={host} backend={backend} />

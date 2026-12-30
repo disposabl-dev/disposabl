@@ -326,7 +326,11 @@ function SharedOverlays() {
 
 function useAutoOpenSandboxSplit(
   duo: DuoLayoutState,
-  { enabled, sandboxRunning, hasApps }: { enabled: boolean; sandboxRunning: boolean; hasApps: boolean },
+  {
+    enabled,
+    sandboxRunning,
+    hasApps,
+  }: { enabled: boolean; sandboxRunning: boolean; hasApps: boolean },
 ) {
   const autoOpenedSplitRef = useRef(false)
   const { isSplit, isPhysicalDuo, canToggleSplit, openSplit, closeSplit } = duo
@@ -344,7 +348,16 @@ function useAutoOpenSandboxSplit(
       autoOpenedSplitRef.current = true
       if (!isSplit) openSplit()
     }
-  }, [canToggleSplit, closeSplit, enabled, hasApps, isPhysicalDuo, isSplit, openSplit, sandboxRunning])
+  }, [
+    canToggleSplit,
+    closeSplit,
+    enabled,
+    hasApps,
+    isPhysicalDuo,
+    isSplit,
+    openSplit,
+    sandboxRunning,
+  ])
 }
 
 function NativeTabsBody() {

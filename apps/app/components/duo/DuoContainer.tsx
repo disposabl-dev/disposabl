@@ -144,7 +144,9 @@ export function DuoContainer({
           }}
         />
       )}
-      <div className={cn(PANE, 'min-w-0 flex-1', dragging && 'pointer-events-none')}>{secondary}</div>
+      <div className={cn(PANE, 'min-w-0 flex-1', dragging && 'pointer-events-none')}>
+        {secondary}
+      </div>
     </div>
   )
 }

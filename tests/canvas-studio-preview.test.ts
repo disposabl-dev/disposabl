@@ -12,6 +12,7 @@ import {
 } from '../apps/app/components/duo/splitMath'
 import { resolveAppLiveUrl, type AppItem } from '../apps/app/lib/types'
 import {
+  buildEnsureStudioProxyCommand,
   CANVAS_STUDIO_FRAME_ANCESTORS,
   CANVAS_STUDIO_PROXY_SCRIPT,
   CANVAS_STUDIO_PROXY_VERSION,
@@ -111,8 +112,15 @@ describe('Sandbox Canvas Studio embed proxy', () => {
     const token = 'a'.repeat(48)
 
     const devServer = http.createServer((req, res) => {
+      if (req.url === '/assets/app.js') {
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
+        res.end('console.log("orbit-dev-asset");')
+        return
+      }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' })
-      res.end(`<div>Dev app ${req.url}</div>`)
+      res.end(
+        `<html><head><script src="/assets/app.js"></script></head><body>Dev app ${req.url}</body></html>`,
+      )
     })
     await new Promise<void>((r) => devServer.listen(devPort, '127.0.0.1', () => r()))
 
@@ -152,6 +160,11 @@ describe('Sandbox Canvas Studio embed proxy', () => {
       if (req.url === '/api/objects/screen.png') {
         res.writeHead(200, { 'Content-Type': 'image/png', 'X-Frame-Options': 'DENY' })
         res.end(Buffer.from('PNGDATA'))
+        return
+      }
+      if (req.url === '/api/state') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'X-Frame-Options': 'DENY' })
+        res.end(JSON.stringify({ ok: true, devUrl: `http://127.0.0.1:${devPort}` }))
         return
       }
       if (req.url === '/api/dev-server/ensure' && req.method === 'POST') {
@@ -246,11 +259,33 @@ describe('Sandbox Canvas Studio embed proxy', () => {
       expect(devProxied.status).toBe(200)
       expect(await devProxied.text()).toContain('Dev app /pricing')
       expect(devProxied.headers.get('x-frame-options')).toBeNull()
+      expect(devProxied.headers.get('referrer-policy')).toBe('same-origin')
+
+      // Root-relative dev assets route to the active dev server even without a Referer header
+      const assetRes = await fetch(`${base}/assets/app.js`)
+      expect(assetRes.status).toBe(200)
+      expect(await assetRes.text()).toContain('orbit-dev-asset')
+
+      // /api/state also rewrites loopback devUrl for the Canvas toolbar "Open live app" link
+      const stateRes = await fetch(`${base}/api/state`)
+      expect(stateRes.status).toBe(200)
+      expect(await stateRes.json()).toMatchObject({
+        ok: true,
+        devUrl: `/__dev__/${devPort}`,
+      })
     } finally {
       proc.kill('SIGTERM')
       boardServer.close()
       devServer.close()
       rmSync(tmpHome, { recursive: true, force: true })
     }
+  })
+
+  test('buildEnsureStudioProxyCommand avoids self-killing pkill, closes flock fd 9, and passes bash -n', async () => {
+    const cmd = buildEnsureStudioProxyCommand({ appSlug: 'orbit', repoName: 'orbit' })
+    expect(cmd).not.toContain('pkill')
+    expect(cmd).toContain('9>&-')
+    const check = Bun.spawnSync(['bash', '-n'], { stdin: new TextEncoder().encode(cmd) })
+    expect(check.exitCode).toBe(0)
   })
 })

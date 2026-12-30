@@ -1,9 +1,10 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
 export const CANVAS_STUDIO_PROXY_PORT = 7672;
-export const CANVAS_STUDIO_PROXY_VERSION = "v1";
+export const CANVAS_STUDIO_PROXY_VERSION = "v2";
 export const CANVAS_STUDIO_PROXY_MARKER = `# disposabl-canvas-studio-proxy ${CANVAS_STUDIO_PROXY_VERSION}`;
 export const CANVAS_STUDIO_PROXY_PATH = "/tmp/disposabl-canvas-studio-proxy.mjs";
+export const CANVAS_STUDIO_PROXY_PID_FILE = "/tmp/disposabl-canvas-studio-proxy.pid";
 export const CANVAS_STUDIO_PREVIEW_CACHE_FILE = "/dev/shm/.disposabl-canvas-studio-preview.json";
 export const CANVAS_STUDIO_FRAME_ANCESTORS =
   "'self' https://disposabl.dev https://www.disposabl.dev https://*.disposabl.dev https://*.convex.site http://localhost:* http://127.0.0.1:*";
@@ -24,12 +25,13 @@ const quoteShell = (val: string) => `'${val.replace(/'/g, "'\\''")}'`;
 export const CANVAS_STUDIO_PROXY_SCRIPT = `#!/usr/bin/env node
 // ${CANVAS_STUDIO_PROXY_MARKER}
 import { spawn } from "node:child_process";
-import { existsSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import { basename, join, resolve } from "node:path";
 
 const PORT = Number(process.env.CANVAS_STUDIO_PROXY_PORT || ${CANVAS_STUDIO_PROXY_PORT});
+const PID_FILE = process.env.CANVAS_STUDIO_PROXY_PID_FILE || ${JSON.stringify(CANVAS_STUDIO_PROXY_PID_FILE)};
 const VERSION = ${JSON.stringify(CANVAS_STUDIO_PROXY_VERSION)};
 const FRAME_ANCESTORS = ${JSON.stringify(CANVAS_STUDIO_FRAME_ANCESTORS)};
 const HOME = os.homedir();
@@ -59,6 +61,7 @@ const HOP_HEADERS = new Set([
 ]);
 
 let preferred = { appSlug: null, repoName: null };
+let activeBoardPort = null;
 let allowedDevPort = null;
 const startingWorkspaces = new Map();
 
@@ -227,7 +230,12 @@ async function findActiveBoard() {
   });
   for (const c of candidates) {
     if (await probeBoardHealth(c.port)) {
-      if (c.devPort && !RESERVED_PORTS.has(c.devPort)) allowedDevPort = c.devPort;
+      if (activeBoardPort !== c.port) {
+        activeBoardPort = c.port;
+        allowedDevPort = c.devPort && !RESERVED_PORTS.has(c.devPort) ? c.devPort : null;
+      } else if (c.devPort && !RESERVED_PORTS.has(c.devPort)) {
+        allowedDevPort = c.devPort;
+      }
       return c;
     }
   }
@@ -269,19 +277,29 @@ function maybeStartBoard(ws) {
   const prev = startingWorkspaces.get(ws.dir);
   if (prev && now - prev < 45_000) return true;
   startingWorkspaces.set(ws.dir, now);
+  let logFd = null;
   try {
-    const logFd = openSync("/tmp/disposabl-canvas-studio.log", "a");
+    logFd = openSync("/tmp/disposabl-canvas-studio.log", "a");
     const child = spawn(process.execPath, [ws.kitEntry, "open", "--no-open"], {
       cwd: ws.dir,
       detached: true,
       stdio: ["ignore", logFd, logFd],
       env: { ...process.env, BROWSER: "none" },
     });
+    child.on("error", () => {
+      startingWorkspaces.delete(ws.dir);
+    });
     child.unref();
     return true;
   } catch {
     startingWorkspaces.delete(ws.dir);
     return false;
+  } finally {
+    if (logFd !== null) {
+      try {
+        closeSync(logFd);
+      } catch {}
+    }
   }
 }
 
@@ -416,7 +434,7 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
       }
       outHeaders["Content-Security-Policy"] = \`frame-ancestors \${FRAME_ANCESTORS}\`;
       outHeaders["X-Content-Type-Options"] = "nosniff";
-      outHeaders["Referrer-Policy"] = "no-referrer";
+      outHeaders["Referrer-Policy"] = "same-origin";
 
       if (transformJson && String(upRes.headers["content-type"] || "").includes("application/json")) {
         const chunks = [];
@@ -453,6 +471,7 @@ async function getStatusPayload({ autoStart = false } = {}) {
     return {
       ok: true,
       version: VERSION,
+      pid: process.pid,
       boardReady: true,
       boardStarting: false,
       appId: board.appId,
@@ -467,6 +486,7 @@ async function getStatusPayload({ autoStart = false } = {}) {
   return {
     ok: true,
     version: VERSION,
+    pid: process.pid,
     boardReady: false,
     boardStarting,
     appId: null,
@@ -496,6 +516,7 @@ const server = http.createServer(async (req, res) => {
 
     const devMatch = /^\\/__dev__\\/(\\d+)(\\/.*)?$/.exec(p);
     if (devMatch) {
+      if (!allowedDevPort) await findActiveBoard();
       const devPort = Number(devMatch[1]);
       if (!allowedDevPort || devPort !== allowedDevPort || RESERVED_PORTS.has(devPort)) {
         return sendJson(res, 403, { error: "Dev server port not active" });
@@ -504,19 +525,17 @@ const server = http.createServer(async (req, res) => {
       return proxyToUpstream(req, res, { port: devPort, pathAndQuery: rest });
     }
 
-    // Forward root-relative dev server assets requested from a proxied live card iframe
-    const refHeader = String(req.headers.referer || "");
-    if (
-      allowedDevPort &&
-      p !== "/" &&
-      !p.startsWith("/api/") &&
-      !p.startsWith("/__proxy") &&
-      refHeader.includes(\`/__dev__/\${allowedDevPort}\`)
-    ) {
-      return proxyToUpstream(req, res, {
-        port: allowedDevPort,
-        pathAndQuery: p + url.search,
-      });
+    // The @disposabl/kit Canvas board serves only GET / and /api/*, so any other
+    // root-relative asset path (JS/CSS/fonts/chunks/Vite modules) belongs to the
+    // active dev server without depending on a Referer header.
+    if (p !== "/" && !p.startsWith("/api/") && !p.startsWith("/__proxy")) {
+      if (!allowedDevPort) await findActiveBoard();
+      if (allowedDevPort) {
+        return proxyToUpstream(req, res, {
+          port: allowedDevPort,
+          pathAndQuery: p + url.search,
+        });
+      }
     }
 
     const board = await findActiveBoard();
@@ -530,7 +549,7 @@ const server = http.createServer(async (req, res) => {
           "Content-Length": body.byteLength,
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
-          "Referrer-Policy": "no-referrer",
+          "Referrer-Policy": "same-origin",
           "Content-Security-Policy": \`frame-ancestors \${FRAME_ANCESTORS}\`,
         });
         return res.end(body);
@@ -557,7 +576,10 @@ const server = http.createServer(async (req, res) => {
           : p === "/api/state"
             ? (json) => {
                 const dp = extractLoopbackPort(json?.devUrl);
-                if (dp) allowedDevPort = dp;
+                if (dp) {
+                  allowedDevPort = dp;
+                  return { ...json, devUrl: rewriteLoopbackUrl(json.devUrl) };
+                }
                 return json;
               }
             : undefined,
@@ -567,7 +589,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, "127.0.0.1");
+server.listen(PORT, "127.0.0.1", () => {
+  try {
+    writeFileSync(PID_FILE, String(process.pid), "utf8");
+  } catch {}
+});
 `;
 
 export function buildEnsureStudioProxyCommand(opts?: {
@@ -583,20 +609,40 @@ export function buildEnsureStudioProxyCommand(opts?: {
   return [
     "set -euo pipefail",
     `PROXY_PATH=${quoteShell(CANVAS_STUDIO_PROXY_PATH)}`,
+    `PID_FILE=${quoteShell(CANVAS_STUDIO_PROXY_PID_FILE)}`,
     `PORT=${CANVAS_STUDIO_PROXY_PORT}`,
     `VER=${quoteShell(CANVAS_STUDIO_PROXY_VERSION)}`,
     `health() { curl -sf --max-time 2 "http://127.0.0.1:$PORT/__proxy_health" 2>/dev/null || true; }`,
+    `stop_old_proxy() {`,
+    `  local pid="$1"`,
+    `  [ -n "$pid" ] || return 0`,
+    `  case "$pid" in (*[!0-9]*) return 0 ;; esac`,
+    `  [ "$pid" != "$$" ] || return 0`,
+    `  local cmd=""`,
+    `  if [ -r "/proc/$pid/cmdline" ]; then cmd="$(tr '\\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"; else cmd="$(ps -p "$pid" -o args= 2>/dev/null || true)"; fi`,
+    `  case "$cmd" in (*disposabl-canvas-studio-proxy.mjs*)`,
+    `    kill "$pid" 2>/dev/null || true`,
+    `    for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done`,
+    `    if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null || true; fi`,
+    `    ;;`,
+    `  esac`,
+    `}`,
     `H="$(health)"`,
     `if ! printf '%s' "$H" | grep -Fq "\\"version\\":\\"$VER\\""; then`,
     `  exec 9>/tmp/disposabl-canvas-studio-proxy.lock`,
-    `  flock -w 10 9 || true`,
+    `  if command -v flock >/dev/null 2>&1; then flock -w 10 9 || true; fi`,
     `  H="$(health)"`,
     `  if ! printf '%s' "$H" | grep -Fq "\\"version\\":\\"$VER\\""; then`,
-    `    pkill -f "disposabl-canvas-studio-proxy\\.mjs" 2>/dev/null || true`,
+    `    FILE_PID=""`,
+    `    if [ -r "$PID_FILE" ]; then FILE_PID="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"; fi`,
+    `    HEALTH_PID="$(printf '%s' "$H" | sed -n 's/.*"pid":\\([0-9][0-9]*\\).*/\\1/p')"`,
+    `    stop_old_proxy "$FILE_PID"`,
+    `    if [ -n "$HEALTH_PID" ] && [ "$HEALTH_PID" != "$FILE_PID" ]; then stop_old_proxy "$HEALTH_PID"; fi`,
     `    printf '%s' ${quoteShell(b64)} | base64 -d > "$PROXY_PATH.tmp"`,
     `    chmod 0755 "$PROXY_PATH.tmp" && mv -f "$PROXY_PATH.tmp" "$PROXY_PATH"`,
     `    BIN="$(command -v node || command -v bun)"`,
-    `    nohup "$BIN" "$PROXY_PATH" >/tmp/disposabl-canvas-studio-proxy.log 2>&1 </dev/null &`,
+    `    nohup "$BIN" "$PROXY_PATH" >/tmp/disposabl-canvas-studio-proxy.log 2>&1 </dev/null 9>&- &`,
+    `    printf '%s' "$!" > "$PID_FILE"`,
     `    for _ in $(seq 1 20); do H="$(health)"; printf '%s' "$H" | grep -Fq '"ok":true' && break; sleep 0.2; done`,
     `  fi`,
     `fi`,
