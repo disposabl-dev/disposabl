@@ -201,6 +201,46 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
         }),
       ).rejects.toThrow(/Invalid port/)
 
+      // Repeated value flags must be rejected before making any API call
+      let dupCalls = 0
+      await expect(
+        runCanvasCommand({
+          bin: 'disposabl',
+          tail: ['stop', '--port', '4355', '--port='],
+          showHelp: false,
+          callCanvasApi: async () => (++dupCalls, { ok: true }),
+        }),
+      ).rejects.toThrow(/Duplicate option "--port"/)
+      expect(dupCalls).toBe(0)
+
+      // Failed plain heartbeat reports failure on stderr and sets exitCode 1
+      errs.length = 0
+      logs.length = 0
+      process.exitCode = 0
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['heartbeat'],
+        showHelp: false,
+        callCanvasApi: async () => ({ ok: false, ttlSeconds: 0 }),
+      })
+      expect(process.exitCode).toBe(1)
+      expect(errs.at(-1)).toContain('No running Canvas sandbox')
+      expect(logs).toEqual([])
+      process.exitCode = 0
+
+      // --json error paths emit valid JSON on stdout and set exitCode 1
+      logs.length = 0
+      process.exitCode = 0
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['stop', '--port=', '--json'],
+        showHelp: false,
+        callCanvasApi: async () => ({ ok: true }),
+      })
+      expect(process.exitCode).toBe(1)
+      expect(JSON.parse(logs.at(-1) ?? '{}')).toMatchObject({ ok: false, error: expect.stringContaining('Invalid port') })
+      process.exitCode = 0
+
       // Retired simulator/tunnel invocations must fail non-zero rather than silently printing help
       for (const retired of [['--slots', 'all', 'get', 'errors', '5'], ['load', '3100'], ['capture'], ['record']]) {
         await expect(
@@ -210,7 +250,7 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
             showHelp: false,
             callCanvasApi: async () => ({ ok: true }),
           }),
-        ).rejects.toThrow(/Legacy CLI simulator\/tunnel commands were retired/)
+        ).rejects.toThrow(/Legacy CLI simulator\/tunnel commands were removed/)
       }
     } finally {
       process.exitCode = origExitCode ?? 0
