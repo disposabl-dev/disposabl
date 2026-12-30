@@ -72,11 +72,11 @@ function openBrowserTab(url: string) {
 }
 
 async function waitForReady(url: string, isAlive: () => boolean): Promise<boolean> {
-  const deadline = Date.now() + 45_000;
+  const deadline = Date.now() + 90_000;
   while (Date.now() < deadline && isAlive()) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(1000) });
-      if (res.status < 500) return true;
+      await fetch(url, { signal: AbortSignal.timeout(1000) });
+      return true;
     } catch {
       /* waiting */
     }
@@ -122,7 +122,14 @@ const canvasEntry = rawCanvasEntry
 // Wait for the website dev server, then open 2 tabs (Website + Disposabl Canvas)
 void (async () => {
   const webUrl = `http://127.0.0.1:${devPort}`;
-  if (!(await waitForReady(webUrl, () => !devExited && !shuttingDown))) return;
+  if (!(await waitForReady(webUrl, () => !devExited && !shuttingDown))) {
+    if (!devExited && !shuttingDown && !noCanvas) {
+      console.warn(
+        `[dev] Timed out waiting for ${webUrl}; skipped Canvas launch — run \`disposabl canvas --dev-port ${devPort}\` once ready.`,
+      );
+    }
+    return;
+  }
   if (shuttingDown || devExited) return;
   if (!noOpen) openBrowserTab(webUrl);
   if (noCanvas || !canvasEntry || devExited || shuttingDown) return;
@@ -153,24 +160,54 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shutdownPromise) return shutdownPromise;
   shuttingDown = true;
   shutdownPromise = (async () => {
-    try {
-      dev.kill(signal);
-    } catch {
-      /* ignore */
-    }
-    if (canvasProc) {
+    const isSigint = signal === "SIGINT";
+    // On terminal Ctrl+C / process-group SIGINT both `one dev` and Canvas already
+    // receive SIGINT directly; re-sending SIGINT kills Canvas before `board.close()`
+    // finishes. Let them handle SIGINT first, then escalate to SIGTERM/SIGKILL only
+    // if still running after the grace window (e.g. direct `kill -INT <pid>`).
+    if (!isSigint) {
       try {
-        canvasProc.kill(signal);
+        dev.kill(signal);
       } catch {
         /* ignore */
       }
-      await Promise.race([canvasProc.exited, new Promise((r) => setTimeout(r, 3500))]);
-      if (canvasProc.exitCode === null) {
+      if (canvasProc) {
         try {
-          canvasProc.kill("SIGKILL");
+          canvasProc.kill(signal);
         } catch {
           /* ignore */
         }
+      }
+    }
+    if (isSigint) {
+      const waitGrace = (proc: ReturnType<typeof Bun.spawn>) =>
+        proc.exitCode === null
+          ? Promise.race([proc.exited, new Promise((r) => setTimeout(r, 3500))])
+          : Promise.resolve();
+      await Promise.all([waitGrace(dev), canvasProc ? waitGrace(canvasProc) : Promise.resolve()]);
+      if (dev.exitCode === null) {
+        try {
+          dev.kill("SIGTERM");
+        } catch {
+          /* ignore */
+        }
+      }
+      if (canvasProc && canvasProc.exitCode === null) {
+        try {
+          canvasProc.kill("SIGTERM");
+        } catch {
+          /* ignore */
+        }
+        await Promise.race([canvasProc.exited, new Promise((r) => setTimeout(r, 2000))]);
+      }
+    } else if (canvasProc) {
+      await Promise.race([canvasProc.exited, new Promise((r) => setTimeout(r, 3500))]);
+    }
+    if (canvasProc && canvasProc.exitCode === null) {
+      try {
+        canvasProc.kill("SIGKILL");
+      } catch {
+        /* ignore */
       }
     }
   })();

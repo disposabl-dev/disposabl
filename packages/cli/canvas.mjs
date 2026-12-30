@@ -81,18 +81,34 @@ function spawnLocalKitCanvas(entry, args, cwd) {
       cwd,
       stdio: "inherit",
     });
-    const forward = (sig) => {
+    let sigtermSent = false;
+    let sigintFallback = null;
+    const sendSigtermOnce = () => {
+      if (sigtermSent) return;
+      sigtermSent = true;
       try {
-        child.kill(sig);
+        child.kill("SIGTERM");
       } catch {
         /* ignore */
       }
     };
-    const onSigint = () => forward("SIGINT");
-    const onSigterm = () => forward("SIGTERM");
+    // On terminal Ctrl+C / process-group SIGINT the child already receives SIGINT
+    // directly; re-forwarding SIGINT would hit after its once("SIGINT") handler and
+    // kill it before board.close() stops any detached `one dev` server.
+    const onSigint = () => {
+      if (!sigintFallback) {
+        sigintFallback = setTimeout(sendSigtermOnce, 4000);
+        sigintFallback.unref?.();
+      }
+    };
+    const onSigterm = () => sendSigtermOnce();
     process.on("SIGINT", onSigint);
     process.on("SIGTERM", onSigterm);
     const cleanup = () => {
+      if (sigintFallback) {
+        clearTimeout(sigintFallback);
+        sigintFallback = null;
+      }
       process.off("SIGINT", onSigint);
       process.off("SIGTERM", onSigterm);
     };

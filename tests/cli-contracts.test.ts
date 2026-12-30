@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -394,6 +394,66 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
     } finally {
       process.exitCode = origExitCode ?? 0
       console.log = origLog
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test('process-group SIGINT lets local Canvas child complete once("SIGINT") cleanup without double-signal kill', async () => {
+    if (process.platform === 'win32') return
+    const tmp = mkdtempSync(join(tmpdir(), 'dsp-cli-sigint-'))
+    const marker = join(tmp, 'cleaned.txt')
+    const readyFile = join(tmp, 'ready.txt')
+    const kitDir = join(tmp, 'node_modules', '@disposabl', 'kit', 'canvas')
+    mkdirSync(kitDir, { recursive: true })
+    // Simulates kit/canvas/index.mjs: active HTTP server + process.once("SIGINT") + async board.close()
+    writeFileSync(
+      join(kitDir, 'index.mjs'),
+      `import { writeFileSync } from "node:fs";
+const keepAlive = setInterval(() => {}, 10_000);
+const done = new Promise((resolve) => {
+  process.once("SIGINT", () => {
+    setTimeout(() => {
+      writeFileSync(${JSON.stringify(marker)}, "cleaned");
+      clearInterval(keepAlive);
+      resolve();
+    }, 150);
+  });
+});
+writeFileSync(${JSON.stringify(readyFile)}, "ready");
+await done;
+process.exit(0);
+`,
+    )
+    const runner = join(tmp, 'runner.mjs')
+    writeFileSync(
+      runner,
+      `import { runCanvasCommand } from ${JSON.stringify(resolve(import.meta.dir, '../packages/cli/canvas.mjs'))};
+await runCanvasCommand({ bin: "disposabl", tail: ["open"], showHelp: false, cwd: ${JSON.stringify(tmp)}, callCanvasApi: async () => ({}) });
+`,
+    )
+    try {
+      const parent = spawn('node', [runner], {
+        cwd: tmp,
+        detached: true,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      })
+      const exited = new Promise<number>((res) => {
+        parent.once('exit', (code, sig) => res(sig ? 1 : (code ?? 0)))
+      })
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline && !readdirSync(tmp).includes('ready.txt')) {
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      expect(readdirSync(tmp)).toContain('ready.txt')
+      // Send SIGINT to the entire process group (simulating terminal Ctrl+C)
+      process.kill(-parent.pid!, 'SIGINT')
+      const exitCode = await Promise.race([
+        exited,
+        new Promise<number>((r) => setTimeout(() => r(-1), 5000)),
+      ])
+      expect(exitCode).toBe(0)
+      expect(readFileSync(marker, 'utf8')).toBe('cleaned')
+    } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
   })
