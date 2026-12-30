@@ -926,9 +926,11 @@ resubmitted once issues are fixed.
   reviewing --> rolling_out : START_ROLLOUT(rolloutPercent?, rawStoreState?) (server) / enterRollingOut
   reviewing --> live : MARK_LIVE(rawStoreState?) (server) / enterLive
   reviewing --> rejected : MARK_REJECTED(reason, rawStoreState?) (server) / enterRejected
+  reviewing --> submitted : RESUBMIT(rawStoreState?) (server) / enterSubmitted
   approved --> approved : POLL_DUE at pollAt / bumpApprovedPoll, starts job enqueuePoll
   approved --> rolling_out : START_ROLLOUT(rolloutPercent?, rawStoreState?) (server) / enterRollingOut
   approved --> live : MARK_LIVE(rawStoreState?) (server) / enterLive
+  approved --> submitted : RESUBMIT(rawStoreState?) (server) / enterSubmitted
   rolling_out --> rolling_out : POLL_DUE at pollAt / bumpRollingOutPoll, starts job enqueuePoll
   rolling_out --> rolling_out : START_ROLLOUT(rolloutPercent?, rawStoreState?) (server) / updateRollout
   rolling_out --> live : MARK_LIVE(rawStoreState?) (server) / enterLive
@@ -963,6 +965,7 @@ From `reviewing`:
 - `START_ROLLOUT(rolloutPercent?, rawStoreState?) (server)` → `rolling_out`. Passed store review and started phased/staged rollout.
 - `MARK_LIVE(rawStoreState?) (server)` → `live`. Passed store review and confirmed live.
 - `MARK_REJECTED(reason, rawStoreState?) (server)` → `rejected`. Rejected during store review.
+- `RESUBMIT(rawStoreState?) (server)` → `submitted`. Reset review tracking after committing new changes before publication.
 
 From `approved`:
 
@@ -970,6 +973,7 @@ From `approved`:
 - `POLL_DUE at pollAt` stays put. Advance backoff deadline and schedule an approval status check.
 - `START_ROLLOUT(rolloutPercent?, rawStoreState?) (server)` → `rolling_out`. Approved release entered phased or staged rollout.
 - `MARK_LIVE(rawStoreState?) (server)` → `live`. Approved release is now live for all users.
+- `RESUBMIT(rawStoreState?) (server)` → `submitted`. Reset review tracking after committing new changes before publication.
 
 From `rolling_out`:
 

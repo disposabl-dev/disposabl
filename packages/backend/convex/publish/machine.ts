@@ -527,6 +527,11 @@ export const publishSubmissionMachine = defineMachine(
             effect: "enterRejected",
             description: "Rejected during store review.",
           },
+          RESUBMIT: {
+            to: "submitted",
+            effect: "enterSubmitted",
+            description: "Reset review tracking after committing new changes before publication.",
+          },
         },
       },
       approved: {
@@ -552,6 +557,11 @@ export const publishSubmissionMachine = defineMachine(
             to: "live",
             effect: "enterLive",
             description: "Approved release is now live for all users.",
+          },
+          RESUBMIT: {
+            to: "submitted",
+            effect: "enterSubmitted",
+            description: "Reset review tracking after committing new changes before publication.",
           },
         },
       },

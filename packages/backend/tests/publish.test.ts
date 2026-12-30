@@ -1609,8 +1609,26 @@ describe("native publishing backend", () => {
     );
     expect(rnSub?.state.kind).toBe("submitted");
 
-    // 3b. A second release-notes push (e.g. de-DE locale) to the same live Play track while `rnSub`
-    //     is still in review reuses `rnSub`'s targetKey instead of creating a duplicate active row.
+    // 3b. After `rnSub` reaches Managed Publishing `approved`, a second release-notes push
+    //     (e.g. de-DE locale) to the same live Play track reuses `rnSub`'s targetKey AND resets
+    //     its state from `approved` back to `submitted` so later review/rejection emails are tracked.
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      status: "approved",
+      versionHint: "1.3.0",
+      managedPublishingDetected: true,
+      title: "Google Play 1.3.0 approved (Managed Publishing)",
+      externalEventId: "resend:play-130-rn-approved",
+      source: "resend_email",
+    });
+    const afterRnApproved = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(
+      afterRnApproved.submissions.find(
+        (s) => s.targetKey === `play:draft:${rnDraft.draftId}:production:43`,
+      )?.state.kind,
+    ).toBe("approved");
+
     const rnDraft2 = await t.mutation(internal.publish.internal.stage, {
       userId,
       appId,
@@ -1661,6 +1679,72 @@ describe("native publishing backend", () => {
         (s) => s.targetKey === `play:draft:${rnDraft2.draftId}:production:43`,
       ),
     ).toBeUndefined();
+    expect(
+      duringRnReview2.submissions.find(
+        (s) => s.targetKey === `play:draft:${rnDraft.draftId}:production:43`,
+      )?.state.kind,
+    ).toBe("submitted");
+
+    // Verify the reset cycle now accepts `reviewing` and `rejected` updates cleanly
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId,
+      store: "play",
+      status: "rejected",
+      reason: "German release notes mention restricted promo terms.",
+      versionHint: "1.3.0",
+      title: "Google Play 1.3.0 update rejected",
+      externalEventId: "resend:play-130-rn-rejected",
+      source: "resend_email",
+    });
+    const afterRnRejected = await t.query(internal.publish.internal.get, { userId, appId });
+    expect(
+      afterRnRejected.submissions.find(
+        (s) => s.targetKey === `play:draft:${rnDraft.draftId}:production:43`,
+      )?.state.kind,
+    ).toBe("rejected");
+
+    // Resubmitting fixes moves `rejected` -> `submitted` on the same cycle
+    const rnDraft3 = await t.mutation(internal.publish.internal.stage, {
+      userId,
+      appId,
+      store: "play",
+      changes: [
+        {
+          resource: "track",
+          field: "track.releaseNotes",
+          locale: "de-DE",
+          track: "production",
+          op: "set",
+          after: "Fehlerbehebungen und Verbesserungen",
+        },
+      ],
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch("publishDrafts", rnDraft3.draftId, {
+        state: {
+          kind: "pushing",
+          revision: rnDraft3.revision,
+          attemptId: "att-live-rn-3",
+          startedAt: Date.now(),
+          deadlineAt: Date.now() + 60_000,
+          submitForReview: false,
+        },
+      });
+    });
+    await t.mutation(internal.publish.internal.recordPushOutcomeInternal, {
+      draftId: rnDraft3.draftId,
+      attemptId: "att-live-rn-3",
+      ok: true,
+      summary: "Committed fixed German release notes.",
+      submission: {
+        targetKey: "play:track:production:43",
+        subjectType: "track_rollout",
+        label: "Google Play production (1.3.0 (43))",
+        status: "submitted",
+        rawStoreState: "COMMITTED",
+      },
+      source: "play_api",
+    });
 
     // 4. Pushing a separate listing-only draft while `rnSub` is still active (`submitted`) keeps
     //    the listing submission unversioned so a versioned Play email for 1.3.0 still matches `rnSub` uniquely.

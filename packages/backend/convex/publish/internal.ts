@@ -228,6 +228,7 @@ async function upsertSubmissionStatus(
     body?: string;
     externalEventId?: string;
     logIfUnchanged: boolean;
+    resetIfCommitted?: boolean;
   },
 ): Promise<Id<"publishSubmissions">> {
   const now = Date.now();
@@ -322,7 +323,12 @@ async function upsertSubmissionStatus(
 
   let transitioned = false;
   if (existing.state.kind !== params.status) {
-    if (existing.state.kind === "rejected" && params.status === "submitted") {
+    if (
+      params.status === "submitted" &&
+      (existing.state.kind === "rejected" ||
+        (params.resetIfCommitted &&
+          (existing.state.kind === "approved" || existing.state.kind === "reviewing")))
+    ) {
       transitioned =
         (
           await publishSubmissionMachine.trySend(ctx, existing._id, {
@@ -1000,6 +1006,8 @@ export const recordPushOutcomeInternal = internalMutation({
         }
       }
 
+      const isNewCommit =
+        draft.store === "play" || !draft.changes.every((c) => c.field === "review.submit");
       return upsertSubmissionStatus(ctx, {
         appId: draft.appId,
         store: draft.store,
@@ -1011,6 +1019,7 @@ export const recordPushOutcomeInternal = internalMutation({
         source: args.source,
         title: args.summary,
         logIfUnchanged: true,
+        resetIfCommitted: isNewCommit,
       });
     };
 
