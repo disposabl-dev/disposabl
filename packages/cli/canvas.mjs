@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { openHttpUrl } from "@disposabl/kit/cli";
 
 const CLOUD_START_FLAGS = new Set(["--open", "--json", "--ttl"]);
 const LOCAL_SUBCOMMANDS = new Set(["open", "sync", "comments"]);
@@ -154,18 +155,8 @@ const parseTtlArg = (raw) => {
   return n;
 };
 
-const openInBrowser = (url) => {
-  const [cmd, args] =
-    process.platform === "darwin"
-      ? ["open", [url]]
-      : process.platform === "win32"
-        ? ["cmd", ["/c", "start", "", url]]
-        : ["xdg-open", [url]];
-  try {
-    spawn(cmd, args, { stdio: "ignore", detached: true }).unref();
-  } catch {
-    /* best effort */
-  }
+const openInBrowser = (rawUrl) => {
+  openHttpUrl(rawUrl);
 };
 
 const flagName = (arg) => {
