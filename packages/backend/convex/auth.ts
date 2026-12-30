@@ -14,6 +14,7 @@ export const {
   signOut,
   refreshSession,
   isAuthenticated,
+  mintCanvasSession,
   signUpWithEmailPassword,
   completeSignUpWithEmailPassword,
   signInWithEmailPassword,

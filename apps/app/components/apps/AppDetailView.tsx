@@ -613,13 +613,15 @@ export function AppDetailView({
       ) : null}
 
       <DomainsSummaryRow app={app} onOpenDomains={tap(() => ws.openDomainsSheet({ app }))} />
-      <StorePreviewSummaryRow
-        app={app}
-        onOpenStore={(store) => {
-          hapticSelection()
-          ws.openAppSection(app, store)
-        }}
-      />
+      {(app.access ?? 'owner') === 'owner' || app.access === 'write' ? (
+        <StorePreviewSummaryRow
+          app={app}
+          onOpenStore={(store) => {
+            hapticSelection()
+            ws.openAppSection(app, store)
+          }}
+        />
+      ) : null}
 
       <section
         aria-label="Production and branch previews"

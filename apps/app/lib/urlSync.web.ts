@@ -28,6 +28,14 @@ export function appStorePreviewUrl(appId: string, store: 'apple' | 'play'): stri
   return `${origin}/apps/${encodeURIComponent(appId)}/stores/${store === 'apple' ? 'app-store' : 'play-store'}`
 }
 
+export function publishingDocsUrl(): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://www.disposabl.dev'
+  return `${origin}/docs/publishing`
+}
+
 export function extractAppIdFromPath(pathname: string): string | null {
   const m = /^\/apps\/([^/]+)(?:\/settings|\/stores\/(?:app-store|play-store))?$/i.exec(
     pathname.replace(/\/+$/, '') || '/',

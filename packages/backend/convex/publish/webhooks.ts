@@ -54,34 +54,30 @@ export const appleWebhook = httpAction(async (ctx, request) => {
     return new Response("Invalid JSON", { status: 400 });
   }
 
-  // Handle Apple ping verification events gracefully
-  const eventType = payload.data?.type ?? "";
-  if (eventType === "webhookPingCreated") {
-    return new Response(JSON.stringify({ ok: true, ping: true }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
+  // Route via per-app `?token=` query parameter first (Apple event payloads omit `relationships.app`),
+  // with fallback to `relationships.app` / `attributes.appId` for backwards compatibility.
+  const urlToken = new URL(request.url).searchParams.get("token")?.trim() || undefined;
   const externalAppId =
     payload.data?.relationships?.app?.data?.id ?? payload.data?.attributes?.appId;
-  if (!externalAppId) {
-    return new Response(JSON.stringify({ ok: true, ignored: "missing app id" }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
 
-  const matched = await ctx.runQuery(internal.publish.internal.findByAppleExternalIdInternal, {
-    externalId: externalAppId,
-  });
+  const matched = urlToken
+    ? await ctx.runQuery(internal.publish.internal.findByAppleWebhookTokenInternal, {
+        token: urlToken,
+      })
+    : externalAppId
+      ? await ctx.runQuery(internal.publish.internal.findByAppleExternalIdInternal, {
+          externalId: externalAppId,
+        })
+      : null;
+
   if (!matched || !matched.appConn.appleStore?.webhookSecret) {
-    return new Response(JSON.stringify({ ok: true, ignored: "unknown app" }), {
+    return new Response(JSON.stringify({ ok: true, ignored: "unknown webhook target" }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });
   }
 
+  // Always verify Apple HMAC-SHA256 signature BEFORE acting on any event (including webhookPingCreated).
   const secret = await unsealOrThrow(
     matched.app.userId,
     SCOPES.appAppleWebhook(matched.app._id),
@@ -94,16 +90,37 @@ export const appleWebhook = httpAction(async (ctx, request) => {
     return new Response("Invalid signature", { status: 401 });
   }
 
+  const eventType = payload.data?.type ?? "";
+  if (eventType === "webhookPingCreated") {
+    return new Response(JSON.stringify({ ok: true, ping: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
   const instanceId = payload.data?.relationships?.instance?.data?.id;
+  const instanceType = payload.data?.relationships?.instance?.data?.type ?? "";
   const newValue = payload.data?.attributes?.newValue;
   const mappedStatus = mapAppleWebhookState(newValue);
+  const isBetaEvent =
+    eventType.toLowerCase().includes("beta") || instanceType.toLowerCase().includes("beta");
 
   await ctx.runMutation(internal.publish.internal.recordSubmissionUpdateInternal, {
     appId: matched.app._id,
     store: "apple",
-    ...(instanceId ? { targetKey: `apple:version:${instanceId}` } : {}),
-    subjectType: eventType.toLowerCase().includes("beta") ? "beta_build" : "app_version",
-    label: instanceId ? `App Store version ${instanceId}` : "App Store release",
+    ...(instanceId
+      ? {
+          targetKey: isBetaEvent
+            ? `apple:beta:${instanceId}`
+            : `apple:version:${instanceId}`,
+        }
+      : {}),
+    subjectType: isBetaEvent ? "beta_build" : "app_version",
+    label: instanceId
+      ? isBetaEvent
+        ? `TestFlight build ${instanceId}`
+        : `App Store version ${instanceId}`
+      : "App Store release",
     ...(mappedStatus ? { status: mappedStatus } : {}),
     ...(newValue ? { rawStoreState: newValue } : {}),
     title: newValue
@@ -172,16 +189,20 @@ export const publishMailWebhook = httpAction(async (ctx, request) => {
   let text = data.text ?? null;
   let html = data.html ?? null;
 
-  // Resend `email.received` webhooks omit body; fetch full received email if RESEND_API_KEY is present
+  // Resend `email.received` webhooks omit body; fetch full received email if RESEND_API_KEY is present.
+  // Return 503 on transient fetch failure so Svix/Resend retries instead of losing the email body.
   if (!text && !html && data.email_id && env.RESEND_API_KEY?.trim()) {
     const full = await fetchResendReceivedEmail(env.RESEND_API_KEY.trim(), data.email_id);
-    if (full) {
-      from = full.from ?? from;
-      if (full.to?.length) toList = full.to;
-      subject = full.subject ?? subject;
-      text = full.text ?? text;
-      html = full.html ?? html;
+    if (!full) {
+      return new Response("Failed to fetch received email body; retry requested", {
+        status: 503,
+      });
     }
+    from = full.from ?? from;
+    if (full.to?.length) toList = full.to;
+    subject = full.subject ?? subject;
+    text = full.text ?? text;
+    html = full.html ?? html;
   }
 
   const token = extractNotificationToken(toList);
@@ -204,8 +225,10 @@ export const publishMailWebhook = httpAction(async (ctx, request) => {
     from,
     subject,
     bodyText: extractTextBody(text, html),
+    expectedStore: matched.store,
   });
-  const store = parsed.store ?? matched.store;
+  // Always route strictly to the store owning the unique per-app emailToken.
+  const store = matched.store;
 
   await ctx.runMutation(internal.publish.internal.recordSubmissionUpdateInternal, {
     appId: matched.app._id,

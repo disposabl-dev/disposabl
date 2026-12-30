@@ -26,6 +26,8 @@ export const appShareUrl = (appId: string) =>
 export const appStorePreviewUrl = (appId: string, store: 'apple' | 'play') =>
   `https://www.disposabl.dev/apps/${encodeURIComponent(appId)}/stores/${store === 'apple' ? 'app-store' : 'play-store'}`
 
+export const publishingDocsUrl = () => 'https://www.disposabl.dev/docs/publishing'
+
 export function extractAppIdFromPath(pathname: string): string | null {
   const m = /^\/apps\/([^/]+)(?:\/settings|\/stores\/(?:app-store|play-store))?$/i.exec(
     pathname.replace(/\/+$/, '') || '/',

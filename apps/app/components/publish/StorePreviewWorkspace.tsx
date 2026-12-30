@@ -9,6 +9,11 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
   Separator,
 } from '@disposabl/kit/client/ui'
 import { cn } from '@disposabl/kit/client/ui/utils'
@@ -36,7 +41,7 @@ import type { Id } from '../../../../packages/backend/convex/_generated/dataMode
 import type { PublishOverview } from '../../../../packages/backend/convex/publish/shared'
 import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
 import { formatRelativeTime, type AppItem } from '../../lib/types'
-import { appStorePreviewUrl } from '../../lib/urlSync'
+import { appStorePreviewUrl, publishingDocsUrl } from '../../lib/urlSync'
 import { AppGlyphTile, DisposablLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useIsLiveApp } from '../shared/SettingRow'
@@ -64,6 +69,10 @@ const PIPELINE_LABELS: Record<(typeof PIPELINE_STEPS)[number], string> = {
   approved: 'Approved',
   rolling_out: 'Rolling out',
   live: 'Live',
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  return /^https?:\/\/[^\s]+$/i.test(raw.trim())
 }
 
 function CopyChip({ text, label }: { text: string; label: string }) {
@@ -157,10 +166,10 @@ function InfoRow({
         ) : null}
       </div>
       <div className="flex max-w-[65%] min-w-0 items-center gap-2 text-end">
-        {isUrl && raw ? (
+        {isUrl && raw && isSafeHttpUrl(raw) ? (
           <button
             type="button"
-            onClick={() => void openExternalUrl(raw)}
+            onClick={() => void openExternalUrl(raw.trim())}
             className="cursor-pointer truncate border-0 bg-transparent p-0 text-end text-[13px] font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
           >
             {raw}
@@ -209,15 +218,20 @@ function MediaCarousel({
 
   if (media.length === 0) {
     const exampleSlot = store === 'apple' ? 'APP_IPHONE_67' : 'phoneScreenshots'
+    const cmd = `disposabl publish upload-media upload --app ${appSlug} --store ${store} --slot ${exampleSlot} --locale en-US ./screen-1.png`
     return (
-      <div className="rounded-xl bg-ds-surface-2 px-4 py-6 text-center">
+      <div className="rounded-xl bg-ds-surface-2 px-4 py-5 text-center">
         <p className="m-0 text-[13px] font-medium text-ds-ink">No screenshots staged yet</p>
-        <p className="mt-1.5 mb-0 font-mono text-[11.5px] text-ds-ink-muted break-all">
-          disposabl publish upload-media upload --app {appSlug} --store {store} --slot {exampleSlot} --locale en-US ./screen-1.png
-        </p>
+        <div className="mt-2.5 overflow-x-auto rounded-lg bg-ds-surface px-3 py-2 text-start">
+          <code className="whitespace-pre font-mono text-[11.5px] text-ds-ink-secondary">
+            {cmd}
+          </code>
+        </div>
       </div>
     )
   }
+
+  const pendingItems = isLive ? items.filter((m) => Boolean(m.pending)) : []
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -255,6 +269,23 @@ function MediaCarousel({
         </div>
       ) : null}
 
+      {pendingItems.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-ds-ink-secondary">
+          <span className="font-medium text-ds-ink-muted">Pending media updates:</span>
+          {pendingItems.map((m) => (
+            <span
+              key={m.id}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-ds-surface-2 px-2.5 py-1 text-xs text-ds-ink"
+            >
+              <span className="max-w-[160px] truncate">{m.fileName}</span>
+              {m.pending ? (
+                <PendingBadge pending={m.pending} label={m.fileName} align="start" />
+              ) : null}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
       <MediaViewer
         items={items.map((m) => ({
           id: m.id,
@@ -287,9 +318,13 @@ function MediaCarousel({
                   />
                 </MediaViewer.Thumbnail>
                 {isLive && m.pending ? (
-                  <div className="absolute top-2 end-2">
-                    <PendingBadge pending={m.pending} label={m.fileName} />
-                  </div>
+                  <span
+                    aria-hidden="true"
+                    title={`Pending ${m.pending.op} for ${m.fileName}`}
+                    className="pointer-events-none absolute top-2 end-2 inline-flex h-5 w-5 items-center justify-center rounded-full border border-[light-dark(rgba(180,83,9,0.5),rgba(251,191,36,0.55))] bg-[light-dark(rgba(254,243,199,0.92),rgba(120,53,15,0.9))] text-[11px] font-bold text-[light-dark(#92400e,#fde68a)]"
+                  >
+                    !
+                  </span>
                 ) : null}
                 {m.deleted ? (
                   <div className="pointer-events-none absolute inset-x-2 bottom-2 rounded-md bg-destructive/90 px-2 py-0.5 text-center text-[10.5px] font-semibold text-white">
@@ -448,7 +483,7 @@ function SubmissionGuideDialog({
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => void openExternalUrl('/docs/publishing')}
+                onClick={() => void openExternalUrl(publishingDocsUrl())}
                 className="min-h-11 sm:min-h-8"
               >
                 Read Publishing Docs
@@ -1058,14 +1093,16 @@ function PlayStorefront({
           <UnsubmittedCaution store="play" onOpenSubmitGuide={onOpenSubmitGuide} />
         ) : null}
 
-        {/* Feature Graphic */}
+        {/* Feature Graphic — keep overflow-hidden on inner media box so PendingBadge popover never clips */}
         {model.featureGraphic ? (
-          <div className="relative overflow-hidden rounded-xl border border-ds-border bg-ds-surface-2">
-            <img
-              src={model.featureGraphic.url}
-              alt="Google Play Feature Graphic"
-              className="block aspect-[1024/500] w-full object-cover"
-            />
+          <div className="relative">
+            <div className="overflow-hidden rounded-xl bg-ds-surface-2">
+              <img
+                src={model.featureGraphic.url}
+                alt="Google Play Feature Graphic"
+                className="block aspect-[1024/500] w-full object-cover"
+              />
+            </div>
             {model.isLive && model.featureGraphic.pending ? (
               <div className="absolute top-2.5 end-2.5">
                 <PendingBadge pending={model.featureGraphic.pending} label="Feature Graphic" />
@@ -1638,18 +1675,30 @@ function StorePreviewBody({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {model && model.locales.length > 1 ? (
-            <select
-              aria-label="Preview locale"
-              value={model.locale}
-              onChange={(e) => setSelectedLocale(e.target.value)}
-              className="min-h-11 rounded-lg border border-ds-border bg-ds-surface px-2.5 text-xs text-ds-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus sm:min-h-8 sm:px-2"
-            >
-              {model.locales.map((loc) => (
-                <option key={loc} value={loc}>
-                  {formatLocaleLabel(loc)}
-                </option>
-              ))}
-            </select>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="Preview locale"
+                className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-ds-border bg-ds-surface px-3 text-xs font-medium text-ds-ink hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus sm:min-h-8 sm:px-2.5"
+              >
+                <span className="max-w-[140px] truncate">{formatLocaleLabel(model.locale)}</span>
+                <Glyph name="chevron-right" size={11} color="var(--ds-ink-muted)" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuRadioGroup
+                  value={model.locale}
+                  onValueChange={(next) => {
+                    hapticSelection()
+                    setSelectedLocale(next)
+                  }}
+                >
+                  {model.locales.map((loc) => (
+                    <DropdownMenuRadioItem key={loc} value={loc}>
+                      {formatLocaleLabel(loc)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : null}
 
           <button

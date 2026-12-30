@@ -16,6 +16,7 @@ import {
   storeActionArg,
   submitResultView,
   syncResultView,
+  uploadMediaResultView,
   type ConnectResult,
   type DiscardResult,
   type DryRunResult,
@@ -23,6 +24,7 @@ import {
   type StageResult,
   type SubmitResult,
   type SyncResult,
+  type UploadMediaResult,
 } from "./shared";
 
 export const get = query({
@@ -66,11 +68,17 @@ export const sync = action({
     }),
 });
 
-export const createUploadUrl = mutation({
-  args: {},
-  returns: v.object({ uploadUrl: v.string() }),
-  handler: async (ctx): Promise<{ uploadUrl: string }> =>
-    ctx.runMutation(internal.publish.internal.createUploadUrl, {
+export const uploadMedia = action({
+  args: {
+    appId: v.id("apps"),
+    fileName: v.string(),
+    mimeType: v.optional(v.string()),
+    dataBase64: v.string(),
+  },
+  returns: uploadMediaResultView,
+  handler: async (ctx, args): Promise<UploadMediaResult> =>
+    ctx.runAction(internal.publish.internal.uploadMedia, {
+      ...args,
       userId: await requireUserId(ctx),
     }),
 });

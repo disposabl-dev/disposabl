@@ -10,6 +10,7 @@ import { SharedAppView } from '../apps/SharedAppView'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, type GlyphName } from '../design/Icons'
 import { MENU_CLS } from '../design/PlatformSelector'
+import { StorePreviewWorkspace } from '../publish/StorePreviewWorkspace'
 import { AppSettingsWorkspace } from '../settings/AppSettingsModal'
 import { ActionBtn } from '../shared/SettingRow'
 import { AppSectionBar } from '../shell/NavChrome'
@@ -297,6 +298,11 @@ export function WorkspaceRightPanel({ onClose, compact = false, safeTop = false 
       <Scroll key={ws.appSection} style={SCROLL} contentStyle={scrollPad}>
         {ws.appSection === 'settings' && (app.access ?? 'owner') === 'owner' ? (
           <AppSettingsWorkspace app={app} hideHeader />
+        ) : ws.appSection === 'app-store' || ws.appSection === 'play-store' ? (
+          <StorePreviewWorkspace
+            app={app}
+            store={ws.appSection === 'app-store' ? 'apple' : 'play'}
+          />
         ) : (
           <>
             <LivePreview

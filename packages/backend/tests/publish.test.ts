@@ -301,10 +301,187 @@ describe("native publishing backend", () => {
       from: "App Store Connect <no_reply@email.apple.com>",
       subject: "There is a message from App Review in Resolution Center",
       bodyText: "Please provide a demo video showing HealthKit integration.",
+      expectedStore: "apple",
     });
     expect(appleRes.store).toBe("apple");
     expect(appleRes.matchedStatus).toBe("reviewing");
     expect(appleRes.comment).toContain("HealthKit");
+
+    // Regression: Apple rejection mentioning Resolution Center + quoting "Google Play" (Guideline 2.3.10)
+    const appleRejection = parseStoreNotificationEmail({
+      from: "App Store Connect <no_reply@email.apple.com>",
+      subject: "Your submission was rejected — see Resolution Center",
+      bodyText:
+        "Guideline 2.3.10: Your metadata mentions Google Play. Visit Resolution Center to respond.",
+      expectedStore: "apple",
+    });
+    expect(appleRejection.store).toBe("apple");
+    expect(appleRejection.matchedStatus).toBe("rejected");
+  });
+
+  test("enforces strict write access on publish.get, rejects unverified mediaStorageId, blocks cross-app comment refs, and guards deleted apps", async () => {
+    const t = createTestEnv();
+    const { userId: ownerId, appId: appA } = await seedApp(t);
+
+    // Create a public app owned by ownerId + another user (stranger) + second app B
+    const { strangerId, appB, foreignStorageId } = await t.run(async (ctx) => {
+      await ctx.db.patch("apps", appA, { visibility: "public" });
+      const strangerId = await ctx.db.insert("users", {});
+      const appB = await ctx.db.insert("apps", {
+        userId: strangerId,
+        idempotencyKey: "pub-test-b",
+        name: "Other App",
+        platforms: ["ios"],
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "other-app",
+          github: {
+            owner: "other",
+            installationId: "999",
+            repoName: "other-app",
+            repositoryId: 888,
+          },
+          convex: {
+            teamId: 1,
+            projectId: 3,
+            deploymentName: "other-app",
+            siteUrl: "https://other-app.convex.site",
+          },
+          readyAt: Date.now(),
+        },
+      });
+      const foreignStorageId = await ctx.storage.store(new Blob(["secret"], { type: "text/plain" }));
+      return { strangerId, appB, foreignStorageId };
+    });
+
+    // 1. Signed-in stranger CANNOT read publishing data on a public app
+    await expect(
+      t.query(internal.publish.internal.get, { userId: strangerId, appId: appA }),
+    ).rejects.toThrow("permission");
+
+    // 2. demoAccountPassword is stripped from publish.get responses
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId: appA,
+      store: "apple",
+      identifier: "dev.disposabl.orbitweather",
+      status: "connected",
+      externalId: "673999",
+      snapshotJson: JSON.stringify({
+        fetchedAt: Date.now(),
+        apiVersion: "4.6.1",
+        app: { id: "673999", name: "Orbit", bundleId: "dev.disposabl.orbitweather", sku: "O", primaryLocale: "en-US" },
+        appInfos: [],
+        versions: [
+          {
+            id: "v1",
+            platform: "IOS",
+            versionString: "1.0",
+            state: "READY_FOR_DISTRIBUTION",
+            isEditable: false,
+            isLive: true,
+            localizations: [],
+            reviewDetail: {
+              id: "rd1",
+              demoAccountName: "demo@example.com",
+              demoAccountPassword: "super-secret-password",
+            },
+          },
+        ],
+        media: [],
+        builds: [],
+        reviewSubmissions: [],
+        monetizationSummary: { inAppPurchaseCount: 0, subscriptionGroupCount: 0, retentionMessageCount: 0, appEventCount: 0, customProductPageCount: 0 },
+      }),
+      source: "apple_api",
+    });
+    const ownerOverview = await t.query(internal.publish.internal.get, { userId: ownerId, appId: appA });
+    expect(ownerOverview.stores.apple?.state.kind).toBe("connected");
+    if (ownerOverview.stores.apple?.state.kind === "connected") {
+      expect(ownerOverview.stores.apple.state.snapshotJson).not.toContain("super-secret-password");
+    }
+
+    // 3. Staging an unverified foreign mediaStorageId is rejected
+    await expect(
+      t.mutation(internal.publish.internal.stage, {
+        userId: ownerId,
+        appId: appA,
+        store: "apple",
+        changes: [
+          {
+            resource: "media",
+            field: "media.screenshot",
+            op: "upload",
+            locale: "en-US",
+            slotType: "APP_IPHONE_67",
+            mediaStorageId: foreignStorageId,
+          },
+        ],
+      }),
+    ).rejects.toThrow("Unverified mediaStorageId");
+
+    // 4. Cross-app submissionId in addComment is rejected
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId: appB,
+      store: "apple",
+      targetKey: "apple:version:b1",
+      status: "submitted",
+      title: "Submitted B",
+      source: "apple_api",
+    });
+    const bOverview = await t.query(internal.publish.internal.get, { userId: strangerId, appId: appB });
+    const appBSubId = bOverview.submissions[0]!._id;
+    await expect(
+      t.mutation(internal.publish.internal.addComment, {
+        userId: ownerId,
+        appId: appA,
+        store: "apple",
+        body: "Forged comment",
+        submissionId: appBSubId,
+      }),
+    ).rejects.toThrow("Submission not found");
+
+    // 5. Fallback email updates after a terminal `live` submission mint a new key instead of deadlocking
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId: appA,
+      store: "play",
+      status: "live",
+      title: "First release live",
+      source: "resend_email",
+    });
+    await t.mutation(internal.publish.internal.recordSubmissionUpdateInternal, {
+      appId: appA,
+      store: "play",
+      status: "rejected",
+      reason: "Second release rejected",
+      title: "Second release rejected",
+      source: "resend_email",
+    });
+    const afterTwo = await t.query(internal.publish.internal.get, { userId: ownerId, appId: appA });
+    const playSubs = afterTwo.submissions.filter((s) => s.store === "play");
+    expect(playSubs.some((s) => s.state.kind === "rejected")).toBe(true);
+
+    // 6. Async writes after app deletion are safe no-ops and do not resurrect rows
+    await t.run(async (ctx) => {
+      await ctx.db.delete("apps", appB);
+    });
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId: appB,
+      store: "apple",
+      identifier: "dev.disposabl.other",
+      status: "connected",
+      externalId: "999",
+      snapshotJson: "{}",
+      source: "apple_api",
+    });
+    const resurrected = await t.run((ctx) =>
+      ctx.db
+        .query("publishStores")
+        .withIndex("by_app_store", (q) => q.eq("appId", appB).eq("store", "apple"))
+        .unique(),
+    );
+    expect(resurrected).toBeNull();
   });
 });
 

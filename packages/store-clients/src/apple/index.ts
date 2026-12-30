@@ -748,7 +748,6 @@ export async function fetchFullAppleAppSnapshot(
             contactPhone: rd.attributes?.contactPhone,
             contactEmail: rd.attributes?.contactEmail,
             demoAccountName: rd.attributes?.demoAccountName,
-            demoAccountPassword: rd.attributes?.demoAccountPassword,
             demoAccountRequired: rd.attributes?.demoAccountRequired,
             notes: rd.attributes?.notes,
           }
@@ -1406,7 +1405,7 @@ export async function applyAppleChanges(
             getLastRateLimit,
           );
         } else {
-          assertAppleOk(
+          const createdLoc = assertAppleOk(
             await client.POST("/v1/appStoreVersionLocalizations", {
               body: {
                 data: {
@@ -1423,6 +1422,9 @@ export async function applyAppleChanges(
             }),
             getLastRateLimit,
           );
+          if (createdLoc.data) {
+            verLocs.push(createdLoc.data);
+          }
         }
         appliedIds.push(...itemIds);
       } catch (err) {
@@ -1538,17 +1540,6 @@ export async function applyAppleChanges(
       }
 
       if ((item.mediaOp === "upload" || item.mediaOp === "replace") && item.mediaBytes) {
-        if (item.mediaOp === "replace" && item.externalMediaId) {
-          const delRes = isPreview
-            ? await client.DELETE("/v1/appPreviews/{id}", {
-                params: { path: { id: item.externalMediaId } },
-              })
-            : await client.DELETE("/v1/appScreenshots/{id}", {
-                params: { path: { id: item.externalMediaId } },
-              });
-          assertAppleNoError(delRes, getLastRateLimit);
-        }
-
         const locale = item.locale ?? "en-US";
         const loc = verLocs.find((l) => l.attributes?.locale === locale);
         if (!loc) {
@@ -1651,6 +1642,15 @@ export async function applyAppleChanges(
             }),
             getLastRateLimit,
           );
+
+          // Delete old asset ONLY after replacement upload + commit succeeded
+          if (item.mediaOp === "replace" && item.externalMediaId) {
+            const delRes = await client.DELETE("/v1/appScreenshots/{id}", {
+              params: { path: { id: item.externalMediaId } },
+            });
+            assertAppleNoError(delRes, getLastRateLimit);
+          }
+
           appliedIds.push(item.changeItemId);
         } else {
           if (!isApplePreviewType(rawDisplayType)) {
@@ -1740,6 +1740,15 @@ export async function applyAppleChanges(
             }),
             getLastRateLimit,
           );
+
+          // Delete old preview ONLY after replacement upload + commit succeeded
+          if (item.mediaOp === "replace" && item.externalMediaId) {
+            const delRes = await client.DELETE("/v1/appPreviews/{id}", {
+              params: { path: { id: item.externalMediaId } },
+            });
+            assertAppleNoError(delRes, getLastRateLimit);
+          }
+
           appliedIds.push(item.changeItemId);
         }
       }

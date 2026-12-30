@@ -11,6 +11,16 @@ Prepare, validate, submit, and track App Store and Google Play releases directly
 - Added pre-submit dry-run validation, rate-limit guardrails, Apple real-time status webhooks, and Google Play inbound email tracking so review stages and reviewer comments stay logged in one timeline.
 - Added Disposabl CLI, API, and MCP publishing commands so developers and coding agents can stage launch-ready store listings automatically from the start.
 
+### Smoother Disposabl Canvas navigation, live interactive commenting, and automatic dev sign-in
+Platforms: Web, iOS, Android, Mac
+
+Disposabl Canvas now lets you and coding agents focus on changed screens, test live interactive states, pin comments without closing open menus or dialogs, and switch into signed-in previews automatically.
+
+- Arranges screens in a clean horizontal row collapsed to viewport height by default, with per-screen and board-wide expand and collapse controls and smooth cursor-anchored zoom and pan.
+- Lets you double-click any screen to interact live and switch straight to commenting without dismissing open dropdowns or dialogs, tagging each comment with its interactive state, while accurately inheriting your app's custom stylesheet colors.
+- Automatically creates and reuses a local development user when switching to Signed in—with no manual sign-in popup—and preserves your Canvas session smoothly across dev server restarts.
+- Adds scoped screen capture, live view control, automated screen interaction checks, and worktree comment commands directly in the Disposabl CLI.
+
 ### Local multi-platform Canvas studio with live comments and cloud mobile previews
 Platforms: Web, iOS, Android, Mac
 

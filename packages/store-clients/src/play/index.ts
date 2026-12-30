@@ -1211,7 +1211,10 @@ export async function pollPlayStatus(
     const detailsData = assertPlayOk(detailsRes, `Google Play edits.details.get (${params.packageName})`);
     const listingsData = assertPlayOk(listingsRes, `Google Play edits.listings.list (${params.packageName})`);
 
-    let fieldsMatched = true;
+    const expectedCount =
+      (params.expectedDetailFields?.length ?? 0) +
+      (params.expectedListingFields?.length ?? 0);
+    let fieldsMatched = expectedCount > 0;
     for (const exp of params.expectedDetailFields ?? []) {
       const actual = (detailsData as Record<string, unknown>)[exp.field];
       if (String(actual ?? "") !== exp.expectedValue) fieldsMatched = false;

@@ -55,6 +55,7 @@ export function parseStoreNotificationEmail(input: {
   from: string;
   subject: string;
   bodyText: string;
+  expectedStore?: StoreKind;
 }): ParsedStoreEmail {
   const fromLower = input.from.toLowerCase();
   const subject = input.subject.trim();
@@ -72,11 +73,12 @@ export function parseStoreNotificationEmail(input: {
     combined.includes("app store connect") ||
     combined.includes("resolution center");
 
-  const store: StoreKind | undefined = isPlaySender
+  const inferredStore: StoreKind | undefined = isPlaySender
     ? "play"
     : isAppleSender
       ? "apple"
       : undefined;
+  const store: StoreKind | undefined = input.expectedStore ?? inferredStore;
 
   const packageHint = body.match(/\b([a-z][a-z0-9_]*\.[a-z0-9_]+(?:\.[a-z0-9_]+)+)\b/)?.[1];
   const versionHint =
@@ -176,19 +178,10 @@ export function parseStoreNotificationEmail(input: {
 
   if (store === "apple") {
     if (
-      combined.includes("resolution center") ||
-      combined.includes("there is a message") ||
-      combined.includes("additional information")
+      combined.includes("rejected") ||
+      combined.includes("not approved") ||
+      combined.includes("unresolved issues")
     ) {
-      return {
-        store: "apple",
-        matchedStatus: "reviewing",
-        title: "Apple App Review message received",
-        comment: snippet,
-        versionHint,
-      };
-    }
-    if (combined.includes("rejected")) {
       return {
         store: "apple",
         matchedStatus: "rejected",
@@ -202,6 +195,19 @@ export function parseStoreNotificationEmail(input: {
         store: "apple",
         matchedStatus: "live",
         title: "Apple confirmed app is live",
+        comment: snippet,
+        versionHint,
+      };
+    }
+    if (
+      combined.includes("resolution center") ||
+      combined.includes("there is a message") ||
+      combined.includes("additional information")
+    ) {
+      return {
+        store: "apple",
+        matchedStatus: "reviewing",
+        title: "Apple App Review message received",
         comment: snippet,
         versionHint,
       };

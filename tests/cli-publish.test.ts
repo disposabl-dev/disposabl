@@ -127,4 +127,53 @@ describe("disposabl publish CLI", () => {
       source: "cli",
     });
   });
+
+  test("upload-media uploads via publish/uploadMedia and forwards mediaUploadToken to publish/stage", async () => {
+    const calls: Array<{ path: string; method: string; args: unknown }> = [];
+    const callApi = async (path: string, method: string, args: unknown) => {
+      calls.push({ path, method, args });
+      if (path === "apps/list") {
+        return [{ app: { appId: "app_123", slug: "orbit-weather", name: "Orbit Weather" } }];
+      }
+      if (path === "publish/uploadMedia") {
+        return {
+          storageId: "kg2_verified_123",
+          mediaUploadToken: "sealed_token_abc",
+          mimeType: "image/png",
+          size: 16,
+        };
+      }
+      return { ok: true };
+    };
+    const tmpFile = `/tmp/disposabl-cli-upload-test-${Date.now()}.png`;
+    await Bun.write(tmpFile, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]));
+    try {
+      await runPublishCommand({
+        bin: "disposabl",
+        tail: [
+          "upload-media",
+          "upload",
+          "--app",
+          "orbit-weather",
+          "--store",
+          "apple",
+          "--slot",
+          "APP_IPHONE_67",
+          "--locale",
+          "en-US",
+          tmpFile,
+        ],
+        showHelp: false,
+        callApi,
+        output: () => {},
+      });
+    } finally {
+      await Bun.file(tmpFile).unlink().catch(() => {});
+    }
+
+    expect(calls.map((c) => c.path)).toEqual(["apps/list", "publish/uploadMedia", "publish/stage"]);
+    const stageCall = calls[2]?.args as { changes: Array<{ mediaStorageId?: string; mediaUploadToken?: string }> };
+    expect(stageCall.changes[0]?.mediaStorageId).toBe("kg2_verified_123");
+    expect(stageCall.changes[0]?.mediaUploadToken).toBe("sealed_token_abc");
+  });
 });

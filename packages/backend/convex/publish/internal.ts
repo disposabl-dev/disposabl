@@ -10,8 +10,8 @@ import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { resolveAppAccess } from "../apps/access";
 import { internalMutation, internalQuery, platform } from "../functions";
-import { ensure } from "../lib/core";
-import { defined } from "../lib/crypto";
+import { ensure, unsealSecret } from "../lib/core";
+import { defined, SCOPES } from "../lib/crypto";
 import {
   publishDraftMachine,
   publishStoreMachine,
@@ -36,11 +36,13 @@ import {
   notificationEmailForToken,
   previewUrlsForApp,
   publishOverview,
+  sanitizeSnapshotJsonForClient,
   stageChangeInput,
   stageResultView,
   storeActionArg,
   submitResultView,
   syncResultView,
+  uploadMediaResultView,
   type ConnectResult,
   type DiscardResult,
   type DryRunResult,
@@ -48,6 +50,7 @@ import {
   type StageResult,
   type SubmitResult,
   type SyncResult,
+  type UploadMediaResult,
 } from "./shared";
 
 function changeIdentityKey(c: {
@@ -456,6 +459,29 @@ export const getSubmissionForPollInternal = internalQuery({
   },
 });
 
+export const findByAppleWebhookTokenInternal = internalQuery({
+  args: { token: v.string() },
+  returns: v.union(
+    v.object({
+      app: schema.doc("apps"),
+      appConn: schema.doc("appConnections"),
+    }),
+    v.null(),
+  ),
+  handler: async (
+    ctx,
+    { token },
+  ): Promise<{ app: Doc<"apps">; appConn: Doc<"appConnections"> } | null> => {
+    const appConn = await ctx.db
+      .query("appConnections")
+      .withIndex("by_appleStore_webhookToken", (q) => q.eq("appleStore.webhookToken", token))
+      .first();
+    if (!appConn) return null;
+    const app = await ctx.db.get("apps", appConn.appId);
+    return app && app.state.kind !== "deleting" ? { app, appConn } : null;
+  },
+});
+
 export const findByAppleExternalIdInternal = internalQuery({
   args: { externalId: v.string() },
   returns: v.union(
@@ -475,7 +501,7 @@ export const findByAppleExternalIdInternal = internalQuery({
       .first();
     if (!appConn) return null;
     const app = await ctx.db.get("apps", appConn.appId);
-    return app ? { app, appConn } : null;
+    return app && app.state.kind !== "deleting" ? { app, appConn } : null;
   },
 });
 
@@ -499,7 +525,7 @@ export const findByEmailTokenInternal = internalQuery({
       .first();
     if (playConn) {
       const app = await ctx.db.get("apps", playConn.appId);
-      if (app) return { app, appConn: playConn, store: "play" };
+      if (app && app.state.kind !== "deleting") return { app, appConn: playConn, store: "play" };
     }
     const appleConn = await ctx.db
       .query("appConnections")
@@ -507,7 +533,7 @@ export const findByEmailTokenInternal = internalQuery({
       .first();
     if (appleConn) {
       const app = await ctx.db.get("apps", appleConn.appId);
-      if (app) return { app, appConn: appleConn, store: "apple" };
+      if (app && app.state.kind !== "deleting") return { app, appConn: appleConn, store: "apple" };
     }
     return null;
   },
@@ -550,6 +576,8 @@ export const upsertStoreStateInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
+    const app = await ctx.db.get("apps", args.appId);
+    if (!app || app.state.kind === "deleting") return null;
     const now = Date.now();
     if (args.appleStoreConn || args.playStoreConn) {
       const existingConn = await ctx.db
@@ -662,6 +690,8 @@ export const recordDryRunInternal = internalMutation({
   handler: async (ctx, { draftId, dryRun, source }): Promise<null> => {
     const draft = await ctx.db.get("publishDrafts", draftId);
     if (!draft || draft.state.kind !== "draft") return null;
+    const app = await ctx.db.get("apps", draft.appId);
+    if (!app || app.state.kind === "deleting") return null;
     await publishDraftMachine.send(ctx, draftId, { type: "RECORD_DRY_RUN", dryRun });
     await ctx.db.patch("publishDrafts", draftId, { updatedAt: Date.now() });
     await ctx.db.insert("publishEvents", {
@@ -689,6 +719,7 @@ export const recordPushOutcomeInternal = internalMutation({
     ok: v.boolean(),
     summary: v.string(),
     error: v.optional(v.string()),
+    remainingChangeIndices: v.optional(v.array(v.number())),
     submission: v.optional(
       v.object({
         targetKey: v.string(),
@@ -711,9 +742,34 @@ export const recordPushOutcomeInternal = internalMutation({
   handler: async (ctx, args): Promise<null> => {
     const draft = await ctx.db.get("publishDrafts", args.draftId);
     if (!draft || draft.state.kind !== "pushing") return null;
+    const app = await ctx.db.get("apps", draft.appId);
+    if (!app || app.state.kind === "deleting") return null;
     const now = Date.now();
 
     if (!args.ok) {
+      // If some changes succeeded before a partial failure/locked-version stop, record that submission
+      // and retain only the unapplied/failed changes on the failed draft for clean retry/reopen.
+      if (args.submission) {
+        await upsertSubmissionStatus(ctx, {
+          appId: draft.appId,
+          store: draft.store,
+          targetKey: args.submission.targetKey,
+          subjectType: args.submission.subjectType,
+          label: args.submission.label,
+          status: args.submission.status,
+          rawStoreState: args.submission.rawStoreState,
+          source: args.source,
+          title: args.summary,
+          logIfUnchanged: true,
+        });
+      }
+      if (args.remainingChangeIndices && args.remainingChangeIndices.length > 0) {
+        const keep = new Set(args.remainingChangeIndices);
+        const remaining = draft.changes.filter((_, idx) => keep.has(idx));
+        if (remaining.length > 0) {
+          await ctx.db.patch("publishDrafts", args.draftId, { changes: remaining });
+        }
+      }
       await publishDraftMachine.send(ctx, args.draftId, {
         type: "FAILED",
         error: args.error ?? args.summary,
@@ -797,6 +853,8 @@ export const recordSubmissionUpdateInternal = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
+    const app = await ctx.db.get("apps", args.appId);
+    if (!app || app.state.kind === "deleting") return null;
     const now = Date.now();
     if (args.store === "play" && args.managedPublishingDetected) {
       const appConn = await ctx.db
@@ -829,7 +887,8 @@ export const recordSubmissionUpdateInternal = internalMutation({
           label = label ?? active.label;
           subjectType = active.subjectType;
         } else {
-          targetKey = `${args.store}:latest`;
+          // Mint a unique key when no active submission exists so future updates never collide with a terminal `live` row.
+          targetKey = `${args.store}:${args.source}:${now}:${crypto.randomUUID().slice(0, 8)}`;
           label = label ?? (args.store === "apple" ? "App Store release" : "Google Play release");
         }
       }
@@ -876,12 +935,15 @@ export const appendEventInternal = internalMutation({
     body: v.optional(v.string()),
     source: publishEventSource,
   },
-  returns: v.id("publishEvents"),
-  handler: async (ctx, args): Promise<Id<"publishEvents">> =>
-    ctx.db.insert("publishEvents", {
+  returns: v.union(v.id("publishEvents"), v.null()),
+  handler: async (ctx, args): Promise<Id<"publishEvents"> | null> => {
+    const app = await ctx.db.get("apps", args.appId);
+    if (!app || app.state.kind === "deleting") return null;
+    return ctx.db.insert("publishEvents", {
       ...args,
       createdAt: Date.now(),
-    }),
+    });
+  },
 });
 
 export const checkRateLimitInternal = internalMutation({
@@ -926,7 +988,9 @@ export const get = platform.internalQuery({
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: publishOverview,
   handler: async (ctx, { userId, appId }): Promise<PublishOverview> => {
-    const app = await requireAppRole(ctx, appId, userId, "read");
+    // Publishing state includes store snapshots, drafts, review emails/tokens, and signed media URLs:
+    // restrict strictly to owners and explicit write collaborators (never public/unlisted viewers).
+    const app = await requireAppRole(ctx, appId, userId, "write");
     const [account, appConn, stores, drafts, submissions, events, iconUrl] = await Promise.all([
       ctx.db
         .query("connections")
@@ -989,9 +1053,22 @@ export const get = platform.internalQuery({
 
     const presentStore = (store: StoreKind) => {
       const row = stores.find((s) => s.store === store);
-      return row
-        ? { _id: row._id, store: row.store, state: row.state, updatedAt: row.updatedAt }
-        : null;
+      if (!row) return null;
+      const sanitizedState =
+        row.state.kind === "connected"
+          ? {
+              ...row.state,
+              snapshotJson:
+                sanitizeSnapshotJsonForClient(store, row.state.snapshotJson) ??
+                row.state.snapshotJson,
+            }
+          : row.state.kind === "error" && row.state.snapshotJson
+            ? {
+                ...row.state,
+                snapshotJson: sanitizeSnapshotJsonForClient(store, row.state.snapshotJson),
+              }
+            : row.state;
+      return { _id: row._id, store: row.store, state: sanitizedState, updatedAt: row.updatedAt };
     };
     const presentDraft = (row: Doc<"publishDrafts"> | null) =>
       row
@@ -1083,14 +1160,20 @@ export const get = platform.internalQuery({
   },
 });
 
-export const createUploadUrl = platform.internalMutation({
+export const uploadMedia = platform.internalAction({
   platforms: true,
-  description: "Generate a Convex Storage upload URL for store screenshots, previews, or icons.",
-  args: { userId: v.id("users") },
-  returns: v.object({ uploadUrl: v.string() }),
-  handler: async (ctx): Promise<{ uploadUrl: string }> => ({
-    uploadUrl: await ctx.storage.generateUploadUrl(),
-  }),
+  description:
+    "Upload and validate a PNG, JPEG, WebP, MP4, or MOV store media asset (screenshots, feature graphic, icon, or preview) for an app, returning a verified storageId and mediaUploadToken to pass to publish/stage.",
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    fileName: v.string(),
+    mimeType: v.optional(v.string()),
+    dataBase64: v.string(),
+  },
+  returns: uploadMediaResultView,
+  handler: async (ctx, args): Promise<UploadMediaResult> =>
+    ctx.runAction(internal.publish.actions.uploadMediaNode, args),
 });
 
 export const stage = platform.internalMutation({
@@ -1164,9 +1247,27 @@ export const stage = platform.internalMutation({
     }
 
     const byKey = new Map<string, Infer<typeof publishChangeOp>>();
-    for (const c of existingChanges) byKey.set(changeIdentityKey(c), c);
+    const ownedStorageIds = new Set<Id<"_storage">>();
+    for (const c of existingChanges) {
+      byKey.set(changeIdentityKey(c), c);
+      if (c.mediaStorageId) ownedStorageIds.add(c.mediaStorageId);
+    }
 
     for (const input of args.changes) {
+      if (input.mediaStorageId && !ownedStorageIds.has(input.mediaStorageId)) {
+        const verifiedId = input.mediaUploadToken
+          ? await unsealSecret(
+              app.userId,
+              SCOPES.appPublishMedia(args.appId),
+              input.mediaUploadToken,
+            )
+          : null;
+        ensure(
+          verifiedId === input.mediaStorageId,
+          "Unverified mediaStorageId. Upload media via publish/uploadMedia for this app first.",
+          403,
+        );
+      }
       const op = input.op ?? (input.mediaStorageId ? "upload" : "set");
       const spec = getFieldSpec(args.store, input.field);
       const locale = input.locale ?? (spec?.localized ? "en-US" : undefined);
@@ -1462,6 +1563,22 @@ export const addComment = platform.internalMutation({
     await requireAppRole(ctx, args.appId, args.userId, "write");
     const body = args.body.trim();
     ensure(body.length > 0 && body.length <= 8_000, "Comment body must be 1–8,000 characters.", 400);
+    if (args.submissionId) {
+      const sub = await ctx.db.get("publishSubmissions", args.submissionId);
+      ensure(
+        sub && sub.appId === args.appId && sub.store === args.store,
+        "Submission not found for this app and store.",
+        404,
+      );
+    }
+    if (args.draftId) {
+      const draft = await ctx.db.get("publishDrafts", args.draftId);
+      ensure(
+        draft && draft.appId === args.appId && draft.store === args.store,
+        "Draft not found for this app and store.",
+        404,
+      );
+    }
     const eventId = await ctx.db.insert("publishEvents", {
       appId: args.appId,
       store: args.store,

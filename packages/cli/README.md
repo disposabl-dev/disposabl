@@ -31,6 +31,48 @@ disposabl logout
 
 Or pass a personal API key via `DISPOSABL_API_KEY` (or `<BIN>_API_KEY`). Override the target origin with `--origin <url>` or `DISPOSABL_API_ORIGIN`.
 
+## Disposabl Canvas
+
+Inside any Disposabl app worktree, `disposabl canvas` controls the worktree-scoped Disposabl Canvas studio (Web Desktop, Mobile Web, and connected cloud iPhone, iPhone Duo, and Android simulators):
+
+```sh
+# Launch (or reuse) the local Canvas board for this worktree
+disposabl canvas open --no-open
+
+# Scope capture to only changed routes, platforms, and themes (returns framePath & nodesPath)
+disposabl canvas sync --route /,/pricing --target web-desktop,web-mobile --theme light,dark --fresh --json
+
+# Inspect local board status, screens, frame paths, and open comments
+disposabl canvas status --local --json
+
+# Focus/control the live Canvas board view (switches target, theme, route, and live iframe)
+disposabl canvas view --route /pricing --target web-mobile --theme dark --live
+
+# Drive & test interactions on a changed screen (clicks, fills, assertions, overflowX, errors)
+disposabl canvas interact --route /pricing --target web-mobile --theme dark \
+  --steps '[{"action":"click","role":"tab","name":"Annual"},{"action":"assert","text":"Save 20%"}]' --json
+
+# Pin, prompt, and resolve Canvas comments (user & subagent parity)
+disposabl canvas comments add --route /pricing --target web-mobile --theme dark \
+  --selector "button.upgrade" --source "apps/app/components/PaymentsPanel.tsx:84" \
+  --state "Plan menu open" --x 0.5 --y 0.78 --author agent --body "Fix CTA wrapping at 390px."
+disposabl canvas comments --open --prompt
+disposabl canvas comments resolve <id> --note "Verified fixed on fresh 390x844 dark capture."
+
+# Stop the local Canvas board before removing the worktree
+disposabl canvas stop --local
+```
+
+Manage your cloud mobile simulator sandbox directly with:
+
+```sh
+disposabl canvas start [--ttl <sec>] [--open] [--json]
+disposabl canvas status [--json]
+disposabl canvas heartbeat [--ttl <sec>] [--json]
+disposabl canvas stop [--port <port>] [--force] [--json]
+disposabl canvas url [--open]
+```
+
 ## Reporting bugs, features & RFCs
 
 Submit bug reports, feature requests, or structured `[RFC]` proposals with `disposabl feedback report`:

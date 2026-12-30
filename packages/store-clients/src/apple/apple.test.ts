@@ -368,4 +368,109 @@ describe("Apple App Store Connect 4.6.1 typed openapi-fetch client", () => {
     expect(failPatch.failedItems).toHaveLength(1);
     expect(failPatch.failedItems[0]?.changeItemId).toBe("item-502");
   });
+
+  test("media replace uploads replacement BEFORE deleting old asset, and supports newly created localization in same draft", async () => {
+    const ops: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(req.url);
+      ops.push(`${req.method} ${url.pathname}`);
+
+      if (url.pathname === "/v1/apps/6740000001/appInfos") {
+        return jsonResponse({ data: [{ type: "appInfos", id: "info-1", attributes: { state: "PREPARE_FOR_SUBMISSION" } }], included: [] });
+      }
+      if (url.pathname === "/v1/apps/6740000001/appStoreVersions") {
+        return jsonResponse({
+          data: [
+            {
+              type: "appStoreVersions",
+              id: "ver-edit",
+              attributes: { platform: "IOS", versionString: "1.3.0", appVersionState: "PREPARE_FOR_SUBMISSION" },
+            },
+          ],
+          included: [],
+        });
+      }
+      if (url.pathname === "/v1/appStoreVersions/ver-edit/appStoreVersionLocalizations") {
+        return jsonResponse({
+          data: [{ type: "appStoreVersionLocalizations", id: "vl-en", attributes: { locale: "en-US" } }],
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/appStoreVersionLocalizations") {
+        return jsonResponse({
+          data: { type: "appStoreVersionLocalizations", id: "vl-fr", attributes: { locale: "fr-FR" } },
+        });
+      }
+      if (url.pathname.endsWith("/appScreenshotSets")) {
+        return jsonResponse({
+          data: [{ type: "appScreenshotSets", id: "set-fr", attributes: { screenshotDisplayType: "APP_IPHONE_67" } }],
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/appScreenshots") {
+        return jsonResponse({
+          data: {
+            type: "appScreenshots",
+            id: "ss-new",
+            attributes: { uploadOperations: [] },
+          },
+        });
+      }
+      if (req.method === "PATCH" && url.pathname === "/v1/appScreenshots/ss-new") {
+        return jsonResponse({ data: { type: "appScreenshots", id: "ss-new" } });
+      }
+      if (req.method === "DELETE" && url.pathname === "/v1/appScreenshots/ss-old") {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ data: [], included: [] });
+    }) as typeof fetch;
+
+    // 1. Invalid display type on replace must NOT call DELETE on the live asset
+    const badReplace = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        {
+          changeItemId: "bad-replace",
+          fieldKey: "media.screenshot",
+          locale: "en-US",
+          mediaOp: "replace",
+          displayType: "NOT_A_VALID_DISPLAY_TYPE",
+          externalMediaId: "ss-old",
+          mediaBytes: new Uint8Array([1, 2, 3, 4]),
+        },
+      ],
+    });
+    expect(badReplace.failedItems).toHaveLength(1);
+    expect(ops.some((o) => o.startsWith("DELETE "))).toBe(false);
+
+    // 2. Creating fr-FR localization + replacing screenshot in same draft uploads+commits BEFORE deleting ss-old
+    ops.length = 0;
+    const goodReplace = await applyAppleChanges(TEST_CREDS, {
+      appId: "6740000001",
+      platform: "IOS",
+      items: [
+        {
+          changeItemId: "loc-fr",
+          fieldKey: "versionLocalization.description",
+          locale: "fr-FR",
+          afterValue: "Description en français",
+        },
+        {
+          changeItemId: "media-fr",
+          fieldKey: "media.screenshot",
+          locale: "fr-FR",
+          mediaOp: "replace",
+          displayType: "APP_IPHONE_67",
+          externalMediaId: "ss-old",
+          mediaBytes: new Uint8Array([1, 2, 3, 4]),
+        },
+      ],
+    });
+    expect(goodReplace.failedItems).toEqual([]);
+    expect(goodReplace.appliedIds).toEqual(["loc-fr", "media-fr"]);
+    const commitIdx = ops.indexOf("PATCH /v1/appScreenshots/ss-new");
+    const deleteIdx = ops.indexOf("DELETE /v1/appScreenshots/ss-old");
+    expect(commitIdx).toBeGreaterThan(-1);
+    expect(deleteIdx).toBeGreaterThan(commitIdx);
+  });
 });

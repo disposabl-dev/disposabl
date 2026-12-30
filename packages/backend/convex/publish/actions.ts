@@ -49,12 +49,56 @@ import {
   previewUrlsForApp,
   storeActionArg,
   syncResultView,
+  uploadMediaResultView,
   validateStagedChangesLocal,
   type ConnectResult,
   type DryRunResult,
   type StoreActionArg,
   type SyncResult,
+  type UploadMediaResult,
 } from "./shared";
+
+const MAX_PUBLISH_MEDIA_BYTES = 10 * 1024 * 1024;
+
+function detectAllowedMediaMime(bytes: Uint8Array): string | null {
+  if (bytes.byteLength < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  // ISO BMFF (MP4 / QuickTime MOV): ....ftyp
+  if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = String.fromCharCode(bytes[8] ?? 0, bytes[9] ?? 0, bytes[10] ?? 0, bytes[11] ?? 0);
+    return brand === "qt  " ? "video/quicktime" : "video/mp4";
+  }
+  return null;
+}
 
 type SubmissionStatus = "submitted" | "reviewing" | "approved" | "rolling_out" | "live" | "rejected";
 
@@ -282,8 +326,9 @@ async function runAppleSync(
   const externalId = lookup.app.externalId;
   const snap = await fetchFullAppleAppSnapshot(creds, externalId);
 
-  // Register/refresh Apple webhook with a sealed per-app webhook secret on `appConnections.appleStore`
-  const webhookUrl = `${publicWebhookOrigin()}/webhooks/apple`;
+  // Register/refresh Apple webhook with a per-app routing token + sealed secret on `appConnections.appleStore`
+  const webhookToken = params.appConn?.appleStore?.webhookToken ?? randomToken(16);
+  const webhookUrl = `${publicWebhookOrigin()}/webhooks/apple?token=${encodeURIComponent(webhookToken)}`;
   let webhookSecretPlain: string;
   if (params.appConn?.appleStore?.webhookSecret) {
     webhookSecretPlain = await unsealOrThrow(
@@ -319,6 +364,7 @@ async function runAppleSync(
       bundleId: params.identifier,
       externalId,
       ...(wh.ok ? { webhookId: wh.webhookId } : params.appConn?.appleStore?.webhookId ? { webhookId: params.appConn.appleStore.webhookId } : {}),
+      webhookToken,
       webhookSecret: sealedWebhookSecret,
       ...(!wh.ok ? { webhookWarning: wh.warning } : {}),
       emailToken,
@@ -547,6 +593,53 @@ export const syncStoreNode = internalAction({
   },
 });
 
+export const uploadMediaNode = internalAction({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    fileName: v.string(),
+    mimeType: v.optional(v.string()),
+    dataBase64: v.string(),
+  },
+  returns: uploadMediaResultView,
+  handler: async (ctx, args): Promise<UploadMediaResult> => {
+    const data = await ctx.runQuery(internal.publish.internal.loadContextInternal, {
+      userId: args.userId,
+      appId: args.appId,
+    });
+    if (!data) throw new ConvexError("App not found or write access denied.");
+
+    const cleanB64 = args.dataBase64.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+    const rawBuf = Buffer.from(cleanB64, "base64");
+    if (rawBuf.byteLength === 0) {
+      throw new ConvexError("Uploaded media file is empty.");
+    }
+    if (rawBuf.byteLength > MAX_PUBLISH_MEDIA_BYTES) {
+      throw new ConvexError("Uploaded media file exceeds the 10 MB limit.");
+    }
+    const bytes = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength);
+    const verifiedMime = detectAllowedMediaMime(bytes);
+    if (!verifiedMime) {
+      throw new ConvexError(
+        "Unsupported media file format. Upload a valid PNG, JPEG, WebP, MP4, or QuickTime MOV file.",
+      );
+    }
+
+    const storageId = await ctx.storage.store(new Blob([bytes], { type: verifiedMime }));
+    const mediaUploadToken = await sealSecret(
+      data.app.userId,
+      SCOPES.appPublishMedia(args.appId),
+      storageId,
+    );
+    return {
+      storageId,
+      mediaUploadToken,
+      mimeType: verifiedMime,
+      size: bytes.byteLength,
+    };
+  },
+});
+
 export const dryRunNode = internalAction({
   args: {
     userId: v.id("users"),
@@ -749,14 +842,36 @@ export const pushDraft = internalAction({
           items,
         });
 
-        if (res.failedItems.length > 0 && res.appliedIds.length === 0) {
-          throw new Error(res.failedItems.map((f) => f.error).join("; "));
+        if (res.appliedIds.length === 0) {
+          const detailParts: string[] = [];
+          if (res.failedItems.length > 0) {
+            detailParts.push(res.failedItems.map((f) => f.error).join("; "));
+          }
+          if (res.waitingForReleaseIds.length > 0) {
+            detailParts.push(
+              `${res.waitingForReleaseIds.length} staged change(s) require an editable App Store version (pass --new-version <x.y.z> to create one).`,
+            );
+          }
+          throw new Error(
+            detailParts.join(" | ") || "0 App Store changes were applied.",
+          );
         }
 
+        const remainingIndices = [
+          ...res.failedItems.map((f) => Number(f.changeItemId)),
+          ...res.waitingForReleaseIds.map((id) => Number(id)),
+        ].filter((n) => Number.isInteger(n) && n >= 0 && n < draft.changes.length);
+
+        const appliedChanges = res.appliedIds
+          .map((id) => draft.changes[Number(id)])
+          .filter((c): c is (typeof draft.changes)[number] => Boolean(c));
         const isAutoOnly =
           !pushState.submitForReview &&
-          draft.changes.every(
-            (c) => classifyChangePolicy({ store: "apple", fieldKey: c.field }).policy === "auto_approve",
+          appliedChanges.length > 0 &&
+          appliedChanges.every(
+            (c) =>
+              classifyChangePolicy({ store: "apple", fieldKey: c.field }).policy ===
+              "auto_approve",
           );
         const targetKey = res.reviewSubmissionId
           ? `apple:submission:${res.reviewSubmissionId}`
@@ -769,19 +884,41 @@ export const pushDraft = internalAction({
             ? "App Store review submission"
             : "App Store listing update";
 
-        await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
-          draftId,
-          ok: true,
-          summary: `Applied ${res.appliedIds.length} App Store change(s)${res.waitingForReleaseIds.length ? ` (${res.waitingForReleaseIds.length} require a new version)` : ""}${res.reviewSubmissionId ? " and submitted for App Review" : ""}.`,
-          submission: {
-            targetKey,
-            subjectType: pushState.submitForReview ? "app_version" : "listing_update",
-            label,
-            status: isAutoOnly ? "live" : "submitted",
-            ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
-          },
-          source: "apple_api",
-        });
+        const submissionPayload = {
+          targetKey,
+          subjectType: pushState.submitForReview ? ("app_version" as const) : ("listing_update" as const),
+          label,
+          status: isAutoOnly ? ("live" as const) : ("submitted" as const),
+          ...(res.targetVersionState ? { rawStoreState: res.targetVersionState } : {}),
+        };
+
+        if (remainingIndices.length > 0) {
+          const partialErrors = [
+            ...res.failedItems.map((f) => f.error),
+            ...(res.waitingForReleaseIds.length > 0
+              ? [
+                  `${res.waitingForReleaseIds.length} change(s) require a new App Store version (pass --new-version <x.y.z>).`,
+                ]
+              : []),
+          ].join("; ");
+          await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
+            draftId,
+            ok: false,
+            summary: `Partially applied ${res.appliedIds.length} App Store change(s); ${remainingIndices.length} remaining.`,
+            error: `Partially applied ${res.appliedIds.length} change(s), but ${remainingIndices.length} change(s) were not applied: ${partialErrors}`,
+            remainingChangeIndices: remainingIndices,
+            submission: submissionPayload,
+            source: "apple_api",
+          });
+        } else {
+          await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
+            draftId,
+            ok: true,
+            summary: `Applied ${res.appliedIds.length} App Store change(s)${res.reviewSubmissionId ? " and submitted for App Review" : ""}.`,
+            submission: submissionPayload,
+            source: "apple_api",
+          });
+        }
 
         await runAppleSync(ctx, {
           app,
@@ -826,28 +963,45 @@ export const pushDraft = internalAction({
         items,
       });
 
-      if (!res.committed || (res.failedItems.length > 0 && res.appliedIds.length === 0)) {
+      if (!res.committed || res.appliedIds.length === 0) {
         throw new Error(
           res.failedItems.map((f) => f.error).join("; ") || "Google Play edit failed to commit.",
         );
       }
 
       const hasTrack = draft.changes.some((c) => c.field.startsWith("track."));
-      await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
-        draftId,
-        ok: true,
-        summary:
-          res.commitMessage ??
-          `Committed ${res.appliedIds.length} Google Play change(s) to ${packageName}.`,
-        submission: {
-          targetKey: `play:draft:${draft._id}`,
-          subjectType: hasTrack ? "track_rollout" : "listing_update",
-          label: hasTrack ? "Google Play release update" : "Google Play listing update",
-          status: "submitted",
-          rawStoreState: res.changesNotSentForReview ? "CHANGES_NOT_SENT_FOR_REVIEW" : "COMMITTED",
-        },
-        source: "play_api",
-      });
+      const playSubmission = {
+        targetKey: `play:draft:${draft._id}`,
+        subjectType: hasTrack ? ("track_rollout" as const) : ("listing_update" as const),
+        label: hasTrack ? "Google Play release update" : "Google Play listing update",
+        status: "submitted" as const,
+        rawStoreState: res.changesNotSentForReview ? "CHANGES_NOT_SENT_FOR_REVIEW" : "COMMITTED",
+      };
+
+      if (res.failedItems.length > 0) {
+        const remainingIndices = res.failedItems
+          .map((f) => Number(f.changeItemId))
+          .filter((n) => Number.isInteger(n) && n >= 0 && n < draft.changes.length);
+        await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
+          draftId,
+          ok: false,
+          summary: `Partially committed ${res.appliedIds.length} Google Play change(s); ${res.failedItems.length} failed.`,
+          error: `Partially committed ${res.appliedIds.length} change(s), but ${res.failedItems.length} failed: ${res.failedItems.map((f) => f.error).join("; ")}`,
+          remainingChangeIndices: remainingIndices,
+          submission: playSubmission,
+          source: "play_api",
+        });
+      } else {
+        await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
+          draftId,
+          ok: true,
+          summary:
+            res.commitMessage ??
+            `Committed ${res.appliedIds.length} Google Play change(s) to ${packageName}.`,
+          submission: playSubmission,
+          source: "play_api",
+        });
+      }
 
       await runPlaySync(ctx, {
         app,
@@ -925,32 +1079,16 @@ async function runSubmissionPoll(
       return { ok: true, message: `Apple submission remains ${submission.state.kind} (${raw ?? "pending"}).` };
     }
 
-    // Google Play poll (note: full review status & rejections come from Resend inbound email)
+    // Google Play poll: Android Publisher API reflects committed draft values immediately even while
+    // in Play review or Managed Publishing, so never auto-promote Play submissions to `live` from polling.
+    // Real-time review decisions (`reviewing`, `approved`, `rejected`, `live`) arrive via Resend inbound email.
     const packageName = appConn?.playStore?.packageName ?? storeRow?.state.identifier;
     if (!packageName) return { ok: false, message: "Google Play link missing." };
     const sa = await unsealPlaySa(app.userId, account);
     const polled = await pollPlayStatus(sa, { packageName });
-    if (
-      polled.fieldsMatched &&
-      submission.state.kind === "submitted" &&
-      submission.state.rawStoreState !== "CHANGES_NOT_SENT_FOR_REVIEW" &&
-      submission.state.pollCount >= 2
-    ) {
-      await ctx.runMutation(internal.publish.internal.recordSubmissionUpdateInternal, {
-        appId: app._id,
-        store: "play",
-        targetKey: submission.targetKey,
-        subjectType: submission.subjectType,
-        label: submission.label,
-        status: "live",
-        title: "Google Play confirmed changes live",
-        source: "play_api",
-      });
-      return { ok: true, message: "Google Play confirmed changes live." };
-    }
     return {
       ok: true,
-      message: `Google Play submission remains ${submission.state.kind} (serving version codes: ${polled.servingVersionCodes.join(", ") || "none"}).`,
+      message: `Google Play submission remains ${submission.state.kind} (serving version codes: ${polled.servingVersionCodes.join(", ") || "none"}). Review decisions update automatically via your Play Console notification email.`,
     };
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : String(err) };

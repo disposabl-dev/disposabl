@@ -105,6 +105,7 @@ export const appleStoreAppConnection = v.object({
   bundleId: v.string(),
   externalId: v.optional(v.string()),
   webhookId: v.optional(v.string()),
+  webhookToken: v.optional(v.string()),
   webhookSecret: v.optional(sealed),
   webhookWarning: v.optional(v.string()),
   emailToken: v.optional(v.string()),
@@ -179,6 +180,7 @@ export default defineSchema({
   })
     .index("by_appId", ["appId"])
     .index("by_appleStore_externalId", ["appleStore.externalId"])
+    .index("by_appleStore_webhookToken", ["appleStore.webhookToken"])
     .index("by_appleStore_emailToken", ["appleStore.emailToken"])
     .index("by_playStore_emailToken", ["playStore.emailToken"]),
 

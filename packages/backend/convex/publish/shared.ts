@@ -40,6 +40,26 @@ export function notificationEmailForToken(token: string | undefined): string | u
   return `publish+${token}@${domain}`;
 }
 
+export function sanitizeSnapshotJsonForClient(
+  store: StoreKind,
+  snapshotJson: string | undefined,
+): string | undefined {
+  if (!snapshotJson || store !== "apple") return snapshotJson;
+  try {
+    const parsed = JSON.parse(snapshotJson) as AppleFullSnapshot;
+    if (Array.isArray(parsed.versions)) {
+      for (const ver of parsed.versions) {
+        if (ver.reviewDetail && "demoAccountPassword" in ver.reviewDetail) {
+          delete (ver.reviewDetail as Record<string, unknown>).demoAccountPassword;
+        }
+      }
+    }
+    return JSON.stringify(parsed);
+  } catch {
+    return snapshotJson;
+  }
+}
+
 function toScalarString(val: unknown): string | undefined {
   if (val === undefined || val === null) return undefined;
   if (typeof val === "string") return val;
@@ -244,10 +264,19 @@ export const stageChangeInput = v.object({
   after: v.optional(v.string()),
   slotType: v.optional(v.string()),
   mediaStorageId: v.optional(v.id("_storage")),
+  mediaUploadToken: v.optional(v.string()),
   mediaFileName: v.optional(v.string()),
   mediaMimeType: v.optional(v.string()),
   externalMediaId: v.optional(v.string()),
 });
+
+export const uploadMediaResultView = v.object({
+  storageId: v.id("_storage"),
+  mediaUploadToken: v.string(),
+  mimeType: v.string(),
+  size: v.number(),
+});
+export type UploadMediaResult = Infer<typeof uploadMediaResultView>;
 
 export const stageResultView = v.object({
   draftId: v.id("publishDrafts"),

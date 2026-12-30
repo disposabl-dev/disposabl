@@ -224,6 +224,7 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
     }
 
     let mediaStorageId;
+    let mediaUploadToken;
     let mediaFileName;
     let mediaMimeType;
     if (mediaOp === "upload" || mediaOp === "replace") {
@@ -234,17 +235,15 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
       mediaFileName = basename(fullPath);
       mediaMimeType = MIME_BY_EXT[extname(fullPath).toLowerCase()] ?? "application/octet-stream";
 
-      const { uploadUrl } = await callApi("publish/createUploadUrl", "POST", {});
-      const uploadRes = await fetch(uploadUrl, {
-        method: "POST",
-        headers: { "Content-Type": mediaMimeType },
-        body: bytes,
+      const uploaded = await callApi("publish/uploadMedia", "POST", {
+        appId: app.appId,
+        fileName: mediaFileName,
+        mimeType: mediaMimeType,
+        dataBase64: bytes.toString("base64"),
       });
-      if (!uploadRes.ok) {
-        throw new Error(`Convex Storage upload failed (HTTP ${uploadRes.status}).`);
-      }
-      const uploaded = await uploadRes.json();
       mediaStorageId = uploaded.storageId;
+      mediaUploadToken = uploaded.mediaUploadToken;
+      mediaMimeType = uploaded.mimeType ?? mediaMimeType;
     }
 
     const field =
@@ -271,6 +270,7 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
             slotType: opts["--slot"],
             ...(opts["--platform"] ? { platform: opts["--platform"] } : {}),
             ...(mediaStorageId ? { mediaStorageId } : {}),
+            ...(mediaUploadToken ? { mediaUploadToken } : {}),
             ...(mediaFileName ? { mediaFileName } : {}),
             ...(mediaMimeType ? { mediaMimeType } : {}),
             ...(opts["--external-id"] ? { externalMediaId: opts["--external-id"] } : {}),

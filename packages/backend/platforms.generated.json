@@ -7898,35 +7898,6 @@
       }
     },
     {
-      "path": "publish/createUploadUrl",
-      "name": "publish_createUploadUrl",
-      "kind": "mutation",
-      "method": "POST",
-      "destructive": false,
-      "description": "Generate a Convex Storage upload URL for store screenshots, previews, or icons.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "uploadUrl": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "uploadUrl"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
       "path": "publish/discard",
       "name": "publish_discard",
       "kind": "mutation",
@@ -9461,6 +9432,9 @@
                   "type": "string",
                   "description": "ID of a document in \"_storage\""
                 },
+                "mediaUploadToken": {
+                  "type": "string"
+                },
                 "mediaFileName": {
                   "type": "string"
                 },
@@ -9667,6 +9641,67 @@
           "syncedStores",
           "errors",
           "previewUrls"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publish/uploadMedia",
+      "name": "publish_uploadMedia",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Upload and validate a PNG, JPEG, WebP, MP4, or MOV store media asset (screenshots, feature graphic, icon, or preview) for an app, returning a verified storageId and mediaUploadToken to pass to publish/stage.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "dataBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "fileName",
+          "dataBase64"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "storageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "mediaUploadToken": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "storageId",
+          "mediaUploadToken",
+          "mimeType",
+          "size"
         ],
         "additionalProperties": false
       }
