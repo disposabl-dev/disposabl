@@ -300,11 +300,11 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
       expect(cloudCalls).toEqual([])
       expect(localCalls.at(-1)).toEqual({ entry: kitEntry, args: ['open'], cwd: nested })
 
-      // Local flags with `=` normalize to separate tokens and preserve non-zero exit code
+      // Local flags with `=` normalize to separate tokens, --detach/-d routes locally, and non-zero exit codes propagate
       process.exitCode = 0
       await runCanvasCommand({
         bin: 'disposabl',
-        tail: ['open', '--dev-port=3000', '--no-open'],
+        tail: ['open', '--dev-port=3000', '--no-open', '--detach'],
         showHelp: false,
         cwd: nested,
         callCanvasApi: async () => ({ ok: true }),
@@ -315,11 +315,28 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
       })
       expect(localCalls.at(-1)).toEqual({
         entry: kitEntry,
-        args: ['open', '--dev-port', '3000', '--no-open'],
+        args: ['open', '--dev-port', '3000', '--no-open', '--detach'],
         cwd: nested,
       })
       expect(process.exitCode).toBe(2)
       process.exitCode = 0
+
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['-d', '--no-open'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['open', '-d', '--no-open'],
+        cwd: nested,
+      })
 
       // `stop --local` delegates to local `stop`; rejects cloud-only `--port`
       await runCanvasCommand({

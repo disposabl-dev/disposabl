@@ -5,7 +5,15 @@ import { openHttpUrl } from "@disposabl/kit/cli";
 
 const CLOUD_START_FLAGS = new Set(["--open", "--json", "--ttl"]);
 const LOCAL_SUBCOMMANDS = new Set(["open", "sync", "view", "interact", "comments"]);
-const LOCAL_ONLY_FLAGS = new Set(["--app", "--dev-port", "--dev-url", "--fresh", "--no-open"]);
+const LOCAL_ONLY_FLAGS = new Set([
+  "--app",
+  "--dev-port",
+  "--dev-url",
+  "--fresh",
+  "--no-open",
+  "--detach",
+  "-d",
+]);
 const LOCAL_VALUE_FLAGS = new Set([
   "--app",
   "--dev-port",
@@ -47,8 +55,8 @@ const normalizeLocalArgs = (args) => {
 const CANVAS_HELP = (bin) => `Disposabl Canvas — local multi-platform studio & cloud mobile sandbox
 
 Local board (inside any Disposabl app repo):
-  ${bin} canvas [open] [--app <id>] [--dev-port <p>] [--port <p>] [--no-open]
-                                                          Launch local Canvas board (Web + Mobile Web + cloud Mobile)
+  ${bin} canvas [open] [--app <id>] [--dev-port <p>] [--port <p>] [--no-open] [--detach]
+                                                          Launch local Canvas board (add --detach/-d to return immediately)
   ${bin} canvas status --local [--app <id>] [--json]      Inspect local board, screens, frame paths, and open comments
   ${bin} canvas sync [--route <r>] [--target <t>] [--theme <m>] [--fresh] [--connect] [--json]
                                                           Capture/refresh affected screens headlessly or via running board
@@ -66,7 +74,7 @@ Cloud mobile simulator sandbox:
   ${bin} canvas stop [--port <port>] [--force] [--json]   Disconnect one tunnel or stop cloud sandbox
   ${bin} canvas url [--open]                              Print or open the live cloud Canvas URL
 
-For direct local macOS simulator control from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed, run \`bun scripts/disposabl-canvas.ts serve --no-open\`.`;
+For direct local macOS simulator control from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed, run \`nohup bun scripts/disposabl-canvas.ts serve --no-open </dev/null >/tmp/disposabl-canvas.log 2>&1 &\`.`;
 
 export function findLocalKitCanvasEntry(cwd = process.cwd()) {
   let dir = resolve(cwd);
