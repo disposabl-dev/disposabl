@@ -7,12 +7,15 @@ import { join, resolve } from 'node:path'
 import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
 import { findLocalKitCanvasEntry, runCanvasCommand } from '../packages/cli/canvas.mjs'
 import {
+  applySimCacheUpdates,
   buildChromiumLaunchArgs,
   formatMjpegChunk,
+  isSoleThemeSetting,
   parseThemeArg,
   poolConcurrency,
   resolveSlotSelection,
   selectEvictionVictims,
+  shouldSkipThemeSetting,
   SLOTS,
   validateSimArgs,
 } from '../scripts/disposabl-canvas.ts'
@@ -786,7 +789,56 @@ test('disposabl-canvas helpers parse themes and frame MJPEG chunks accurately', 
   expect(parseThemeArg(['settings', '--theme', 'dark'])).toBe('dark')
   expect(parseThemeArg(['settings', '--theme=light'])).toBe('light')
   expect(parseThemeArg(['settings', '--theme', 'auto'])).toBeNull()
+  expect(parseThemeArg(['settings', '--theme', 'dark', '--theme', 'auto'])).toBeNull()
   expect(parseThemeArg(['device', 'posture', 'book'])).toBeNull()
+
+  expect(isSoleThemeSetting(['settings', '--theme', 'dark'])).toBe(true)
+  expect(isSoleThemeSetting(['settings', '--theme=light'])).toBe(true)
+  expect(isSoleThemeSetting(['settings', '--theme', 'dark', '--font-scale', '1.2'])).toBe(false)
+  expect(isSoleThemeSetting(['settings', '--theme=dark', '--font-scale=1.2'])).toBe(false)
+  expect(isSoleThemeSetting(['settings', '--font-scale', '1.2', '--theme', 'dark'])).toBe(false)
+
+  expect(shouldSkipThemeSetting(['settings', '--theme', 'dark'], 'dark')).toBe(true)
+  expect(shouldSkipThemeSetting(['settings', '--theme=light'], 'light')).toBe(true)
+  expect(shouldSkipThemeSetting(['settings', '--theme', 'dark'], 'light')).toBe(false)
+  expect(shouldSkipThemeSetting(['settings', '--theme', 'dark'], 'dark', true)).toBe(false)
+  expect(shouldSkipThemeSetting(['settings', '--theme', 'dark', '--font-scale', '1.2'], 'dark')).toBe(false)
+  expect(shouldSkipThemeSetting(['settings', '--theme=dark', '--locale', 'en-US'], 'dark')).toBe(false)
+  expect(shouldSkipThemeSetting(['settings', '--theme', 'auto'], 'dark')).toBe(false)
+
+  const state: { currentRoute: string | null; currentTheme: 'light' | 'dark' | null; currentPosture: string | null } = {
+    currentRoute: '/rooms',
+    currentTheme: 'dark',
+    currentPosture: 'closed',
+  }
+  for (const args of [['do', 'tap', 'Sign In'], ['reset'], ['defaults'], ['shell', 'ls'], ['storage', 'clear'], ['mode', 'demo']]) {
+    state.currentRoute = '/rooms'
+    state.currentTheme = 'dark'
+    applySimCacheUpdates(state, args)
+    expect(state.currentRoute).toBeNull()
+    if (args[0] === 'reset' || args[0] === 'defaults') {
+      expect(state.currentTheme).toBeNull()
+    } else {
+      expect(state.currentTheme).toBe('dark')
+    }
+  }
+
+  state.currentRoute = '/rooms'
+  state.currentTheme = 'dark'
+  applySimCacheUpdates(state, ['settings', '--theme', 'auto'])
+  expect(state.currentTheme).toBeNull()
+  expect(state.currentRoute).toBe('/rooms')
+
+  applySimCacheUpdates(state, ['settings', '--theme', 'light', '--font-scale', '1.2'])
+  expect(state.currentTheme).toBe('light')
+  applySimCacheUpdates(state, ['settings', '--theme=system'])
+  expect(state.currentTheme).toBeNull()
+  applySimCacheUpdates(state, ['settings', '--theme=dark'])
+  expect(state.currentTheme).toBe('dark')
+  applySimCacheUpdates(state, ['settings', '--theme', 'dark', '--theme', 'auto'])
+  expect(state.currentTheme).toBeNull()
+  applySimCacheUpdates(state, ['device', 'posture', 'book'])
+  expect(state.currentPosture).toBe('book')
 
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0xff, 0xd9])
   const chunk = Buffer.from(formatMjpegChunk(jpeg))

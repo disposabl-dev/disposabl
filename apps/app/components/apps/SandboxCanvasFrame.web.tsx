@@ -18,7 +18,7 @@ export function SandboxCanvasFrame({
 
   useEffect(() => {
     setLoading(true)
-  }, [safeUrl, appId, reloadKey])
+  }, [safeUrl, appId, reloadKey, boardReady])
 
   if (!safeUrl || !boardReady) {
     return <SandboxCanvasStandby boardStarting={boardStarting} onRetry={onRetry} />

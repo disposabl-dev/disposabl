@@ -513,29 +513,29 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
   req.pipe(upReq);
 }
 
-async function getStatusPayload({ autoStart = false } = {}) {
+async function resolveActiveBoardOrStart({ autoStart = false } = {}) {
   const board = await findActiveBoard();
   const ws = findBestWorkspace();
   if (board) {
     const boardScore = scoreMatch([board.appId, basename(board.workspaceDir)], preferred);
     const wsScore = ws ? scoreMatch([ws.slug, ws.name, ws.folder], preferred) : 0;
-    if (hasPreferred() && boardScore === 0 && ws && wsScore > 0) {
+    if (hasPreferred() && ws && wsScore > boardScore) {
+      activeBoardPort = null;
       allowedDevPort = null;
       invalidateBoardCache();
       const boardStarting = maybeStartBoard(ws);
-      return {
-        ok: true,
-        version: VERSION,
-        cubicleHost: CUBICLE_HOST,
-        pid: process.pid,
-        boardReady: false,
-        boardStarting: Boolean(boardStarting),
-        appId: null,
-        port: null,
-        devPort: null,
-        workspaceFound: true,
-      };
+      return { board: null, ws, boardStarting: Boolean(boardStarting) };
     }
+    return { board, ws, boardStarting: false };
+  }
+  let boardStarting = isAnyStarting();
+  if (autoStart && ws) boardStarting = maybeStartBoard(ws);
+  return { board: null, ws, boardStarting };
+}
+
+async function getStatusPayload({ autoStart = false } = {}) {
+  const { board, ws, boardStarting } = await resolveActiveBoardOrStart({ autoStart });
+  if (board) {
     return {
       ok: true,
       version: VERSION,
@@ -549,8 +549,6 @@ async function getStatusPayload({ autoStart = false } = {}) {
       workspaceFound: true,
     };
   }
-  let boardStarting = isAnyStarting();
-  if (autoStart && ws) boardStarting = maybeStartBoard(ws);
   return {
     ok: true,
     version: VERSION,
@@ -594,7 +592,7 @@ const server = http.createServer(async (req, res) => {
 
     const devMatch = /^\\/__dev__\\/(\\d+)(\\/.*)?$/.exec(p);
     if (devMatch) {
-      if (!allowedDevPort) await findActiveBoard();
+      if (!allowedDevPort) await resolveActiveBoardOrStart({ autoStart: false });
       const devPort = Number(devMatch[1]);
       if (!allowedDevPort || devPort !== allowedDevPort || RESERVED_PORTS.has(devPort)) {
         return sendJson(res, 403, { error: "Dev server port not active" });
@@ -607,7 +605,7 @@ const server = http.createServer(async (req, res) => {
     // root-relative asset path (JS/CSS/fonts/chunks/Vite modules) belongs to the
     // active dev server without depending on a Referer header.
     if (p !== "/" && !p.startsWith("/api/") && !p.startsWith("/__proxy")) {
-      if (!allowedDevPort) await findActiveBoard();
+      if (!allowedDevPort) await resolveActiveBoardOrStart({ autoStart: false });
       if (allowedDevPort) {
         return proxyToUpstream(req, res, {
           port: allowedDevPort,
@@ -616,10 +614,8 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    const board = await findActiveBoard();
+    const { board } = await resolveActiveBoardOrStart({ autoStart: true });
     if (!board) {
-      const ws = findBestWorkspace();
-      if (ws) maybeStartBoard(ws);
       if (req.method === "GET" && p === "/") {
         const body = Buffer.from(STANDBY_HTML, "utf8");
         res.writeHead(200, {

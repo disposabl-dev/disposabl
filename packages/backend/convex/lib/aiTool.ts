@@ -140,7 +140,7 @@ export async function assertOkToolResponse(
     ) {
       throw new Error(redactSecrets(formatUpstreamProviderError(res.status, rawBody), [apiKey]));
     }
-    const detail = rawBody.slice(0, 300);
+    const detail = redactSecrets(rawBody, [apiKey]).slice(0, 300);
     throw new Error(
       redactSecrets(
         detail ? `${label} failed (${res.status}): ${detail}` : `${label} failed (${res.status})`,

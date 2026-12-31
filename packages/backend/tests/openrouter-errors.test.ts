@@ -163,4 +163,20 @@ test("assertOkToolResponse sanitizes upstream provider errors without leaking JS
     generic = err instanceof Error ? err.message : String(err);
   }
   expect(generic).toBe("Parallel Search failed (400): bad query using [REDACTED]");
+
+  // Secret straddling offset 300 must be redacted BEFORE truncation so no prefix leaks
+  const prefix = "x".repeat(295);
+  let straddling = "";
+  try {
+    await assertOkToolResponse(
+      new Response(`${prefix}${apiKey} trailing`, { status: 400 }),
+      "Parallel Search",
+      apiKey,
+    );
+  } catch (err) {
+    straddling = err instanceof Error ? err.message : String(err);
+  }
+  expect(straddling).not.toContain("sk-or");
+  expect(straddling).not.toContain(apiKey);
+  expect(straddling).toBe(`Parallel Search failed (400): ${prefix}[REDA`);
 });

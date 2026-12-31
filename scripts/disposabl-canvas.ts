@@ -207,18 +207,77 @@ export function buildChromiumLaunchArgs(platform: string, spki?: string): string
 
 export function parseThemeArg(args: readonly string[]): "light" | "dark" | null {
   if (args[0] !== "settings") return null;
+  let found: "light" | "dark" | null = null;
   for (let i = 1; i < args.length; i++) {
     const a = args[i]!;
     if (a === "--theme") {
       const next = args[i + 1];
-      return next === "light" || next === "dark" ? next : null;
-    }
-    if (a.startsWith("--theme=")) {
+      found = next === "light" || next === "dark" ? next : null;
+      i += 1;
+    } else if (a.startsWith("--theme=")) {
       const val = a.slice("--theme=".length);
-      return val === "light" || val === "dark" ? val : null;
+      found = val === "light" || val === "dark" ? val : null;
     }
   }
-  return null;
+  return found;
+}
+
+export function isSoleThemeSetting(args: readonly string[]): boolean {
+  if (args[0] !== "settings") return false;
+  if (args.length === 3 && args[1] === "--theme") return true;
+  if (args.length === 2 && args[1]!.startsWith("--theme=")) return true;
+  return false;
+}
+
+export function hasThemeFlag(args: readonly string[]): boolean {
+  if (args[0] !== "settings") return false;
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--theme" || a.startsWith("--theme=")) return true;
+  }
+  return false;
+}
+
+export const ROUTE_INVALIDATING_VERBS = new Set([
+  "do",
+  "reset",
+  "defaults",
+  "shell",
+  "storage",
+  "mode",
+]);
+export const THEME_INVALIDATING_VERBS = new Set(["reset", "defaults"]);
+
+export function shouldSkipThemeSetting(
+  args: readonly string[],
+  currentTheme: "light" | "dark" | null,
+  force = false,
+): boolean {
+  if (force || !isSoleThemeSetting(args)) return false;
+  const requested = parseThemeArg(args);
+  return Boolean(requested && currentTheme === requested);
+}
+
+export function applySimCacheUpdates(
+  state: {
+    currentRoute: string | null;
+    currentTheme: "light" | "dark" | null;
+    currentPosture: string | null;
+  },
+  args: readonly string[],
+): void {
+  const verb = args[0];
+  if (verb && ROUTE_INVALIDATING_VERBS.has(verb)) {
+    state.currentRoute = null;
+  }
+  if (verb && THEME_INVALIDATING_VERBS.has(verb)) {
+    state.currentTheme = null;
+  } else if (hasThemeFlag(args)) {
+    state.currentTheme = parseThemeArg(args);
+  }
+  if (verb === "device" && args[1] === "posture" && args[2]) {
+    state.currentPosture = args[2];
+  }
 }
 
 export function formatMjpegChunk(jpeg: Buffer): Uint8Array {
@@ -511,6 +570,7 @@ function startCanvasServer(rawArgv: string[]) {
     cdpSession?: PwCdpSession;
     cdpStartPromise?: Promise<void>;
     cdpFrameHandler?: (payload: Record<string, unknown>) => void;
+    cdpGen: number;
     lastJpeg?: Buffer;
     lastJpegAt: number;
     busy: Promise<void>;
@@ -566,6 +626,7 @@ function startCanvasServer(rawArgv: string[]) {
         touched: false,
         loadGen: 0,
         streamClients: new Set(),
+        cdpGen: 0,
         lastJpegAt: 0,
         busy: Promise.resolve(),
       },
@@ -642,6 +703,7 @@ function startCanvasServer(rawArgv: string[]) {
     ...(includeFrame ? { frame: st.frameBase64 ?? null } : {}),
   });
   const stopScreencast = async (st: SlotState) => {
+    st.cdpGen += 1;
     const cdp = st.cdpSession;
     const handler = st.cdpFrameHandler;
     st.cdpSession = undefined;
@@ -657,12 +719,24 @@ function startCanvasServer(rawArgv: string[]) {
     await cdp.send("Page.stopScreencast").catch(() => {});
     await cdp.detach().catch(() => {});
   };
+  const closeSlotStreams = async (st: SlotState) => {
+    const clients = [...st.streamClients];
+    st.streamClients.clear();
+    for (const ctrl of clients) {
+      try {
+        ctrl.close();
+      } catch {}
+    }
+    await stopScreencast(st);
+  };
   const broadcastJpeg = (st: SlotState, jpeg: Buffer) => {
     st.lastJpeg = jpeg;
     st.lastJpegAt = Date.now();
     if (st.streamClients.size === 0) return;
     const chunk = formatMjpegChunk(jpeg);
     for (const ctrl of [...st.streamClients]) {
+      // Backpressure guard: drop frames for slow/stalled viewers instead of growing queue memory
+      if (ctrl.desiredSize !== null && ctrl.desiredSize <= 0) continue;
       try {
         ctrl.enqueue(chunk);
       } catch {
@@ -675,41 +749,92 @@ function startCanvasServer(rawArgv: string[]) {
     if (st.cdpSession) return;
     if (st.cdpStartPromise) return st.cdpStartPromise;
     if (!st.context?.newCDPSession || !st.page || st.streamClients.size === 0) return;
-    st.cdpStartPromise = (async () => {
+    const myGen = ++st.cdpGen;
+    let cdp: PwCdpSession | undefined;
+    let handler: ((payload: Record<string, unknown>) => void) | undefined;
+    const myPromise = (async () => {
       try {
         const ctx = st.context;
         const page = st.page;
-        if (!ctx?.newCDPSession || !page || st.streamClients.size === 0 || shuttingDown) return;
-        const cdp = await ctx.newCDPSession(page);
-        if (st.streamClients.size === 0 || st.page !== page || shuttingDown) {
-          await cdp.detach().catch(() => {});
+        if (
+          st.cdpGen !== myGen ||
+          !ctx?.newCDPSession ||
+          !page ||
+          st.streamClients.size === 0 ||
+          shuttingDown
+        ) {
           return;
         }
-        const handler = (payload: Record<string, unknown>) => {
+        const session = await ctx.newCDPSession(page);
+        if (
+          st.cdpGen !== myGen ||
+          st.streamClients.size === 0 ||
+          st.page !== page ||
+          shuttingDown
+        ) {
+          await session.send("Page.stopScreencast").catch(() => {});
+          await session.detach().catch(() => {});
+          return;
+        }
+        cdp = session;
+        handler = (payload: Record<string, unknown>) => {
+          if (st.cdpGen !== myGen || st.cdpSession !== session) return;
           const sessionId = payload.sessionId;
           const data = payload.data;
           if (typeof sessionId === "number") {
-            void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+            void session.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
           }
           if (typeof data === "string" && data.length > 0) {
             broadcastJpeg(st, Buffer.from(data, "base64"));
           }
         };
-        st.cdpSession = cdp;
+        st.cdpSession = session;
         st.cdpFrameHandler = handler;
-        cdp.on("Page.screencastFrame", handler);
-        await cdp.send("Page.startScreencast", {
+        session.on("Page.screencastFrame", handler);
+        await session.send("Page.startScreencast", {
           format: "jpeg",
           quality: 80,
           everyNthFrame: 1,
         });
+        if (
+          st.cdpGen !== myGen ||
+          st.streamClients.size === 0 ||
+          st.page !== page ||
+          shuttingDown
+        ) {
+          if (st.cdpGen === myGen) {
+            await stopScreencast(st);
+          } else {
+            try {
+              if (session.off) session.off("Page.screencastFrame", handler);
+              else if (session.removeListener)
+                session.removeListener("Page.screencastFrame", handler);
+            } catch {}
+            await session.send("Page.stopScreencast").catch(() => {});
+            await session.detach().catch(() => {});
+          }
+        }
       } catch {
-        await stopScreencast(st);
+        if (st.cdpGen === myGen) {
+          await stopScreencast(st);
+        } else if (cdp) {
+          if (handler) {
+            try {
+              if (cdp.off) cdp.off("Page.screencastFrame", handler);
+              else if (cdp.removeListener) cdp.removeListener("Page.screencastFrame", handler);
+            } catch {}
+          }
+          await cdp.send("Page.stopScreencast").catch(() => {});
+          await cdp.detach().catch(() => {});
+        }
       } finally {
-        st.cdpStartPromise = undefined;
+        if (st.cdpGen === myGen) {
+          st.cdpStartPromise = undefined;
+        }
       }
     })();
-    return st.cdpStartPromise;
+    st.cdpStartPromise = myPromise;
+    return myPromise;
   };
   const pushSlot = (_st: SlotState, _includeFrame = false) => {};
   const runSim = (simId: string, simArgs: string[], timeoutMs = 25000) =>
@@ -766,9 +891,6 @@ function startCanvasServer(rawArgv: string[]) {
     opts?: { noCapture?: boolean; force?: boolean },
   ): Promise<{ skipped?: boolean }> {
     const cleanRoute = route;
-    if (!opts?.force && st.currentRoute === cleanRoute) {
-      return { skipped: true };
-    }
     const port = resolveLocalDevPort(st.appTarget);
     if (!st.simId || port === null)
       throw new Error("Native routes require a local One dev server.");
@@ -1062,13 +1184,13 @@ function startCanvasServer(rawArgv: string[]) {
     st.error = undefined;
     st.appTarget = target;
     st.appLabel = target ? label || (/^\d+$/.test(target) ? `:${target}` : target) : null;
-    st.currentRoute = target ? "/" : null;
+    st.currentRoute = null;
     st.currentTheme = null;
     st.currentPosture = null;
     pushSlot(st, false);
     try {
       if (st.context) {
-        await stopScreencast(st);
+        await closeSlotStreams(st);
         await withContextGate(async () => {
           const ctx = st.context;
           st.context = st.page = undefined;
@@ -1087,7 +1209,7 @@ function startCanvasServer(rawArgv: string[]) {
             ).length;
             const victims = selectEvictionVictims(slotStates.values(), st.slot.id, maxActive);
             for (const v of victims) {
-              await stopScreencast(v);
+              await closeSlotStreams(v);
               const ctx = v.context;
               v.context = v.page = undefined;
               v.simId = null;
@@ -1149,7 +1271,7 @@ function startCanvasServer(rawArgv: string[]) {
       if (st.streamClients.size > 0) void ensureScreencast(st);
       st.lastUsedAt = Date.now();
     } catch (err) {
-      await stopScreencast(st);
+      await closeSlotStreams(st);
       if (st.context) {
         await withContextGate(async () => {
           const ctx = st.context;
@@ -1266,8 +1388,7 @@ function startCanvasServer(rawArgv: string[]) {
         };
       }
     }
-    const requestedTheme = parseThemeArg(simArgs);
-    if (requestedTheme && !opts?.force && s.currentTheme === requestedTheme) {
+    if (shouldSkipThemeSetting(simArgs, s.currentTheme, Boolean(opts?.force))) {
       return {
         id: s.slot.id,
         simId: s.simId,
@@ -1293,10 +1414,7 @@ function startCanvasServer(rawArgv: string[]) {
     }
     const r = await runSim(s.simId, simArgs);
     if (r.ok) {
-      if (requestedTheme) s.currentTheme = requestedTheme;
-      if (simArgs[0] === "device" && simArgs[1] === "posture" && simArgs[2]) {
-        s.currentPosture = simArgs[2];
-      }
+      applySimCacheUpdates(s, simArgs);
     }
     if (MUTATING_VERBS.has(simArgs[0]!) && !opts?.skipCapture) {
       await Bun.sleep(150);
@@ -1313,13 +1431,7 @@ function startCanvasServer(rawArgv: string[]) {
     if (shuttingDown) return;
     shuttingDown = true;
     for (const st of slotStates.values()) {
-      for (const ctrl of [...st.streamClients]) {
-        try {
-          ctrl.close();
-        } catch {}
-      }
-      st.streamClients.clear();
-      await stopScreencast(st);
+      await closeSlotStreams(st);
     }
     try {
       server?.stop(true);
@@ -1393,10 +1505,18 @@ function startCanvasServer(rawArgv: string[]) {
         const st = slotStates.get(slotId);
         if (!st) return errRes(`slot '${slotId}' not found`, 404);
         let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+        let cleaned = false;
         const cleanup = () => {
-          if (controllerRef) {
-            st.streamClients.delete(controllerRef);
-            controllerRef = null;
+          if (cleaned) return;
+          cleaned = true;
+          req.signal.removeEventListener("abort", cleanup);
+          const ctrl = controllerRef;
+          controllerRef = null;
+          if (ctrl) {
+            st.streamClients.delete(ctrl);
+            try {
+              ctrl.close();
+            } catch {}
           }
           if (st.streamClients.size === 0) void stopScreencast(st);
         };
@@ -1404,12 +1524,25 @@ function startCanvasServer(rawArgv: string[]) {
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
             controllerRef = controller;
+            if (req.signal.aborted) {
+              cleanup();
+              return;
+            }
             st.streamClients.add(controller);
             try {
-              if (!st.context || !st.page || !st.simId || st.status !== "ready") {
-                await enqueueSlot(st.slot.id, (s) => ensureSlotActive(s));
+              let activated = Boolean(st.context && st.page && st.simId && st.status === "ready");
+              if (!activated) {
+                activated = await enqueueSlot(st.slot.id, (s) => ensureSlotActive(s));
               }
-              if (!controllerRef || req.signal.aborted) {
+              if (
+                cleaned ||
+                !controllerRef ||
+                !st.streamClients.has(controller) ||
+                req.signal.aborted ||
+                !activated ||
+                !st.page ||
+                st.status !== "ready"
+              ) {
                 cleanup();
                 return;
               }
@@ -1427,7 +1560,18 @@ function startCanvasServer(rawArgv: string[]) {
                   firstJpeg = null;
                 }
               }
-              if (firstJpeg && controllerRef && !req.signal.aborted) {
+              if (
+                cleaned ||
+                !controllerRef ||
+                !st.streamClients.has(controller) ||
+                req.signal.aborted ||
+                !st.page ||
+                st.status !== "ready"
+              ) {
+                cleanup();
+                return;
+              }
+              if (firstJpeg) {
                 try {
                   controller.enqueue(formatMjpegChunk(firstJpeg));
                 } catch {
@@ -1435,18 +1579,21 @@ function startCanvasServer(rawArgv: string[]) {
                   return;
                 }
               }
-              if (controllerRef && !req.signal.aborted) {
+              if (
+                !cleaned &&
+                controllerRef &&
+                st.streamClients.has(controller) &&
+                !req.signal.aborted &&
+                st.page &&
+                st.status === "ready"
+              ) {
                 void ensureScreencast(st);
               }
             } catch {
               cleanup();
-              try {
-                controller.close();
-              } catch {}
             }
           },
           cancel() {
-            req.signal.removeEventListener("abort", cleanup);
             cleanup();
           },
         });
