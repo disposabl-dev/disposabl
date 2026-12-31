@@ -2,6 +2,11 @@
 
 ## 2026-12-31
 
+### Faster live Canvas previews and cleaner AI errors
+Platforms: Web, iOS, Android, Mac
+
+Live Canvas previews stream directly for smoother updates, reload automatically when switching between apps, and show clearer messages when the AI service hits a temporary issue.
+
 ### More reliable app creation and Canvas previews
 Platforms: Web, iOS, Android, Mac
 

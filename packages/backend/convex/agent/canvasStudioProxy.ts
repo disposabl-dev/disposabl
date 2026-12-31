@@ -1,7 +1,7 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
 export const CANVAS_STUDIO_PROXY_PORT = 7672;
-export const CANVAS_STUDIO_PROXY_VERSION = "v3";
+export const CANVAS_STUDIO_PROXY_VERSION = "v4";
 export const CANVAS_STUDIO_PROXY_MARKER = `# disposabl-canvas-studio-proxy ${CANVAS_STUDIO_PROXY_VERSION}`;
 export const CANVAS_STUDIO_PROXY_PATH = "/tmp/disposabl-canvas-studio-proxy.mjs";
 export const CANVAS_STUDIO_PROXY_PID_FILE = "/tmp/disposabl-canvas-studio-proxy.pid";
@@ -65,7 +65,19 @@ const HOP_HEADERS = new Set([
 let preferred = { appSlug: null, repoName: null };
 let activeBoardPort = null;
 let allowedDevPort = null;
+const BOARD_CACHE_TTL_MS = 3000;
+let cachedBoard = null;
+let cachedBoardAt = 0;
 const startingWorkspaces = new Map();
+
+function invalidateBoardCache() {
+  cachedBoard = null;
+  cachedBoardAt = 0;
+}
+
+function hasPreferred() {
+  return Boolean(norm(preferred.appSlug) || norm(preferred.repoName));
+}
 
 const norm = (s) =>
   String(s || "")
@@ -212,7 +224,10 @@ async function probeBoardHealth(port) {
   }
 }
 
-async function findActiveBoard() {
+async function findActiveBoard({ bypassCache = false } = {}) {
+  if (!bypassCache && cachedBoard && Date.now() - cachedBoardAt < BOARD_CACHE_TTL_MS) {
+    return cachedBoard;
+  }
   const searchRoots = [join(HOME, "workspace"), HOME];
   const seen = new Set();
   const candidates = [];
@@ -238,9 +253,12 @@ async function findActiveBoard() {
       } else if (c.devPort && !RESERVED_PORTS.has(c.devPort)) {
         allowedDevPort = c.devPort;
       }
+      cachedBoard = c;
+      cachedBoardAt = Date.now();
       return c;
     }
   }
+  invalidateBoardCache();
   return null;
 }
 
@@ -422,6 +440,9 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
   headers["sec-fetch-site"] = "same-origin";
   Object.assign(headers, extraHeaders);
 
+  const reqPath = pathAndQuery.split("?")[0];
+  const isStream = reqPath === "/api/events" || reqPath === "/api/live/stream";
+
   const upReq = http.request(
     {
       hostname: "127.0.0.1",
@@ -429,9 +450,10 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
       method: req.method,
       path: pathAndQuery,
       headers,
-      timeout: /^\\/api\\/(sync|interact)\\b/.test(pathAndQuery) ? 180_000 : 30_000,
+      timeout: isStream ? 0 : /^\\/api\\/(sync|interact)\\b/.test(pathAndQuery) ? 180_000 : 30_000,
     },
     (upRes) => {
+      if ((upRes.statusCode || 200) === 502) invalidateBoardCache();
       const outHeaders = {};
       for (const [k, v] of Object.entries(upRes.headers)) {
         const lk = k.toLowerCase();
@@ -449,6 +471,9 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
       outHeaders["Content-Security-Policy"] = \`frame-ancestors \${FRAME_ANCESTORS}\`;
       outHeaders["X-Content-Type-Options"] = "nosniff";
       outHeaders["Referrer-Policy"] = "same-origin";
+      if (isStream) {
+        outHeaders["X-Accel-Buffering"] = "no";
+      }
 
       if (transformJson && String(upRes.headers["content-type"] || "").includes("application/json")) {
         const chunks = [];
@@ -469,18 +494,47 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
         return;
       }
       res.writeHead(upRes.statusCode || 200, outHeaders);
+      if (isStream && typeof res.flushHeaders === "function") res.flushHeaders();
       upRes.pipe(res);
     },
   );
-  upReq.on("timeout", () => upReq.destroy(new Error("Upstream timed out")));
+  if (isStream) {
+    upReq.setTimeout(0);
+    res.on("close", () => {
+      if (!res.writableEnded) upReq.destroy();
+    });
+  } else {
+    upReq.on("timeout", () => upReq.destroy(new Error("Upstream timed out")));
+  }
   upReq.on("error", () => {
+    invalidateBoardCache();
     if (!res.headersSent) sendJson(res, 502, { error: "Canvas upstream unavailable" });
   });
   req.pipe(upReq);
 }
 
-async function getStatusPayload({ autoStart = false } = {}) {
+async function resolveActiveBoardOrStart({ autoStart = false } = {}) {
   const board = await findActiveBoard();
+  const ws = findBestWorkspace();
+  if (board) {
+    const boardScore = scoreMatch([board.appId, basename(board.workspaceDir)], preferred);
+    const wsScore = ws ? scoreMatch([ws.slug, ws.name, ws.folder], preferred) : 0;
+    if (hasPreferred() && ws && wsScore > boardScore) {
+      activeBoardPort = null;
+      allowedDevPort = null;
+      invalidateBoardCache();
+      const boardStarting = maybeStartBoard(ws);
+      return { board: null, ws, boardStarting: Boolean(boardStarting) };
+    }
+    return { board, ws, boardStarting: false };
+  }
+  let boardStarting = isAnyStarting();
+  if (autoStart && ws) boardStarting = maybeStartBoard(ws);
+  return { board: null, ws, boardStarting };
+}
+
+async function getStatusPayload({ autoStart = false } = {}) {
+  const { board, ws, boardStarting } = await resolveActiveBoardOrStart({ autoStart });
   if (board) {
     return {
       ok: true,
@@ -495,9 +549,6 @@ async function getStatusPayload({ autoStart = false } = {}) {
       workspaceFound: true,
     };
   }
-  const ws = findBestWorkspace();
-  let boardStarting = isAnyStarting();
-  if (autoStart && ws) boardStarting = maybeStartBoard(ws);
   return {
     ok: true,
     version: VERSION,
@@ -535,12 +586,13 @@ const server = http.createServer(async (req, res) => {
       } catch {}
       if (typeof body.appSlug === "string") preferred.appSlug = body.appSlug.trim() || null;
       if (typeof body.repoName === "string") preferred.repoName = body.repoName.trim() || null;
+      invalidateBoardCache();
       return sendJson(res, 200, await getStatusPayload({ autoStart: body.autoStart !== false }));
     }
 
     const devMatch = /^\\/__dev__\\/(\\d+)(\\/.*)?$/.exec(p);
     if (devMatch) {
-      if (!allowedDevPort) await findActiveBoard();
+      if (!allowedDevPort) await resolveActiveBoardOrStart({ autoStart: false });
       const devPort = Number(devMatch[1]);
       if (!allowedDevPort || devPort !== allowedDevPort || RESERVED_PORTS.has(devPort)) {
         return sendJson(res, 403, { error: "Dev server port not active" });
@@ -553,7 +605,7 @@ const server = http.createServer(async (req, res) => {
     // root-relative asset path (JS/CSS/fonts/chunks/Vite modules) belongs to the
     // active dev server without depending on a Referer header.
     if (p !== "/" && !p.startsWith("/api/") && !p.startsWith("/__proxy")) {
-      if (!allowedDevPort) await findActiveBoard();
+      if (!allowedDevPort) await resolveActiveBoardOrStart({ autoStart: false });
       if (allowedDevPort) {
         return proxyToUpstream(req, res, {
           port: allowedDevPort,
@@ -562,10 +614,8 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    const board = await findActiveBoard();
+    const { board } = await resolveActiveBoardOrStart({ autoStart: true });
     if (!board) {
-      const ws = findBestWorkspace();
-      if (ws) maybeStartBoard(ws);
       if (req.method === "GET" && p === "/") {
         const body = Buffer.from(STANDBY_HTML, "utf8");
         res.writeHead(200, {

@@ -411,6 +411,7 @@ export function WorkspaceRightPanel({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <SandboxCanvasFrame
             url={ws.sandboxCanvas.studioUrl}
+            appId={ws.sandboxCanvas.appId}
             boardReady={ws.sandboxCanvas.boardReady}
             boardStarting={ws.sandboxCanvas.boardStarting}
             reloadKey={ui.reload}

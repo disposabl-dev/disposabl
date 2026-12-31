@@ -738,7 +738,7 @@ export function buildCanvasServiceHelperScript(scriptUrl = DISPOSABL_CANVAS_URL)
   const safeUrl = scriptUrl.replace(/'/g, "'\\''");
   return [
     `is_ready() { curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
-    `canvas_has_route_cap() { curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"canvasRoute":true'; }`,
+    `canvas_has_route_cap() { local h; h="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1; printf '%s' "$h" | grep -Fq '"canvasRoute":true' && printf '%s' "$h" | grep -Fq '"stream":true'; }`,
     `canvas_is_idle() {`,
     `  local health=""`,
     `  health="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1`,
@@ -752,7 +752,7 @@ export function buildCanvasServiceHelperScript(scriptUrl = DISPOSABL_CANVAS_URL)
     `if isinstance(items, list) and any(isinstance(i, dict) and i.get("status") == "booting" for i in items): sys.exit(1)` +
       `' >/dev/null 2>&1`,
     `}`,
-    `canvas_disk_has_route_cap() { grep -Fq 'canvasRoute: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"canvas-route"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; }`,
+    `canvas_disk_has_route_cap() { grep -Fq 'canvasRoute: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"canvas-route"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"/api/stream"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; }`,
     `canvas_script_stale_and_idle() {`,
     `  { [ -f /var/lib/disposabl/canvas-reload.pending ] || ! canvas_has_route_cap; } && canvas_is_idle`,
     `}`,
@@ -795,7 +795,7 @@ export function buildCanvasStudioRefreshPreamble(scriptUrl = DISPOSABL_CANVAS_UR
   return [
     `(`,
     `[ -r /run/peachd/daemon.json ] || exit 0`,
-    `if [ -f /var/lib/disposabl/canvas-reload.pending ] || ! curl -sf --max-time 1 http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"canvasRoute":true'; then`,
+    `if [ -f /var/lib/disposabl/canvas-reload.pending ] || ! { h="$(curl -sf --max-time 1 http://127.0.0.1:7670/health 2>/dev/null)" && printf '%s' "$h" | grep -Fq '"canvasRoute":true' && printf '%s' "$h" | grep -Fq '"stream":true'; }; then`,
     `  nohup bash -c 'printf %s "$1" | base64 -d | bash' _ '${bgB64}' >/dev/null 2>&1 </dev/null &`,
     `fi`,
     `) >/dev/null 2>&1 || true`,

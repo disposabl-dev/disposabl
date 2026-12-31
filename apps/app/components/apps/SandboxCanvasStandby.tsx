@@ -5,6 +5,7 @@ import { ActionBtn } from '../shared/SettingRow'
 
 export type SandboxCanvasFrameProps = {
   url: string | null
+  appId?: string | null
   boardReady: boolean
   boardStarting: boolean
   reloadKey: number

@@ -17,7 +17,12 @@ import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/
 import { convexErrorMessage, detectImageMime } from "../lib/core";
 import { createAppTool } from "./createApp";
 import { createImageGenerationTool } from "./imageGen";
-import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
+import {
+  createOpenRouterRuntime,
+  formatUpstreamProviderError,
+  MODEL_ID,
+  type StepUsage,
+} from "./openRouter";
 import { createSandboxRuntime, prepareTurn } from "./sandbox";
 import {
   createParallelWebSearchTool,
@@ -459,7 +464,7 @@ export const runStep = internalAction({
     const journal = createPersistence(ctx, threadId, turnId);
     const openEngine = () => createFxEngine({
       provider: openRouter.definition,
-      model: { id: MODEL_ID, effort: "low" },
+      model: { id: MODEL_ID, effort: "high" },
       sessionId: threadId,
       instructions: BASE_INSTRUCTIONS,
       tools,
@@ -604,6 +609,32 @@ export const runStep = internalAction({
       }
       const res = await fxTurn.result;
       if (res.stopReason === "cancelled") return failStream(STOPPED_TEXT);
+      const turnOutcome = res as { stopReason: string; error?: unknown };
+      if (turnOutcome.stopReason === "error" || turnOutcome.error) {
+        const rawErr =
+          turnOutcome.error instanceof Error
+            ? turnOutcome.error.message
+            : typeof turnOutcome.error === "string"
+              ? turnOutcome.error
+              : turnOutcome.error &&
+                  typeof turnOutcome.error === "object" &&
+                  "message" in turnOutcome.error &&
+                  typeof (turnOutcome.error as { message?: unknown }).message === "string"
+                ? (turnOutcome.error as { message: string }).message
+                : "";
+        const statusMatch = /\b([45]\d{2})\b/.exec(rawErr);
+        const extractedStatus = statusMatch ? Number(statusMatch[1]) : 0;
+        const safeErr =
+          convexErrorMessage(turnOutcome.error) ??
+          (extractedStatus >= 400 ||
+          /\{|out of credits|quota|budget|credit|key[ _-]?limit|rate[ _-]?limit|insufficient|openrouter|upstream/i.test(
+            rawErr,
+          )
+            ? formatUpstreamProviderError(extractedStatus, rawErr)
+            : FAIL_TEXT);
+        await streamer.fail(safeErr).catch(() => {});
+        return fail(safeErr);
+      }
 
       await streamer.finish().catch(() => {});
       const { parts, toolResults } = output,

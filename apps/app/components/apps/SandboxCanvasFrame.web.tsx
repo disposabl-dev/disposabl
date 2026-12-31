@@ -7,6 +7,7 @@ export type { SandboxCanvasFrameProps } from './SandboxCanvasStandby'
 
 export function SandboxCanvasFrame({
   url,
+  appId,
   boardReady,
   boardStarting,
   reloadKey,
@@ -17,7 +18,7 @@ export function SandboxCanvasFrame({
 
   useEffect(() => {
     setLoading(true)
-  }, [safeUrl, reloadKey, boardReady])
+  }, [safeUrl, appId, reloadKey, boardReady])
 
   if (!safeUrl || !boardReady) {
     return <SandboxCanvasStandby boardStarting={boardStarting} onRetry={onRetry} />
@@ -35,7 +36,7 @@ export function SandboxCanvasFrame({
         </div>
       ) : null}
       <iframe
-        key={`studio-canvas-${safeUrl}-${reloadKey}`}
+        key={`studio-canvas-${safeUrl}-${appId ?? ''}-${reloadKey}`}
         src={safeUrl}
         aria-label="Disposabl Canvas"
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"

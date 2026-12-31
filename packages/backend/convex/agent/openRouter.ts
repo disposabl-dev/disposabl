@@ -3,12 +3,15 @@ import { ConvexError } from "convex/values";
 import type { FxCustomProviderDefinition, FxCustomProviderModel, FxFetch, FxObserve } from "libfx";
 import { env, type ActionCtx } from "../_generated/server";
 import { reserve } from "../billing";
+import { formatUpstreamProviderError } from "../lib/aiTool";
 import { hasNativeWebSearch } from "./webSearch";
 
+export { formatUpstreamProviderError };
+
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
-export const MODEL_ID = "openai/gpt-6.3-astra";
+export const MODEL_ID = "google/gemini-helium";
 const MODEL_SPEC: FxCustomProviderModel = {
-  contextWindow: 1_050_000,
+  contextWindow: 1_048_576,
   maxOutputTokens: 128_000,
   supportsToolUse: true,
   supportsVision: true,
@@ -183,15 +186,14 @@ export function createOpenRouterRuntime(p: {
       throw err;
     }
     if (!res.ok || !res.body) {
+      const rawErrorBody = await res
+        .clone()
+        .text()
+        .catch(() => "");
       await settleOnce({
-        error: `HTTP ${res.status}: ${(
-          await res
-            .clone()
-            .text()
-            .catch(() => "")
-        ).slice(0, 300)}`,
+        error: `HTTP ${res.status}: ${rawErrorBody.slice(0, 300)}`,
       });
-      return res;
+      throw new ConvexError(formatUpstreamProviderError(res.status, rawErrorBody));
     }
     const task = readUsage(res.clone(), p.usage, settleOnce)
       .catch((err) => {

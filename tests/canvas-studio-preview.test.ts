@@ -182,8 +182,8 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(viewportForSlot({ foldable: true }, 'open')).toEqual({ width: 1120, height: 900 })
   })
 
-  test('toolchainSync v11 detects stale live Peach runtime vs disk active and passes bash -n', () => {
-    expect(TOOLCHAIN_SYNC_VERSION).toBe('v11')
+  test('toolchainSync v12 detects stale live Peach runtime vs disk active and passes bash -n', () => {
+    expect(TOOLCHAIN_SYNC_VERSION).toBe('v12')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('peach_runtime_stale')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('PEACH_PENDING_FILE=')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('reload_pending_peach')
@@ -198,6 +198,8 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     const helper = buildCanvasServiceHelperScript()
     const preamble = buildCanvasStudioRefreshPreamble()
     expect(helper).toContain('"canvasRoute":true')
+    expect(helper).toContain('"stream":true')
+    expect(helper).toContain('"/api/stream"')
     expect(helper).toContain('canvas-reload.pending')
     expect(helper).toContain('canvas_disk_has_route_cap')
     expect(helper).toContain('--retry 1 --connect-timeout 5 --max-time 8 --retry-max-time 10')
@@ -449,6 +451,98 @@ describe('Sandbox Canvas Studio embed proxy', () => {
     } finally {
       proc.kill('SIGTERM')
       rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  test('returns standby HTML and 503 for /api/* instead of serving old board while switching apps', async () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), 'dsp-studio-switch-'))
+    const oldBoardPort = await pickPort(8850)
+    const oldDevPort = await pickPort(4380)
+    const proxyPort = await pickPort(7760)
+    const token = 'b'.repeat(48)
+
+    const oldBoard = http.createServer((req, res) => {
+      if (req.url === '/api/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, appId: 'orbit' }))
+        return
+      }
+      if (req.url === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+        res.end('<html><body>OLD ORBIT BOARD</body></html>')
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, appId: 'orbit', devUrl: `http://127.0.0.1:${oldDevPort}` }))
+    })
+    await new Promise<void>((r) => oldBoard.listen(oldBoardPort, '127.0.0.1', () => r()))
+
+    const oldInstDir = join(tmpHome, 'workspace', 'orbit', '.disposabl', 'canvas', 'orbit')
+    mkdirSync(oldInstDir, { recursive: true })
+    writeFileSync(
+      join(oldInstDir, 'instance.json'),
+      JSON.stringify({
+        pid: process.pid,
+        port: oldBoardPort,
+        devPort: oldDevPort,
+        url: `http://127.0.0.1:${oldBoardPort}`,
+        appId: 'orbit',
+        authToken: token,
+      }),
+    )
+
+    // Create a second matching workspace with a no-op kit entry so maybeStartBoard succeeds without starting a real board
+    const newWsDir = join(tmpHome, 'workspace', 'comet')
+    const newKitDir = join(newWsDir, 'node_modules', '@disposabl', 'kit', 'canvas')
+    mkdirSync(newKitDir, { recursive: true })
+    writeFileSync(join(newKitDir, 'index.mjs'), 'export {};\n')
+    writeFileSync(join(newWsDir, 'disposabl.json'), JSON.stringify({ slug: 'comet', name: 'Comet' }))
+
+    const scriptFile = join(tmpHome, 'proxy.mjs')
+    writeFileSync(scriptFile, CANVAS_STUDIO_PROXY_SCRIPT, 'utf8')
+    const proc = spawn(process.execPath, [scriptFile], {
+      env: { ...process.env, HOME: tmpHome, CANVAS_STUDIO_PROXY_PORT: String(proxyPort) },
+      stdio: 'ignore',
+    })
+
+    try {
+      const base = `http://127.0.0.1:${proxyPort}`
+      const initial = (await waitForJson(`${base}/__proxy_health`)) as Record<string, unknown>
+      expect(initial).toMatchObject({ ok: true, boardReady: true, appId: 'orbit' })
+
+      const selectRes = await fetch(`${base}/__proxy_select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appSlug: 'comet', repoName: 'comet', autoStart: true }),
+      })
+      expect(selectRes.status).toBe(200)
+      expect(await selectRes.json()).toMatchObject({
+        ok: true,
+        boardReady: false,
+        boardStarting: true,
+        appId: null,
+        devPort: null,
+        workspaceFound: true,
+      })
+
+      // Main handler must serve STANDBY_HTML for GET / and 503 for /api/* (never OLD ORBIT BOARD)
+      const rootRes = await fetch(`${base}/`)
+      expect(rootRes.status).toBe(200)
+      const rootHtml = await rootRes.text()
+      expect(rootHtml).toContain('Starting Disposabl Canvas')
+      expect(rootHtml).not.toContain('OLD ORBIT BOARD')
+
+      const apiRes = await fetch(`${base}/api/state`)
+      expect(apiRes.status).toBe(503)
+      expect(await apiRes.json()).toEqual({ error: 'Canvas board is starting' })
+
+      // Old app's dev port must not be reachable after switching apps
+      const oldDevRes = await fetch(`${base}/__dev__/${oldDevPort}/`)
+      expect(oldDevRes.status).toBe(403)
+    } finally {
+      proc.kill('SIGTERM')
+      oldBoard.close()
+      rmSync(tmpHome, { recursive: true, force: true })
     }
   })
 
