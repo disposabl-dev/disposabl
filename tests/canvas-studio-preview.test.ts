@@ -194,13 +194,22 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(check.exitCode).toBe(0)
   })
 
-  test('canvas idle refresh preamble checks canvasRoute capability and canvas-reload.pending and passes bash -n', () => {
+  test('canvas idle refresh preamble checks canvasRoute capability, bounds curl, stages as user, and passes bash -n', () => {
     const helper = buildCanvasServiceHelperScript()
     const preamble = buildCanvasStudioRefreshPreamble()
     expect(helper).toContain('"canvasRoute":true')
     expect(helper).toContain('canvas-reload.pending')
     expect(helper).toContain('canvas_disk_has_route_cap')
+    expect(helper).toContain('--retry 1 --connect-timeout 5 --max-time 8 --retry-max-time 10')
+    expect(helper).toContain('mktemp /tmp/.disposabl-canvas.ts.XXXXXX')
+    expect(helper).not.toContain('sudo mktemp')
+    expect(preamble).toContain('/run/peachd/daemon.json')
+    expect(preamble).toContain('nohup bash -c')
     expect(preamble).toContain(') >/dev/null 2>&1 || true')
+    const checkHelper = Bun.spawnSync(['bash', '-n'], {
+      stdin: new TextEncoder().encode(helper),
+    })
+    expect(checkHelper.exitCode).toBe(0)
     const check = Bun.spawnSync(['bash', '-n'], {
       stdin: new TextEncoder().encode(preamble),
     })
