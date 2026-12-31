@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { openHttpUrl } from "@disposabl/kit/cli";
 
@@ -94,6 +94,14 @@ export function findLocalKitCanvasEntry(cwd = process.cwd()) {
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
+  }
+}
+
+function localKitSupportsDetach(entry) {
+  try {
+    return readFileSync(entry, "utf8").includes("--detach");
+  } catch {
+    return true;
   }
 }
 
@@ -258,6 +266,15 @@ export async function runCanvasCommand({
       const mappedSub =
         sub === "local-stop" ? "stop" : sub === "local-status" ? "status" : sub;
       const forwardArgs = [mappedSub, ...normalizeLocalArgs(args)];
+      if (
+        mappedSub === "open" &&
+        (forwardArgs.includes("--detach") || forwardArgs.includes("-d")) &&
+        !localKitSupportsDetach(localEntry)
+      ) {
+        throw new Error(
+          `Installed \`@disposabl/kit\` in this repository does not support \`--detach\` yet. Upgrade \`@disposabl/kit\` or launch detached with \`nohup ${bin} canvas open --no-open </dev/null >/tmp/canvas.log 2>&1 &\`.`,
+        );
+      }
       const exitCode = await runLocalCanvas(localEntry, forwardArgs, cwd);
       if (exitCode !== 0) process.exitCode = exitCode;
       return;
@@ -339,7 +356,7 @@ export async function runCanvasCommand({
     }
 
     throw new Error(
-      `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were removed; use \`${bin} canvas [open|status --local|sync|view|interact|comments|stop --local]\` for the local board, \`${bin} canvas start|status|heartbeat|stop\` for the cloud sandbox, or run \`bun scripts/disposabl-canvas.ts serve --no-open\` from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed on macOS.`,
+      `Unsupported \`${bin} canvas\` subcommand or option "${tail[0]}". Legacy CLI simulator/tunnel commands were removed; use \`${bin} canvas [open|status --local|sync|view|interact|comments|stop --local]\` for the local board, \`${bin} canvas start|status|heartbeat|stop\` for the cloud sandbox, or run \`nohup bun scripts/disposabl-canvas.ts serve --no-open </dev/null >/tmp/disposabl-canvas.log 2>&1 &\` from a \`disposabl-dev/disposabl\` checkout with the Canvas runtime installed on macOS.`,
     );
   } catch (err) {
     if (asJson) {
