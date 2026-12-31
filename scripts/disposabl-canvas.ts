@@ -1078,6 +1078,7 @@ function startCanvasServer(rawArgv: string[]) {
         return Response.json({
           ok: true,
           apiSim: true,
+          canvasRoute: true,
           canvasPort,
           bridgePort: bridgeMeta?.bridgePort ?? bridgePort,
           activeRuntime: bridgeMeta?.activeRuntime ?? null,
@@ -1386,6 +1387,7 @@ function startCanvasServer(rawArgv: string[]) {
           ok: true,
           service: "disposabl-mobile-simulators",
           apiSim: true,
+          canvasRoute: true,
           slots: SLOTS.map((s) => s.id),
         },
         { headers: { "Cache-Control": "no-store" } },

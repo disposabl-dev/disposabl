@@ -24,6 +24,10 @@ import {
   CANVAS_STUDIO_PROXY_VERSION,
 } from '../packages/backend/convex/agent/canvasStudioProxy'
 import {
+  buildCanvasServiceHelperScript,
+  buildCanvasStudioRefreshPreamble,
+} from '../packages/backend/convex/agent/sandboxCore'
+import {
   SANDBOX_TOOLCHAIN_SYNC_SCRIPT,
   TOOLCHAIN_SYNC_VERSION,
 } from '../packages/backend/convex/agent/toolchainSync'
@@ -178,14 +182,36 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(viewportForSlot({ foldable: true }, 'open')).toEqual({ width: 1120, height: 900 })
   })
 
-  test('toolchainSync v10 detects stale live Peach runtime vs disk active and passes bash -n', () => {
-    expect(TOOLCHAIN_SYNC_VERSION).toBe('v10')
+  test('toolchainSync v11 detects stale live Peach runtime vs disk active and passes bash -n', () => {
+    expect(TOOLCHAIN_SYNC_VERSION).toBe('v11')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('peach_runtime_stale')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('PEACH_PENDING_FILE=')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('reload_pending_peach')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('if [ "$bridge_ok" -eq 1 ] && peach_runtime_current')
     const check = Bun.spawnSync(['bash', '-n'], {
       stdin: new TextEncoder().encode(SANDBOX_TOOLCHAIN_SYNC_SCRIPT),
+    })
+    expect(check.exitCode).toBe(0)
+  })
+
+  test('canvas idle refresh preamble checks canvasRoute capability, bounds curl, stages as user, and passes bash -n', () => {
+    const helper = buildCanvasServiceHelperScript()
+    const preamble = buildCanvasStudioRefreshPreamble()
+    expect(helper).toContain('"canvasRoute":true')
+    expect(helper).toContain('canvas-reload.pending')
+    expect(helper).toContain('canvas_disk_has_route_cap')
+    expect(helper).toContain('--retry 1 --connect-timeout 5 --max-time 8 --retry-max-time 10')
+    expect(helper).toContain('mktemp /tmp/.disposabl-canvas.ts.XXXXXX')
+    expect(helper).not.toContain('sudo mktemp')
+    expect(preamble).toContain('/run/peachd/daemon.json')
+    expect(preamble).toContain('nohup bash -c')
+    expect(preamble).toContain(') >/dev/null 2>&1 || true')
+    const checkHelper = Bun.spawnSync(['bash', '-n'], {
+      stdin: new TextEncoder().encode(helper),
+    })
+    expect(checkHelper.exitCode).toBe(0)
+    const check = Bun.spawnSync(['bash', '-n'], {
+      stdin: new TextEncoder().encode(preamble),
     })
     expect(check.exitCode).toBe(0)
   })

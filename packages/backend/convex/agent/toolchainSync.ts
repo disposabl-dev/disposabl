@@ -1,6 +1,6 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
-export const TOOLCHAIN_SYNC_VERSION = "v10";
+export const TOOLCHAIN_SYNC_VERSION = "v11";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
