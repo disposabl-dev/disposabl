@@ -12,7 +12,7 @@ curl -fsSL https://<your-site>/install.sh | sh
 
 ## Local development
 
-Run `bun run dev` from the repository root. Convex watches `packages/backend/convex/` and regenerates `packages/backend/platforms.generated.json`, while `packages/cli` links the local binary automatically.
+Run `bun run dev` from the repository root in an interactive terminal (or start it asynchronously from scripts/agents with `nohup bun run dev </dev/null >/tmp/disposabl-dev.log 2>&1 &`). Convex watches `packages/backend/convex/` and regenerates `packages/backend/platforms.generated.json`, while `packages/cli` links the local binary automatically.
 
 ```sh
 bun run dev
@@ -36,8 +36,8 @@ Or pass a personal API key via `DISPOSABL_API_KEY` (or `<BIN>_API_KEY`). Overrid
 Inside any Disposabl app worktree, `disposabl canvas` controls the worktree-scoped Disposabl Canvas studio (Web Desktop, Mobile Web, and connected cloud iPhone, iPhone Duo, and Android simulators):
 
 ```sh
-# Launch (or reuse) the local Canvas board for this worktree
-disposabl canvas open --no-open
+# Launch (or reuse) the local Canvas board asynchronously without blocking or opening a tab
+disposabl canvas open --no-open --detach
 
 # Scope capture to only changed routes, platforms, and themes (returns framePath & nodesPath)
 disposabl canvas sync --route /,/pricing --target web-desktop,web-mobile --theme light,dark --fresh --json

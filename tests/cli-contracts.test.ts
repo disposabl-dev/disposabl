@@ -267,7 +267,7 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
     const realKitEntry = join(realKitDir, 'canvas', 'index.mjs')
     mkdirSync(nested, { recursive: true })
     mkdirSync(join(realKitDir, 'canvas'), { recursive: true })
-    writeFileSync(realKitEntry, '// stub')
+    writeFileSync(realKitEntry, '// stub with --detach support')
     mkdirSync(join(tmp, 'node_modules', '@disposabl'), { recursive: true })
     symlinkSync(realKitDir, join(tmp, 'node_modules', '@disposabl', 'kit'), 'dir')
     const kitEntry = realpathSync(realKitEntry)
@@ -300,11 +300,11 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
       expect(cloudCalls).toEqual([])
       expect(localCalls.at(-1)).toEqual({ entry: kitEntry, args: ['open'], cwd: nested })
 
-      // Local flags with `=` normalize to separate tokens and preserve non-zero exit code
+      // Local flags with `=` normalize to separate tokens, --detach/-d routes locally, and non-zero exit codes propagate
       process.exitCode = 0
       await runCanvasCommand({
         bin: 'disposabl',
-        tail: ['open', '--dev-port=3000', '--no-open'],
+        tail: ['open', '--dev-port=3000', '--no-open', '--detach'],
         showHelp: false,
         cwd: nested,
         callCanvasApi: async () => ({ ok: true }),
@@ -315,11 +315,64 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
       })
       expect(localCalls.at(-1)).toEqual({
         entry: kitEntry,
-        args: ['open', '--dev-port', '3000', '--no-open'],
+        args: ['open', '--dev-port', '3000', '--no-open', '--detach'],
         cwd: nested,
       })
       expect(process.exitCode).toBe(2)
       process.exitCode = 0
+
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['-d', '--no-open'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['open', '-d', '--no-open'],
+        cwd: nested,
+      })
+
+      // Older @disposabl/kit without --detach fails fast instead of hanging silently in foreground
+      const legacyDir = mkdtempSync(join(tmpdir(), 'dsp-cli-legacy-canvas-'))
+      try {
+        const legacyEntry = join(legacyDir, 'node_modules', '@disposabl', 'kit', 'canvas', 'index.mjs')
+        mkdirSync(join(legacyDir, 'node_modules', '@disposabl', 'kit', 'canvas'), { recursive: true })
+        writeFileSync(legacyEntry, '// legacy kit without detach flag')
+        await expect(
+          runCanvasCommand({
+            bin: 'disposabl',
+            tail: ['open', '--no-open', '--detach'],
+            showHelp: false,
+            cwd: legacyDir,
+            callCanvasApi: async () => ({ ok: true }),
+            runLocalCanvas: async () => 0,
+          }),
+        ).rejects.toThrow(/does not support `--detach`/)
+        process.exitCode = 0
+        logs.length = 0
+        await runCanvasCommand({
+          bin: 'disposabl',
+          tail: ['-d', '--no-open', '--json'],
+          showHelp: false,
+          cwd: legacyDir,
+          callCanvasApi: async () => ({ ok: true }),
+          runLocalCanvas: async () => 0,
+        })
+        expect(process.exitCode).toBe(1)
+        expect(JSON.parse(logs.at(-1) ?? '{}')).toMatchObject({
+          ok: false,
+          error: expect.stringContaining('--detach'),
+        })
+        process.exitCode = 0
+      } finally {
+        rmSync(legacyDir, { recursive: true, force: true })
+      }
 
       // `stop --local` delegates to local `stop`; rejects cloud-only `--port`
       await runCanvasCommand({
