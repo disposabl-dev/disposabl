@@ -182,8 +182,8 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(viewportForSlot({ foldable: true }, 'open')).toEqual({ width: 1120, height: 900 })
   })
 
-  test('toolchainSync v11 detects stale live Peach runtime vs disk active and passes bash -n', () => {
-    expect(TOOLCHAIN_SYNC_VERSION).toBe('v11')
+  test('toolchainSync v12 detects stale live Peach runtime vs disk active and passes bash -n', () => {
+    expect(TOOLCHAIN_SYNC_VERSION).toBe('v12')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('peach_runtime_stale')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('PEACH_PENDING_FILE=')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('reload_pending_peach')
@@ -198,6 +198,8 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     const helper = buildCanvasServiceHelperScript()
     const preamble = buildCanvasStudioRefreshPreamble()
     expect(helper).toContain('"canvasRoute":true')
+    expect(helper).toContain('"stream":true')
+    expect(helper).toContain('"/api/stream"')
     expect(helper).toContain('canvas-reload.pending')
     expect(helper).toContain('canvas_disk_has_route_cap')
     expect(helper).toContain('--retry 1 --connect-timeout 5 --max-time 8 --retry-max-time 10')

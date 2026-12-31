@@ -205,6 +205,30 @@ export function buildChromiumLaunchArgs(platform: string, spki?: string): string
   ];
 }
 
+export function parseThemeArg(args: readonly string[]): "light" | "dark" | null {
+  if (args[0] !== "settings") return null;
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--theme") {
+      const next = args[i + 1];
+      return next === "light" || next === "dark" ? next : null;
+    }
+    if (a.startsWith("--theme=")) {
+      const val = a.slice("--theme=".length);
+      return val === "light" || val === "dark" ? val : null;
+    }
+  }
+  return null;
+}
+
+export function formatMjpegChunk(jpeg: Buffer): Uint8Array {
+  const header = Buffer.from(
+    `--canvasframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.byteLength}\r\n\r\n`,
+  );
+  const footer = Buffer.from("\r\n");
+  return Buffer.concat([header, jpeg, footer]);
+}
+
 export function validateSimArgs(
   raw: unknown,
 ): { ok: true; args: string[] } | { ok: false; error: string } {
@@ -438,6 +462,13 @@ function startCanvasServer(rawArgv: string[]) {
     ),
   );
 
+  type PwCdpSession = {
+    send: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+    on: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
+    off?: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
+    removeListener?: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
+    detach: () => Promise<void>;
+  };
   type PwPage = {
     goto: (u: string, o?: Record<string, unknown>) => Promise<unknown>;
     title: () => Promise<string>;
@@ -446,7 +477,11 @@ function startCanvasServer(rawArgv: string[]) {
     screenshot: (o?: Record<string, unknown>) => Promise<Buffer>;
     close: () => Promise<void>;
   };
-  type PwContext = { newPage: () => Promise<PwPage>; close: () => Promise<void> };
+  type PwContext = {
+    newPage: () => Promise<PwPage>;
+    newCDPSession?: (page: PwPage) => Promise<PwCdpSession>;
+    close: () => Promise<void>;
+  };
   type PwBrowser = {
     newContext: (o: Record<string, unknown>) => Promise<PwContext>;
     close: () => Promise<void>;
@@ -459,6 +494,9 @@ function startCanvasServer(rawArgv: string[]) {
     status: "idle" | "booting" | "ready" | "standby" | "error";
     appTarget: string | null;
     appLabel: string | null;
+    currentRoute: string | null;
+    currentTheme: "light" | "dark" | null;
+    currentPosture: string | null;
     posture?: Posture;
     ptW: number;
     ptH: number;
@@ -469,6 +507,12 @@ function startCanvasServer(rawArgv: string[]) {
     loadGen: number;
     frameBase64?: string;
     frameHash?: bigint;
+    streamClients: Set<ReadableStreamDefaultController<Uint8Array>>;
+    cdpSession?: PwCdpSession;
+    cdpStartPromise?: Promise<void>;
+    cdpFrameHandler?: (payload: Record<string, unknown>) => void;
+    lastJpeg?: Buffer;
+    lastJpegAt: number;
     busy: Promise<void>;
   };
   type WsData = { kind: "tunnel"; port: number; tunnelId: string };
@@ -511,6 +555,9 @@ function startCanvasServer(rawArgv: string[]) {
         status: "idle",
         appTarget: null,
         appLabel: null,
+        currentRoute: null,
+        currentTheme: null,
+        currentPosture: slot.posture ?? null,
         posture: slot.posture,
         ptW: slot.ptW,
         ptH: slot.ptH,
@@ -518,6 +565,8 @@ function startCanvasServer(rawArgv: string[]) {
         lastUsedAt: 0,
         touched: false,
         loadGen: 0,
+        streamClients: new Set(),
+        lastJpegAt: 0,
         busy: Promise.resolve(),
       },
     ]),
@@ -583,12 +632,85 @@ function startCanvasServer(rawArgv: string[]) {
     status: st.status,
     appTarget: st.appTarget,
     appLabel: st.appLabel,
+    currentRoute: st.currentRoute,
+    currentTheme: st.currentTheme,
+    currentPosture: st.currentPosture,
     posture: st.posture ?? null,
     ptW: st.ptW,
     ptH: st.ptH,
     error: st.error ?? null,
     ...(includeFrame ? { frame: st.frameBase64 ?? null } : {}),
   });
+  const stopScreencast = async (st: SlotState) => {
+    const cdp = st.cdpSession;
+    const handler = st.cdpFrameHandler;
+    st.cdpSession = undefined;
+    st.cdpFrameHandler = undefined;
+    st.cdpStartPromise = undefined;
+    if (!cdp) return;
+    if (handler) {
+      try {
+        if (cdp.off) cdp.off("Page.screencastFrame", handler);
+        else if (cdp.removeListener) cdp.removeListener("Page.screencastFrame", handler);
+      } catch {}
+    }
+    await cdp.send("Page.stopScreencast").catch(() => {});
+    await cdp.detach().catch(() => {});
+  };
+  const broadcastJpeg = (st: SlotState, jpeg: Buffer) => {
+    st.lastJpeg = jpeg;
+    st.lastJpegAt = Date.now();
+    if (st.streamClients.size === 0) return;
+    const chunk = formatMjpegChunk(jpeg);
+    for (const ctrl of [...st.streamClients]) {
+      try {
+        ctrl.enqueue(chunk);
+      } catch {
+        st.streamClients.delete(ctrl);
+      }
+    }
+    if (st.streamClients.size === 0) void stopScreencast(st);
+  };
+  const ensureScreencast = async (st: SlotState) => {
+    if (st.cdpSession) return;
+    if (st.cdpStartPromise) return st.cdpStartPromise;
+    if (!st.context?.newCDPSession || !st.page || st.streamClients.size === 0) return;
+    st.cdpStartPromise = (async () => {
+      try {
+        const ctx = st.context;
+        const page = st.page;
+        if (!ctx?.newCDPSession || !page || st.streamClients.size === 0 || shuttingDown) return;
+        const cdp = await ctx.newCDPSession(page);
+        if (st.streamClients.size === 0 || st.page !== page || shuttingDown) {
+          await cdp.detach().catch(() => {});
+          return;
+        }
+        const handler = (payload: Record<string, unknown>) => {
+          const sessionId = payload.sessionId;
+          const data = payload.data;
+          if (typeof sessionId === "number") {
+            void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+          }
+          if (typeof data === "string" && data.length > 0) {
+            broadcastJpeg(st, Buffer.from(data, "base64"));
+          }
+        };
+        st.cdpSession = cdp;
+        st.cdpFrameHandler = handler;
+        cdp.on("Page.screencastFrame", handler);
+        await cdp.send("Page.startScreencast", {
+          format: "jpeg",
+          quality: 80,
+          everyNthFrame: 1,
+        });
+      } catch {
+        await stopScreencast(st);
+      } finally {
+        st.cdpStartPromise = undefined;
+      }
+    })();
+    return st.cdpStartPromise;
+  };
   const pushSlot = (_st: SlotState, _includeFrame = false) => {};
   const runSim = (simId: string, simArgs: string[], timeoutMs = 25000) =>
     runRuntime(["--sim", simId, "--port", String(bridgeMeta!.bridgePort), ...simArgs], timeoutMs);
@@ -638,7 +760,15 @@ function startCanvasServer(rawArgv: string[]) {
     }
   }
 
-  async function navigateRoute(st: SlotState, route: string) {
+  async function navigateRoute(
+    st: SlotState,
+    route: string,
+    opts?: { noCapture?: boolean; force?: boolean },
+  ): Promise<{ skipped?: boolean }> {
+    const cleanRoute = route;
+    if (!opts?.force && st.currentRoute === cleanRoute) {
+      return { skipped: true };
+    }
     const port = resolveLocalDevPort(st.appTarget);
     if (!st.simId || port === null)
       throw new Error("Native routes require a local One dev server.");
@@ -651,7 +781,7 @@ function startCanvasServer(rawArgv: string[]) {
       return value.value;
     };
     const matchesRoute = (cur: unknown) =>
-      cur === route || (route === "/" && (cur === "/" || cur === "/index"));
+      cur === cleanRoute || (cleanRoute === "/" && (cur === "/" || cur === "/index"));
     let moduleId = await resolveRouterModuleId(port, platform, false);
     const makeRouter = (id: string) => `globalThis.__oneNative.require(${JSON.stringify(id)})`;
     // Keep debug out of the public command allowlist. Both dynamic values
@@ -667,17 +797,22 @@ function startCanvasServer(rawArgv: string[]) {
     }
     const href = `${router}.routerStore.routeInfo.unstable_globalHref`;
     if (!matchesRoute(currentHref)) {
-      await read(`(${router}.router.replace(${JSON.stringify(route)}),true)`);
-      for (let attempt = 0; attempt < 8; attempt++) {
-        await Bun.sleep(300);
+      await read(`(${router}.router.replace(${JSON.stringify(cleanRoute)}),true)`);
+      for (let attempt = 0; attempt < 24; attempt++) {
+        await Bun.sleep(100);
         if (matchesRoute(await read(href))) {
-          await Bun.sleep(350);
-          await captureSlotFrame(st);
-          return;
+          st.currentRoute = cleanRoute;
+          if (!opts?.noCapture) {
+            await Bun.sleep(120);
+            await captureSlotFrame(st);
+          }
+          return {};
         }
       }
-      throw new Error(`Native app did not open ${route}.`);
+      throw new Error(`Native app did not open ${cleanRoute}.`);
     }
+    st.currentRoute = cleanRoute;
+    return { skipped: true };
   }
 
   function stopTunnel(
@@ -883,7 +1018,7 @@ function startCanvasServer(rawArgv: string[]) {
     }
     return bytes;
   };
-  async function captureSlotFrame(st: SlotState, preferInProcess = false): Promise<Buffer | null> {
+  async function captureSlotFrame(st: SlotState, preferInProcess = true): Promise<Buffer | null> {
     if (!bridgeMeta) return null;
     const shotPage = async () => {
       if (!st.page) return null;
@@ -927,13 +1062,19 @@ function startCanvasServer(rawArgv: string[]) {
     st.error = undefined;
     st.appTarget = target;
     st.appLabel = target ? label || (/^\d+$/.test(target) ? `:${target}` : target) : null;
+    st.currentRoute = target ? "/" : null;
+    st.currentTheme = null;
+    st.currentPosture = null;
     pushSlot(st, false);
     try {
       if (st.context) {
+        await stopScreencast(st);
         await withContextGate(async () => {
           const ctx = st.context;
           st.context = st.page = undefined;
           st.simId = null;
+          st.lastJpeg = undefined;
+          st.lastJpegAt = 0;
           await ctx?.close().catch(() => {});
         });
       }
@@ -946,9 +1087,15 @@ function startCanvasServer(rawArgv: string[]) {
             ).length;
             const victims = selectEvictionVictims(slotStates.values(), st.slot.id, maxActive);
             for (const v of victims) {
+              await stopScreencast(v);
               const ctx = v.context;
               v.context = v.page = undefined;
               v.simId = null;
+              v.currentRoute = null;
+              v.currentTheme = null;
+              v.currentPosture = null;
+              v.lastJpeg = undefined;
+              v.lastJpegAt = 0;
               if (v.status === "ready") {
                 v.status = "standby";
                 pushSlot(v, false);
@@ -986,8 +1133,11 @@ function startCanvasServer(rawArgv: string[]) {
           await Bun.sleep(800);
         }
         if (st.slot.foldable && st.posture && st.posture !== "closed") {
-          await runSim(st.simId, ["device", "posture", st.posture], 8000);
+          const pr = await runSim(st.simId, ["device", "posture", st.posture], 8000);
+          if (pr.ok) st.currentPosture = st.posture;
           await Bun.sleep(260);
+        } else if (st.slot.foldable && st.posture) {
+          st.currentPosture = st.posture;
         }
       } else await Bun.sleep(1800);
       const frame = await captureSlotFrame(st);
@@ -996,16 +1146,23 @@ function startCanvasServer(rawArgv: string[]) {
         const err = await runSim(st.simId, ["get", "errors", "5"], 8000);
         st.lastErrors = (err.stdout || err.stderr).trim() || "no errors captured";
       }
+      if (st.streamClients.size > 0) void ensureScreencast(st);
       st.lastUsedAt = Date.now();
     } catch (err) {
+      await stopScreencast(st);
       if (st.context) {
         await withContextGate(async () => {
           const ctx = st.context;
           st.context = st.page = undefined;
           st.simId = null;
+          st.lastJpeg = undefined;
+          st.lastJpegAt = 0;
           await ctx?.close().catch(() => {});
         });
       }
+      st.currentRoute = null;
+      st.currentTheme = null;
+      st.currentPosture = null;
       st.status = "error";
       st.error = err instanceof Error ? err.message.slice(0, 140) : String(err);
       pushSlot(st, false);
@@ -1015,22 +1172,155 @@ function startCanvasServer(rawArgv: string[]) {
     st.context && st.simId && st.status === "ready"
       ? ((st.lastUsedAt = Date.now()), true)
       : (await navigateSlot(st, st.appTarget, st.appLabel), Boolean(st.simId));
-  async function applyPosture(s: SlotState, posture: Posture) {
+  async function applyPosture(
+    s: SlotState,
+    posture: Posture,
+    opts?: { noCapture?: boolean; force?: boolean },
+  ): Promise<{ ok: boolean; output: string; skipped?: boolean }> {
+    if (
+      !opts?.force &&
+      s.currentPosture === posture &&
+      s.context &&
+      s.simId &&
+      s.status === "ready"
+    ) {
+      s.lastUsedAt = Date.now();
+      return { ok: true, output: "posture unchanged", skipped: true };
+    }
     s.posture = posture;
     s.ptW = posture === "closed" ? 466 : 951;
     s.ptH = posture === "closed" ? 678 : 669;
     if ((await ensureSlotActive(s)) && s.simId && bridgeMeta) {
+      if (!opts?.force && s.currentPosture === posture) {
+        return { ok: true, output: "posture unchanged", skipped: true };
+      }
       await s.page?.setViewportSize?.(viewportForSlot(s.slot, posture)).catch(() => {});
       const res = await runSim(s.simId, ["device", "posture", posture]);
-      await Bun.sleep(260);
-      await captureSlotFrame(s);
+      if (res.ok) s.currentPosture = posture;
+      if (!opts?.noCapture) {
+        await Bun.sleep(260);
+        await captureSlotFrame(s);
+      }
       return { ok: res.ok, output: res.stdout || res.stderr };
     }
     return { ok: false, output: `slot '${s.slot.id}' failed to activate` };
   }
+  async function executeSimStep(
+    s: SlotState,
+    simArgs: string[],
+    opts?: { skipCapture?: boolean; force?: boolean },
+  ): Promise<{ id: string; simId: string | null; ok: boolean; output: string; skipped?: boolean }> {
+    if (simArgs[0] === "get" && simArgs[1] === "errors") {
+      if (s.simId && bridgeMeta) {
+        const r = await runSim(s.simId, simArgs),
+          out = (r.stdout || r.stderr).trim() || "no errors captured";
+        s.lastErrors = out;
+        return { id: s.slot.id, simId: s.simId, ok: r.ok, output: out };
+      }
+      return {
+        id: s.slot.id,
+        simId: null,
+        ok: true,
+        output: s.lastErrors || "(standby — no errors captured)",
+      };
+    }
+    if (
+      simArgs[0] === "device" &&
+      simArgs[1] === "posture" &&
+      POSTURES.has(simArgs[2] as Posture) &&
+      s.slot.foldable
+    ) {
+      const result = await applyPosture(s, simArgs[2] as Posture, {
+        noCapture: opts?.skipCapture,
+        force: opts?.force,
+      });
+      return { id: s.slot.id, simId: s.simId, ...result };
+    }
+    if (!(await ensureSlotActive(s)) || !s.simId || !bridgeMeta) {
+      return {
+        id: s.slot.id,
+        simId: null,
+        ok: false,
+        output: `slot '${s.slot.id}' failed to activate`,
+      };
+    }
+    if (simArgs[0] === "canvas-route") {
+      try {
+        const nav = await navigateRoute(s, simArgs[1]!, {
+          noCapture: opts?.skipCapture,
+          force: opts?.force,
+        });
+        return {
+          id: s.slot.id,
+          simId: s.simId,
+          ok: true,
+          output: nav.skipped ? "route unchanged" : simArgs[1]!,
+          ...(nav.skipped ? { skipped: true } : {}),
+        };
+      } catch (err) {
+        return {
+          id: s.slot.id,
+          simId: s.simId,
+          ok: false,
+          output: err instanceof Error ? err.message : "Navigation failed",
+        };
+      }
+    }
+    const requestedTheme = parseThemeArg(simArgs);
+    if (requestedTheme && !opts?.force && s.currentTheme === requestedTheme) {
+      return {
+        id: s.slot.id,
+        simId: s.simId,
+        ok: true,
+        output: "theme unchanged",
+        skipped: true,
+      };
+    }
+    if (
+      simArgs[0] === "device" &&
+      simArgs[1] === "posture" &&
+      simArgs[2] &&
+      !opts?.force &&
+      s.currentPosture === simArgs[2]
+    ) {
+      return {
+        id: s.slot.id,
+        simId: s.simId,
+        ok: true,
+        output: "posture unchanged",
+        skipped: true,
+      };
+    }
+    const r = await runSim(s.simId, simArgs);
+    if (r.ok) {
+      if (requestedTheme) s.currentTheme = requestedTheme;
+      if (simArgs[0] === "device" && simArgs[1] === "posture" && simArgs[2]) {
+        s.currentPosture = simArgs[2];
+      }
+    }
+    if (MUTATING_VERBS.has(simArgs[0]!) && !opts?.skipCapture) {
+      await Bun.sleep(150);
+      await captureSlotFrame(s);
+    }
+    return {
+      id: s.slot.id,
+      simId: s.simId,
+      ok: r.ok,
+      output: r.stdout || r.stderr,
+    };
+  }
   async function handleShutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    for (const st of slotStates.values()) {
+      for (const ctrl of [...st.streamClients]) {
+        try {
+          ctrl.close();
+        } catch {}
+      }
+      st.streamClients.clear();
+      await stopScreencast(st);
+    }
     try {
       server?.stop(true);
     } catch {}
@@ -1074,11 +1364,18 @@ function startCanvasServer(rawArgv: string[]) {
           ? undefined
           : new Response("Tunnel upgrade failed", { status: 400 });
       }
-      if (p === "/health")
+      if (p === "/health") {
+        const clients = [...slotStates.values()].reduce((n, s) => n + s.streamClients.size, 0);
         return Response.json({
           ok: true,
           apiSim: true,
           canvasRoute: true,
+          capabilities: {
+            canvasRoute: true,
+            batch: true,
+            stream: true,
+            skipCapture: true,
+          },
           canvasPort,
           bridgePort: bridgeMeta?.bridgePort ?? bridgePort,
           activeRuntime: bridgeMeta?.activeRuntime ?? null,
@@ -1086,17 +1383,90 @@ function startCanvasServer(rawArgv: string[]) {
           idleSeconds: lastActivityAt ? Math.floor((Date.now() - lastActivityAt) / 1000) : null,
           total: SLOTS.length,
           maxActive,
-          clients: 0,
+          clients,
           tunnels: [...tunnels.keys()],
           items: [...slotStates.values()].map((s) => serializeSlot(s, false)),
         });
+      }
+      if (p === "/api/stream" && req.method === "GET") {
+        const slotId = url.searchParams.get("slot") || "ios-17-pro";
+        const st = slotStates.get(slotId);
+        if (!st) return errRes(`slot '${slotId}' not found`, 404);
+        let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+        const cleanup = () => {
+          if (controllerRef) {
+            st.streamClients.delete(controllerRef);
+            controllerRef = null;
+          }
+          if (st.streamClients.size === 0) void stopScreencast(st);
+        };
+        req.signal.addEventListener("abort", cleanup, { once: true });
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controllerRef = controller;
+            st.streamClients.add(controller);
+            try {
+              if (!st.context || !st.page || !st.simId || st.status !== "ready") {
+                await enqueueSlot(st.slot.id, (s) => ensureSlotActive(s));
+              }
+              if (!controllerRef || req.signal.aborted) {
+                cleanup();
+                return;
+              }
+              let firstJpeg: Buffer | null =
+                st.lastJpeg && Date.now() - st.lastJpegAt < 2000 ? st.lastJpeg : null;
+              if (!firstJpeg && st.page) {
+                try {
+                  const shot = await st.page.screenshot({ type: "jpeg", quality: 80 });
+                  if (shot.byteLength > 0) {
+                    firstJpeg = shot;
+                    st.lastJpeg = shot;
+                    st.lastJpegAt = Date.now();
+                  }
+                } catch {
+                  firstJpeg = null;
+                }
+              }
+              if (firstJpeg && controllerRef && !req.signal.aborted) {
+                try {
+                  controller.enqueue(formatMjpegChunk(firstJpeg));
+                } catch {
+                  cleanup();
+                  return;
+                }
+              }
+              if (controllerRef && !req.signal.aborted) {
+                void ensureScreencast(st);
+              }
+            } catch {
+              cleanup();
+              try {
+                controller.close();
+              } catch {}
+            }
+          },
+          cancel() {
+            req.signal.removeEventListener("abort", cleanup);
+            cleanup();
+          },
+        });
+        return new Response(stream, {
+          headers: {
+            "Content-Type": "multipart/x-mixed-replace; boundary=canvasframe",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+            Connection: "keep-alive",
+          },
+        });
+      }
       const isTrackedOp =
         post &&
         (p === "/api/load" ||
           p === "/api/clear" ||
           p === "/api/capture" ||
           p === "/api/record" ||
-          p === "/api/sim");
+          p === "/api/sim" ||
+          p === "/api/sim/batch");
       if (isTrackedOp) {
         activeRequests += 1;
         lastActivityAt = Date.now();
@@ -1228,10 +1598,71 @@ function startCanvasServer(rawArgv: string[]) {
             })
           : errRes(res.error || "record failed", 500);
       }
+      if (p === "/api/sim/batch" && post) {
+        const body = await jsonBody<{
+          slot?: string;
+          id?: string;
+          steps?: unknown;
+          skipCapture?: boolean;
+          capture?: boolean;
+          includeData?: boolean;
+          includeErrors?: boolean;
+          force?: boolean;
+        }>(req);
+        const slotId = body.slot || body.id || "ios-17-pro";
+        const target = slotStates.get(slotId);
+        if (!target) return errRes(`slot '${slotId}' not found`, 404);
+        if (!Array.isArray(body.steps)) {
+          return errRes("steps[] array is required.");
+        }
+        const validatedSteps: string[][] = [];
+        for (const rawStep of body.steps) {
+          const checked = validateSimArgs(rawStep);
+          if (!checked.ok) return errRes(checked.error);
+          validatedSteps.push(checked.args);
+        }
+        const results: Array<{
+          id: string;
+          simId: string | null;
+          ok: boolean;
+          output: string;
+          skipped?: boolean;
+        }> = [];
+        let frameBase64: string | undefined;
+        let errors: string | undefined;
+        await enqueueSlot(target.slot.id, async (s) => {
+          for (const simArgs of validatedSteps) {
+            results.push(
+              await executeSimStep(s, simArgs, {
+                skipCapture: true,
+                force: Boolean(body.force),
+              }),
+            );
+          }
+          if (body.includeErrors) {
+            const errStep = await executeSimStep(s, ["get", "errors", "5"], { skipCapture: true });
+            errors = errStep.output;
+          }
+          if (body.capture) {
+            const bytes = await captureSlotFrame(s, true);
+            if (bytes) frameBase64 = bytes.toString("base64");
+          }
+        });
+        return Response.json({
+          ok: results.every((r) => r.ok),
+          results,
+          ...(frameBase64 ? { frameBase64 } : {}),
+          ...(errors !== undefined ? { errors } : {}),
+        });
+      }
       if (p === "/api/sim" && post) {
-        const body = await jsonBody<{ id?: string; slots?: string | string[]; args?: unknown }>(
-            req,
-          ),
+        const body = await jsonBody<{
+            id?: string;
+            slots?: string | string[];
+            args?: unknown;
+            skipCapture?: boolean;
+            force?: boolean;
+          }>(req),
           checked = validateSimArgs(body.args);
         if (!checked.ok) return errRes(checked.error);
         const simArgs = checked.args,
@@ -1245,69 +1676,26 @@ function startCanvasServer(rawArgv: string[]) {
           return errRes(`slot '${String(body.slots ?? body.id)}' not found`, 404);
         const byId = new Map<
           string,
-          { id: string; simId: string | null; ok: boolean; output: string }
+          { id: string; simId: string | null; ok: boolean; output: string; skipped?: boolean }
         >();
         if (simArgs[0] === "get" && simArgs[1] === "errors") {
           await Promise.all(
             targets.map((st) =>
               enqueueSlot(st.slot.id, async (s) => {
-                if (s.simId && bridgeMeta) {
-                  const r = await runSim(s.simId, simArgs),
-                    out = (r.stdout || r.stderr).trim() || "no errors captured";
-                  s.lastErrors = out;
-                  byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: r.ok, output: out });
-                } else
-                  byId.set(s.slot.id, {
-                    id: s.slot.id,
-                    simId: null,
-                    ok: true,
-                    output: s.lastErrors || "(standby — no errors captured)",
-                  });
+                byId.set(s.slot.id, await executeSimStep(s, simArgs, { skipCapture: true }));
               }),
             ),
           );
         } else {
           await runPool(targets, (st) =>
             enqueueSlot(st.slot.id, async (s) => {
-              if (
-                simArgs[0] === "device" &&
-                simArgs[1] === "posture" &&
-                POSTURES.has(simArgs[2] as Posture) &&
-                s.slot.foldable
-              ) {
-                const result = await applyPosture(s, simArgs[2] as Posture);
-                byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ...result });
-                return;
-              }
-              if (!(await ensureSlotActive(s)) || !s.simId || !bridgeMeta) {
-                byId.set(s.slot.id, {
-                  id: s.slot.id,
-                  simId: null,
-                  ok: false,
-                  output: `slot '${s.slot.id}' failed to activate`,
-                });
-                return;
-              }
-              if (simArgs[0] === "canvas-route") {
-                try {
-                  await navigateRoute(s, simArgs[1]!);
-                  byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: true, output: simArgs[1]! });
-                } catch (err) {
-                  byId.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: false, output: err instanceof Error ? err.message : "Navigation failed" });
-                }
-                return;
-              }
-              const r = await runSim(s.simId, simArgs);
-              if (MUTATING_VERBS.has(simArgs[0]!)) {
-                await Bun.sleep(150);
-                await captureSlotFrame(s);
-              }
-              byId.set(s.slot.id, {
-                id: s.slot.id,
-                simId: s.simId,
-                ok: r.ok,
-                output: r.stdout || r.stderr,
-              });
+              byId.set(
+                s.slot.id,
+                await executeSimStep(s, simArgs, {
+                  skipCapture: Boolean(body.skipCapture),
+                  force: Boolean(body.force),
+                }),
+              );
             }),
           );
         }

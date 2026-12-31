@@ -12,32 +12,33 @@ export type { SandboxCanvasFrameProps } from './SandboxCanvasStandby'
 
 export function SandboxCanvasFrame({
   url,
+  appId,
   boardReady,
   boardStarting,
   reloadKey,
   onRetry,
 }: SandboxCanvasFrameProps) {
   const safeUrl = normalizePreviewUrl(url ?? undefined)
+  const frameKey = `${safeUrl ?? ''}\0${appId ?? ''}`
   const ref = useRef<WebViewHandle>(null)
+  const prevFrameKey = useRef(frameKey)
   const prevReload = useRef(reloadKey)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    setLoading(false)
-    setFailed(false)
-    prevReload.current = reloadKey
-  }, [safeUrl])
-
-  useEffect(() => {
-    if (reloadKey === prevReload.current) return
+    const keyChanged = frameKey !== prevFrameKey.current
+    const reloadChanged = reloadKey !== prevReload.current
+    prevFrameKey.current = frameKey
     prevReload.current = reloadKey
     setFailed(false)
-    setLoading(true)
-    if (ref.current) ref.current.reload()
-    else setAttempt((n) => n + 1)
-  }, [reloadKey])
+    setLoading(Boolean(safeUrl))
+    if (reloadChanged && !keyChanged) {
+      if (ref.current) ref.current.reload()
+      else setAttempt((n) => n + 1)
+    }
+  }, [safeUrl, appId, reloadKey, frameKey])
 
   if (!safeUrl || !boardReady) {
     return <SandboxCanvasStandby boardStarting={boardStarting} onRetry={onRetry} />
@@ -93,7 +94,7 @@ export function SandboxCanvasFrame({
         </div>
       ) : (
         <WebView
-          key={`${safeUrl}-${attempt}`}
+          key={`${safeUrl}-${appId ?? ''}-${attempt}`}
           ref={ref}
           source={safeUrl}
           onLoadStart={() => {

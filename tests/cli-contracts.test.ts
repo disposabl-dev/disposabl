@@ -8,6 +8,8 @@ import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/
 import { findLocalKitCanvasEntry, runCanvasCommand } from '../packages/cli/canvas.mjs'
 import {
   buildChromiumLaunchArgs,
+  formatMjpegChunk,
+  parseThemeArg,
   poolConcurrency,
   resolveSlotSelection,
   selectEvictionVictims,
@@ -777,5 +779,102 @@ test('Canvas accepts only a relative native route and keeps the debug console pr
   expect(validateSimArgs(['canvas-route', '/rooms?code=ABC123']).ok).toBe(true)
   for (const args of [['debug', 'js', '1'], ['canvas-route', '/a', '/b'], ['canvas-route', '//host'], ['canvas-route', 'https://host'], ['canvas-route', '/\\host']]) {
     expect(validateSimArgs(args).ok).toBe(false)
+  }
+})
+
+test('disposabl-canvas helpers parse themes and frame MJPEG chunks accurately', () => {
+  expect(parseThemeArg(['settings', '--theme', 'dark'])).toBe('dark')
+  expect(parseThemeArg(['settings', '--theme=light'])).toBe('light')
+  expect(parseThemeArg(['settings', '--theme', 'auto'])).toBeNull()
+  expect(parseThemeArg(['device', 'posture', 'book'])).toBeNull()
+
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0xff, 0xd9])
+  const chunk = Buffer.from(formatMjpegChunk(jpeg))
+  const header = `--canvasframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.byteLength}\r\n\r\n`
+  expect(chunk.subarray(0, header.length).toString('utf8')).toBe(header)
+  expect(chunk.subarray(header.length, header.length + jpeg.byteLength)).toEqual(jpeg)
+  expect(chunk.subarray(header.length + jpeg.byteLength).toString('utf8')).toBe('\r\n')
+})
+
+test('disposabl-canvas daemon exposes v2 capabilities, slot state fields, batch validation, and stream 404', async () => {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response('ok') })
+  const port = probe.port!
+  probe.stop(true)
+  const scriptPath = resolve(import.meta.dir, '../scripts/disposabl-canvas.ts')
+  const proc = spawn(process.execPath, [scriptPath, 'serve', '--port', String(port), '--host', '127.0.0.1'], {
+    stdio: 'ignore',
+  })
+  const base = `http://127.0.0.1:${port}`
+  try {
+    let health: Record<string, unknown> | null = null
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const r = await fetch(`${base}/health`).catch(() => null)
+      if (r?.ok) {
+        health = (await r.json()) as Record<string, unknown>
+        break
+      }
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    expect(health).toMatchObject({
+      ok: true,
+      apiSim: true,
+      canvasRoute: true,
+      capabilities: {
+        canvasRoute: true,
+        batch: true,
+        stream: true,
+        skipCapture: true,
+      },
+      clients: 0,
+    })
+    const items = health?.items as Array<Record<string, unknown>>
+    expect(items.length).toBe(SLOTS.length)
+    for (const item of items) {
+      expect(item).toHaveProperty('currentRoute', null)
+      expect(item).toHaveProperty('currentTheme', null)
+      expect(item).toHaveProperty('currentPosture')
+    }
+
+    const badSlotBatch = await fetch(`${base}/api/sim/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot: 'bogus', steps: [['get', 'errors', '5']] }),
+    })
+    expect(badSlotBatch.status).toBe(404)
+
+    const badStepBatch = await fetch(`${base}/api/sim/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot: 'ios-17-pro', steps: [['debug', 'js', '1']] }),
+    })
+    expect(badStepBatch.status).toBe(400)
+
+    const okBatch = await fetch(`${base}/api/sim/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot: 'ios-17-pro', steps: [['get', 'errors', '5']], includeErrors: true }),
+    })
+    expect(okBatch.status).toBe(200)
+    expect(await okBatch.json()).toMatchObject({
+      ok: true,
+      results: [{ id: 'ios-17-pro', ok: true }],
+      errors: expect.any(String),
+    })
+
+    const badStream = await fetch(`${base}/api/stream?slot=bogus`)
+    expect(badStream.status).toBe(404)
+  } finally {
+    await fetch(`${base}/api/stop`, { method: 'POST' }).catch(() => {})
+    await new Promise<void>((res) => {
+      const t = setTimeout(() => {
+        proc.kill('SIGKILL')
+        res()
+      }, 2000)
+      proc.once('exit', () => {
+        clearTimeout(t)
+        res()
+      })
+    })
   }
 })
