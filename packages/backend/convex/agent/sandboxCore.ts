@@ -734,6 +734,69 @@ async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthP
   }
 }
 
+export function buildCanvasServiceHelperScript(scriptUrl = DISPOSABL_CANVAS_URL): string {
+  const safeUrl = scriptUrl.replace(/'/g, "'\\''");
+  return [
+    `is_ready() { curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
+    `canvas_has_route_cap() { curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"canvasRoute":true'; }`,
+    `canvas_is_idle() {`,
+    `  local health=""`,
+    `  health="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1`,
+    `  printf '%s' "$health" | python3 -c 'import json,sys`,
+    `d = json.load(sys.stdin)`,
+    `if not (isinstance(d, dict) and d.get("ok") is True and d.get("tunnels") == [] and type(d.get("clients")) is int and d["clients"] == 0): sys.exit(1)`,
+    `if d.get("busy") is True: sys.exit(1)`,
+    `idle_s = d.get("idleSeconds")`,
+    `if isinstance(idle_s, (int, float)) and idle_s < 30: sys.exit(1)`,
+    `items = d.get("items")`,
+    `if isinstance(items, list) and any(isinstance(i, dict) and i.get("status") == "booting" for i in items): sys.exit(1)` +
+      `' >/dev/null 2>&1`,
+    `}`,
+    `canvas_disk_has_route_cap() { grep -Fq 'canvasRoute: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"canvas-route"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; }`,
+    `canvas_script_stale_and_idle() {`,
+    `  { [ -f /var/lib/disposabl/canvas-reload.pending ] || ! canvas_has_route_cap; } && canvas_is_idle`,
+    `}`,
+    `ensure_latest_canvas_script() {`,
+    `  canvas_disk_has_route_cap && return 0`,
+    `  local tmp=""`,
+    `  tmp="$(sudo mktemp /usr/local/lib/.disposabl-canvas.ts.XXXXXX 2>/dev/null)" || return 0`,
+    `  if sudo curl -fsSL --retry 2 --connect-timeout 10 --max-time 15 '${safeUrl}' -o "$tmp" && head -n 1 "$tmp" | grep -Fq '#!/usr/bin/env bun' && grep -Fq 'startCanvasServer' "$tmp"; then`,
+    `    sudo chmod 0644 "$tmp" && sudo chown root:root "$tmp" && sudo mv -f "$tmp" /usr/local/lib/disposabl-canvas.ts || sudo rm -f "$tmp"`,
+    `  else`,
+    `    sudo rm -f "$tmp"`,
+    `  fi`,
+    `}`,
+  ].join("\n");
+}
+
+export function buildCanvasStudioRefreshPreamble(scriptUrl = DISPOSABL_CANVAS_URL): string {
+  return [
+    `(`,
+    buildCanvasServiceHelperScript(scriptUrl),
+    `if ! is_ready || canvas_script_stale_and_idle; then`,
+    `  exec 9>/tmp/disposabl-canvas-start.lock`,
+    `  if flock -w 15 9; then`,
+    `    if ! is_ready; then`,
+    `      ensure_latest_canvas_script`,
+    `      sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+    `      sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+    `      for _ in $(seq 1 20); do is_ready && break; sleep 0.5; done`,
+    `      if is_ready && canvas_has_route_cap; then sudo rm -f /var/lib/disposabl/canvas-reload.pending 2>/dev/null || true; fi`,
+    `    elif canvas_script_stale_and_idle; then`,
+    `      ensure_latest_canvas_script`,
+    `      if [ -f /var/lib/disposabl/canvas-reload.pending ] || canvas_disk_has_route_cap; then`,
+    `        sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+    `        sudo systemctl restart disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+    `        for _ in $(seq 1 20); do is_ready && break; sleep 0.5; done`,
+    `        if is_ready; then sudo rm -f /var/lib/disposabl/canvas-reload.pending 2>/dev/null || true; fi`,
+    `      fi`,
+    `    fi`,
+    `  fi`,
+    `fi`,
+    `) >/dev/null 2>&1 || true`,
+  ].join("\n");
+}
+
 export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, rawTtl?: number) {
   const ttlSeconds = clampCanvasTtl(rawTtl);
   await checkCredits(ctx, userId);
@@ -769,35 +832,33 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
     const hasReloadKeyExpr = peachKey ? "true" : "[ -r /run/ascii-secrets/env.sh ]";
     const checkCmd = [
       ...(box && peachKey ? [`trap 'rm -f "${CUBICLE_PEACH_KEY_FILE}"' EXIT`] : []),
-      `is_ready() { curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
+      buildCanvasServiceHelperScript(),
       `runtime_stale_and_idle() {`,
       `  ${hasReloadKeyExpr} || return 1`,
       `  [ -r /run/peachd/daemon.json ] || return 1`,
-      `  local disk_rt="" live_rt="" health=""`,
+      `  local disk_rt="" live_rt=""`,
       `  for f in /var/lib/peachd/.peach/runtimes/active /home/*/.peach/runtimes/active; do [ -r "$f" ] && { disk_rt="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"; [ -n "$disk_rt" ] && break; }; done`,
       `  [ -n "$disk_rt" ] || return 1`,
       `  live_rt="$(python3 -c 'import json,sys`,
       `try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())`,
       `except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"`,
       `  [ -n "$live_rt" ] && [ "$disk_rt" != "$live_rt" ] || return 1`,
-      `  health="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1`,
-      `  printf '%s' "$health" | python3 -c 'import json,sys`,
-      `d = json.load(sys.stdin)`,
-      `if not (isinstance(d, dict) and d.get("ok") is True and d.get("tunnels") == [] and type(d.get("clients")) is int and d["clients"] == 0): sys.exit(1)`,
-      `if d.get("busy") is True: sys.exit(1)`,
-      `idle_s = d.get("idleSeconds")`,
-      `if isinstance(idle_s, (int, float)) and idle_s < 30: sys.exit(1)`,
-      `items = d.get("items")`,
-      `if isinstance(items, list) and any(isinstance(i, dict) and i.get("status") == "booting" for i in items): sys.exit(1)` +
-        `' >/dev/null 2>&1`,
+      `  canvas_is_idle`,
       `}`,
-      `if ! is_ready || runtime_stale_and_idle; then exec 9>/tmp/disposabl-canvas-start.lock; flock -w 40 9 || exit 1; if ! is_ready || runtime_stale_and_idle; then`,
+      `if ! is_ready || runtime_stale_and_idle || canvas_script_stale_and_idle; then exec 9>/tmp/disposabl-canvas-start.lock; flock -w 40 9 || exit 1; if ! is_ready || runtime_stale_and_idle || canvas_script_stale_and_idle; then`,
       `    need_sync_restart=0`,
+      `    was_ready=0`,
+      `    is_ready && was_ready=1`,
+      `    ensure_latest_canvas_script`,
       `    if runtime_stale_and_idle; then need_sync_restart=1; sudo systemctl stop peach-bridge.service >/dev/null 2>&1 9>&- || true; fi`,
-      `    (${bootstrapLine}) 9>&-`,
-      `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
-      `    if [ "$need_sync_restart" -eq 1 ]; then sudo systemctl restart disposabl-canvas.service >/dev/null 2>&1 9>&- || true; else sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true; fi`,
-      `    for _ in $(seq 1 40); do is_ready && break; sleep 0.5; done; fi; fi; is_ready`,
+      `    if [ "$was_ready" -eq 1 ] && canvas_script_stale_and_idle && { [ -f /var/lib/disposabl/canvas-reload.pending ] || canvas_disk_has_route_cap; }; then need_sync_restart=1; fi`,
+      `    if [ "$was_ready" -eq 0 ] || [ "$need_sync_restart" -eq 1 ]; then`,
+      `      (${bootstrapLine}) 9>&-`,
+      `      sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+      `      if [ "$need_sync_restart" -eq 1 ]; then sudo systemctl restart disposabl-canvas.service >/dev/null 2>&1 9>&- || true; else sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true; fi`,
+      `      for _ in $(seq 1 40); do is_ready && break; sleep 0.5; done`,
+      `      if is_ready && { [ "$need_sync_restart" -eq 1 ] || canvas_has_route_cap; }; then sudo rm -f /var/lib/disposabl/canvas-reload.pending 2>/dev/null || true; fi`,
+      `    fi; fi; fi; is_ready`,
     ].join("\n");
     if ((await adapter.exec(checkCmd, 45)).exitCode !== 0)
       throw new ConvexError(
@@ -948,10 +1009,13 @@ export async function getStudioCanvasSession(
           CANVAS_STUDIO_PREVIEW_CACHE_FILE,
         )
       : null;
-    const command = buildEnsureStudioProxyCommand({
-      ...opts,
-      cubicleHost: preview ? new URL(preview.url).host : undefined,
-    });
+    const command = [
+      buildCanvasStudioRefreshPreamble(),
+      buildEnsureStudioProxyCommand({
+        ...opts,
+        cubicleHost: preview ? new URL(preview.url).host : undefined,
+      }),
+    ].join("\n");
     const proxyRes = await adapter.exec(command, 25);
     if (proxyRes.exitCode === 0) {
       const parsed = JSON.parse(proxyRes.stdout.trim());
