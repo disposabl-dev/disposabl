@@ -784,9 +784,10 @@ export function buildCanvasStudioRefreshPreamble(scriptUrl = DISPOSABL_CANVAS_UR
     `  ensure_latest_canvas_script`,
     `  if [ -f /var/lib/disposabl/canvas-reload.pending ] || canvas_disk_has_route_cap; then`,
     `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
-    `    sudo systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
-    `    for _ in $(seq 1 20); do is_ready && break; sleep 0.5; done`,
-    `    if is_ready; then sudo rm -f /var/lib/disposabl/canvas-reload.pending 2>/dev/null || true; fi`,
+    `    if sudo systemctl restart disposabl-canvas.service >/dev/null 2>&1 9>&-; then`,
+    `      for _ in $(seq 1 20); do is_ready && break; sleep 0.5; done`,
+    `      if is_ready; then sudo rm -f /var/lib/disposabl/canvas-reload.pending 2>/dev/null || true; fi`,
+    `    fi`,
     `  fi`,
     `fi`,
   ].join("\n");
