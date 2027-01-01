@@ -539,10 +539,30 @@ export const listPendingApps = internalQuery({
     for (const app of apps) {
       if (!app.features.includes("analytics")) continue;
       const appConn = await readAppConn(ctx, app._id);
-      if (appConn?.posthog?.active) continue;
+      if (appConn?.posthog?.active && !appConn.posthogPending) continue;
       pending.push({ appId: app._id, configSeq: app.analyticsConfigSeq ?? 0 });
     }
     return pending;
+  },
+});
+
+export const claimPendingApps = internalMutation({
+  args: { userId: v.id("users") },
+  returns: v.array(v.object({ appId: v.id("apps"), configSeq: v.number() })),
+  handler: async (ctx, { userId }) => {
+    const apps = await ctx.db
+      .query("apps")
+      .withIndex("by_userId_and_state", (q) => q.eq("userId", userId).eq("state.kind", "ready"))
+      .collect();
+    const claimed: Array<{ appId: Id<"apps">; configSeq: number }> = [];
+    for (const app of apps) {
+      if (!app.features.includes("analytics")) continue;
+      const appConn = await readAppConn(ctx, app._id);
+      if (appConn?.posthog?.active && !appConn.posthogPending) continue;
+      const nextSeq = await bumpAnalyticsConfigSeq(ctx, app._id);
+      claimed.push({ appId: app._id, configSeq: nextSeq });
+    }
+    return claimed;
   },
 });
 
@@ -765,32 +785,28 @@ async function provisionAnalyticsForApp(
     await applyQueuedChoices();
     const cleanEffectiveKey =
       effectivePersonalApiKey === undefined ? undefined : effectivePersonalApiKey?.trim() || null;
-    const shouldQueuePending =
-      bundle.app.state.kind !== "ready" || !bundle.account?.posthog;
     const hasPendingChoices = effectiveProjectId !== undefined || cleanEffectiveKey !== undefined;
+    // Always persist requested projectId/personalApiKey until commit or disable so retries and
+    // OAuth reconnects never drop the user's chosen project or key after a transient/auth failure.
     const sealedQueuedKey =
-      shouldQueuePending && cleanEffectiveKey !== undefined
+      cleanEffectiveKey !== undefined
         ? cleanEffectiveKey
           ? await sealSecret(userId, SCOPES.appPostHogPersonalKey(appId), cleanEffectiveKey)
           : null
         : undefined;
-    const pendingPayload =
-      shouldQueuePending && hasPendingChoices
-        ? {
-            ...(effectiveProjectId !== undefined ? { projectId: effectiveProjectId } : {}),
-            ...(sealedQueuedKey !== undefined ? { personalApiKey: sealedQueuedKey } : {}),
-            requestedAt: Date.now(),
-          }
-        : undefined;
+    const pendingPayload = hasPendingChoices
+      ? {
+          ...(effectiveProjectId !== undefined ? { projectId: effectiveProjectId } : {}),
+          ...(sealedQueuedKey !== undefined ? { personalApiKey: sealedQueuedKey } : {}),
+          requestedAt: Date.now(),
+        }
+      : undefined;
 
     const prepared = await ctx.runMutation(internal.analytics.internal.prepareEnable, {
       userId,
       appId,
       ensureFeature,
       ...(pendingPayload ? { pending: pendingPayload } : {}),
-      ...(!shouldQueuePending && (explicitProjectId !== undefined || explicitPersonalApiKey !== undefined)
-        ? { clearPending: true }
-        : {}),
     });
     configSeq = prepared.configSeq;
 
@@ -863,6 +879,94 @@ async function provisionAnalyticsForApp(
   let targetProject: PostHogProjectSummary | null = null;
   let createdNewProject = false;
   let existingAppUrls: string[] | undefined;
+  let pushedRemoteSecrets = false;
+  let touchedStreams: { logsIntegrationId?: string; errorsIntegrationId?: string } = {};
+
+  const rollbackSupersededSetup = async (): Promise<AnalyticsBundle | null> => {
+    const fresh: AnalyticsBundle | null = await ctx.runQuery(
+      internal.analytics.internal.getBundle,
+      { userId, appId },
+    );
+    if (!fresh || fresh.app.features.includes("analytics")) {
+      return fresh;
+    }
+
+    const disabledSeq = fresh.app.analyticsConfigSeq ?? 0;
+    const stillDisabled = () =>
+      ctx.runQuery(internal.analytics.internal.checkCurrentSeq, {
+        userId,
+        appId,
+        expectedConfigSeq: disabledSeq,
+        requireEnabled: false,
+      });
+
+    const rollbackProblems: string[] = [];
+    let remLogs = touchedStreams.logsIntegrationId ?? fresh.appConn?.posthog?.convexLogsIntegrationId;
+    let remErrs =
+      touchedStreams.errorsIntegrationId ?? fresh.appConn?.posthog?.convexErrorsIntegrationId;
+
+    if (pushedRemoteSecrets && (await stillDisabled())) {
+      try {
+        await pushPostHogSecretsToApp(ctx, userId, fresh, {
+          projectToken: null,
+          ingestHost: null,
+          personalApiKey: null,
+        });
+      } catch (err) {
+        rollbackProblems.push(
+          `Secrets cleanup failed: ${errorMessage(err, "could not clear remote PostHog variables")}`,
+        );
+      }
+    }
+
+    // Re-check stillDisabled() right before touching Convex Pro streams so a subsequent re-enable
+    // that PATCHed the singleton streams cannot have its live streams deleted.
+    if ((remLogs || remErrs) && (await stillDisabled())) {
+      const cleaned = await runWithConvexDeploymentAuth(userId, fresh, (tok, depName) =>
+        removeConvexPostHogIntegrations(tok, depName, {
+          logsIntegrationId: remLogs,
+          errorsIntegrationId: remErrs,
+        }),
+      ).catch(() => ({ skipped: true as const }));
+      if (cleaned.skipped) {
+        rollbackProblems.push(
+          "Convex Pro stream cleanup skipped because no valid Convex token or deploy key was available.",
+        );
+      } else if (cleaned.result.ok) {
+        remLogs = undefined;
+        remErrs = undefined;
+      } else {
+        remLogs = cleaned.result.remainingLogsId;
+        remErrs = cleaned.result.remainingErrorsId;
+        rollbackProblems.push(
+          `Convex Pro stream removal failed: ${cleaned.result.error ?? "unknown error"}`,
+        );
+      }
+    }
+
+    if (rollbackProblems.length || remLogs || remErrs) {
+      const cleanupNote =
+        rollbackProblems.join(" ") ||
+        "Some remote analytics resources could not be cleaned up after disable.";
+      await ctx.runMutation(internal.analytics.internal.finalizeDisable, {
+        userId,
+        appId,
+        expectedConfigSeq: disabledSeq,
+        ...(remLogs ? { remainingLogsId: remLogs } : {}),
+        ...(remErrs ? { remainingErrorsId: remErrs } : {}),
+        cleanupNote,
+        cleanupError: {
+          code: "cleanup_failed",
+          title: "Analytics disabled, but remote cleanup needs retry",
+          message: `${cleanupNote} Run Disable again to retry removing the remaining remote secrets or Convex Pro streams.`,
+          action: "retry_cleanup",
+          cliCommand: `disposabl analytics disable --app ${fresh.app.state.slug}`,
+        },
+      });
+    }
+
+    return ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
+  };
 
   const runWithRefresh = async <T extends { ok: boolean; status?: number; errorCode?: string }>(
     fn: (tok: string) => Promise<T>,
@@ -1077,11 +1181,19 @@ async function provisionAnalyticsForApp(
     }
 
     // Sync PostHog tokens to Convex deployment and GitHub Actions secrets.
+    pushedRemoteSecrets = true;
     await pushPostHogSecretsToApp(ctx, userId, bundle, {
       projectToken: targetProject.apiToken,
       ingestHost: phConn.ingestHost,
       personalApiKey: resolvedPersonalKey,
     });
+
+    // Re-check sequence BEFORE creating/updating Convex Pro streams so a concurrent disable
+    // during secret sync stops immediately and cleans up the pushed secrets.
+    if (!(await isStillCurrent())) {
+      const fresh = await rollbackSupersededSetup();
+      return buildAnalyticsStatus(fresh ?? bundle);
+    }
 
     // Automatically configure Convex Pro native PostHog Log Stream + PostHog Error Tracking integrations.
     let convexIntegrations: {
@@ -1119,6 +1231,10 @@ async function provisionAnalyticsForApp(
           : {}),
         ...(syncedStreams.result.note ? { note: syncedStreams.result.note } : {}),
       };
+      touchedStreams = {
+        logsIntegrationId: convexIntegrations.logsIntegrationId,
+        errorsIntegrationId: convexIntegrations.errorsIntegrationId,
+      };
     }
 
     const savedPostHog: NonNullable<Doc<"appConnections">["posthog"]> = {
@@ -1150,60 +1266,7 @@ async function provisionAnalyticsForApp(
     });
 
     if (!committed) {
-      // A newer disable (or newer enable) superseded this run while secrets/streams were in flight.
-      const fresh: AnalyticsBundle | null = await ctx.runQuery(
-        internal.analytics.internal.getBundle,
-        { userId, appId },
-      );
-      if (fresh && !fresh.app.features.includes("analytics")) {
-        const disabledSeq = fresh.app.analyticsConfigSeq ?? 0;
-        const stillDisabled = () =>
-          ctx.runQuery(internal.analytics.internal.checkCurrentSeq, {
-            userId,
-            appId,
-            expectedConfigSeq: disabledSeq,
-            requireEnabled: false,
-          });
-        if (await stillDisabled()) {
-          await pushPostHogSecretsToApp(ctx, userId, fresh, {
-            projectToken: null,
-            ingestHost: null,
-            personalApiKey: null,
-          }).catch(() => {});
-          if (convexIntegrations.logsIntegrationId || convexIntegrations.errorsIntegrationId) {
-            const cleaned = await runWithConvexDeploymentAuth(userId, fresh, (tok, depName) =>
-              removeConvexPostHogIntegrations(tok, depName, {
-                logsIntegrationId: convexIntegrations.logsIntegrationId,
-                errorsIntegrationId: convexIntegrations.errorsIntegrationId,
-              }),
-            ).catch(() => ({ skipped: true as const }));
-            if (cleaned.skipped || !cleaned.result.ok) {
-              const remLogs = cleaned.skipped
-                ? convexIntegrations.logsIntegrationId
-                : cleaned.result.remainingLogsId;
-              const remErrs = cleaned.skipped
-                ? convexIntegrations.errorsIntegrationId
-                : cleaned.result.remainingErrorsId;
-              await ctx.runMutation(internal.analytics.internal.finalizeDisable, {
-                userId,
-                appId,
-                expectedConfigSeq: disabledSeq,
-                ...(remLogs ? { remainingLogsId: remLogs } : {}),
-                ...(remErrs ? { remainingErrorsId: remErrs } : {}),
-                cleanupNote: "Convex Pro stream removal after concurrent disable needs retry.",
-                cleanupError: {
-                  code: "cleanup_failed",
-                  title: "Analytics disabled, but remote cleanup needs retry",
-                  message:
-                    "Some Convex Pro streams could not be removed after disable. Run Disable again to retry.",
-                  action: "retry",
-                  cliCommand: `disposabl analytics disable --app ${fresh.app.state.slug}`,
-                },
-              });
-            }
-          }
-        }
-      }
+      const fresh = await rollbackSupersededSetup();
       return buildAnalyticsStatus(fresh ?? bundle);
     }
 
@@ -1213,6 +1276,10 @@ async function provisionAnalyticsForApp(
     );
     return buildAnalyticsStatus(refreshed ?? bundle);
   } catch (err) {
+    if (pushedRemoteSecrets && !(await isStillCurrent())) {
+      const fresh = await rollbackSupersededSetup();
+      return buildAnalyticsStatus(fresh ?? bundle);
+    }
     return failWith({
       code: "posthog_error",
       title: "PostHog provisioning failed",
@@ -1302,7 +1369,7 @@ async function disableAnalyticsForApp(
         code: "cleanup_failed",
         title: "Analytics disabled, but remote cleanup needs retry",
         message: `${cleanupNote} Run Disable again to retry removing the remaining remote secrets or Convex Pro streams.`,
-        action: "retry",
+        action: "retry_cleanup",
         cliCommand: `disposabl analytics disable --app ${bundle.app.state.slug}`,
       }
     : undefined;
@@ -1474,8 +1541,10 @@ export const resumePendingApps = internalAction({
   args: { userId: v.id("users") },
   returns: v.null(),
   handler: async (ctx, { userId }) => {
-    const pending = await ctx.runQuery(internal.analytics.internal.listPendingApps, { userId });
-    for (const { appId, configSeq } of pending) {
+    const claimed = await ctx.runMutation(internal.analytics.internal.claimPendingApps, {
+      userId,
+    });
+    for (const { appId, configSeq } of claimed) {
       try {
         await provisionAnalyticsForApp(ctx, {
           userId,

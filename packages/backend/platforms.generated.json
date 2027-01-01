@@ -745,7 +745,8 @@
                 "enum": [
                   "connect_posthog",
                   "upgrade_or_link_project",
-                  "retry"
+                  "retry",
+                  "retry_cleanup"
                 ]
               },
               "connectUrl": {
@@ -1013,7 +1014,8 @@
                 "enum": [
                   "connect_posthog",
                   "upgrade_or_link_project",
-                  "retry"
+                  "retry",
+                  "retry_cleanup"
                 ]
               },
               "connectUrl": {
@@ -1334,7 +1336,8 @@
                     "enum": [
                       "connect_posthog",
                       "upgrade_or_link_project",
-                      "retry"
+                      "retry",
+                      "retry_cleanup"
                     ]
                   },
                   "connectUrl": {
@@ -1594,7 +1597,8 @@
                 "enum": [
                   "connect_posthog",
                   "upgrade_or_link_project",
-                  "retry"
+                  "retry",
+                  "retry_cleanup"
                 ]
               },
               "connectUrl": {
