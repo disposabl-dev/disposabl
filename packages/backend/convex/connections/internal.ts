@@ -56,6 +56,12 @@ import {
   sealPlayAccount,
 } from "../lib/google";
 import { googleCloudConnectionKey, googleCloudFlowUrl } from "../lib/googleCloud";
+import {
+  createPkcePair,
+  posthogConnectionKey,
+  posthogFlowUrl,
+  posthogProjectDashboardUrl,
+} from "../lib/posthog";
 import { connectionFlowMachine } from "../machines";
 import schema, {
   androidKeystore,
@@ -71,9 +77,16 @@ import schema, {
   googleCloudConnection,
   playConnection,
   playStoreAppConnection,
+  posthogAppConnection,
+  posthogConnection,
   secretTarget,
 } from "../schema";
-import { oauthProvider, platform as platformValidator } from "../states";
+import {
+  oauthProvider,
+  platform as platformValidator,
+  posthogIntegrationsStatus,
+  posthogRegion,
+} from "../states";
 
 export const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 const ACCOUNT_SLOTS = [
@@ -81,6 +94,7 @@ const ACCOUNT_SLOTS = [
   "convex",
   "cloudflare",
   "googleCloud",
+  "posthog",
   "googleAuth",
   "play",
   "appleAuth",
@@ -97,6 +111,7 @@ const APP_SLOTS = [
   "applePush",
   "appleStore",
   "playStore",
+  "posthog",
   "notificationPlatforms",
 ] as const;
 
@@ -115,6 +130,7 @@ export const disconnectSlot = v.union(
   v.literal("convex"),
   v.literal("cloudflare"),
   v.literal("googleCloud"),
+  v.literal("posthog"),
   v.literal("appleAuth"),
   v.literal("googleAuth"),
   v.literal("apple"),
@@ -178,6 +194,18 @@ export const accountView = v.object({
   cloudflare: v.union(v.object({ accountId: v.string(), accountName: v.string() }), v.null()),
   googleCloud: v.union(
     v.object({ email: v.string(), scopes: v.array(v.string()), connectedAt: v.number() }),
+    v.null(),
+  ),
+  posthog: v.union(
+    v.object({
+      region: posthogRegion,
+      apiHost: v.string(),
+      ingestHost: v.string(),
+      organizationId: v.string(),
+      organizationName: v.string(),
+      email: v.optional(v.string()),
+      connectedAt: v.number(),
+    }),
     v.null(),
   ),
   appleAuth: v.union(v.object({ teamId: v.string(), keyId: v.string() }), v.null()),
@@ -256,6 +284,37 @@ export const presentPlayStoreLink = (
         ...(c.emailToken ? { emailToken: c.emailToken } : {}),
       }
     : null;
+export const posthogAppView = v.object({
+  projectId: v.number(),
+  projectName: v.string(),
+  organizationId: v.string(),
+  region: posthogRegion,
+  apiHost: v.string(),
+  ingestHost: v.string(),
+  dashboardUrl: v.string(),
+  hasPersonalApiKey: v.boolean(),
+  convexIntegrationsStatus: v.optional(posthogIntegrationsStatus),
+  convexIntegrationsNote: v.optional(v.string()),
+  provisionedAt: v.number(),
+});
+export const presentPostHogApp = (
+  c: Doc<"appConnections">["posthog"],
+): Infer<typeof posthogAppView> | null =>
+  c
+    ? {
+        projectId: c.projectId,
+        projectName: c.projectName,
+        organizationId: c.organizationId,
+        region: c.region,
+        apiHost: c.apiHost,
+        ingestHost: c.ingestHost,
+        dashboardUrl: posthogProjectDashboardUrl(c.apiHost, c.projectId),
+        hasPersonalApiKey: Boolean(c.personalApiKey),
+        ...(c.convexIntegrationsStatus ? { convexIntegrationsStatus: c.convexIntegrationsStatus } : {}),
+        ...(c.convexIntegrationsNote ? { convexIntegrationsNote: c.convexIntegrationsNote } : {}),
+        provisionedAt: c.provisionedAt,
+      }
+    : null;
 export const appView = v.object({
   appId: v.id("apps"),
   callbacks: v.object({
@@ -283,6 +342,7 @@ export const appView = v.object({
   applePush: v.optional(v.union(applePushConnection, v.null())),
   appleStore: v.optional(v.union(appleStoreLinkView, v.null())),
   playStore: v.optional(v.union(playStoreLinkView, v.null())),
+  posthog: v.optional(v.union(posthogAppView, v.null())),
   secrets: v.array(v.object({ _id: v.id("appSecrets"), name: v.string(), target: secretTarget })),
 });
 export const syncView = v.object({
@@ -342,7 +402,9 @@ const providerConnKey = (a: Doc<"connections"> | null, p: OAuthProvider) =>
       ? convexConnectionKey(a?.convex)
       : p === "cloudflare"
         ? cloudflareConnectionKey(a?.cloudflare)
-        : googleCloudConnectionKey(a?.googleCloud);
+        : p === "googleCloud"
+          ? googleCloudConnectionKey(a?.googleCloud)
+          : posthogConnectionKey(a?.posthog);
 const requireAppCtx = async (
   ctx: ActionCtx,
   userId: Id<"users">,
@@ -357,8 +419,18 @@ const requireAppCtx = async (
 };
 
 export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accountView> {
-  const { github, convex, cloudflare, googleCloud, appleAuth, googleAuth, apple, apns, play } =
-    s ?? {};
+  const {
+    github,
+    convex,
+    cloudflare,
+    googleCloud,
+    posthog,
+    appleAuth,
+    googleAuth,
+    apple,
+    apns,
+    play,
+  } = s ?? {};
   return {
     github: github ? { owner: github.owner, login: github.member.login } : null,
     convex: convex ? { teamId: convex.teamId, teamSlug: convex.teamSlug } : null,
@@ -370,6 +442,17 @@ export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accou
           email: googleCloud.email,
           scopes: googleCloud.scopes,
           connectedAt: googleCloud.connectedAt,
+        }
+      : null,
+    posthog: posthog
+      ? {
+          region: posthog.region,
+          apiHost: posthog.apiHost,
+          ingestHost: posthog.ingestHost,
+          organizationId: posthog.organizationId,
+          organizationName: posthog.organizationName,
+          ...(posthog.email ? { email: posthog.email } : {}),
+          connectedAt: posthog.connectedAt,
         }
       : null,
     appleAuth: appleAuth ? { teamId: appleAuth.teamId, keyId: appleAuth.keyId } : null,
@@ -430,8 +513,8 @@ async function findPendingFlow(ctx: QueryCtx, stateHash: string, provider: OAuth
 
 async function patchOAuthTokens(
   ctx: Pick<FlowCtx, "db">,
-  field: "cloudflare" | "googleCloud",
-  matchKey: "accountId" | "subject",
+  field: "cloudflare" | "googleCloud" | "posthog",
+  matchKey: "accountId" | "subject" | "organizationId",
   expectedId: string,
   args: {
     userId: Id<"users">;
@@ -559,6 +642,37 @@ export async function runAppSync(
   for (const [k, val] of [...appleSecrets.cx, ...googleSecrets.cx]) {
     cx.set(k, val);
     derived.add(k);
+  }
+  if (app.features.includes("analytics") && appConn?.posthog) {
+    const phToken = await unsealOrThrow(
+      userId,
+      SCOPES.appPostHogToken(appId),
+      appConn.posthog.projectToken,
+      "PostHog project token",
+    );
+    const phPersonal = appConn.posthog.personalApiKey
+      ? await unsealOrThrow(
+          userId,
+          SCOPES.appPostHogPersonalKey(appId),
+          appConn.posthog.personalApiKey,
+          "PostHog personal API key",
+        )
+      : null;
+    for (const [k, val] of [
+      ["ONE_PUBLIC_POSTHOG_KEY", phToken],
+      ["ONE_PUBLIC_POSTHOG_HOST", appConn.posthog.ingestHost],
+    ] as const) {
+      gh.set(k, val);
+      derived.add(k);
+    }
+    for (const [k, val] of [
+      ["POSTHOG_PROJECT_TOKEN", phToken],
+      ["POSTHOG_HOST", appConn.posthog.ingestHost],
+      ...(phPersonal ? ([["POSTHOG_PERSONAL_API_KEY", phPersonal]] as const) : []),
+    ] as const) {
+      cx.set(k, val);
+      derived.add(k);
+    }
   }
   for (const { row, plain } of unsealedCustom) {
     if (row.target !== "convex") gh.set(row.name, plain);
@@ -750,6 +864,7 @@ export const patchAccount = internalMutation({
     convex: v.optional(v.union(convexConnection, v.null())),
     cloudflare: v.optional(v.union(cloudflareConnection, v.null())),
     googleCloud: v.optional(v.union(googleCloudConnection, v.null())),
+    posthog: v.optional(v.union(posthogConnection, v.null())),
     appleAuth: v.optional(v.union(appleAuthPatchArg, v.null())),
     googleAuth: v.optional(v.union(googleAuthConnection, v.null())),
     apple: v.optional(v.union(applePatchArg, v.null())),
@@ -794,6 +909,7 @@ export const patchApp = internalMutation({
     applePush: v.optional(v.union(applePushConnection, v.null())),
     appleStore: v.optional(v.union(appleStoreAppConnection, v.null())),
     playStore: v.optional(v.union(playStoreAppConnection, v.null())),
+    posthog: v.optional(v.union(posthogAppConnection, v.null())),
     notificationPlatforms: v.optional(v.union(v.array(platformValidator), v.null())),
   },
   returns: v.null(),
@@ -852,6 +968,13 @@ export const updateGoogleCloudTokens = internalMutation({
     patchOAuthTokens(ctx, "googleCloud", "subject", subject, rest),
 });
 
+export const updatePostHogTokens = internalMutation({
+  args: { ...oauthTokenPatchFields, organizationId: v.string() },
+  returns: v.boolean(),
+  handler: (ctx, { organizationId, ...rest }) =>
+    patchOAuthTokens(ctx, "posthog", "organizationId", organizationId, rest),
+});
+
 export const writeAppSecrets = internalMutation({
   args: {
     userId: v.id("users"),
@@ -896,32 +1019,42 @@ export const createFlow = internalMutation({
     userId: v.id("users"),
     provider: oauthProvider,
     stateHash: v.string(),
+    codeVerifier: v.optional(v.string()),
     expected: v.optional(v.string()),
   },
   returns: v.id("connectionFlows"),
-  handler: async (ctx, { userId, provider, stateHash, expected }) => {
+  handler: async (ctx, { userId, provider, stateHash, codeVerifier, expected }) => {
     ensure(
       providerConnKey(await readAccount(ctx, userId), provider) === expected,
       "Connections changed. Retry connection.",
     );
     await supersedeFlows(ctx, userId, provider);
     return (
-      await connectionFlowMachine.create(ctx, { userId, provider }, { type: "START", stateHash })
+      await connectionFlowMachine.create(
+        ctx,
+        { userId, provider },
+        { type: "START", stateHash, ...(codeVerifier ? { codeVerifier } : {}) },
+      )
     ).id;
   },
 });
 
 export const claimFlow = internalMutation({
   args: { stateHash: v.string(), provider: oauthProvider },
-  returns: v.object({ flowId: v.id("connectionFlows"), userId: v.id("users") }),
+  returns: v.object({
+    flowId: v.id("connectionFlows"),
+    userId: v.id("users"),
+    codeVerifier: v.optional(v.string()),
+  }),
   handler: async (ctx, { stateHash, provider }) => {
     const flow = await findPendingFlow(ctx, stateHash, provider);
     ensure(flow && (await ctx.db.get("users", flow.userId)), EXPIRED_MSG);
+    const codeVerifier = flow.state.kind === "pending" ? flow.state.codeVerifier : undefined;
     ensure(
       (await connectionFlowMachine.trySend(ctx, flow._id, { type: "CLAIM" })).status === "done",
       EXPIRED_MSG,
     );
-    return { flowId: flow._id, userId: flow.userId };
+    return { flowId: flow._id, userId: flow.userId, ...(codeVerifier ? { codeVerifier } : {}) };
   },
 });
 
@@ -933,6 +1066,7 @@ export const saveFlow = internalMutation({
       v.object({ convex: convexConnection }),
       v.object({ cloudflare: cloudflareConnection }),
       v.object({ googleCloud: googleCloudConnection }),
+      v.object({ posthog: posthogConnection }),
     ),
   },
   returns: v.null(),
@@ -945,7 +1079,9 @@ export const saveFlow = internalMutation({
           ? "convex"
           : "cloudflare" in connection
             ? "cloudflare"
-            : "googleCloud";
+            : "googleCloud" in connection
+              ? "googleCloud"
+              : "posthog";
     ensure(
       flow &&
         flow.provider === provider &&
@@ -1023,6 +1159,7 @@ export const getApp = platform.internalQuery({
       applePush: appConn?.applePush ?? null,
       appleStore: presentAppleStoreLink(appConn?.appleStore),
       playStore: presentPlayStoreLink(appConn?.playStore),
+      posthog: presentPostHogApp(appConn?.posthog),
       secrets: secrets
         .map(({ _id, name, target }) => ({ _id, name, target }))
         .sort((a, b) => a.name.localeCompare(b.name)),
@@ -1033,16 +1170,21 @@ export const getApp = platform.internalQuery({
 export const startFlow = platform.internalAction({
   platforms: true,
   description:
-    "Start a private GitHub, Convex, Cloudflare, or Google Cloud OAuth connection flow and return its authorization link.",
+    "Start a private GitHub, Convex, Cloudflare, Google Cloud, or PostHog OAuth connection flow and return its authorization link.",
   args: { userId: v.id("users"), provider: oauthProvider },
   returns: v.object({ url: v.string(), fallbackUrl: v.optional(v.string()) }),
   handler: async (ctx, { userId, provider }) => {
     const account = await ctx.runQuery(internal.connections.internal.getAccountRow, { userId }),
       state = crypto.randomUUID();
+    const pkce = provider === "posthog" ? await createPkcePair() : null;
+    const sealedVerifier = pkce
+      ? await sealSecret(userId, SCOPES.posthogPkce, pkce.codeVerifier)
+      : undefined;
     await ctx.runMutation(internal.connections.internal.createFlow, {
       userId,
       provider,
       stateHash: await hashState(state),
+      ...(sealedVerifier ? { codeVerifier: sealedVerifier } : {}),
       expected: providerConnKey(account, provider),
     });
     return provider === "convex"
@@ -1051,7 +1193,9 @@ export const startFlow = platform.internalAction({
         ? cloudflareFlowUrl(state)
         : provider === "googleCloud"
           ? googleCloudFlowUrl(state)
-          : githubFlowUrls(state);
+          : provider === "posthog"
+            ? posthogFlowUrl(state, pkce!.codeChallenge)
+            : githubFlowUrls(state);
   },
 });
 
@@ -1108,7 +1252,13 @@ export const disconnect = platform.internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, slot }) => {
     const saved = await readAccount(ctx, userId);
-    if (slot === "github" || slot === "convex" || slot === "cloudflare" || slot === "googleCloud")
+    if (
+      slot === "github" ||
+      slot === "convex" ||
+      slot === "cloudflare" ||
+      slot === "googleCloud" ||
+      slot === "posthog"
+    )
       await supersedeFlows(ctx, userId, slot);
     if (!saved) return null;
     const certKey =

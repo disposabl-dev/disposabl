@@ -97,19 +97,19 @@ From `approved`:
 
 ## connectionFlow
 
-Short-lived GitHub, Convex, Cloudflare, or Google Cloud OAuth handshake from link generation through one-time claim and persistence.
+Short-lived GitHub, Convex, Cloudflare, Google Cloud, or PostHog OAuth handshake from link generation through one-time claim and persistence.
 
 ```mermaid
 stateDiagram-v2
   direction LR
   state "pending" as pending
-  pending : stateHash, expiresAt
+  pending : stateHash, codeVerifier?, expiresAt
   note right of pending
 Awaiting the one-time OAuth callback
 with the matching state hash.
   end note
   state "claimed" as claimed
-  claimed : claimedAt, expiresAt
+  claimed : codeVerifier?, claimedAt, expiresAt
   note right of claimed
 Callback claimed the state hash and is
 exchanging the authorization code.
@@ -130,7 +130,7 @@ disconnect.
 Expired after the 10-minute connection
 window elapsed.
   end note
-  [*] --> pending : START(stateHash) (server) / start
+  [*] --> pending : START(stateHash, codeVerifier?) (server) / start
   pending --> claimed : CLAIM (server) [notExpired] / claim
   pending --> superseded : SUPERSEDE (server)
   pending --> expired : EXPIRE after 10 minutes
@@ -144,7 +144,7 @@ window elapsed.
 
 How a row is born:
 
-- `START(stateHash) (server)` → `pending`. Creates a private OAuth link valid for 10 minutes.
+- `START(stateHash, codeVerifier?) (server)` → `pending`. Creates a private OAuth link valid for 10 minutes.
 
 From `pending`:
 

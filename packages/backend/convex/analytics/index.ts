@@ -1,0 +1,64 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
+import { v } from "convex/values";
+import { internal } from "../_generated/api";
+import { action, query } from "../_generated/server";
+import {
+  analyticsStatusView,
+  posthogProjectsListView,
+  type AnalyticsStatusView,
+  type PostHogProjectsListView,
+} from "./internal";
+
+export const status = query({
+  args: { appId: v.id("apps") },
+  returns: v.union(analyticsStatusView, v.null()),
+  handler: async (ctx, { appId }): Promise<AnalyticsStatusView | null> => {
+    const userId = await getAuthUserId(ctx);
+    return userId ? ctx.runQuery(internal.analytics.internal.status, { userId, appId }) : null;
+  },
+});
+
+export const enable = action({
+  args: {
+    appId: v.id("apps"),
+    projectId: v.optional(v.number()),
+    personalApiKey: v.optional(v.union(v.string(), v.null())),
+  },
+  returns: analyticsStatusView,
+  handler: async (ctx, args): Promise<AnalyticsStatusView> =>
+    ctx.runAction(internal.analytics.internal.enable, {
+      userId: await requireUserId(ctx),
+      ...args,
+    }),
+});
+
+export const disable = action({
+  args: { appId: v.id("apps") },
+  returns: analyticsStatusView,
+  handler: async (ctx, { appId }): Promise<AnalyticsStatusView> =>
+    ctx.runAction(internal.analytics.internal.disable, {
+      userId: await requireUserId(ctx),
+      appId,
+    }),
+});
+
+export const syncIntegrations = action({
+  args: { appId: v.id("apps") },
+  returns: analyticsStatusView,
+  handler: async (ctx, { appId }): Promise<AnalyticsStatusView> =>
+    ctx.runAction(internal.analytics.internal.syncIntegrations, {
+      userId: await requireUserId(ctx),
+      appId,
+    }),
+});
+
+export const listProjects = action({
+  args: { appId: v.id("apps") },
+  returns: posthogProjectsListView,
+  handler: async (ctx, { appId }): Promise<PostHogProjectsListView> =>
+    ctx.runAction(internal.analytics.internal.listProjects, {
+      userId: await requireUserId(ctx),
+      appId,
+    }),
+});

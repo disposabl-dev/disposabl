@@ -15,7 +15,7 @@ const CLOUD_ORIGIN_RE = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud\/
 const PROJECT_LIMIT_RE =
   /project.*limit|projects.*limit|limit.*project|max(?:imum)?\s*(?:number\s*of\s*)?projects|too many projects|quota|40 projects/i;
 const PRO_PLAN_ERROR_RE =
-  /\b(pro\s*plan|professional|upgrade|plan\s+required|subscription|billing|custom\s+domains?\s+(are|is)\s+(only|not)\s+(available|enabled|supported)|requires?\s+a?\s*(paid|pro))\b/i;
+  /\b(pro\s*plan|professional|upgrade|plan\s+required|subscription|billing|custom\s+domains?\s+(are|is)\s+(only|not)\s+(available|enabled|supported)|log\s*streams?\s+(are|is)\s+(only|not)|exception\s+reporting\s+(is|are)\s+only|requires?\s+a?\s*(paid|pro))\b/i;
 
 export type ConvexErrorCode =
   "convex_auth_revoked" | "convex_project_limit" | "convex_permission_denied" | "convex_error";
@@ -655,3 +655,200 @@ export const updateConvexCanonicalUrl = (
       errorFallback: (s) => `Convex canonical URL update failed (HTTP ${s}).`,
     },
   );
+
+export type ConvexIntegrationSummary = {
+  id: string;
+  logStreamType: string;
+};
+
+export type ConvexPostHogSyncResult = {
+  status: "active" | "pro_plan_required" | "failed";
+  logsIntegrationId?: string;
+  errorsIntegrationId?: string;
+  note?: string;
+};
+
+function convexIntegrationsUrl(deploymentName: string, id?: string): string {
+  const base = `https://${encodeURIComponent(deploymentName)}.convex.cloud/api/v1/integrations`;
+  return id ? `${base}/${encodeURIComponent(id)}` : base;
+}
+
+export const listConvexIntegrations = (
+  token: string,
+  deploymentName: string,
+): Promise<ConvexDomainOpResult<ConvexIntegrationSummary[]>> =>
+  convexDomainFetch(
+    convexIntegrationsUrl(deploymentName),
+    {
+      method: "GET",
+      headers: { Authorization: `Convex ${token}`, Accept: "application/json" },
+    },
+    {
+      unavailableMsg: "Convex deployment API unavailable.",
+      errorFallback: (s) => `Convex returned HTTP ${s} while listing integrations.`,
+      onOk: async (res) => {
+        const data = (await res.json().catch(() => null)) as
+          | { integrations?: unknown }
+          | unknown[]
+          | null;
+        const rows = Array.isArray(data)
+          ? data
+          : data && typeof data === "object" && Array.isArray(data.integrations)
+            ? data.integrations
+            : [];
+        return rows
+          .map((item) => {
+            if (!item || typeof item !== "object") return null;
+            const r = item as { id?: unknown; logStreamType?: unknown };
+            if (typeof r.id !== "string" || typeof r.logStreamType !== "string") return null;
+            return { id: r.id, logStreamType: r.logStreamType };
+          })
+          .filter((row): row is ConvexIntegrationSummary => row !== null);
+      },
+    },
+  );
+
+export const createConvexIntegration = (
+  token: string,
+  deploymentName: string,
+  payload:
+    | { logStreamType: "postHogLogs"; apiKey: string; host: string; serviceName?: string }
+    | { logStreamType: "postHogErrorTracking"; apiKey: string; host: string },
+): Promise<ConvexDomainOpResult<ConvexIntegrationSummary>> =>
+  convexDomainFetch(
+    convexIntegrationsUrl(deploymentName),
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Convex ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    },
+    {
+      unavailableMsg: "Convex deployment API unavailable.",
+      errorFallback: (s) => `Convex rejected creating ${payload.logStreamType} integration (HTTP ${s}).`,
+      onOk: async (res) => {
+        const data = (await res.json().catch(() => null)) as {
+          id?: unknown;
+          logStreamType?: unknown;
+        } | null;
+        return {
+          id: typeof data?.id === "string" ? data.id : "",
+          logStreamType:
+            typeof data?.logStreamType === "string" ? data.logStreamType : payload.logStreamType,
+        };
+      },
+    },
+  );
+
+export const deleteConvexIntegration = (
+  token: string,
+  deploymentName: string,
+  integrationId: string,
+): Promise<ConvexDomainOpResult<true>> =>
+  convexDomainFetch(
+    convexIntegrationsUrl(deploymentName, integrationId),
+    {
+      method: "DELETE",
+      headers: { Authorization: `Convex ${token}`, Accept: "application/json" },
+    },
+    {
+      unavailableMsg: "Convex deployment API unavailable.",
+      errorFallback: (s) => `Convex rejected deleting integration (HTTP ${s}).`,
+      onError: (res, reason) =>
+        res.status === 404 || /not\s*found|does\s+not\s+exist/i.test(reason)
+          ? { ok: true, data: true }
+          : null,
+    },
+  );
+
+/**
+ * Automatically configures Convex's native `postHogLogs` and `postHogErrorTracking` integrations
+ * for paid Convex Pro deployments using the user's Convex OAuth team token or production deploy key.
+ * Gracefully detects Convex Free plans (`pro_plan_required`) without failing app analytics setup.
+ */
+export async function syncConvexPostHogIntegrations(
+  token: string,
+  deploymentName: string,
+  opts: { projectToken: string; host: string; serviceName: string },
+): Promise<ConvexPostHogSyncResult> {
+  const existing = await listConvexIntegrations(token, deploymentName);
+  if (!existing.ok) {
+    if (existing.proPlanRequired) {
+      return {
+        status: "pro_plan_required",
+        note: "Convex Log Streams and PostHog Error Tracking require a Convex Pro plan. Client, CLI, and @posthog/convex analytics remain active.",
+      };
+    }
+    return { status: "failed", note: existing.reason };
+  }
+
+  const existingLogs = existing.data.find((i) => i.logStreamType === "postHogLogs");
+  const existingErrors = existing.data.find((i) => i.logStreamType === "postHogErrorTracking");
+
+  // Recreate existing PostHog integrations so updated project tokens or hosts stay in sync cleanly.
+  if (existingLogs?.id) {
+    await deleteConvexIntegration(token, deploymentName, existingLogs.id);
+  }
+  if (existingErrors?.id) {
+    await deleteConvexIntegration(token, deploymentName, existingErrors.id);
+  }
+
+  const [logsRes, errorsRes] = await Promise.all([
+    createConvexIntegration(token, deploymentName, {
+      logStreamType: "postHogLogs",
+      apiKey: opts.projectToken,
+      host: opts.host,
+      serviceName: opts.serviceName,
+    }),
+    createConvexIntegration(token, deploymentName, {
+      logStreamType: "postHogErrorTracking",
+      apiKey: opts.projectToken,
+      host: opts.host,
+    }),
+  ]);
+
+  if (logsRes.ok && errorsRes.ok) {
+    return {
+      status: "active",
+      ...(logsRes.data.id ? { logsIntegrationId: logsRes.data.id } : {}),
+      ...(errorsRes.data.id ? { errorsIntegrationId: errorsRes.data.id } : {}),
+    };
+  }
+  if (
+    (!logsRes.ok && logsRes.proPlanRequired) ||
+    (!errorsRes.ok && errorsRes.proPlanRequired)
+  ) {
+    return {
+      status: "pro_plan_required",
+      note: "Convex Log Streams and PostHog Error Tracking require a Convex Pro plan. Client, CLI, and @posthog/convex analytics remain active.",
+    };
+  }
+
+  const reasons = [
+    ...(!logsRes.ok ? [`Logs: ${logsRes.reason}`] : []),
+    ...(!errorsRes.ok ? [`Error Tracking: ${errorsRes.reason}`] : []),
+  ];
+  return {
+    status: "failed",
+    ...(logsRes.ok && logsRes.data.id ? { logsIntegrationId: logsRes.data.id } : {}),
+    ...(errorsRes.ok && errorsRes.data.id ? { errorsIntegrationId: errorsRes.data.id } : {}),
+    note: reasons.join(" "),
+  };
+}
+
+export async function removeConvexPostHogIntegrations(
+  token: string,
+  deploymentName: string,
+  ids: { logsIntegrationId?: string; errorsIntegrationId?: string },
+): Promise<void> {
+  const toDelete = [ids.logsIntegrationId, ids.errorsIntegrationId].filter(
+    (id): id is string => Boolean(id && id.trim()),
+  );
+  if (!toDelete.length) return;
+  await Promise.allSettled(
+    toDelete.map((id) => deleteConvexIntegration(token, deploymentName, id)),
+  );
+}

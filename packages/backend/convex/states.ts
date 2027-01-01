@@ -17,12 +17,30 @@ export const oauthProvider = v.union(
   v.literal("convex"),
   v.literal("cloudflare"),
   v.literal("googleCloud"),
+  v.literal("posthog"),
+);
+export const posthogRegion = v.union(v.literal("us"), v.literal("eu"));
+export const posthogIntegrationsStatus = v.union(
+  v.literal("active"),
+  v.literal("pro_plan_required"),
+  v.literal("skipped"),
+  v.literal("failed"),
 );
 export const deploymentType = v.union(v.literal("ota"), v.literal("native"));
 
 export const connectionFlowState = v.union(
-  v.object({ kind: v.literal("pending"), stateHash: v.string(), expiresAt: v.number() }),
-  v.object({ kind: v.literal("claimed"), claimedAt: v.number(), expiresAt: v.number() }),
+  v.object({
+    kind: v.literal("pending"),
+    stateHash: v.string(),
+    codeVerifier: v.optional(v.string()),
+    expiresAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("claimed"),
+    codeVerifier: v.optional(v.string()),
+    claimedAt: v.number(),
+    expiresAt: v.number(),
+  }),
   v.object({ kind: v.literal("completed"), completedAt: v.number() }),
   v.object({ kind: v.literal("superseded") }),
   v.object({ kind: v.literal("expired") }),
@@ -50,6 +68,7 @@ export const appFeature = v.union(
   v.literal("authentication"),
   v.literal("payments"),
   v.literal("notifications"),
+  v.literal("analytics"),
 );
 export const appVisibility = v.union(
   v.literal("private"),
