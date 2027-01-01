@@ -659,6 +659,9 @@ export const updateConvexCanonicalUrl = (
 export type ConvexIntegrationSummary = {
   id: string;
   logStreamType: string;
+  host?: string;
+  serviceName?: string;
+  apiKey?: string;
 };
 
 export type ConvexPostHogSyncResult = {
@@ -712,9 +715,44 @@ export const listConvexIntegrations = (
         return rows
           .map((item) => {
             if (!item || typeof item !== "object") return null;
-            const r = item as { id?: unknown; logStreamType?: unknown };
+            const r = item as {
+              id?: unknown;
+              logStreamType?: unknown;
+              host?: unknown;
+              serviceName?: unknown;
+              apiKey?: unknown;
+              config?: unknown;
+            };
             if (typeof r.id !== "string" || typeof r.logStreamType !== "string") return null;
-            return { id: r.id, logStreamType: r.logStreamType };
+            const cfg =
+              r.config && typeof r.config === "object"
+                ? (r.config as { host?: unknown; serviceName?: unknown; apiKey?: unknown })
+                : null;
+            const host =
+              typeof r.host === "string"
+                ? r.host
+                : typeof cfg?.host === "string"
+                  ? cfg.host
+                  : undefined;
+            const serviceName =
+              typeof r.serviceName === "string"
+                ? r.serviceName
+                : typeof cfg?.serviceName === "string"
+                  ? cfg.serviceName
+                  : undefined;
+            const apiKey =
+              typeof r.apiKey === "string"
+                ? r.apiKey
+                : typeof cfg?.apiKey === "string"
+                  ? cfg.apiKey
+                  : undefined;
+            return {
+              id: r.id,
+              logStreamType: r.logStreamType,
+              ...(host ? { host } : {}),
+              ...(serviceName ? { serviceName } : {}),
+              ...(apiKey ? { apiKey } : {}),
+            };
           })
           .filter((row): row is ConvexIntegrationSummary => row !== null);
       },
@@ -845,14 +883,29 @@ export async function syncConvexPostHogIntegrations(
     };
   }
 
+  const beforeIds = new Set(existing.data.map((i) => i.id));
+  const normalizeHostUrl = (raw?: string) => raw?.trim().replace(/\/+$/, "");
+  const expectedHost = normalizeHostUrl(opts.host);
+
+  const matchesOwnLogs = (i: ConvexIntegrationSummary) =>
+    i.logStreamType === "postHogLogs" &&
+    ((Boolean(i.apiKey) && i.apiKey === opts.projectToken) ||
+      (Boolean(i.serviceName) &&
+        i.serviceName === opts.serviceName &&
+        normalizeHostUrl(i.host) === expectedHost));
+  const matchesOwnErrors = (i: ConvexIntegrationSummary) =>
+    i.logStreamType === "postHogErrorTracking" &&
+    Boolean(i.apiKey) &&
+    i.apiKey === opts.projectToken;
+
   const managedLogs = opts.existingLogsId
     ? existing.data.find((i) => i.id === opts.existingLogsId && i.logStreamType === "postHogLogs")
-    : undefined;
+    : existing.data.find(matchesOwnLogs);
   const managedErrors = opts.existingErrorsId
     ? existing.data.find(
         (i) => i.id === opts.existingErrorsId && i.logStreamType === "postHogErrorTracking",
       )
-    : undefined;
+    : existing.data.find(matchesOwnErrors);
   const unmanagedLogs = !managedLogs
     ? existing.data.find((i) => i.logStreamType === "postHogLogs")
     : undefined;
@@ -872,9 +925,12 @@ export async function syncConvexPostHogIntegrations(
     host: opts.host,
   };
 
+  const creatingLogs = !unmanagedLogs && !managedLogs?.id;
+  const creatingErrors = !unmanagedErrors && !managedErrors?.id;
+
   // Never overwrite or take ownership of pre-existing manual Convex PostHog integrations whose IDs
   // were not provisioned by Disposabl (so disabling Disposabl analytics never deletes user streams).
-  const [logsRes, errorsRes] = await Promise.all([
+  let [logsRes, errorsRes] = await Promise.all([
     unmanagedLogs
       ? Promise.resolve(null)
       : managedLogs?.id
@@ -886,6 +942,36 @@ export async function syncConvexPostHogIntegrations(
         ? updateConvexIntegration(token, deploymentName, managedErrors.id, errorsPayload)
         : createConvexIntegration(token, deploymentName, errorsPayload),
   ]);
+
+  // If a fresh POST create failed ambiguously (e.g. response timeout after Convex created the
+  // stream), re-list once and adopt any newly created stream whose ID was absent before our POST.
+  const maybeAmbiguousLogsCreate = Boolean(
+    creatingLogs && logsRes && !logsRes.ok && !logsRes.proPlanRequired && !logsRes.authRevoked,
+  );
+  const maybeAmbiguousErrorsCreate = Boolean(
+    creatingErrors &&
+      errorsRes &&
+      !errorsRes.ok &&
+      !errorsRes.proPlanRequired &&
+      !errorsRes.authRevoked,
+  );
+  if (maybeAmbiguousLogsCreate || maybeAmbiguousErrorsCreate) {
+    const after = await listConvexIntegrations(token, deploymentName);
+    if (after.ok) {
+      if (maybeAmbiguousLogsCreate) {
+        const created = after.data.find(
+          (i) => i.logStreamType === "postHogLogs" && !beforeIds.has(i.id),
+        );
+        if (created) logsRes = { ok: true, data: created };
+      }
+      if (maybeAmbiguousErrorsCreate) {
+        const created = after.data.find(
+          (i) => i.logStreamType === "postHogErrorTracking" && !beforeIds.has(i.id),
+        );
+        if (created) errorsRes = { ok: true, data: created };
+      }
+    }
+  }
 
   const logsId = logsRes
     ? logsRes.ok
