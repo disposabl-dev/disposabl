@@ -274,6 +274,7 @@ function ConvexAnalyticsPreferenceSync({
       // Always persist every local toggle so rapid true -> false -> true transitions never drop
       // the latest choice while an earlier mutation's query echo is still in flight.
       sendPersist(optedOut)
+      onResolved(true)
       return
     }
     if (remoteChanged) {
@@ -283,6 +284,7 @@ function ConvexAnalyticsPreferenceSync({
         writeAnalyticsOptOut(remote)
       }
     }
+    onResolved(true)
   }, [isAuthenticated, isLoading, optedOut, remotePref, sendPersist, onResolved])
 
   return null
