@@ -60,6 +60,11 @@ export async function runAnalyticsCommand({
     if (result?.error) {
       process.exitCode = 1;
       logError(`PostHog sync error: ${result.error.title} — ${result.error.message}`);
+    } else if (result?.convexIntegrations?.status === "failed") {
+      process.exitCode = 1;
+      logError(
+        `Convex PostHog stream sync failed: ${result.convexIntegrations.note || "could not update Convex Pro integrations."}`,
+      );
     }
     return output(result);
   }
