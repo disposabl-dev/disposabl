@@ -1462,7 +1462,7 @@ function buildDemoPublishOverview(app: AppItem): PublishOverview {
         platform: 'IOS',
         versionString: '1.2.0',
         state: 'READY_FOR_DISTRIBUTION',
-        copyright: `© 2026 ${app.name}`,
+        copyright: `© ${new Date().getFullYear()} ${app.name}`,
         releaseType: 'AFTER_APPROVAL',
         isEditable: false,
         isLive: true,
