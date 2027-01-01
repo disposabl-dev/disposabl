@@ -493,6 +493,74 @@ describe("disposabl publish CLI", () => {
       });
       expect(outWeb.stores).toEqual({});
       expect(openedWeb).toEqual([]);
+
+      // 5. Custom unlinked dotted identifier wins over synthesized app.packageName,
+      // and Open Graph underscore seo.locale (en_US) normalizes to BCP-47 (en-US)
+      const ogDir = mkdtempSync(join(tmpdir(), "cli-publish-setup-og-"));
+      try {
+        writeFileSync(
+          join(ogDir, "disposabl.json"),
+          JSON.stringify({
+            name: "Orbit Weather",
+            scheme: "orbit-weather",
+            platforms: ["web", "ios"],
+            seo: { locale: "en_US" },
+          }),
+        );
+        let outCustom: any;
+        await runPublishCommand({
+          bin: "disposabl",
+          tail: ["setup", "--app", "orbit-weather", "--store", "apple"],
+          showHelp: false,
+          callApi: async (path: string) => {
+            if (path === "apps/list") {
+              return [
+                {
+                  app: {
+                    appId: "app_edge",
+                    slug: "orbit-weather",
+                    name: "Orbit Weather",
+                    platforms: ["web", "ios"],
+                    packageName: "dev.owner.orbitweather",
+                  },
+                },
+              ];
+            }
+            return {
+              app: { _id: "app_edge", slug: "orbit-weather", name: "Orbit Weather" },
+              previewUrls: {
+                appStore: "https://www.disposabl.dev/apps/app_edge/stores/app-store",
+                playStore: "https://www.disposabl.dev/apps/app_edge/stores/play-store",
+              },
+              accountReady: { apple: true, play: true },
+              appLinks: { apple: null, play: null },
+              stores: {
+                apple: { state: { kind: "unlinked", identifier: "com.custom.orbit" } },
+                play: null,
+              },
+              drafts: {
+                apple: {
+                  changes: [
+                    { field: "appInfoLocalization.name", locale: "en-US", after: "Orbit Pro" },
+                    { field: "appInfoLocalization.name", locale: "fr-FR", after: "Orbite Pro" },
+                  ],
+                },
+                play: null,
+              },
+            };
+          },
+          cwd: ogDir,
+          openUrl: () => true,
+          output: (v: unknown) => {
+            outCustom = v;
+          },
+        });
+        expect(outCustom.bundleId).toBe("com.custom.orbit");
+        expect(outCustom.fields.primaryLocale).toBe("en-US");
+        expect(outCustom.fields.appName).toBe("Orbit Pro");
+      } finally {
+        rmSync(ogDir, { recursive: true, force: true });
+      }
     } finally {
       rmSync(emptyDir, { recursive: true, force: true });
     }

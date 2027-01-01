@@ -96,7 +96,7 @@ function readSetupManifest(manifestPath, app, appLinks, cwd) {
         .map((s) => s.toLowerCase())
         .filter(Boolean)
     : [];
-  const locale = str(raw.seo?.locale) || "en-US";
+  const locale = (str(raw.seo?.locale) || "en-US").replaceAll("_", "-");
   if (!explicit && app) {
     const slug = app.slug?.toLowerCase();
     const candidates = [
@@ -124,12 +124,15 @@ function readSetupManifest(manifestPath, app, appLinks, cwd) {
 
 function extractStagedField(draft, fields, locale = "en-US") {
   const changes = Array.isArray(draft?.changes) ? draft.changes : [];
-  const targetLocale = locale.trim().toLowerCase();
+  const targetLocale = locale.trim().replaceAll("_", "-").toLowerCase();
   const deletedFields = new Set();
   for (let i = changes.length - 1; i >= 0; i--) {
     const item = changes[i];
     if (!item || !fields.includes(item.field)) continue;
-    const itemLocale = typeof item.locale === "string" ? item.locale.trim().toLowerCase() : "";
+    const itemLocale =
+      typeof item.locale === "string"
+        ? item.locale.trim().replaceAll("_", "-").toLowerCase()
+        : "";
     if (itemLocale && itemLocale !== targetLocale) continue;
     const key = `${item.field}::${itemLocale}`;
     if (item.op === "delete") {
@@ -354,8 +357,8 @@ export async function runPublishCommand({
         (isApple ? data?.appLinks?.apple?.bundleId : data?.appLinks?.play?.packageName) ||
         connectedId ||
         (isApple ? manifest?.bundleId : manifest?.packageName) ||
-        (isDottedStoreId(app?.packageName) ? app.packageName.trim() : "") ||
         unlinkedDottedId ||
+        (isDottedStoreId(app?.packageName) ? app.packageName.trim() : "") ||
         "";
       stores[store] = buildStoreSetupGuide({
         store,
