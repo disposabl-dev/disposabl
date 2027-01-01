@@ -193,9 +193,11 @@ function ConnectionStep({
       </div>
       {pendingUrl && (
         <span className="text-[12.5px] leading-[1.4] text-ds-ink-muted" role="status">
-          {reconnect
+          {reconnect && onConfirmReconnected
             ? `Finish authorizing ${name}, then tap Continue building.`
-            : `Waiting for ${name} authorization — updates automatically once finished.`}
+            : reconnect
+              ? `Finish authorizing ${name}, then send a message to continue.`
+              : `Waiting for ${name} authorization — updates automatically once finished.`}
         </span>
       )}
     </div>
