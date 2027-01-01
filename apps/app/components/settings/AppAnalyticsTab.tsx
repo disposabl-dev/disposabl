@@ -78,13 +78,15 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
       }
     }
     // Clear stale local actionError/oauth whenever backend status.error transitions to a different
-    // error (e.g. posthog_auth_revoked -> posthog_project_limit after reconnect) or clears to null.
-    if (
-      prevStatusErrorKeyRef.current !== null &&
-      statusErrorKey !== prevStatusErrorKeyRef.current
-    ) {
-      setActionError(null)
-      setOauth(null)
+    // error (e.g. posthog_auth_revoked -> posthog_project_limit after reconnect) or clears to null,
+    // and clear ephemeral app_not_ready as soon as provisioning finishes and records a real error.
+    if (statusErrorKey !== prevStatusErrorKeyRef.current) {
+      if (prevStatusErrorKeyRef.current !== null) {
+        setActionError(null)
+        setOauth(null)
+      } else if (statusErrorKey !== null) {
+        setActionError((prev) => (prev?.code === 'app_not_ready' ? null : prev))
+      }
     }
     if (prevEnabledRef.current === false && enabled && !status.error) {
       setActionError(null)
