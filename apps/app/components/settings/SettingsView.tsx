@@ -1,8 +1,9 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { useEffect, useState } from 'react'
-import { Badge } from '@disposabl/kit/client/ui'
+import { Badge, Switch } from '@disposabl/kit/client/ui'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { plans } from '../../../../payments'
+import { useAnalyticsOptOut } from '../../lib/analytics'
 import { hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
 import { maskClientId } from '../../lib/settingsData'
 import { useAppScheme } from '../../lib/useScheme'
@@ -37,6 +38,7 @@ type EdKey = 'apple' | 'google' | 'apns'
 function SettingsContent(p: LiveProps) {
   const ws = useWorkspace()
   const { value: scheme, set: setScheme, canToggle } = useAppScheme()
+  const analyticsPrivacy = useAnalyticsOptOut()
   const { isBusy, errs, setErr, run } = useBusyTask<'apple' | 'google'>()
   const [openEd, setOpenEd] = useState<EdKey | null>(
     p.initialSection === 'apple' || p.initialSection === 'google' || p.initialSection === 'apns'
@@ -523,6 +525,23 @@ function SettingsContent(p: LiveProps) {
                 >
                   {scheme === 'dark' ? 'Light' : 'Dark'}
                 </ActionBtn>
+              }
+            />
+          ) : null}
+          {analyticsPrivacy.enabled ? (
+            <SettingRow
+              icon={<Glyph name="shield" size={18} color="var(--muted-foreground)" />}
+              title="Usage analytics & crash reports"
+              subtitle="Help improve Disposabl by sharing anonymous usage and crash diagnostics"
+              trailing={
+                <Switch
+                  aria-label="Usage analytics & crash reports"
+                  checked={!analyticsPrivacy.optedOut}
+                  onCheckedChange={(enabled) => {
+                    hapticSelection()
+                    analyticsPrivacy.setOptedOut(!enabled)
+                  }}
+                />
               }
             />
           ) : null}

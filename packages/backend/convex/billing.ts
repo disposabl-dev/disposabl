@@ -4,6 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, query, type ActionCtx } from "./_generated/server";
+import { analytics } from "./analytics/runtime";
 import { extractUsageEventMetadata, recordUsageEvent } from "./usage";
 
 export const CREDIT = 10_000_000,
@@ -96,12 +97,40 @@ export const settle = internalMutation({
     if (req.status !== "pending" && !req.reservationExpired) return { costNanos: 0, jobId: null };
     const { costNanos } = await budget.settle(ctx, args),
       credits = toCredits(costNanos);
+    const meta = extractUsageEventMetadata(req);
+    if (meta.kind === "ai" && analytics.enabled) {
+      await analytics
+        .captureAiGeneration(ctx, {
+          distinctId: String(userId),
+          traceId: meta.threadId ?? args.requestId,
+          spanId: args.requestId,
+          ...(meta.purpose ? { spanName: meta.purpose } : {}),
+          model: meta.model,
+          ...(args.promptTokens !== undefined ? { inputTokens: args.promptTokens } : {}),
+          ...(args.completionTokens !== undefined ? { outputTokens: args.completionTokens } : {}),
+          ...(args.cachedTokens !== undefined ? { cachedInputTokens: args.cachedTokens } : {}),
+          ...(args.cachedWriteTokens !== undefined
+            ? { cacheCreationInputTokens: args.cachedWriteTokens }
+            : {}),
+          latencySeconds: Math.max(0, args.latencyMs) / 1000,
+          totalCostUsd: costNanos / 1e9,
+          isError: Boolean(args.error),
+          ...(args.error ? { error: args.error } : {}),
+          properties: {
+            kind: "ai",
+            credits,
+            ...(meta.appId ? { app_id: meta.appId } : {}),
+            ...(meta.actionName ? { action_name: meta.actionName } : {}),
+          },
+        })
+        .catch(() => {});
+    }
     if (!credits) return { costNanos, jobId: null };
     const tokens = (args.promptTokens ?? 0) + (args.completionTokens ?? 0);
     await recordUsageEvent(ctx, {
       userId,
       requestId: args.requestId,
-      ...extractUsageEventMetadata(req),
+      ...meta,
       costNanos,
       ...(tokens > 0 ? { tokens } : {}),
       finishedAt: Date.now(),

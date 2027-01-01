@@ -2,6 +2,15 @@
 
 ## 2027-01-02
 
+### Full-featured PostHog analytics, telemetry, and AI usage tracking
+Platforms: Web, Mac, iOS, Android, CLI, API, MCP
+
+Disposabl now captures product analytics, privacy-safe session replay, error diagnostics, feature flags, and AI usage metrics across web, native apps, the CLI, and backend services, with built-in privacy opt-out controls everywhere.
+
+- Added PostHog analytics, crash diagnostics, feature flags, and opt-out controls across the Disposabl web app, Mac app, mobile apps, and command-line tool.
+- Added privacy masking to chat messages and uploaded attachments so private conversations stay hidden from session replay.
+- Added automatic AI generation usage reporting so model latency, token counts, and costs appear in PostHog LLM Analytics.
+
 ### PostHog analytics connections, app controls, and CLI commands
 Platforms: Web, Mac, iOS, Android, CLI
 

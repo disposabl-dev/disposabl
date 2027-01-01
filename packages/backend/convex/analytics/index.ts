@@ -9,6 +9,17 @@ import {
   type AnalyticsStatusView,
   type PostHogProjectsListView,
 } from "./internal";
+import {
+  analyticsPublicConfigValidator,
+  resolveAnalyticsPublicConfig,
+  type AnalyticsPublicConfig,
+} from "./runtime";
+
+export const config = query({
+  args: {},
+  returns: analyticsPublicConfigValidator,
+  handler: async (): Promise<AnalyticsPublicConfig> => resolveAnalyticsPublicConfig(),
+});
 
 export const status = query({
   args: { appId: v.id("apps") },

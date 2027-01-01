@@ -236,6 +236,8 @@ jobs:
           CONVEX_DEPLOY_KEY_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.CONVEX_DEPLOY_KEY_PREVIEW || '' }}
           CONVEX_DEPLOY_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || '' }}
           APPLE_APP_ID: ${{ secrets.APPLE_APP_ID }}
+          ONE_PUBLIC_POSTHOG_KEY: ${{ secrets.ONE_PUBLIC_POSTHOG_KEY }}
+          ONE_PUBLIC_POSTHOG_HOST: ${{ secrets.ONE_PUBLIC_POSTHOG_HOST }}
         run: |
           set -euo pipefail
           deploy_log=""
@@ -487,6 +489,8 @@ jobs:
           RUNTIME: ${{ needs.plan.outputs.runtime }}
           VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url || needs.plan.outputs.convex_url }}
           CONVEX_SITE_URL: ${{ needs.web.outputs.site_url || needs.plan.outputs.site_url }}
+          ONE_PUBLIC_POSTHOG_KEY: ${{ secrets.ONE_PUBLIC_POSTHOG_KEY }}
+          ONE_PUBLIC_POSTHOG_HOST: ${{ secrets.ONE_PUBLIC_POSTHOG_HOST }}
           ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
           ANDROID_DEPS_HASH: ${{ needs.plan.outputs.android_native_deps_hash }}
@@ -701,6 +705,8 @@ jobs:
           OTA_SIGNING_KEY_PEM: ${{ matrix.platform == 'macos' && needs.plan.outputs.site_url != '' && secrets.OTA_SIGNING_KEY_PEM || '' }}
           VITE_CONVEX_URL: ${{ needs.plan.outputs.convex_url }}
           CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
+          ONE_PUBLIC_POSTHOG_KEY: ${{ secrets.ONE_PUBLIC_POSTHOG_KEY }}
+          ONE_PUBLIC_POSTHOG_HOST: ${{ secrets.ONE_PUBLIC_POSTHOG_HOST }}
           ONE_UPDATES_PUBLIC_KEY: ${{ contains(needs.plan.outputs.mobile, matrix.platform) && needs.plan.outputs.public_key || '' }}
           ANDROID_KEYSTORE_BASE64: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}

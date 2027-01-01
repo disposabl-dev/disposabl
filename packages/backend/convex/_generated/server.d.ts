@@ -74,8 +74,13 @@ type Env = {
   readonly GOOGLE_CLOUD_OAUTH_CLIENT_ID: string | undefined;
   readonly GOOGLE_CLOUD_OAUTH_CLIENT_SECRET: string | undefined;
   readonly POSTHOG_CIMD_VERIFICATION_TOKEN: string | undefined;
+  readonly POSTHOG_DISABLE_LOCAL_EVALUATION: string | undefined;
+  readonly POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS: string | undefined;
+  readonly POSTHOG_HOST: string | undefined;
   readonly POSTHOG_OAUTH_CLIENT_ID: string | undefined;
   readonly POSTHOG_OAUTH_CLIENT_SECRET: string | undefined;
+  readonly POSTHOG_PERSONAL_API_KEY: string | undefined;
+  readonly POSTHOG_PROJECT_TOKEN: string | undefined;
   readonly GOOGLE_PLAY_SERVICE_ACCOUNT: string | undefined;
   readonly OPENROUTER_API_KEY: string;
   readonly PARALLEL_API_KEY: string | undefined;
