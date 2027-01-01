@@ -362,6 +362,73 @@ describe("Convex Deployment API PostHog integrations automation", () => {
       logsIntegrationId: "timed_out_logs_99",
       errorsIntegrationId: "ok_err_100",
     });
+
+    // Manual stream with same serviceName+host but DIFFERENT apiKey is NEVER overwritten!
+    const differentKeyCalls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      differentKeyCalls.push(`${method} ${url}`);
+      if (method === "GET" && url.endsWith("/api/v1/integrations")) {
+        return Response.json({
+          integrations: [
+            {
+              id: "manual_other_key",
+              logStreamType: "postHogLogs",
+              host: "https://us.i.posthog.com",
+              serviceName: "focus-tasks",
+              apiKey: "phc_someone_elses_project",
+            },
+          ],
+        });
+      }
+      if (method === "POST" && url.endsWith("/api/v1/integrations")) {
+        return Response.json({ id: "err_fresh_1", logStreamType: "postHogErrorTracking" });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    const differentKeySync = await syncConvexPostHogIntegrations("team:slug|tok", "happy-otter-123", {
+      projectToken: "phc_live_123",
+      host: "https://us.i.posthog.com",
+      serviceName: "focus-tasks",
+    });
+    expect(differentKeySync.logsIntegrationId).toBeUndefined();
+    expect(differentKeyCalls.some((c) => c.startsWith("PATCH "))).toBe(false);
+
+    // Full outage (both POST and immediate re-list fail) flags uncertainLogsCreate; next retry with
+    // adoptUncertainLogs=true recovers ownership of the created stream!
+    let outageStep = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url.endsWith("/api/v1/integrations")) {
+        outageStep += 1;
+        if (outageStep === 1) return Response.json({ integrations: [] });
+        if (outageStep === 2) return new Response("Unavailable", { status: 503 });
+        return Response.json({
+          integrations: [{ id: "outage_created_logs", logStreamType: "postHogLogs" }],
+        });
+      }
+      if (method === "POST") return new Response("Gateway Timeout", { status: 504 });
+      if (method === "PATCH" && url.endsWith("/outage_created_logs")) {
+        return Response.json({ id: "outage_created_logs", logStreamType: "postHogLogs" });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    const duringOutage = await syncConvexPostHogIntegrations("team:slug|tok", "happy-otter-123", {
+      projectToken: "phc_live_123",
+      host: "https://us.i.posthog.com",
+      serviceName: "focus-tasks",
+    });
+    expect(duringOutage.status).toBe("failed");
+    expect(duringOutage.uncertainLogsCreate).toBe(true);
+    const afterOutageRetry = await syncConvexPostHogIntegrations("team:slug|tok", "happy-otter-123", {
+      projectToken: "phc_live_123",
+      host: "https://us.i.posthog.com",
+      serviceName: "focus-tasks",
+      adoptUncertainLogs: true,
+    });
+    expect(afterOutageRetry.logsIntegrationId).toBe("outage_created_logs");
   });
 
   test("org-scoped project lookup validates IDs and never sends partial app_urls when read fails", async () => {
@@ -1499,6 +1566,76 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       );
       expect(afterSwitchCp?.posthog?.projectId).toBe(777);
       expect(afterSwitchCp?.posthog?.organizationId).toBe("org-r4-new");
+
+      // 7. Stale org-old checkpoint NEVER overwrites a newer committed active project in org-r4-new!
+      await t.run(async (ctx) => {
+        const row = await ctx.db
+          .query("appConnections")
+          .withIndex("by_appId", (q) => q.eq("appId", appId))
+          .unique();
+        await ctx.db.patch("appConnections", row!._id, {
+          posthog: {
+            active: true,
+            projectId: 777,
+            projectName: "Committed New Org",
+            organizationId: "org-r4-new",
+            region: "us",
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            projectToken: switchedTok,
+            provisionedAt: Date.now(),
+          },
+        });
+      });
+      const staleOrgACp = await t.mutation(internal.analytics.internal.checkpointPostHogProject, {
+        userId,
+        appId,
+        expectedConfigSeq: 68,
+        createdNewProject: true,
+        projectId: 111,
+        projectName: "Stale Org A Project",
+        organizationId: "org-r4-old",
+        region: "us",
+        apiHost: "https://us.posthog.com",
+        ingestHost: "https://us.i.posthog.com",
+        projectToken: sealed55Tok,
+        provisionedAt: Date.now(),
+      });
+      expect(staleOrgACp.stillCurrent).toBe(false);
+      const afterStaleOrgA = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+      );
+      expect(afterStaleOrgA?.posthog?.active).toBe(true);
+      expect(afterStaleOrgA?.posthog?.projectId).toBe(777);
+      expect(afterStaleOrgA?.posthog?.organizationId).toBe("org-r4-new");
+
+      // 8. dirty_retry persists newly created stream IDs before returning so later disable never orphans them!
+      const dirtyCommit = await t.mutation(internal.analytics.internal.commitPostHogProvision, {
+        userId,
+        appId,
+        expectedConfigSeq: 70,
+        expectedDirtyCount: 0,
+        posthog: {
+          active: true,
+          projectId: 777,
+          projectName: "Committed New Org",
+          organizationId: "org-r4-new",
+          region: "us",
+          apiHost: "https://us.posthog.com",
+          ingestHost: "https://us.i.posthog.com",
+          projectToken: switchedTok,
+          convexLogsIntegrationId: "fresh_dirty_logs",
+          convexErrorsIntegrationId: "fresh_dirty_errs",
+          convexIntegrationsStatus: "active",
+          provisionedAt: Date.now(),
+        },
+      });
+      expect(dirtyCommit).toBe("dirty_retry");
+      const afterDirty = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+      );
+      expect(afterDirty?.posthog?.convexLogsIntegrationId).toBe("fresh_dirty_logs");
+      expect(afterDirty?.posthog?.convexErrorsIntegrationId).toBe("fresh_dirty_errs");
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;

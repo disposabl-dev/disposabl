@@ -232,6 +232,12 @@ export default defineSchema({
     posthogCreatingLease: v.optional(posthogCreatingLease),
     posthogProvisioning: v.optional(posthogProvisioningMarker),
     posthogRemoteDirtyCount: v.optional(v.number()),
+    posthogUncertainStreams: v.optional(
+      v.object({
+        logs: v.optional(v.boolean()),
+        errors: v.optional(v.boolean()),
+      }),
+    ),
     notificationPlatforms: v.optional(v.array(platform)),
   })
     .index("by_appId", ["appId"])

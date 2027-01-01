@@ -668,6 +668,8 @@ export type ConvexPostHogSyncResult = {
   status: "active" | "pro_plan_required" | "failed" | "skipped";
   logsIntegrationId?: string;
   errorsIntegrationId?: string;
+  uncertainLogsCreate?: boolean;
+  uncertainErrorsCreate?: boolean;
   authRevoked?: boolean;
   note?: string;
 };
@@ -864,6 +866,8 @@ export async function syncConvexPostHogIntegrations(
     serviceName: string;
     existingLogsId?: string;
     existingErrorsId?: string;
+    adoptUncertainLogs?: boolean;
+    adoptUncertainErrors?: boolean;
   },
 ): Promise<ConvexPostHogSyncResult> {
   const existing = await listConvexIntegrations(token, deploymentName);
@@ -889,23 +893,39 @@ export async function syncConvexPostHogIntegrations(
 
   const matchesOwnLogs = (i: ConvexIntegrationSummary) =>
     i.logStreamType === "postHogLogs" &&
-    ((Boolean(i.apiKey) && i.apiKey === opts.projectToken) ||
-      (Boolean(i.serviceName) &&
+    (i.apiKey
+      ? i.apiKey === opts.projectToken
+      : Boolean(i.serviceName) &&
         i.serviceName === opts.serviceName &&
-        normalizeHostUrl(i.host) === expectedHost));
+        normalizeHostUrl(i.host) === expectedHost);
   const matchesOwnErrors = (i: ConvexIntegrationSummary) =>
     i.logStreamType === "postHogErrorTracking" &&
     Boolean(i.apiKey) &&
     i.apiKey === opts.projectToken;
 
-  const managedLogs = opts.existingLogsId
-    ? existing.data.find((i) => i.id === opts.existingLogsId && i.logStreamType === "postHogLogs")
-    : existing.data.find(matchesOwnLogs);
-  const managedErrors = opts.existingErrorsId
-    ? existing.data.find(
-        (i) => i.id === opts.existingErrorsId && i.logStreamType === "postHogErrorTracking",
-      )
-    : existing.data.find(matchesOwnErrors);
+  const managedLogs =
+    (opts.existingLogsId
+      ? existing.data.find((i) => i.id === opts.existingLogsId && i.logStreamType === "postHogLogs")
+      : existing.data.find(matchesOwnLogs)) ??
+    (opts.adoptUncertainLogs
+      ? existing.data.find(
+          (i) =>
+            i.logStreamType === "postHogLogs" && (!i.apiKey || i.apiKey === opts.projectToken),
+        )
+      : undefined);
+  const managedErrors =
+    (opts.existingErrorsId
+      ? existing.data.find(
+          (i) => i.id === opts.existingErrorsId && i.logStreamType === "postHogErrorTracking",
+        )
+      : existing.data.find(matchesOwnErrors)) ??
+    (opts.adoptUncertainErrors
+      ? existing.data.find(
+          (i) =>
+            i.logStreamType === "postHogErrorTracking" &&
+            (!i.apiKey || i.apiKey === opts.projectToken),
+        )
+      : undefined);
   const unmanagedLogs = !managedLogs
     ? existing.data.find((i) => i.logStreamType === "postHogLogs")
     : undefined;
@@ -955,6 +975,8 @@ export async function syncConvexPostHogIntegrations(
       !errorsRes.proPlanRequired &&
       !errorsRes.authRevoked,
   );
+  let uncertainLogsCreate = false;
+  let uncertainErrorsCreate = false;
   if (maybeAmbiguousLogsCreate || maybeAmbiguousErrorsCreate) {
     const after = await listConvexIntegrations(token, deploymentName);
     if (after.ok) {
@@ -970,6 +992,11 @@ export async function syncConvexPostHogIntegrations(
         );
         if (created) errorsRes = { ok: true, data: created };
       }
+    } else {
+      // Re-list also failed during an outage — flag uncertain create(s) so the next retry adopts
+      // any stream created by this POST instead of leaving it untracked as a manual stream.
+      uncertainLogsCreate = maybeAmbiguousLogsCreate;
+      uncertainErrorsCreate = maybeAmbiguousErrorsCreate;
     }
   }
 
@@ -1031,6 +1058,8 @@ export async function syncConvexPostHogIntegrations(
       Boolean(errorsRes && !errorsRes.ok && errorsRes.authRevoked),
     ...(logsId ? { logsIntegrationId: logsId } : {}),
     ...(errorsId ? { errorsIntegrationId: errorsId } : {}),
+    ...(uncertainLogsCreate ? { uncertainLogsCreate: true } : {}),
+    ...(uncertainErrorsCreate ? { uncertainErrorsCreate: true } : {}),
     note: reasons.join(" "),
   };
 }
