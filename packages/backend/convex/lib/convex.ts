@@ -662,7 +662,7 @@ export type ConvexIntegrationSummary = {
 };
 
 export type ConvexPostHogSyncResult = {
-  status: "active" | "pro_plan_required" | "failed";
+  status: "active" | "pro_plan_required" | "failed" | "skipped";
   logsIntegrationId?: string;
   errorsIntegrationId?: string;
   authRevoked?: boolean;
@@ -845,8 +845,20 @@ export async function syncConvexPostHogIntegrations(
     };
   }
 
-  const existingLogs = existing.data.find((i) => i.logStreamType === "postHogLogs");
-  const existingErrors = existing.data.find((i) => i.logStreamType === "postHogErrorTracking");
+  const managedLogs = opts.existingLogsId
+    ? existing.data.find((i) => i.id === opts.existingLogsId && i.logStreamType === "postHogLogs")
+    : undefined;
+  const managedErrors = opts.existingErrorsId
+    ? existing.data.find(
+        (i) => i.id === opts.existingErrorsId && i.logStreamType === "postHogErrorTracking",
+      )
+    : undefined;
+  const unmanagedLogs = !managedLogs
+    ? existing.data.find((i) => i.logStreamType === "postHogLogs")
+    : undefined;
+  const unmanagedErrors = !managedErrors
+    ? existing.data.find((i) => i.logStreamType === "postHogErrorTracking")
+    : undefined;
 
   const logsPayload: ConvexPostHogIntegrationPayload = {
     logStreamType: "postHogLogs",
@@ -860,28 +872,58 @@ export async function syncConvexPostHogIntegrations(
     host: opts.host,
   };
 
+  // Never overwrite or take ownership of pre-existing manual Convex PostHog integrations whose IDs
+  // were not provisioned by Disposabl (so disabling Disposabl analytics never deletes user streams).
   const [logsRes, errorsRes] = await Promise.all([
-    existingLogs?.id
-      ? updateConvexIntegration(token, deploymentName, existingLogs.id, logsPayload)
-      : createConvexIntegration(token, deploymentName, logsPayload),
-    existingErrors?.id
-      ? updateConvexIntegration(token, deploymentName, existingErrors.id, errorsPayload)
-      : createConvexIntegration(token, deploymentName, errorsPayload),
+    unmanagedLogs
+      ? Promise.resolve(null)
+      : managedLogs?.id
+        ? updateConvexIntegration(token, deploymentName, managedLogs.id, logsPayload)
+        : createConvexIntegration(token, deploymentName, logsPayload),
+    unmanagedErrors
+      ? Promise.resolve(null)
+      : managedErrors?.id
+        ? updateConvexIntegration(token, deploymentName, managedErrors.id, errorsPayload)
+        : createConvexIntegration(token, deploymentName, errorsPayload),
   ]);
 
-  const logsId = logsRes.ok ? logsRes.data.id || existingLogs?.id : existingLogs?.id;
-  const errorsId = errorsRes.ok ? errorsRes.data.id || existingErrors?.id : existingErrors?.id;
+  const logsId = logsRes
+    ? logsRes.ok
+      ? logsRes.data.id || managedLogs?.id
+      : managedLogs?.id
+    : undefined;
+  const errorsId = errorsRes
+    ? errorsRes.ok
+      ? errorsRes.data.id || managedErrors?.id
+      : managedErrors?.id
+    : undefined;
 
-  if (logsRes.ok && errorsRes.ok) {
+  const preservedNote =
+    unmanagedLogs || unmanagedErrors
+      ? "Existing manually configured Convex PostHog integration(s) were left untouched so Disposabl won't overwrite or delete them."
+      : undefined;
+
+  if (!logsRes && !errorsRes) {
+    return {
+      status: "skipped",
+      note: preservedNote,
+    };
+  }
+
+  const logsOk = !logsRes || logsRes.ok;
+  const errorsOk = !errorsRes || errorsRes.ok;
+
+  if (logsOk && errorsOk) {
     return {
       status: "active",
       ...(logsId ? { logsIntegrationId: logsId } : {}),
       ...(errorsId ? { errorsIntegrationId: errorsId } : {}),
+      ...(preservedNote ? { note: preservedNote } : {}),
     };
   }
   if (
-    (!logsRes.ok && logsRes.proPlanRequired) ||
-    (!errorsRes.ok && errorsRes.proPlanRequired)
+    (logsRes && !logsRes.ok && logsRes.proPlanRequired) ||
+    (errorsRes && !errorsRes.ok && errorsRes.proPlanRequired)
   ) {
     return {
       status: "pro_plan_required",
@@ -892,12 +934,15 @@ export async function syncConvexPostHogIntegrations(
   }
 
   const reasons = [
-    ...(!logsRes.ok ? [`Logs: ${logsRes.reason}`] : []),
-    ...(!errorsRes.ok ? [`Error Tracking: ${errorsRes.reason}`] : []),
+    ...(logsRes && !logsRes.ok ? [`Logs: ${logsRes.reason}`] : []),
+    ...(errorsRes && !errorsRes.ok ? [`Error Tracking: ${errorsRes.reason}`] : []),
+    ...(preservedNote ? [preservedNote] : []),
   ];
   return {
     status: "failed",
-    authRevoked: (!logsRes.ok && logsRes.authRevoked) || (!errorsRes.ok && errorsRes.authRevoked),
+    authRevoked:
+      Boolean(logsRes && !logsRes.ok && logsRes.authRevoked) ||
+      Boolean(errorsRes && !errorsRes.ok && errorsRes.authRevoked),
     ...(logsId ? { logsIntegrationId: logsId } : {}),
     ...(errorsId ? { errorsIntegrationId: errorsId } : {}),
     note: reasons.join(" "),

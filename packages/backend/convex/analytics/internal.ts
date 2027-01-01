@@ -329,6 +329,16 @@ export const acquireProjectCreateLease = internalMutation({
       existing.posthogCreatingLease.expiresAt > now &&
       existing.posthogCreatingLease.configSeq !== expectedConfigSeq
     ) {
+      // Record this waiting configSeq so when the lease holder checkpoints or releases, it only
+      // wakes this exact pending worker (never a newer explicit enable that already committed).
+      if (existing.posthogCreatingLease.waitingConfigSeq !== expectedConfigSeq) {
+        await ctx.db.patch("appConnections", existing._id, {
+          posthogCreatingLease: {
+            ...existing.posthogCreatingLease,
+            waitingConfigSeq: expectedConfigSeq,
+          },
+        });
+      }
       return "busy";
     }
     await upsertAppConn(
@@ -352,17 +362,23 @@ export const releaseProjectCreateLease = internalMutation({
     const app = await getOwnedApp(ctx, userId, appId);
     const existing = await readAppConn(ctx, appId);
     if (existing?.posthogCreatingLease?.configSeq === expectedConfigSeq) {
+      const waitingSeq = existing.posthogCreatingLease.waitingConfigSeq;
       await ctx.db.patch("appConnections", existing._id, { posthogCreatingLease: undefined });
+      const currentSeq = app?.analyticsConfigSeq ?? 0;
+      const alreadyActiveClean = Boolean(existing.posthog?.active && !existing.posthogPending);
       if (
         app &&
         app.state.kind !== "deleting" &&
         app.features.includes("analytics") &&
-        (app.analyticsConfigSeq ?? 0) !== expectedConfigSeq
+        waitingSeq !== undefined &&
+        waitingSeq === currentSeq &&
+        waitingSeq !== expectedConfigSeq &&
+        !alreadyActiveClean
       ) {
         await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
           userId,
           appId,
-          configSeq: app.analyticsConfigSeq ?? 0,
+          configSeq: currentSeq,
         });
       }
     }
@@ -411,10 +427,18 @@ export const checkpointPostHogProject = internalMutation({
     const existing = await readAppConn(ctx, appId);
     const prevPh = existing?.posthog;
     const ownsLease = existing?.posthogCreatingLease?.configSeq === expectedConfigSeq;
+    const waitingSeq = ownsLease ? existing?.posthogCreatingLease?.waitingConfigSeq : undefined;
 
     // Persist the checkpoint when still current, OR immediately after creating a brand-new PostHog
-    // project when no project is saved yet so a retry never orphans the project or hits plan limits.
-    if (stillCurrent || (createdNewProject && !prevPh)) {
+    // project when no active project exists yet (including after switching PostHog org/region while
+    // inactive) so a waiting retry reuses the newly created project instead of creating a duplicate.
+    const canPersistNewProject =
+      createdNewProject &&
+      (!prevPh ||
+        (!prevPh.active &&
+          (prevPh.organizationId !== organizationId || prevPh.region !== region)));
+    let nextPh = prevPh;
+    if (stillCurrent || canPersistNewProject) {
       const sameProject =
         Boolean(prevPh) &&
         prevPh!.projectId === projectId &&
@@ -444,6 +468,7 @@ export const checkpointPostHogProject = internalMutation({
           : {}),
         provisionedAt,
       };
+      nextPh = checkpoint;
       if (existing) {
         await ctx.db.patch("appConnections", existing._id, {
           posthog: checkpoint,
@@ -456,13 +481,22 @@ export const checkpointPostHogProject = internalMutation({
       await ctx.db.patch("appConnections", existing._id, { posthogCreatingLease: undefined });
     }
 
-    // If a newer enabled configSeq backed off while we held the project-create lease, wake it now
-    // so it finishes provisioning using the newly checkpointed project without duplicating it.
-    if (!stillCurrent && ownsLease && app.features.includes("analytics")) {
+    // Wake a newer configSeq ONLY if it actually backed off waiting on our lease and the app is not
+    // already cleanly active under a winning explicit enable.
+    const currentSeq = app.analyticsConfigSeq ?? 0;
+    const alreadyActiveClean = Boolean(nextPh?.active && !existing?.posthogPending);
+    if (
+      !stillCurrent &&
+      ownsLease &&
+      app.features.includes("analytics") &&
+      waitingSeq !== undefined &&
+      waitingSeq === currentSeq &&
+      !alreadyActiveClean
+    ) {
       await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
         userId,
         appId,
-        configSeq: app.analyticsConfigSeq ?? 0,
+        configSeq: currentSeq,
       });
     }
 
@@ -476,16 +510,69 @@ export const recordAnalyticsError = internalMutation({
     appId: v.id("apps"),
     expectedConfigSeq: v.number(),
     requireEnabled: v.boolean(),
+    skipIfActive: v.optional(v.boolean()),
     error: analyticsErrorView,
   },
   returns: v.boolean(),
-  handler: async (ctx, { userId, appId, expectedConfigSeq, requireEnabled, error }) => {
+  handler: async (
+    ctx,
+    { userId, appId, expectedConfigSeq, requireEnabled, skipIfActive, error },
+  ) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app || app.state.kind === "deleting") return false;
     if ((app.analyticsConfigSeq ?? 0) !== expectedConfigSeq) return false;
     const isEnabled = app.features.includes("analytics");
     if (requireEnabled !== isEnabled) return false;
+    if (skipIfActive) {
+      const existing = await readAppConn(ctx, appId);
+      if (existing?.posthog?.active && !existing.posthogPending) return false;
+    }
     await upsertAppConn(ctx, appId, { posthogError: stripEphemeralErrorFields(error) });
+    return true;
+  },
+});
+
+export const recordReconciledStreams = internalMutation({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    expectedConfigSeq: v.number(),
+    status: posthogIntegrationsStatus,
+    logsIntegrationId: v.optional(v.string()),
+    errorsIntegrationId: v.optional(v.string()),
+    note: v.optional(v.string()),
+    error: v.optional(analyticsErrorView),
+  },
+  returns: v.boolean(),
+  handler: async (
+    ctx,
+    { userId, appId, expectedConfigSeq, status, logsIntegrationId, errorsIntegrationId, note, error },
+  ) => {
+    const app = await getOwnedApp(ctx, userId, appId);
+    if (
+      !app ||
+      app.state.kind === "deleting" ||
+      !app.features.includes("analytics") ||
+      (app.analyticsConfigSeq ?? 0) !== expectedConfigSeq
+    ) {
+      return false;
+    }
+    const existing = await readAppConn(ctx, appId);
+    const ph = existing?.posthog;
+    if (!existing || !ph) return false;
+    const nextLogsId = logsIntegrationId ?? ph.convexLogsIntegrationId;
+    const nextErrorsId = errorsIntegrationId ?? ph.convexErrorsIntegrationId;
+    await ctx.db.patch("appConnections", existing._id, {
+      posthog: {
+        ...ph,
+        ...(nextLogsId ? { convexLogsIntegrationId: nextLogsId } : {}),
+        ...(nextErrorsId ? { convexErrorsIntegrationId: nextErrorsId } : {}),
+        convexIntegrationsStatus: status,
+        ...(note !== undefined ? { convexIntegrationsNote: note } : {}),
+      },
+      posthogReconciledSeq: expectedConfigSeq,
+      ...(error ? { posthogError: stripEphemeralErrorFields(error) } : {}),
+    });
     return true;
   },
 });
@@ -509,12 +596,32 @@ export const commitPostHogProvision = internalMutation({
       return false;
     }
     const existing = await readAppConn(ctx, appId);
-    const nextPostHog = { ...posthog, active: true };
+    const reconciledSameSeq = existing?.posthogReconciledSeq === expectedConfigSeq;
+    const prevPh = existing?.posthog;
+    const nextPostHog: NonNullable<Doc<"appConnections">["posthog"]> =
+      reconciledSameSeq && prevPh
+        ? {
+            ...posthog,
+            active: true,
+            ...(prevPh.convexLogsIntegrationId
+              ? { convexLogsIntegrationId: prevPh.convexLogsIntegrationId }
+              : {}),
+            ...(prevPh.convexErrorsIntegrationId
+              ? { convexErrorsIntegrationId: prevPh.convexErrorsIntegrationId }
+              : {}),
+            ...(prevPh.convexIntegrationsStatus
+              ? { convexIntegrationsStatus: prevPh.convexIntegrationsStatus }
+              : {}),
+            ...(prevPh.convexIntegrationsNote !== undefined
+              ? { convexIntegrationsNote: prevPh.convexIntegrationsNote }
+              : {}),
+          }
+        : { ...posthog, active: true };
     if (existing) {
       await ctx.db.patch("appConnections", existing._id, {
         posthog: nextPostHog,
         posthogPending: undefined,
-        posthogError: undefined,
+        ...(reconciledSameSeq && existing.posthogError ? {} : { posthogError: undefined }),
       });
     } else {
       await upsertAppConn(ctx, appId, { posthog: nextPostHog }, existing);
@@ -770,8 +877,12 @@ async function runWithConvexDeploymentAuth<T extends { authRevoked?: boolean }>(
 
   let oauthToken: string | null = null;
   if (bundle.account?.convex && bundle.account.convex.teamId === cx.teamId) {
-    const verified = await verifyConvexToken(userId, bundle.account.convex);
-    if (verified.ok) oauthToken = verified.data;
+    try {
+      const verified = await verifyConvexToken(userId, bundle.account.convex);
+      if (verified.ok) oauthToken = verified.data;
+    } catch {
+      // Transient /v1/token_details error (e.g. 503): fall back to deployment deploy key.
+    }
   }
 
   let oauthResult: T | null = null;
@@ -851,12 +962,17 @@ async function reconcileRemoteAfterStaleWrite(
     appId: Id<"apps">;
     pushedRemoteSecrets: boolean;
     pushedProjectId?: number;
+    wroteClear?: boolean;
     touchedStreams?: { logsIntegrationId?: string; errorsIntegrationId?: string };
   },
 ): Promise<AnalyticsBundle | null> {
   const { userId, appId, pushedRemoteSecrets, pushedProjectId } = opts;
+  let wroteClear = Boolean(opts.wroteClear);
   let extraLogsId = opts.touchedStreams?.logsIntegrationId;
   let extraErrorsId = opts.touchedStreams?.errorsIntegrationId;
+  // Never clear touchedAnyStream once a stream mutation/deletion ran in this reconciliation, so if
+  // re-enable wins during an in-flight rollback DELETE, the next pass always re-syncs Pro streams.
+  let touchedAnyStream = Boolean(extraLogsId || extraErrorsId);
 
   // Bounded convergence loop so if desired state flips again while reconciling (e.g. enable ->
   // disable -> re-enable), we converge cleanly without infinite loops.
@@ -879,6 +995,7 @@ async function reconcileRemoteAfterStaleWrite(
 
       const problems: string[] = [];
       if (pushedRemoteSecrets && (await stillDisabled())) {
+        wroteClear = true;
         try {
           await pushPostHogSecretsToApp(ctx, userId, fresh, {
             projectToken: null,
@@ -900,6 +1017,8 @@ async function reconcileRemoteAfterStaleWrite(
       let failedErrorsId: string | undefined;
 
       if ((targetLogsId || targetErrorsId) && (await stillDisabled())) {
+        wroteClear = true;
+        touchedAnyStream = true;
         const cleaned = await runWithConvexDeploymentAuth(
           userId,
           fresh,
@@ -965,14 +1084,19 @@ async function reconcileRemoteAfterStaleWrite(
       return ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
     }
 
-    // Analytics is enabled on a newer seq — if the winning project committed active: true OR
-    // already checkpointed a different projectId (e.g. while finishing Pro stream sync), re-push
-    // the winning project's credentials so our late write cannot leave stale credentials live.
+    // Analytics is enabled on a newer seq — if the winning project committed active: true, already
+    // checkpointed a different projectId, or has pending choices (e.g. a new personalApiKey while
+    // finishing Pro stream sync), re-push the winning project's credentials & streams.
     const winPh = fresh.appConn?.posthog;
+    const pendingPersonal = fresh.appConn?.posthogPending?.personalApiKey;
+    const hasPendingDiff = Boolean(fresh.appConn?.posthogPending);
     if (
       !pushedRemoteSecrets ||
       !winPh ||
-      (!winPh.active && (pushedProjectId === undefined || winPh.projectId === pushedProjectId))
+      (!wroteClear &&
+        !winPh.active &&
+        !hasPendingDiff &&
+        (pushedProjectId === undefined || winPh.projectId === pushedProjectId))
     ) {
       return fresh;
     }
@@ -988,10 +1112,22 @@ async function reconcileRemoteAfterStaleWrite(
 
     const winToken = await unsealSecret(userId, SCOPES.appPostHogToken(appId), winPh.projectToken);
     if (!winToken) return fresh;
-    const winPersonal = winPh.personalApiKey
-      ? ((await unsealSecret(userId, SCOPES.appPostHogPersonalKey(appId), winPh.personalApiKey)) ??
-        undefined)
-      : null;
+    // Prefer pending personalApiKey (not yet committed to winPh while winning enable is mid-stream-sync)
+    // so stale reconciliation never wipes an in-flight personalApiKey with null.
+    let winPersonal: string | null | undefined;
+    if (pendingPersonal !== undefined) {
+      winPersonal =
+        pendingPersonal === null
+          ? null
+          : ((await unsealSecret(userId, SCOPES.appPostHogPersonalKey(appId), pendingPersonal)) ??
+            undefined);
+    } else if (winPh.personalApiKey) {
+      winPersonal =
+        (await unsealSecret(userId, SCOPES.appPostHogPersonalKey(appId), winPh.personalApiKey)) ??
+        undefined;
+    } else {
+      winPersonal = winPh.active ? null : undefined;
+    }
 
     if (!(await stillWinning())) continue;
     try {
@@ -1000,8 +1136,8 @@ async function reconcileRemoteAfterStaleWrite(
         ingestHost: winPh.ingestHost,
         personalApiKey: winPersonal,
       });
-      if ((extraLogsId || extraErrorsId) && (await stillWinning())) {
-        await runWithConvexDeploymentAuth(
+      if (touchedAnyStream && (await stillWinning())) {
+        const streamRes = await runWithConvexDeploymentAuth(
           userId,
           fresh,
           (tok, depName) =>
@@ -1009,11 +1145,57 @@ async function reconcileRemoteAfterStaleWrite(
               projectToken: winToken,
               host: winPh.ingestHost,
               serviceName: fresh.app.state.slug,
-              existingLogsId: winPh.convexLogsIntegrationId,
-              existingErrorsId: winPh.convexErrorsIntegrationId,
+              existingLogsId: winPh.convexLogsIntegrationId ?? extraLogsId,
+              existingErrorsId: winPh.convexErrorsIntegrationId ?? extraErrorsId,
             }),
           stillWinning,
         );
+        if (streamRes.skipped && streamRes.aborted) {
+          continue;
+        }
+        if (streamRes.skipped || streamRes.result.status === "failed") {
+          const reason = streamRes.skipped
+            ? "No valid Convex token or deploy key was available to reconcile Pro streams."
+            : (streamRes.result.note ?? "Convex Pro stream reconciliation failed.");
+          const recorded = await ctx.runMutation(
+            internal.analytics.internal.recordReconciledStreams,
+            {
+              userId,
+              appId,
+              expectedConfigSeq: winningSeq,
+              status: "failed",
+              ...(!streamRes.skipped && streamRes.result.logsIntegrationId
+                ? { logsIntegrationId: streamRes.result.logsIntegrationId }
+                : {}),
+              ...(!streamRes.skipped && streamRes.result.errorsIntegrationId
+                ? { errorsIntegrationId: streamRes.result.errorsIntegrationId }
+                : {}),
+              note: reason,
+              error: {
+                code: "posthog_error",
+                title: "Analytics streams need resync",
+                message: `Could not reconcile Convex Pro PostHog streams after a concurrent update (${reason}). Run Sync to ensure streams point to the active project.`,
+                action: "retry",
+              },
+            },
+          );
+          if (!recorded) continue;
+          return ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
+        }
+        const saved = await ctx.runMutation(internal.analytics.internal.recordReconciledStreams, {
+          userId,
+          appId,
+          expectedConfigSeq: winningSeq,
+          status: streamRes.result.status,
+          ...(streamRes.result.logsIntegrationId
+            ? { logsIntegrationId: streamRes.result.logsIntegrationId }
+            : {}),
+          ...(streamRes.result.errorsIntegrationId
+            ? { errorsIntegrationId: streamRes.result.errorsIntegrationId }
+            : {}),
+          ...(streamRes.result.note !== undefined ? { note: streamRes.result.note } : {}),
+        });
+        if (!saved) continue;
       }
     } catch (err) {
       await ctx.runMutation(internal.analytics.internal.recordAnalyticsError, {
@@ -1152,6 +1334,7 @@ async function provisionAnalyticsForApp(
       appId,
       expectedConfigSeq: configSeq,
       requireEnabled: true,
+      ...(automatic ? { skipIfActive: true } : {}),
       error: err,
     });
     const fresh: AnalyticsBundle | null = await ctx.runQuery(
@@ -1287,7 +1470,7 @@ async function provisionAnalyticsForApp(
         expectedConfigSeq: configSeq,
         organizationId: phConnRef.current.organizationId,
         region: phConnRef.current.region,
-        ttlMs: 30_000,
+        ttlMs: 90_000,
       });
       if (lease === "stale" || lease === "busy") {
         const fresh = await ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
@@ -1625,9 +1808,12 @@ async function disableAnalyticsForApp(
   let deletedErrorsId: string | undefined;
   let failedLogsId: string | undefined;
   let failedErrorsId: string | undefined;
+  let touchedRemoteSecrets = false;
+  let touchedRemoteStreams: { logsIntegrationId?: string; errorsIntegrationId?: string } = {};
   const cleanupProblems: string[] = [];
 
   if (bundle.app.state.kind === "ready" && (await isStillCurrent())) {
+    touchedRemoteSecrets = true;
     try {
       await pushPostHogSecretsToApp(ctx, userId, bundle, {
         projectToken: null,
@@ -1651,34 +1837,46 @@ async function disableAnalyticsForApp(
     const targetErrorsId = latestPh?.convexErrorsIntegrationId;
 
     if ((targetLogsId || targetErrorsId) && (await isStillCurrent())) {
-      const removed = await runWithConvexDeploymentAuth(
-        userId,
-        latestBundle ?? bundle,
-        (tok, depName) =>
-          removeConvexPostHogIntegrations(tok, depName, {
-            logsIntegrationId: targetLogsId,
-            errorsIntegrationId: targetErrorsId,
-          }),
-        isStillCurrent,
-      );
-      if (removed.skipped) {
-        if (!removed.aborted) {
-          failedLogsId = targetLogsId;
-          failedErrorsId = targetErrorsId;
+      touchedRemoteStreams = {
+        ...(targetLogsId ? { logsIntegrationId: targetLogsId } : {}),
+        ...(targetErrorsId ? { errorsIntegrationId: targetErrorsId } : {}),
+      };
+      try {
+        const removed = await runWithConvexDeploymentAuth(
+          userId,
+          latestBundle ?? bundle,
+          (tok, depName) =>
+            removeConvexPostHogIntegrations(tok, depName, {
+              logsIntegrationId: targetLogsId,
+              errorsIntegrationId: targetErrorsId,
+            }),
+          isStillCurrent,
+        );
+        if (removed.skipped) {
+          if (!removed.aborted) {
+            failedLogsId = targetLogsId;
+            failedErrorsId = targetErrorsId;
+            cleanupProblems.push(
+              "Convex Pro stream cleanup skipped because no valid Convex token or deploy key was available.",
+            );
+          }
+        } else if (removed.result.ok) {
+          deletedLogsId = targetLogsId;
+          deletedErrorsId = targetErrorsId;
+        } else {
+          if (targetLogsId && !removed.result.remainingLogsId) deletedLogsId = targetLogsId;
+          if (targetErrorsId && !removed.result.remainingErrorsId) deletedErrorsId = targetErrorsId;
+          failedLogsId = removed.result.remainingLogsId;
+          failedErrorsId = removed.result.remainingErrorsId;
           cleanupProblems.push(
-            "Convex Pro stream cleanup skipped because no valid Convex token or deploy key was available.",
+            `Convex Pro stream removal failed: ${removed.result.error ?? "unknown error"}`,
           );
         }
-      } else if (removed.result.ok) {
-        deletedLogsId = targetLogsId;
-        deletedErrorsId = targetErrorsId;
-      } else {
-        if (targetLogsId && !removed.result.remainingLogsId) deletedLogsId = targetLogsId;
-        if (targetErrorsId && !removed.result.remainingErrorsId) deletedErrorsId = targetErrorsId;
-        failedLogsId = removed.result.remainingLogsId;
-        failedErrorsId = removed.result.remainingErrorsId;
+      } catch (err) {
+        failedLogsId = targetLogsId;
+        failedErrorsId = targetErrorsId;
         cleanupProblems.push(
-          `Convex Pro stream removal failed: ${removed.result.error ?? "unknown error"}`,
+          `Convex Pro stream removal failed: ${errorMessage(err, "unexpected Convex deployment error")}`,
         );
       }
     }
@@ -1695,7 +1893,7 @@ async function disableAnalyticsForApp(
       }
     : undefined;
 
-  await ctx.runMutation(internal.analytics.internal.mergeDisableCleanup, {
+  const merged = await ctx.runMutation(internal.analytics.internal.mergeDisableCleanup, {
     userId,
     appId,
     expectedConfigSeq: configSeq,
@@ -1706,6 +1904,19 @@ async function disableAnalyticsForApp(
     ...(cleanupNote ? { cleanupNote } : {}),
     ...(cleanupError ? { cleanupError } : {}),
   });
+
+  // If a newer enable won while this disable was clearing remote secrets or deleting streams,
+  // immediately reconcile the winning active project's credentials & Pro streams back onto Convex/GitHub.
+  if (!merged && (touchedRemoteSecrets || touchedRemoteStreams.logsIntegrationId || touchedRemoteStreams.errorsIntegrationId)) {
+    const reconciled = await reconcileRemoteAfterStaleWrite(ctx, {
+      userId,
+      appId,
+      pushedRemoteSecrets: touchedRemoteSecrets,
+      wroteClear: true,
+      touchedStreams: touchedRemoteStreams,
+    });
+    return buildAnalyticsStatus(reconciled ?? bundle);
+  }
 
   const refreshed: AnalyticsBundle | null = await ctx.runQuery(
     internal.analytics.internal.getBundle,
@@ -1719,9 +1930,10 @@ export const reconcileAfterAppSync = internalAction({
     userId: v.id("users"),
     appId: v.id("apps"),
     expectedConfigSeq: v.number(),
+    pushedProjectId: v.optional(v.number()),
   },
   returns: v.null(),
-  handler: async (ctx, { userId, appId, expectedConfigSeq }) => {
+  handler: async (ctx, { userId, appId, expectedConfigSeq, pushedProjectId }) => {
     const fresh: AnalyticsBundle | null = await ctx.runQuery(
       internal.analytics.internal.getBundle,
       { userId, appId },
@@ -1736,6 +1948,7 @@ export const reconcileAfterAppSync = internalAction({
       userId,
       appId,
       pushedRemoteSecrets: true,
+      ...(pushedProjectId !== undefined ? { pushedProjectId } : {}),
     });
     return null;
   },
