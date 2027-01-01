@@ -44,6 +44,7 @@ export const providers = {
   convex: "Convex",
   cloudflare: "Cloudflare",
   googleCloud: "Google Cloud",
+  posthog: "PostHog",
 } as const;
 export type Provider = keyof typeof providers;
 export const positiveId = z
@@ -58,7 +59,7 @@ const CRED_KEYS = {
   googleCloud: ["GOOGLE_CLOUD_OAUTH_CLIENT_ID", "GOOGLE_CLOUD_OAUTH_CLIENT_SECRET"],
 } as const;
 
-export function credentials(provider: Provider) {
+export function credentials(provider: keyof typeof CRED_KEYS) {
   const [idKey, secretKey] = CRED_KEYS[provider],
     [id, secret] = [env[idKey], env[secretKey]];
   ensure(id && secret, `${providers[provider]} connection is not configured.`, 503);

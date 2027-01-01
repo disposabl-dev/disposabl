@@ -6,6 +6,7 @@ import schema, {
   convexConnection,
   githubConnection,
   googleCloudConnection,
+  posthogConnection,
 } from "../schema";
 
 export const CONNECTION_FLOW_TTL_MS = 10 * 60_000;
@@ -16,10 +17,10 @@ export const connectionFlowMachine = defineMachine(
     name: "connectionFlow",
     table: "connectionFlows",
     description:
-      "Short-lived GitHub, Convex, Cloudflare, or Google Cloud OAuth handshake from link generation through one-time claim and persistence.",
+      "Short-lived GitHub, Convex, Cloudflare, Google Cloud, or PostHog OAuth handshake from link generation through one-time claim and persistence.",
     events: {
       server: {
-        START: { stateHash: v.string() },
+        START: { stateHash: v.string(), codeVerifier: v.optional(v.string()) },
         CLAIM: {},
         COMPLETE: {
           connection: v.union(
@@ -27,6 +28,7 @@ export const connectionFlowMachine = defineMachine(
             v.object({ convex: convexConnection }),
             v.object({ cloudflare: cloudflareConnection }),
             v.object({ googleCloud: googleCloudConnection }),
+            v.object({ posthog: posthogConnection }),
           ),
         },
         SUPERSEDE: {},
@@ -115,12 +117,19 @@ export const connectionFlowMachine = defineMachine(
             ? "convex"
             : "cloudflare" in event.connection
               ? "cloudflare"
-              : "googleCloud"),
+              : "googleCloud" in event.connection
+                ? "googleCloud"
+                : "posthog"),
     },
     effects: {
-      start: async (_ctx, { event }) => ({ kind: "pending", stateHash: event.stateHash }),
+      start: async (_ctx, { event }) => ({
+        kind: "pending",
+        stateHash: event.stateHash,
+        ...(event.codeVerifier ? { codeVerifier: event.codeVerifier } : {}),
+      }),
       claim: async (_ctx, { state }) => ({
         kind: "claimed",
+        ...(state.codeVerifier ? { codeVerifier: state.codeVerifier } : {}),
         claimedAt: Date.now(),
         expiresAt: state.expiresAt,
       }),
@@ -140,6 +149,12 @@ export const connectionFlowMachine = defineMachine(
           await ctx.runMutation(internal.notifications.internal.resumeAwaiting, {
             userId: row.userId,
             provider: "androidPush",
+          });
+          return;
+        }
+        if (row.provider === "posthog") {
+          await ctx.scheduler.runAfter(0, internal.analytics.internal.resumePendingApps, {
+            userId: row.userId,
           });
           return;
         }

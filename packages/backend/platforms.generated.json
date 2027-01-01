@@ -557,6 +557,1106 @@
       }
     },
     {
+      "path": "analytics/disable",
+      "name": "analytics_disable",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Disable PostHog analytics on an app: clears Convex/GitHub PostHog variables and removes managed Convex Pro PostHog integrations while keeping historical data intact in PostHog.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "status": {
+            "enum": [
+              "enabled",
+              "pending_connection",
+              "needs_attention",
+              "disabled"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "featureEnabled": {
+            "type": "boolean"
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "posthogConnected": {
+                "type": "boolean"
+              },
+              "organizationId": {
+                "type": "string"
+              },
+              "organizationName": {
+                "type": "string"
+              },
+              "region": {
+                "enum": [
+                  "us",
+                  "eu"
+                ]
+              },
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "posthogConnected"
+            ],
+            "additionalProperties": false
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "number"
+                  },
+                  "projectName": {
+                    "type": "string"
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "enum": [
+                      "us",
+                      "eu"
+                    ]
+                  },
+                  "apiHost": {
+                    "type": "string"
+                  },
+                  "ingestHost": {
+                    "type": "string"
+                  },
+                  "dashboardUrl": {
+                    "type": "string"
+                  },
+                  "hasPersonalApiKey": {
+                    "type": "boolean"
+                  },
+                  "convexIntegrationsStatus": {
+                    "enum": [
+                      "active",
+                      "pro_plan_required",
+                      "skipped",
+                      "failed"
+                    ]
+                  },
+                  "convexIntegrationsNote": {
+                    "type": "string"
+                  },
+                  "provisionedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "projectName",
+                  "organizationId",
+                  "region",
+                  "apiHost",
+                  "ingestHost",
+                  "dashboardUrl",
+                  "hasPersonalApiKey",
+                  "provisionedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "convexIntegrations": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "active",
+                  "pro_plan_required",
+                  "skipped",
+                  "failed"
+                ]
+              },
+              "logsActive": {
+                "type": "boolean"
+              },
+              "errorTrackingActive": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "logsActive",
+              "errorTrackingActive"
+            ],
+            "additionalProperties": false
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "enum": [
+                  "posthog_not_connected",
+                  "posthog_project_limit",
+                  "posthog_auth_revoked",
+                  "posthog_permission_denied",
+                  "posthog_error",
+                  "app_not_ready"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "enum": [
+                  "connect_posthog",
+                  "upgrade_or_link_project",
+                  "retry"
+                ]
+              },
+              "connectUrl": {
+                "type": "string"
+              },
+              "connectUrlError": {
+                "type": "string"
+              },
+              "billingUrl": {
+                "type": "string"
+              },
+              "limitTier": {
+                "enum": [
+                  "free",
+                  "pay_as_you_go",
+                  "other"
+                ]
+              },
+              "projectLimit": {
+                "type": "number"
+              },
+              "existingProjects": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "cliCommand": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "title",
+              "message",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "appId",
+          "status",
+          "enabled",
+          "featureEnabled",
+          "account",
+          "project",
+          "convexIntegrations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "analytics/enable",
+      "name": "analytics_enable",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Enable PostHog analytics on a new or live app: provisions or links a PostHog project, syncs Convex/GitHub env vars, and automatically configures Convex Pro PostHog log & error streams.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "projectId": {
+            "type": "number"
+          },
+          "personalApiKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "status": {
+            "enum": [
+              "enabled",
+              "pending_connection",
+              "needs_attention",
+              "disabled"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "featureEnabled": {
+            "type": "boolean"
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "posthogConnected": {
+                "type": "boolean"
+              },
+              "organizationId": {
+                "type": "string"
+              },
+              "organizationName": {
+                "type": "string"
+              },
+              "region": {
+                "enum": [
+                  "us",
+                  "eu"
+                ]
+              },
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "posthogConnected"
+            ],
+            "additionalProperties": false
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "number"
+                  },
+                  "projectName": {
+                    "type": "string"
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "enum": [
+                      "us",
+                      "eu"
+                    ]
+                  },
+                  "apiHost": {
+                    "type": "string"
+                  },
+                  "ingestHost": {
+                    "type": "string"
+                  },
+                  "dashboardUrl": {
+                    "type": "string"
+                  },
+                  "hasPersonalApiKey": {
+                    "type": "boolean"
+                  },
+                  "convexIntegrationsStatus": {
+                    "enum": [
+                      "active",
+                      "pro_plan_required",
+                      "skipped",
+                      "failed"
+                    ]
+                  },
+                  "convexIntegrationsNote": {
+                    "type": "string"
+                  },
+                  "provisionedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "projectName",
+                  "organizationId",
+                  "region",
+                  "apiHost",
+                  "ingestHost",
+                  "dashboardUrl",
+                  "hasPersonalApiKey",
+                  "provisionedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "convexIntegrations": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "active",
+                  "pro_plan_required",
+                  "skipped",
+                  "failed"
+                ]
+              },
+              "logsActive": {
+                "type": "boolean"
+              },
+              "errorTrackingActive": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "logsActive",
+              "errorTrackingActive"
+            ],
+            "additionalProperties": false
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "enum": [
+                  "posthog_not_connected",
+                  "posthog_project_limit",
+                  "posthog_auth_revoked",
+                  "posthog_permission_denied",
+                  "posthog_error",
+                  "app_not_ready"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "enum": [
+                  "connect_posthog",
+                  "upgrade_or_link_project",
+                  "retry"
+                ]
+              },
+              "connectUrl": {
+                "type": "string"
+              },
+              "connectUrlError": {
+                "type": "string"
+              },
+              "billingUrl": {
+                "type": "string"
+              },
+              "limitTier": {
+                "enum": [
+                  "free",
+                  "pay_as_you_go",
+                  "other"
+                ]
+              },
+              "projectLimit": {
+                "type": "number"
+              },
+              "existingProjects": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "cliCommand": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "title",
+              "message",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "appId",
+          "status",
+          "enabled",
+          "featureEnabled",
+          "account",
+          "project",
+          "convexIntegrations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "analytics/listProjects",
+      "name": "analytics_listProjects",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "List existing PostHog projects in your connected PostHog organization so you can link an existing project to an app.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "organizationName": {
+            "type": "string"
+          },
+          "region": {
+            "enum": [
+              "us",
+              "eu"
+            ]
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "number"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "organizationName",
+          "region",
+          "projects"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "analytics/status",
+      "name": "analytics_status",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "View an app's PostHog analytics status, linked PostHog project, and Convex Pro log/error stream integration status.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "appId": {
+                "type": "string",
+                "description": "ID of a document in \"apps\""
+              },
+              "status": {
+                "enum": [
+                  "enabled",
+                  "pending_connection",
+                  "needs_attention",
+                  "disabled"
+                ]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "featureEnabled": {
+                "type": "boolean"
+              },
+              "account": {
+                "type": "object",
+                "properties": {
+                  "posthogConnected": {
+                    "type": "boolean"
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  },
+                  "organizationName": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "enum": [
+                      "us",
+                      "eu"
+                    ]
+                  },
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "posthogConnected"
+                ],
+                "additionalProperties": false
+              },
+              "project": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "projectId": {
+                        "type": "number"
+                      },
+                      "projectName": {
+                        "type": "string"
+                      },
+                      "organizationId": {
+                        "type": "string"
+                      },
+                      "region": {
+                        "enum": [
+                          "us",
+                          "eu"
+                        ]
+                      },
+                      "apiHost": {
+                        "type": "string"
+                      },
+                      "ingestHost": {
+                        "type": "string"
+                      },
+                      "dashboardUrl": {
+                        "type": "string"
+                      },
+                      "hasPersonalApiKey": {
+                        "type": "boolean"
+                      },
+                      "convexIntegrationsStatus": {
+                        "enum": [
+                          "active",
+                          "pro_plan_required",
+                          "skipped",
+                          "failed"
+                        ]
+                      },
+                      "convexIntegrationsNote": {
+                        "type": "string"
+                      },
+                      "provisionedAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "projectId",
+                      "projectName",
+                      "organizationId",
+                      "region",
+                      "apiHost",
+                      "ingestHost",
+                      "dashboardUrl",
+                      "hasPersonalApiKey",
+                      "provisionedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "convexIntegrations": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "active",
+                      "pro_plan_required",
+                      "skipped",
+                      "failed"
+                    ]
+                  },
+                  "logsActive": {
+                    "type": "boolean"
+                  },
+                  "errorTrackingActive": {
+                    "type": "boolean"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "logsActive",
+                  "errorTrackingActive"
+                ],
+                "additionalProperties": false
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "posthog_not_connected",
+                      "posthog_project_limit",
+                      "posthog_auth_revoked",
+                      "posthog_permission_denied",
+                      "posthog_error",
+                      "app_not_ready"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "enum": [
+                      "connect_posthog",
+                      "upgrade_or_link_project",
+                      "retry"
+                    ]
+                  },
+                  "connectUrl": {
+                    "type": "string"
+                  },
+                  "connectUrlError": {
+                    "type": "string"
+                  },
+                  "billingUrl": {
+                    "type": "string"
+                  },
+                  "limitTier": {
+                    "enum": [
+                      "free",
+                      "pay_as_you_go",
+                      "other"
+                    ]
+                  },
+                  "projectLimit": {
+                    "type": "number"
+                  },
+                  "existingProjects": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "number"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "cliCommand": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "title",
+                  "message",
+                  "action"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "appId",
+              "status",
+              "enabled",
+              "featureEnabled",
+              "account",
+              "project",
+              "convexIntegrations"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "path": "analytics/syncIntegrations",
+      "name": "analytics_syncIntegrations",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Re-sync PostHog secrets and Convex Pro PostHog Logs & Error Tracking integrations for an app.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "status": {
+            "enum": [
+              "enabled",
+              "pending_connection",
+              "needs_attention",
+              "disabled"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "featureEnabled": {
+            "type": "boolean"
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "posthogConnected": {
+                "type": "boolean"
+              },
+              "organizationId": {
+                "type": "string"
+              },
+              "organizationName": {
+                "type": "string"
+              },
+              "region": {
+                "enum": [
+                  "us",
+                  "eu"
+                ]
+              },
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "posthogConnected"
+            ],
+            "additionalProperties": false
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "number"
+                  },
+                  "projectName": {
+                    "type": "string"
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "enum": [
+                      "us",
+                      "eu"
+                    ]
+                  },
+                  "apiHost": {
+                    "type": "string"
+                  },
+                  "ingestHost": {
+                    "type": "string"
+                  },
+                  "dashboardUrl": {
+                    "type": "string"
+                  },
+                  "hasPersonalApiKey": {
+                    "type": "boolean"
+                  },
+                  "convexIntegrationsStatus": {
+                    "enum": [
+                      "active",
+                      "pro_plan_required",
+                      "skipped",
+                      "failed"
+                    ]
+                  },
+                  "convexIntegrationsNote": {
+                    "type": "string"
+                  },
+                  "provisionedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "projectName",
+                  "organizationId",
+                  "region",
+                  "apiHost",
+                  "ingestHost",
+                  "dashboardUrl",
+                  "hasPersonalApiKey",
+                  "provisionedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "convexIntegrations": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "active",
+                  "pro_plan_required",
+                  "skipped",
+                  "failed"
+                ]
+              },
+              "logsActive": {
+                "type": "boolean"
+              },
+              "errorTrackingActive": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "logsActive",
+              "errorTrackingActive"
+            ],
+            "additionalProperties": false
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "enum": [
+                  "posthog_not_connected",
+                  "posthog_project_limit",
+                  "posthog_auth_revoked",
+                  "posthog_permission_denied",
+                  "posthog_error",
+                  "app_not_ready"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "enum": [
+                  "connect_posthog",
+                  "upgrade_or_link_project",
+                  "retry"
+                ]
+              },
+              "connectUrl": {
+                "type": "string"
+              },
+              "connectUrlError": {
+                "type": "string"
+              },
+              "billingUrl": {
+                "type": "string"
+              },
+              "limitTier": {
+                "enum": [
+                  "free",
+                  "pay_as_you_go",
+                  "other"
+                ]
+              },
+              "projectLimit": {
+                "type": "number"
+              },
+              "existingProjects": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "cliCommand": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "title",
+              "message",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "appId",
+          "status",
+          "enabled",
+          "featureEnabled",
+          "account",
+          "project",
+          "convexIntegrations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "apps/create",
       "name": "apps_create",
       "kind": "action",
@@ -596,7 +1696,8 @@
               "enum": [
                 "authentication",
                 "payments",
-                "notifications"
+                "notifications",
+                "analytics"
               ]
             }
           },
@@ -668,7 +1769,8 @@
               "enum": [
                 "authentication",
                 "payments",
-                "notifications"
+                "notifications",
+                "analytics"
               ]
             }
           },
@@ -971,7 +2073,8 @@
                   "enum": [
                     "authentication",
                     "payments",
-                    "notifications"
+                    "notifications",
+                    "analytics"
                   ]
                 }
               },
@@ -1190,7 +2293,8 @@
                       "enum": [
                         "authentication",
                         "payments",
-                        "notifications"
+                        "notifications",
+                        "analytics"
                       ]
                     }
                   },
@@ -1590,7 +2694,8 @@
                     "enum": [
                       "authentication",
                       "payments",
-                      "notifications"
+                      "notifications",
+                      "analytics"
                     ]
                   }
                 },
@@ -1952,7 +3057,8 @@
               "enum": [
                 "authentication",
                 "payments",
-                "notifications"
+                "notifications",
+                "analytics"
               ]
             }
           },
@@ -2016,7 +3122,8 @@
                   "enum": [
                     "authentication",
                     "payments",
-                    "notifications"
+                    "notifications",
+                    "analytics"
                   ]
                 }
               },
@@ -2235,7 +3342,8 @@
               "enum": [
                 "authentication",
                 "payments",
-                "notifications"
+                "notifications",
+                "analytics"
               ]
             }
           },
@@ -2418,7 +3526,8 @@
               "enum": [
                 "authentication",
                 "payments",
-                "notifications"
+                "notifications",
+                "analytics"
               ]
             }
           },
@@ -2477,7 +3586,8 @@
               "enum": [
                 "authentication",
                 "payments",
-                "notifications"
+                "notifications",
+                "analytics"
               ]
             }
           },
@@ -2664,7 +3774,8 @@
               "enum": [
                 "authentication",
                 "payments",
-                "notifications"
+                "notifications",
+                "analytics"
               ]
             }
           },
@@ -2733,7 +3844,8 @@
               "enum": [
                 "authentication",
                 "payments",
-                "notifications"
+                "notifications",
+                "analytics"
               ]
             }
           },
@@ -3173,6 +4285,7 @@
               "convex",
               "cloudflare",
               "googleCloud",
+              "posthog",
               "appleAuth",
               "googleAuth",
               "apple",
@@ -3303,6 +4416,51 @@
                 "required": [
                   "email",
                   "scopes",
+                  "connectedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "posthog": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "region": {
+                    "enum": [
+                      "us",
+                      "eu"
+                    ]
+                  },
+                  "apiHost": {
+                    "type": "string"
+                  },
+                  "ingestHost": {
+                    "type": "string"
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  },
+                  "organizationName": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "connectedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "region",
+                  "apiHost",
+                  "ingestHost",
+                  "organizationId",
+                  "organizationName",
                   "connectedAt"
                 ],
                 "additionalProperties": false
@@ -3477,6 +4635,7 @@
           "convex",
           "cloudflare",
           "googleCloud",
+          "posthog",
           "appleAuth",
           "googleAuth",
           "apple",
@@ -3743,6 +4902,71 @@
                     },
                     "required": [
                       "packageName"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "posthog": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "projectId": {
+                        "type": "number"
+                      },
+                      "projectName": {
+                        "type": "string"
+                      },
+                      "organizationId": {
+                        "type": "string"
+                      },
+                      "region": {
+                        "enum": [
+                          "us",
+                          "eu"
+                        ]
+                      },
+                      "apiHost": {
+                        "type": "string"
+                      },
+                      "ingestHost": {
+                        "type": "string"
+                      },
+                      "dashboardUrl": {
+                        "type": "string"
+                      },
+                      "hasPersonalApiKey": {
+                        "type": "boolean"
+                      },
+                      "convexIntegrationsStatus": {
+                        "enum": [
+                          "active",
+                          "pro_plan_required",
+                          "skipped",
+                          "failed"
+                        ]
+                      },
+                      "convexIntegrationsNote": {
+                        "type": "string"
+                      },
+                      "provisionedAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "projectId",
+                      "projectName",
+                      "organizationId",
+                      "region",
+                      "apiHost",
+                      "ingestHost",
+                      "dashboardUrl",
+                      "hasPersonalApiKey",
+                      "provisionedAt"
                     ],
                     "additionalProperties": false
                   },
@@ -4110,6 +5334,51 @@
               }
             ]
           },
+          "posthog": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "region": {
+                    "enum": [
+                      "us",
+                      "eu"
+                    ]
+                  },
+                  "apiHost": {
+                    "type": "string"
+                  },
+                  "ingestHost": {
+                    "type": "string"
+                  },
+                  "organizationId": {
+                    "type": "string"
+                  },
+                  "organizationName": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  },
+                  "connectedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "region",
+                  "apiHost",
+                  "ingestHost",
+                  "organizationId",
+                  "organizationName",
+                  "connectedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "appleAuth": {
             "anyOf": [
               {
@@ -4275,6 +5544,7 @@
           "convex",
           "cloudflare",
           "googleCloud",
+          "posthog",
           "appleAuth",
           "googleAuth",
           "apple",
@@ -4522,7 +5792,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Start a private GitHub, Convex, Cloudflare, or Google Cloud OAuth connection flow and return its authorization link.",
+      "description": "Start a private GitHub, Convex, Cloudflare, Google Cloud, or PostHog OAuth connection flow and return its authorization link.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4535,7 +5805,8 @@
               "github",
               "convex",
               "cloudflare",
-              "googleCloud"
+              "googleCloud",
+              "posthog"
             ]
           }
         },

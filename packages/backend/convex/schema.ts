@@ -15,6 +15,8 @@ import {
   notificationProviderState,
   oauthProvider,
   platform,
+  posthogIntegrationsStatus,
+  posthogRegion,
   previewState,
   publishChangeOp,
   publishDraftState,
@@ -82,6 +84,34 @@ export const googleCloudConnection = v.object({
   expiresAt: v.optional(v.number()),
   scopes: v.array(v.string()),
   connectedAt: v.number(),
+});
+export const posthogConnection = v.object({
+  region: posthogRegion,
+  apiHost: v.string(),
+  ingestHost: v.string(),
+  organizationId: v.string(),
+  organizationName: v.string(),
+  email: v.optional(v.string()),
+  accessToken: sealed,
+  refreshToken: v.optional(sealed),
+  expiresAt: v.optional(v.number()),
+  scopes: v.array(v.string()),
+  connectedAt: v.number(),
+});
+export const posthogAppConnection = v.object({
+  projectId: v.number(),
+  projectName: v.string(),
+  organizationId: v.string(),
+  region: posthogRegion,
+  apiHost: v.string(),
+  ingestHost: v.string(),
+  projectToken: sealed,
+  personalApiKey: v.optional(sealed),
+  convexLogsIntegrationId: v.optional(v.string()),
+  convexErrorsIntegrationId: v.optional(v.string()),
+  convexIntegrationsStatus: v.optional(posthogIntegrationsStatus),
+  convexIntegrationsNote: v.optional(v.string()),
+  provisionedAt: v.number(),
 });
 export const apnsKey = v.object({ keyId: v.string(), privateKey: sealed });
 export const apnsConnection = v.object({
@@ -163,6 +193,7 @@ export default defineSchema({
     apple: v.optional(appleConnection),
     play: v.optional(playConnection),
     googleCloud: v.optional(googleCloudConnection),
+    posthog: v.optional(posthogConnection),
     apns: v.optional(apnsConnection),
   }).index("by_userId", ["userId"]),
 
@@ -177,6 +208,7 @@ export default defineSchema({
     applePush: v.optional(applePushConnection),
     appleStore: v.optional(appleStoreAppConnection),
     playStore: v.optional(playStoreAppConnection),
+    posthog: v.optional(posthogAppConnection),
     notificationPlatforms: v.optional(v.array(platform)),
   })
     .index("by_appId", ["appId"])

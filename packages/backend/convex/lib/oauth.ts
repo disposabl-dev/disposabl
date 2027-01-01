@@ -1,12 +1,12 @@
 import type { Id } from "../_generated/dataModel";
-import { credentials, HttpError, keyBytes, sealSecret, unsealSecret, type Provider } from "./core";
+import { credentials, HttpError, keyBytes, sealSecret, unsealSecret } from "./core";
 
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 export type OAuthTokensUpdate = { accessToken: string; refreshToken?: string; expiresAt?: number };
 export type OAuthTokenResponse = OAuthTokensUpdate & { scopes: string[] };
 
 export function oauthFlowUrl(
-  provider: Provider,
+  provider: Parameters<typeof credentials>[0],
   authUrl: string,
   state: string,
   extra?: Record<string, string>,

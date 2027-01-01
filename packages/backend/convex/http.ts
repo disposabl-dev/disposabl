@@ -13,6 +13,7 @@ import { relay } from "./notifications/relay";
 import { appleWebhook, publishMailWebhook } from "./publish/webhooks";
 import { relayFeedback } from "./feedbackRelay";
 import { callbackPath } from "./lib/core";
+import { POSTHOG_CIMD_PATH, renderPostHogCimdDocument } from "./lib/posthog";
 import { resolveStartRouteTarget } from "./lib/startRoute";
 import { registerRoutes } from "./platformKeys";
 
@@ -25,7 +26,22 @@ const http = createHttpRouter(
     router.route({ path: "/webhooks/apple", method: "POST", handler: appleWebhook });
     router.route({ path: "/webhooks/publish-mail", method: "POST", handler: publishMailWebhook });
     router.route({ path: feedbackRelayPath, method: "POST", handler: relayFeedback });
-    for (const provider of ["github", "convex", "cloudflare", "googleCloud"] as const)
+    router.route({
+      path: POSTHOG_CIMD_PATH,
+      method: "GET",
+      handler: httpAction(
+        async () =>
+          new Response(JSON.stringify(renderPostHogCimdDocument(), null, 2), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "public, max-age=300",
+              "X-Content-Type-Options": "nosniff",
+            },
+          }),
+      ),
+    });
+    for (const provider of ["github", "convex", "cloudflare", "googleCloud", "posthog"] as const)
       router.route({ path: callbackPath(provider), method: "GET", handler: callback(provider) });
   },
   [

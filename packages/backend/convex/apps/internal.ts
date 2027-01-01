@@ -817,6 +817,21 @@ export const applyUpdate = internalMutation({
           configSeq: await bumpNotificationConfigSeq(ctx, appId),
         });
     }
+    if (patch.features) {
+      const analyticsOn = patch.features.includes("analytics");
+      const wasAnalyticsOn = app.features.includes("analytics");
+      if (analyticsOn && !wasAnalyticsOn && app.state.kind === "ready") {
+        await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
+          userId,
+          appId,
+        });
+      } else if (!analyticsOn && wasAnalyticsOn && app.state.kind === "ready") {
+        await ctx.scheduler.runAfter(0, internal.analytics.internal.disable, {
+          userId,
+          appId,
+        });
+      }
+    }
     if (
       prevIcon &&
       (clearIcon || (patch.iconStorageId !== undefined && patch.iconStorageId !== prevIcon)) &&

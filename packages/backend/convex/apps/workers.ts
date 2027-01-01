@@ -366,6 +366,11 @@ export const onStepComplete = internalMutation({
             appId,
             configSeq: await bumpNotificationConfigSeq(ctx, appId),
           });
+        if (ready?.features.includes("analytics"))
+          await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
+            userId: ready.userId,
+            appId,
+          });
         const [row, hasCustomGs] = await Promise.all([
           ctx.db
             .query("notificationProviders")

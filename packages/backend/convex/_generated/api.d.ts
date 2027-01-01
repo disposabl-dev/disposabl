@@ -64,6 +64,8 @@ import type * as lib_pushProvisioning from "../lib/pushProvisioning.js";
 import type * as lib_relay from "../lib/relay.js";
 import type * as lib_secretsNode from "../lib/secretsNode.js";
 import type * as machines from "../machines.js";
+import type * as analytics_index from "../analytics/index.js";
+import type * as analytics_internal from "../analytics/internal.js";
 import type * as notifications_index from "../notifications/index.js";
 import type * as notifications_internal from "../notifications/internal.js";
 import type * as notifications_machine from "../notifications/machine.js";
@@ -150,6 +152,8 @@ declare const fullApi: ApiFromModules<{
   "lib/relay": typeof lib_relay;
   "lib/secretsNode": typeof lib_secretsNode;
   machines: typeof machines;
+  "analytics/index": typeof analytics_index;
+  "analytics/internal": typeof analytics_internal;
   "notifications/index": typeof notifications_index;
   "notifications/internal": typeof notifications_internal;
   "notifications/machine": typeof notifications_machine;
