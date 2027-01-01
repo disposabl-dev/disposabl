@@ -20,7 +20,7 @@ export type DemoState = {
 }
 
 const INITIAL_SNOWGLOBE_ITEMS: readonly DemoChecklistItem[] = [
-  { id: 'sg1', title: 'Glass dome refraction', meta: 'WebGPU · Astra 6.3', done: false },
+  { id: 'sg1', title: 'Glass dome refraction', meta: 'WebGPU', done: false },
   { id: 'sg2', title: 'Warm cabin lighting', meta: 'HDR · 60 fps', done: false },
   { id: 'sg3', title: 'Swirling snow shaders', meta: 'Shake active', done: false },
   { id: 'sg4', title: 'Gift reveal card', meta: 'Ready', done: true },
@@ -79,7 +79,7 @@ const Frame = (p: {
       p.pad ?? (p.compact ? 'gap-3 p-4' : 'gap-3 p-5'),
     )}
   >
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
       <div className="flex items-baseline justify-between gap-2">
         <MetaStack
           title={p.title}
@@ -301,7 +301,7 @@ export function DemoAppCanvas({ app, compact = false, url, state, onStateChange 
                 }}
                 className={cn(
                   BTN,
-                  'min-h-7 rounded-md border-0 px-3 text-xs font-medium capitalize',
+                  'min-h-11 min-w-11 rounded-md border-0 px-3 text-xs font-medium capitalize sm:min-h-7 sm:min-w-0',
                   filter === tab
                     ? 'bg-ds-inverse text-ds-inverse-ink'
                     : 'bg-transparent text-ds-ink-secondary hover:text-ds-ink',

@@ -8,6 +8,13 @@ export async function openExternalUrl(url: string): Promise<void> {
   if (typeof window !== 'undefined') await One.Linking.open(url)
 }
 
+export async function navigateCheckoutUrl(url: string): Promise<void> {
+  if (typeof window === 'undefined') return
+  const parsed = new URL(url, window.location.origin)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
+  window.location.assign(parsed.toString())
+}
+
 export const copyText = (text: string): Promise<boolean> => One.Clipboard.setString(text)
 
 export function readStorage(key: string): string | null {

@@ -13,18 +13,18 @@ export const STARTER_IDEAS: readonly StarterIdea[] = [
   {
     id: 'snowglobe-3d',
     label: '3D Christmas snow globe',
-    summary: 'Glass refraction, falling snow & gift reveal cards (Astra 6.3)',
+    summary: 'Glass refraction, falling snow & gift reveal cards',
     icon: 'sparkle',
     prompt:
-      'Build SnowGlobe 3D using Astra 6.3: an interactive Christmas glass snow globe with WebGPU refraction, swirling snow physics, warm cabin lighting, and shareable gift reveal cards.',
+      'Build SnowGlobe 3D: an interactive Christmas glass snow globe with WebGPU refraction, swirling snow physics, warm cabin lighting, and shareable gift reveal cards.',
   },
   {
     id: 'neon-drift',
     label: '3D Tokyo drift racer',
-    summary: 'Night circuit physics, neon rain & ghost laps (Opus 5.6)',
+    summary: 'Night circuit physics, neon rain & ghost laps',
     icon: 'flame',
     prompt:
-      'Build Neon Drift using Opus 5.6: a 3D arcade drift racer on a rainy Tokyo night circuit with sculpted cars, drift physics, ghost laps, and haptic steering.',
+      'Build Neon Drift: a 3D arcade drift racer on a rainy Tokyo night circuit with sculpted cars, drift physics, ghost laps, and haptic steering.',
   },
   {
     id: 'secret-santa',

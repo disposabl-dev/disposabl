@@ -200,8 +200,8 @@ export async function prepareTurn(ctx: ActionCtx, userId: Id<"users">) {
       ...tokens,
     });
   }).catch(() => null);
-  // Keep reconnect errors plain text: ChatConnectionsCard checks Boolean(connections.github && connections.convex)
-  // and would render a green "connected" badge while hiding the reconnect prompt if the rows still exist.
+  // Omit [[disposabl:connections]] on reconnect errors: older clients check Boolean(connections.github && connections.convex)
+  // and would show a green "connected" badge while hiding the reconnect prompt, whereas current clients match "Reconnect ... to continue." directly.
   if (!gh) throw new ConvexError("Reconnect GitHub to continue.");
   if (!saved.convex)
     throw new ConvexError(`${CONNECTIONS_GATE_MARKER}\n\nConnect Convex to continue.`);

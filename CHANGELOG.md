@@ -11,6 +11,16 @@ Signing in now takes you straight into Studio, returning from checkout refreshes
 - Automatically refreshes your credit balance with short retries when returning from web checkout and cleans up the return parameter from the address bar.
 - Displays the interactive GitHub and Convex connection card directly in chat when either account is not connected yet.
 
+### Mobile web chat and responsive layout polish
+Platforms: Web
+
+Using Chat, Settings, and live previews on mobile browsers is now smooth and reliable from the first prompt through checkout and account setup.
+
+- Keeps the mobile chat header clean and legible without clipping actions, and adds one-tap access to Settings and Connections right from the top bar.
+- Tracks mobile browser soft keyboards cleanly, prevents unintended input zoom on phones, and keeps composer controls steady when tapping send or attachments.
+- Shows inline GitHub and Convex connection prompts directly in Chat, opens web checkout in the same tab so mobile browsers do not block it, and preserves your typed landing prompt through sign-in.
+- Fixes overlapping filter controls inside the mobile preview sheet, keeps demo sample apps intact when switching tabs, and simplifies landing copy.
+
 ### Free local development tier on pricing and billing screens
 Platforms: Web, Mac, iOS, Android
 

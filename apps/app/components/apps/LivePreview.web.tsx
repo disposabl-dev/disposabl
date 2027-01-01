@@ -30,7 +30,7 @@ const HINT_PILL =
 const DRAFT_POP =
   'absolute inset-x-2.5 bottom-2.5 z-[25] flex flex-col gap-2 rounded-xl border border-ds-border-strong bg-ds-surface p-2.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)]'
 const DRAFT_INP =
-  'h-8 min-w-0 flex-1 rounded-lg border border-ds-border-strong bg-ds-bg px-2.5 text-[12.5px] text-ds-ink caret-ds-ink focus:outline-none'
+  'h-9 sm:h-8 min-w-0 flex-1 rounded-lg border border-ds-border-strong bg-ds-bg px-2.5 text-base sm:text-[12.5px] text-ds-ink caret-ds-ink focus:outline-none'
 
 function inspectEl(
   doc: Document | null | undefined,
@@ -205,7 +205,7 @@ export function LivePreview(p: LivePreviewProps) {
     <div
       className={cn(
         CANVAS,
-        compact ? 'min-h-[320px]' : flush ? 'min-h-[520px]' : 'min-h-[340px]',
+        compact ? 'min-h-[360px]' : flush ? 'min-h-[520px]' : 'min-h-[360px]',
         flush ? 'border-b border-ds-border' : 'rounded-2xl border border-ds-border',
         edge ? 'p-0' : flush ? 'px-[18px] pt-3.5 pb-[18px]' : 'px-3.5 pt-3 pb-3.5',
       )}
@@ -213,7 +213,15 @@ export function LivePreview(p: LivePreviewProps) {
       <div
         className={cn(
           FRAME,
-          compact ? 'h-[300px]' : flush ? 'h-[520px]' : 'h-[320px]',
+          canIframe
+            ? compact
+              ? 'h-[360px]'
+              : flush
+                ? 'h-[520px]'
+                : 'h-[320px]'
+            : flush && !compact
+              ? 'min-h-[520px]'
+              : 'min-h-[360px]',
           edge ? 'gap-0' : 'gap-[7px]',
         )}
         style={{ width: previewFrameWidth(preset) }}

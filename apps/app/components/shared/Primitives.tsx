@@ -21,10 +21,10 @@ const BTN_SIZE = {
   icon: 'h-11 w-11 p-0 sm:h-8 sm:w-8',
 } as const
 const INPUT_BASE =
-  'flex min-h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50'
+  'flex min-h-11 sm:min-h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50'
 
 export const INPUT_CLS =
-  'min-h-10 w-full rounded-lg border border-input bg-card px-2.5 py-2 font-mono text-xs leading-snug text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none disabled:opacity-50'
+  'min-h-11 sm:min-h-10 w-full rounded-lg border border-input bg-card px-2.5 py-2 font-mono text-base sm:text-xs leading-snug text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none disabled:opacity-50'
 export const BRAND_BTN = 'border-transparent bg-brand text-brand-foreground hover:opacity-90'
 export const radioDotCls = (on: boolean) =>
   cn(
@@ -210,7 +210,7 @@ type SearchProps = {
   trailing?: ReactNode
 }
 const SEARCH_INP =
-  'min-h-9 w-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none'
+  'min-h-11 sm:min-h-9 w-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none'
 export const SearchBox = (p: SearchProps) => (
   <div
     className={cn(

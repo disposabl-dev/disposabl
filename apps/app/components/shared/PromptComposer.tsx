@@ -17,9 +17,9 @@ const DEF_PLATS: PlatformKey[] = ['web', 'ios', 'android']
 const BOX_L =
   'border-ds-border-strong px-4 pt-4 pb-3 shadow-ds-md transition-[border-color] duration-[140ms] ease-ds focus-within:border-[light-dark(rgba(16,26,50,0.28),rgba(248,245,239,0.28))] motion-reduce:transition-none'
 const CHIP_L =
-  'inline-flex min-h-9 cursor-pointer items-center rounded-lg border-0 bg-transparent px-3 font-sans text-[13px] font-normal text-ds-ink-secondary transition-[background-color,color] duration-[140ms] ease-ds hover:bg-ds-hover hover:text-ds-ink motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+  'inline-flex min-h-11 sm:min-h-9 cursor-pointer items-center rounded-lg border-0 bg-transparent px-3 font-sans text-[13px] font-normal text-ds-ink-secondary transition-[background-color,color] duration-[140ms] ease-ds hover:bg-ds-hover hover:text-ds-ink motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 const CHIP_S =
-  'inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-transparent bg-secondary px-3 text-xs font-medium text-secondary-foreground hover:bg-accent sm:min-h-8'
+  'inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-transparent bg-secondary px-3 text-xs font-medium text-secondary-foreground hover:bg-accent sm:min-h-8'
 const RM =
   'inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-black/72 p-0 text-white active:opacity-80'
 const SEND =
@@ -171,7 +171,7 @@ export function PromptComposer(p: Props) {
             INPUT,
             landing
               ? 'max-h-[180px] min-h-16 text-base'
-              : 'max-h-[220px] min-h-[120px] text-[15px]',
+              : 'max-h-[220px] min-h-[120px] text-base sm:text-[15px]',
           )}
         />
 

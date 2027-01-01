@@ -456,7 +456,7 @@ describe("Stripe checkout return (?billing=success) sync", () => {
 });
 
 describe("Chat connections gate parsing alignment", () => {
-  test("parses missing-connection marker into interactive connections gate while keeping reconnect errors plain", () => {
+  test("parses missing-connection markers and reconnect prompts into the connections gate", () => {
     expect(
       parseChatGate("[[disposabl:connections]]\n\nConnect GitHub to continue."),
     ).toEqual({
@@ -470,12 +470,14 @@ describe("Chat connections gate parsing alignment", () => {
       checkoutUrls: {},
     });
     expect(parseChatGate("Reconnect GitHub to continue.")).toEqual({
-      kind: null,
+      kind: "connections",
       checkoutUrls: {},
+      reconnectProvider: "github",
     });
     expect(parseChatGate("Reconnect Convex to continue.")).toEqual({
-      kind: null,
+      kind: "connections",
       checkoutUrls: {},
+      reconnectProvider: "convex",
     });
   });
 });

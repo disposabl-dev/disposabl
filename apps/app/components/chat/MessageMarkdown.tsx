@@ -9,7 +9,7 @@ export function MessageMarkdown({ text, streaming }: { text: string; streaming?:
   if (!text.trim()) return null
   const source = IS_STORE_MOBILE ? sanitizeMobileMarkdownLinks(text) : text
   return (
-    <div className="wrap-anywhere text-[15px] leading-[1.56] text-ds-ink">
+    <div className="min-w-0 max-w-full wrap-anywhere text-[15px] leading-[1.56] text-ds-ink">
       <Markdown
         source={source}
         streaming={streaming}
