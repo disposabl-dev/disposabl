@@ -235,37 +235,51 @@ function restartDev(): Promise<void> {
     // Yield one microtask so `restartPromise` is always assigned before `finally` runs,
     // even if an early return happens before any other `await`.
     await Promise.resolve();
+    let needsSync = false;
     try {
       do {
         restartPending = false;
         if (shuttingDown || devStopped) return;
         const nextRaw = readValidManifest();
-        if (nextRaw === null || nextRaw === lastManifestRaw) return;
-        lastManifestRaw = nextRaw;
+        if (nextRaw !== null && nextRaw !== lastManifestRaw) {
+          lastManifestRaw = nextRaw;
 
-        const prevDev = dev;
-        await stopProcGracefully(prevDev);
-        if (shuttingDown || devStopped) return;
+          const prevDev = dev;
+          await stopProcGracefully(prevDev);
+          if (shuttingDown || devStopped) return;
 
-        const nextDev = spawnDev();
-        dev = nextDev;
-        if (shuttingDown || devStopped) {
-          await stopProcGracefully(nextDev, 1500);
+          const nextDev = spawnDev();
+          dev = nextDev;
+          if (shuttingDown || devStopped) {
+            await stopProcGracefully(nextDev, 1500);
+            return;
+          }
+          needsSync = true;
+        } else if (!needsSync) {
           return;
         }
+
+        const targetDev = dev;
         const ready = await waitForReady(
           `http://127.0.0.1:${devPort}`,
           () =>
             !shuttingDown &&
             !devStopped &&
-            dev === nextDev &&
-            nextDev.exitCode === null,
+            !restartPending &&
+            dev === targetDev &&
+            targetDev.exitCode === null,
           15_000,
         );
-        if (ready && !shuttingDown && !devStopped) {
-          await triggerCanvasResync();
+        const latestRaw = readValidManifest();
+        if (latestRaw !== null && latestRaw !== lastManifestRaw) {
+          restartPending = true;
+        } else if (!restartPending) {
+          needsSync = false;
+          if (ready && !shuttingDown && !devStopped) {
+            await triggerCanvasResync();
+          }
         }
-      } while (restartPending && !shuttingDown && !devStopped);
+      } while ((restartPending || needsSync) && !shuttingDown && !devStopped);
     } finally {
       restartingDev = false;
       restartPromise = null;
