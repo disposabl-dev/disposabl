@@ -2,6 +2,14 @@
 
 ## 2027-01-01
 
+### Smoother Studio refresh and multi-platform Canvas previews
+Platforms: Web, Mac, iOS, Android
+
+Refreshing a signed-in Studio page now transitions smoothly without flashing the public landing screen, and Disposabl Canvas renders clean Studio views across web, Mac, iPhone, and Android.
+
+- Holds a clean loading state while restoring an existing session on web and Mac instead of briefly showing the signed-out landing or welcome screen.
+- Lets Disposabl Canvas inspect Mac and mobile Studio tabs and sample apps cleanly in development without missing-billing errors when test billing keys are unset.
+
 ### One-line start page for coding agents
 Platforms: Web, CLI
 

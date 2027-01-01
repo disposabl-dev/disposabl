@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type Context,
   type ErrorInfo,
   type ReactNode,
@@ -209,6 +210,7 @@ type ProviderShellProps = {
   children: ReactNode
   actions?: ReactNode
   signedIn?: boolean
+  demoMode?: boolean
   userLabel?: string
   onOpenSettings?: () => void
   onOpenLogin?: () => void
@@ -643,12 +645,13 @@ function WorkspaceProviderInner(
     }),
     [isAuthenticated, authLoading, userLabel, credits, activePlan, connections, connectionsLoaded],
   )
+  const effectiveDemoOpen = Boolean(p.demoMode) || demoWorkspaceOpen
   const uiValue = useMemo<WorkspaceUIValue>(
     () => ({
       ...overlays,
       activeTab: effectiveTab,
       isSplit: Boolean(p.isSplit),
-      demoWorkspaceOpen,
+      demoWorkspaceOpen: effectiveDemoOpen,
       pendingAppsSearchFocus,
       watchedGuides,
       activeStoryId,
@@ -661,7 +664,7 @@ function WorkspaceProviderInner(
       overlays,
       effectiveTab,
       p.isSplit,
-      demoWorkspaceOpen,
+      effectiveDemoOpen,
       pendingAppsSearchFocus,
       watchedGuides,
       activeStoryId,
@@ -711,16 +714,28 @@ function LiveWorkspaceHost({
   return <WorkspaceProviderInner {...props} host={host} backend={backend} />
 }
 
+const subscribeDemoRoute = (cb: () => void) => subscribeRoutePop(() => cb())
+const readDemoRequested = () => readInitialRoute().demoRequested
+
 function OfflineWorkspaceHost({
   authLoading = false,
   ...props
 }: ProviderShellProps & { authLoading?: boolean }) {
   const host = useHostState()
+  const webDemoRequested = useSyncExternalStore(subscribeDemoRoute, readDemoRequested, () => false)
+  const demoMode = Boolean(props.demoMode) || webDemoRequested
   const backend = useOfflineWorkspaceData(host.selectedAppSlug, {
     onRequireLogin: props.onOpenLogin,
+    demo: demoMode,
   })
   return (
-    <WorkspaceProviderInner {...props} host={host} authLoading={authLoading} backend={backend} />
+    <WorkspaceProviderInner
+      {...props}
+      demoMode={demoMode}
+      host={host}
+      authLoading={authLoading}
+      backend={backend}
+    />
   )
 }
 

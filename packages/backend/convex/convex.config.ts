@@ -33,6 +33,8 @@ const app = defineApp({
     // Legacy Boat component requires a string env var until Boat is fully removed.
     BOAT_API_KEY: v.string(),
     BOAT_WEBHOOK_SECRET: opt,
+    // Environment mode ("development" on dev/Canvas deployments)
+    DISPOSABL_ENV: opt,
     // Provider switch: "boat" (legacy default) | "cubicle"
     DISPOSABL_SANDBOX_PROVIDER: opt,
     DISPOSABL_SANDBOX_SNAPSHOT: opt,

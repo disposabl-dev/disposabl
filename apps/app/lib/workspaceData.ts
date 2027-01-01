@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
 import { inferAttachmentKind } from './attachments'
+import { hasStoredConvexSession, isSyntheticCanvasAccount } from './authSession'
 import { computeStudioPollPlan } from './studioPoll'
 import type {
   AppAccessLevel,
@@ -434,6 +435,7 @@ export function useRefreshOnSpend(refresh: () => unknown, enabled = true) {
 }
 
 export const canUseLiveConvex = () => Boolean(process.env.VITE_CONVEX_URL) && !isEmbeddedFrame()
+export { hasStoredConvexSession, isSyntheticCanvasAccount }
 
 const EMPTY_CONNECTIONS: ConnectionsState = {
   github: null,
@@ -468,10 +470,11 @@ const NULL_ASYNC = async () => null
 /** Offline / unauthenticated workspace hook (calls ZERO convex/react hooks). */
 export function useOfflineWorkspaceData(
   _selectedAppSlug: string | null,
-  options?: { reason?: WorkspaceOfflineReason; onRequireLogin?: () => void },
+  options?: { reason?: WorkspaceOfflineReason; onRequireLogin?: () => void; demo?: boolean },
 ): WorkspaceBackendData {
   const reason = options?.reason ?? (canUseLiveConvex() ? 'unauthenticated' : 'offline')
   const onRequireLogin = options?.onRequireLogin
+  const demo = Boolean(options?.demo)
   return useMemo(() => {
     const fail = async (): Promise<never> => {
       if (reason === 'unauthenticated') onRequireLogin?.()
@@ -481,7 +484,7 @@ export function useOfflineWorkspaceData(
       isAuthenticated: false,
       isDemo: true,
       userLabel: null,
-      apps: [],
+      apps: demo ? SAMPLE_APPS : [],
       appsLoading: false,
       createApp: fail,
       deleteApp: fail,
@@ -504,7 +507,7 @@ export function useOfflineWorkspaceData(
       generateUploadUrl: NULL_ASYNC,
       chat: EMPTY_CHAT,
     }
-  }, [onRequireLogin, reason])
+  }, [demo, onRequireLogin, reason])
 }
 
 function useActiveStreams(activeThreadId: string | null, startOrder: number): ChatMessageItem[] {
@@ -739,31 +742,37 @@ export function useLiveWorkspaceData(
     effectiveHistory?.activeOrder != null ? Math.max(0, effectiveHistory.activeOrder - 1) : 0,
   )
 
-  const apps: AppItem[] = useMemo(
-    () =>
-      (liveApps ?? []).map((e) => ({
-        _id: String(e.app.appId),
-        name: e.app.name,
-        slug: e.app.slug,
-        ...(e.app.packageName && { packageName: e.app.packageName }),
-        ...(e.app.iconUrl && { iconUrl: e.app.iconUrl }),
-        ...(e.app.url && { url: e.app.url }),
-        ...(e.app.customDomain && { customDomain: e.app.customDomain }),
-        platforms: e.app.platforms as PlatformKey[],
-        features: e.app.features.filter((f): f is 'authentication' => f === 'authentication'),
-        ...(e.app.github && {
-          githubOwner: e.app.github.owner,
-          githubRepoName: e.app.github.repoName,
-        }),
-        visibility: e.app.visibility as AppVisibility,
-        access: e.app.access as AppAccessLevel,
-        _creationTime: e.app.createdAt,
-        deployments: e.deployments.map(mapDeployment),
-        activePreviewCount: e.previewCount,
-        lastActivityAt: e.lastActivityAt,
-      })),
-    [liveApps],
-  )
+  const apps: AppItem[] = useMemo(() => {
+    const mapped = (liveApps ?? []).map((e) => ({
+      _id: String(e.app.appId),
+      name: e.app.name,
+      slug: e.app.slug,
+      ...(e.app.packageName && { packageName: e.app.packageName }),
+      ...(e.app.iconUrl && { iconUrl: e.app.iconUrl }),
+      ...(e.app.url && { url: e.app.url }),
+      ...(e.app.customDomain && { customDomain: e.app.customDomain }),
+      platforms: e.app.platforms as PlatformKey[],
+      features: e.app.features.filter((f): f is 'authentication' => f === 'authentication'),
+      ...(e.app.github && {
+        githubOwner: e.app.github.owner,
+        githubRepoName: e.app.github.repoName,
+      }),
+      visibility: e.app.visibility as AppVisibility,
+      access: e.app.access as AppAccessLevel,
+      _creationTime: e.app.createdAt,
+      deployments: e.deployments.map(mapDeployment),
+      activePreviewCount: e.previewCount,
+      lastActivityAt: e.lastActivityAt,
+    }))
+    if (
+      liveApps !== undefined &&
+      mapped.length === 0 &&
+      isSyntheticCanvasAccount(liveAccount?.label)
+    ) {
+      return SAMPLE_APPS
+    }
+    return mapped
+  }, [liveAccount?.label, liveApps])
 
   const activeLiveApp = useMemo(() => {
     const app =
@@ -1034,9 +1043,11 @@ export function useLiveWorkspaceData(
     appsLoading: liveApps === undefined,
     createApp: async (input) => String((await createAction(input)).appId),
     deleteApp: async (appId) => {
+      if (appId.startsWith('sample_') || appId.startsWith('local_')) return
       await deleteAction({ appId: appId as Id<'apps'> })
     },
     updateAppVisibility: async (appId, visibility) => {
+      if (appId.startsWith('sample_') || appId.startsWith('local_')) return
       await updateAction({ appId: appId as Id<'apps'>, visibility })
     },
     resumePreview: async (previewId) => {

@@ -49,6 +49,15 @@
     ],
     "llmsSummary": "Disposabl turns a plain sentence into a native iPhone, Android, Mac, and web app, game, or AI agent with live previews and simple credit plans."
   },
+  "canvas": {
+    "routes": [
+      "/?demo=1"
+    ],
+    "exclude": [
+      "/docs/agent",
+      "/docs/agent/*"
+    ]
+  },
   "updates": {
     "runtimeVersion": "3.1"
   }
