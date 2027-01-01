@@ -1,8 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { canUseLiveConvex, useCanUseLiveConvex } from '../apps/app/lib/liveConvex'
 import { isEmbeddedFrame } from '../apps/app/lib/urlSync.web'
+
+const appRequire = createRequire(resolve(import.meta.dir, '../apps/app/package.json'))
+const { createElement } = appRequire('react') as typeof import('../apps/app/node_modules/react')
+const { renderToStaticMarkup } = appRequire(
+  'react-dom/server',
+) as typeof import('../apps/app/node_modules/react-dom/server')
+const { ConvexAvailableContext } = appRequire(
+  '@disposabl/kit/client/auth',
+) as typeof import('../node_modules/@disposabl/kit/client/auth/client')
 import {
   applyCanvasAuthHandoff,
   applySimCacheUpdates,
@@ -1065,6 +1076,74 @@ describe('isEmbeddedFrame() loopback dev Canvas allowlist', () => {
           expect(isEmbeddedFrame()).toBe(true)
         },
       )
+    }
+  })
+
+  test('useCanUseLiveConvex stays false in #__canvas_live iframes until ConvexAvailableContext is true', () => {
+    const originalConvexUrl = process.env.VITE_CONVEX_URL
+    function Probe() {
+      return createElement('span', null, String(useCanUseLiveConvex(isEmbeddedFrame)))
+    }
+    try {
+      process.env.VITE_CONVEX_URL = 'https://example.convex.cloud'
+      withFakeWindow(
+        {
+          nodeEnv: 'development',
+          embedded: true,
+          origin: 'http://127.0.0.1:3000',
+          hostname: '127.0.0.1',
+          hash: '#__canvas_live',
+        },
+        () => {
+          expect(isEmbeddedFrame()).toBe(false)
+          expect(canUseLiveConvex(isEmbeddedFrame)).toBe(true)
+
+          // Default ConvexAvailableContext is false (e.g. @disposabl/kit@^1.33.1 WebAuthProvider skipping ConvexAuthProvider)
+          expect(renderToStaticMarkup(createElement(Probe))).toBe('<span>false</span>')
+          expect(
+            renderToStaticMarkup(
+              createElement(ConvexAvailableContext.Provider, { value: false }, createElement(Probe)),
+            ),
+          ).toBe('<span>false</span>')
+
+          // Once WebAuthProvider mounts ConvexAuthProvider (ConvexAvailableContext = true), live Convex activates
+          expect(
+            renderToStaticMarkup(
+              createElement(ConvexAvailableContext.Provider, { value: true }, createElement(Probe)),
+            ),
+          ).toBe('<span>true</span>')
+
+          // Still false when VITE_CONVEX_URL is absent even if ConvexAvailableContext is true
+          delete process.env.VITE_CONVEX_URL
+          expect(
+            renderToStaticMarkup(
+              createElement(ConvexAvailableContext.Provider, { value: true }, createElement(Probe)),
+            ),
+          ).toBe('<span>false</span>')
+        },
+      )
+
+      // Even if ConvexAvailableContext were somehow true, sandboxed/prod embedded frames stay blocked
+      process.env.VITE_CONVEX_URL = 'https://example.convex.cloud'
+      withFakeWindow(
+        {
+          nodeEnv: 'production',
+          embedded: true,
+          origin: 'http://127.0.0.1:3000',
+          hostname: '127.0.0.1',
+          hash: '#__canvas_live',
+        },
+        () => {
+          expect(
+            renderToStaticMarkup(
+              createElement(ConvexAvailableContext.Provider, { value: true }, createElement(Probe)),
+            ),
+          ).toBe('<span>false</span>')
+        },
+      )
+    } finally {
+      if (originalConvexUrl === undefined) delete process.env.VITE_CONVEX_URL
+      else process.env.VITE_CONVEX_URL = originalConvexUrl
     }
   })
 })

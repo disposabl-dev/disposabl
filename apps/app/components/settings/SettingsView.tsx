@@ -6,7 +6,7 @@ import { plans } from '../../../../payments'
 import { hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
 import { maskClientId } from '../../lib/settingsData'
 import { useAppScheme } from '../../lib/useScheme'
-import { canUseLiveConvex } from '../../lib/workspaceData'
+import { useCanUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import {
   AuthProviderEditor,
@@ -466,7 +466,8 @@ function LiveSettingsData(props: Props) {
 
 export function SettingsView(props: Props) {
   const { isDemo } = useWorkspace()
-  return canUseLiveConvex() && !isDemo ? (
+  const liveConvex = useCanUseLiveConvex()
+  return liveConvex && !isDemo ? (
     <LiveSettingsData {...props} />
   ) : (
     <SettingsContent {...props} liveMode={false} />

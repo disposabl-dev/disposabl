@@ -12,7 +12,7 @@ import {
 import { copyText, hapticNotification, hapticSelection } from '../../lib/native'
 import { settingsErrorMessage } from '../../lib/settingsData'
 import type { AppItem } from '../../lib/types'
-import { canUseLiveConvex } from '../../lib/workspaceData'
+import { useCanUseLiveConvex } from '../../lib/workspaceData'
 import {
   useWorkspaceActions,
   useWorkspaceApps,
@@ -24,10 +24,11 @@ export * from './Primitives'
 export function useIsLiveApp(app: AppItem) {
   const { isDemo } = useWorkspaceApps()
   const { isAuthenticated } = useWorkspaceBilling()
+  const liveConvex = useCanUseLiveConvex()
   return (
     !isDemo &&
     isAuthenticated &&
-    canUseLiveConvex() &&
+    liveConvex &&
     !app._id.startsWith('sample_') &&
     !app._id.startsWith('local_')
   )

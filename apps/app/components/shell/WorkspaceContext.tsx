@@ -44,7 +44,7 @@ import {
   type InstallQueryTarget,
 } from '../../lib/urlSync'
 import {
-  canUseLiveConvex,
+  useCanUseLiveConvex,
   useConvexAuth,
   useLiveWorkspaceData,
   useOfflineWorkspaceData,
@@ -789,7 +789,8 @@ function AuthAwareWorkspaceHost(props: ProviderShellProps) {
 }
 
 export function WorkspaceProvider(props: ProviderShellProps) {
-  if (!canUseLiveConvex()) return <OfflineWorkspaceHost {...props} />
+  const liveConvex = useCanUseLiveConvex()
+  if (!liveConvex) return <OfflineWorkspaceHost {...props} />
   return (
     <WorkspaceErrorBoundary resetKey={props.signedIn ? 'signed-in' : 'signed-out'}>
       <AuthAwareWorkspaceHost {...props} />

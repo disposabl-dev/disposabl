@@ -17,7 +17,7 @@ import type {
   PlatformKey,
   SandboxCanvasState,
 } from './types'
-import { isEmbeddedFrame } from './urlSync'
+import { canUseLiveConvex, useCanUseLiveConvex } from './liveConvex'
 
 const NOW = 1_765_800_000_000
 const HISTORY_PAGE_SIZE = 20
@@ -434,8 +434,7 @@ export function useRefreshOnSpend(refresh: () => unknown, enabled = true) {
   )
 }
 
-export const canUseLiveConvex = () => Boolean(process.env.VITE_CONVEX_URL) && !isEmbeddedFrame()
-export { hasStoredConvexSession, isSyntheticCanvasAccount }
+export { canUseLiveConvex, hasStoredConvexSession, isSyntheticCanvasAccount, useCanUseLiveConvex }
 
 const EMPTY_CONNECTIONS: ConnectionsState = {
   github: null,
@@ -472,7 +471,8 @@ export function useOfflineWorkspaceData(
   _selectedAppSlug: string | null,
   options?: { reason?: WorkspaceOfflineReason; onRequireLogin?: () => void; demo?: boolean },
 ): WorkspaceBackendData {
-  const reason = options?.reason ?? (canUseLiveConvex() ? 'unauthenticated' : 'offline')
+  const liveConvex = useCanUseLiveConvex()
+  const reason = options?.reason ?? (liveConvex ? 'unauthenticated' : 'offline')
   const onRequireLogin = options?.onRequireLogin
   const demo = Boolean(options?.demo)
   return useMemo(() => {

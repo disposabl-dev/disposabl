@@ -16,7 +16,7 @@ import { MetaStack, SearchBox } from '../components/shared/SettingRow'
 import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../lib/appDistribution'
 import { app, features } from '../lib/features'
 import { formatRelativeTime, type PlatformKey } from '../lib/types'
-import { canUseLiveConvex } from '../lib/workspaceData'
+import { useCanUseLiveConvex } from '../lib/workspaceData'
 
 const FILTERS = [
   ['all', 'All'],
@@ -250,6 +250,7 @@ function LiveShowcase() {
 }
 
 export default function ShowcasePage() {
+  const liveConvex = useCanUseLiveConvex()
   const siteUrl = features.siteUrl
   const description = 'Explore public web, iOS, Android, and macOS apps built with Disposabl.'
   return (
@@ -277,7 +278,7 @@ export default function ShowcasePage() {
           ),
         ]}
       />
-      {canUseLiveConvex() ? (
+      {liveConvex ? (
         <LiveShowcase />
       ) : (
         <PublicPageShell activePage="showcase">
