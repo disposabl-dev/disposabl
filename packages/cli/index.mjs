@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  BUILTIN_COMMANDS,
   extractGlobalFlags,
   loadManifest,
   maybeSelfUpdate,
@@ -44,20 +45,88 @@ function tryResolveCliOrigins(flagOrigin, manifest, pkg) {
   }
 }
 
+const BUILTIN_SUBCOMMANDS = {
+  login: new Set(["status"]),
+  keys: new Set(["create", "list", "revoke"]),
+  telemetry: new Set(["status", "on", "off", "enable", "disable"]),
+};
+
+const toKebab = (s) =>
+  s
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+    .toLowerCase();
+
+function customCommandSubcommands(cmd) {
+  if (!cmd || typeof cmd !== "object") return null;
+  if (typeof cmd.usage === "string") {
+    const match = cmd.usage.match(/\[([a-z][a-z0-9-]*(?:\|[a-z][a-z0-9-]*)+)\]/);
+    if (match) return new Set(match[1].split("|"));
+  }
+  return null;
+}
+
+function resolveCliCommandName(flags, manifest, customCommands) {
+  if (flags?.version) return "version";
+  if (flags?.help || !Array.isArray(flags?.rest) || !flags.rest.length) return "help";
+  const [first, second] = flags.rest;
+  if (typeof first !== "string" || !first || first.startsWith("-")) return "unknown";
+  if (customCommands && Object.prototype.hasOwnProperty.call(customCommands, first)) {
+    const subs = customCommandSubcommands(customCommands[first]);
+    if (typeof second === "string" && !second.startsWith("-") && subs?.has(second)) {
+      return `${first} ${second}`;
+    }
+    return first;
+  }
+  if (BUILTIN_COMMANDS.has(first)) {
+    const subs = BUILTIN_SUBCOMMANDS[first];
+    if (typeof second === "string" && !second.startsWith("-") && subs?.has(second)) {
+      return `${first} ${second}`;
+    }
+    return first;
+  }
+  const root = { children: new Map(), aliases: new Map() };
+  for (const op of Array.isArray(manifest?.operations) ? manifest.operations : []) {
+    if (op.platforms?.api === false) continue;
+    let node = root;
+    const raw = op.path.split("/");
+    const segs = op.command || raw.map(toKebab);
+    const aliases = op.aliases || raw.map((s, i) => (s === segs[i] ? "" : s));
+    for (let i = 0; i < segs.length; i++) {
+      if (!node.children.has(segs[i])) {
+        node.children.set(segs[i], { children: new Map(), aliases: new Map() });
+      }
+      if (aliases[i] && aliases[i] !== segs[i]) node.aliases.set(aliases[i], segs[i]);
+      node = node.children.get(segs[i]);
+    }
+  }
+  let node = root;
+  const matched = [];
+  for (const token of flags.rest) {
+    if (typeof token !== "string" || !token || token.startsWith("-")) break;
+    const key = node.children.has(token) ? token : node.aliases.get(token);
+    if (!key) break;
+    matched.push(key);
+    node = node.children.get(key);
+  }
+  return matched.length ? matched.join(" ") : "unknown";
+}
+
 let telemetry = null;
-let commandName = "help";
+let commandName = "unknown";
 let attachedCrashListeners = false;
 let resolvedOrigin = undefined;
 let resolvedScheme = "disposabl";
+let initialUserId = null;
 let skipDiscoveryFlag = true;
 const startedAt = Date.now();
-const resetIfSignedOut = () => {
-  if (
-    !skipDiscoveryFlag &&
-    telemetry &&
-    !readSavedSessionUserId(resolvedOrigin, resolvedScheme, process.env)
-  ) {
+const syncPostCommandIdentity = () => {
+  if (skipDiscoveryFlag || !telemetry) return;
+  const postUserId = readSavedSessionUserId(resolvedOrigin, resolvedScheme, process.env);
+  if (!postUserId) {
     telemetry.resetIdentity();
+  } else if (postUserId !== initialUserId && telemetry.enabled) {
+    telemetry.identify(postUserId);
   }
 };
 // Use uncaughtExceptionMonitor so Node's default crash logging and non-zero exit stay intact.
@@ -103,6 +172,7 @@ try {
     env: process.env,
   });
   const savedUserId = readSavedSessionUserId(origin, resolvedScheme, process.env);
+  initialUserId = savedUserId;
   if (!skipDiscovery) {
     if (savedUserId && telemetry.enabled) {
       telemetry.identify(savedUserId);
@@ -116,16 +186,65 @@ try {
     process.on("unhandledRejection", onUnhandled);
   }
 
+  const cliCommands = {
+    analytics: {
+      usage: "analytics [status|enable|disable|sync|projects|connect-posthog]",
+      summary: "Connect PostHog OAuth, enable/disable app analytics, and sync Convex streams",
+      run: runAnalyticsCommand,
+    },
+    auth: {
+      usage: "auth [cmd]",
+      summary: "Configure account-level & per-app Sign in with Apple / Google",
+      run: runAuthSetupCommand,
+    },
+    canvas: {
+      usage: "canvas [open|sync|view|interact|comments|start|status|heartbeat|stop|url]",
+      summary: "Open local Disposabl Canvas studio or manage your cloud mobile sandbox",
+      run: ({ bin, tail, showHelp, callApi }) =>
+        runCanvasCommand({
+          bin,
+          tail,
+          showHelp,
+          callCanvasApi: (path, args, timeoutMs = 180_000) =>
+            callApi(path, "POST", args, timeoutMs),
+        }),
+    },
+    notifications: {
+      usage: "notifications [cmd]",
+      summary: "Check status, connect providers, and enable app push notifications",
+      run: runNotificationsCommand,
+    },
+    publish: {
+      usage:
+        "publish [setup|status|preview|connect|sync|stage|upload-media|dry-run|submit|discard|action|comment|check]",
+      summary:
+        "Set up, stage, preview, dry-run, submit, and monitor App Store & Google Play releases",
+      run: runPublishCommand,
+    },
+    telemetry: {
+      usage: "telemetry [status|on|off]",
+      summary: "Manage anonymous CLI analytics and crash reporting",
+      run: ({ bin, tail, showHelp, output }) =>
+        runTelemetryCommand({
+          bin,
+          scheme: manifest.scheme || bin,
+          tail,
+          showHelp,
+          output,
+          cloudOrigin,
+          env: process.env,
+        }),
+    },
+  };
+
   const flags = extractGlobalFlags(argv);
-  commandName = flags.version
-    ? "version"
-    : flags.help || !flags.rest.length
-      ? "help"
-      : flags.rest.slice(0, 2).join(" ");
+  commandName = resolveCliCommandName(flags, manifest, cliCommands);
   const shouldTrackCommand =
+    !skipDiscovery &&
     telemetry.enabled &&
     commandName !== "help" &&
     commandName !== "version" &&
+    flags.rest[0] !== "help" &&
     flags.rest[0] !== "telemetry";
   if (shouldTrackCommand) {
     span = telemetry.startSpan(`cli:${commandName}`, {
@@ -152,58 +271,9 @@ try {
     entryPath,
     argv,
     passwordAuth: "email",
-    commands: {
-      analytics: {
-        usage: "analytics [status|enable|disable|sync|projects|connect-posthog]",
-        summary: "Connect PostHog OAuth, enable/disable app analytics, and sync Convex streams",
-        run: runAnalyticsCommand,
-      },
-      auth: {
-        usage: "auth [cmd]",
-        summary: "Configure account-level & per-app Sign in with Apple / Google",
-        run: runAuthSetupCommand,
-      },
-      canvas: {
-        usage: "canvas [open|sync|view|interact|comments|start|status|heartbeat|stop|url]",
-        summary: "Open local Disposabl Canvas studio or manage your cloud mobile sandbox",
-        run: ({ bin, tail, showHelp, callApi }) =>
-          runCanvasCommand({
-            bin,
-            tail,
-            showHelp,
-            callCanvasApi: (path, args, timeoutMs = 180_000) =>
-              callApi(path, "POST", args, timeoutMs),
-          }),
-      },
-      notifications: {
-        usage: "notifications [cmd]",
-        summary: "Check status, connect providers, and enable app push notifications",
-        run: runNotificationsCommand,
-      },
-      publish: {
-        usage:
-          "publish [setup|status|preview|connect|sync|stage|upload-media|dry-run|submit|discard|action|comment|check]",
-        summary:
-          "Set up, stage, preview, dry-run, submit, and monitor App Store & Google Play releases",
-        run: runPublishCommand,
-      },
-      telemetry: {
-        usage: "telemetry [status|on|off]",
-        summary: "Manage anonymous CLI analytics and crash reporting",
-        run: ({ bin, tail, showHelp, output }) =>
-          runTelemetryCommand({
-            bin,
-            scheme: manifest.scheme || bin,
-            tail,
-            showHelp,
-            output,
-            cloudOrigin,
-            env: process.env,
-          }),
-      },
-    },
+    commands: cliCommands,
   });
-  resetIfSignedOut();
+  syncPostCommandIdentity();
   if (shouldTrackCommand) {
     const durationMs = Date.now() - startedAt;
     const exitCode = typeof process.exitCode === "number" ? process.exitCode : 0;
@@ -221,8 +291,8 @@ try {
   span?.end();
 } catch (err) {
   const durationMs = Date.now() - startedAt;
-  resetIfSignedOut();
-  if (telemetry?.enabled) {
+  syncPostCommandIdentity();
+  if (!skipDiscoveryFlag && telemetry?.enabled) {
     telemetry.capture("cli_command_failed", {
       cli_command: commandName,
       cli_exit_code: 1,
@@ -240,7 +310,7 @@ try {
     process.off("uncaughtExceptionMonitor", onUncaught);
     process.off("unhandledRejection", onUnhandled);
   }
-  if (telemetry?.enabled) {
+  if (!skipDiscoveryFlag && telemetry?.enabled) {
     await telemetry.shutdown(telemetry.configured ? 800 : 1_200);
   }
 }

@@ -552,7 +552,10 @@ export function AnalyticsProvider({
         host: normalizePostHogHost(explicitHost ?? buildConfig.host),
       }
     }
-    if (remoteConfig !== undefined) {
+    if (convexAvailable && configQuery) {
+      if (remoteConfig === undefined) {
+        return { enabled: false, projectToken: null, host: DEFAULT_POSTHOG_HOST }
+      }
       const clean =
         remoteConfig.enabled && remoteConfig.projectToken?.trim()
           ? remoteConfig.projectToken.trim()
@@ -564,7 +567,15 @@ export function AnalyticsProvider({
       }
     }
     return buildConfig
-  }, [disabled, explicitToken, explicitHost, remoteConfig, buildConfig])
+  }, [
+    disabled,
+    explicitToken,
+    explicitHost,
+    convexAvailable,
+    configQuery,
+    remoteConfig,
+    buildConfig,
+  ])
 
   const [client, setClient] = useState<AnalyticsClient>(() => defaultNoop)
 
