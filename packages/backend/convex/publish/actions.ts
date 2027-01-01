@@ -35,7 +35,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env, internalAction, type ActionCtx } from "../_generated/server";
-import { sealSecret } from "../lib/core";
+import { convexErrorMessage, sealSecret } from "../lib/core";
 import { SCOPES, unsealOrThrow } from "../lib/crypto";
 import { appGithub, readGithubDisposablManifest, resolveGithubInstallationId } from "../lib/github";
 import { parseDisposablManifest } from "../lib/pushProvisioning";
@@ -385,6 +385,48 @@ function extractPlayReconcileSubmissions(
   return out;
 }
 
+async function syncGithubAfterStoreConnect(
+  ctx: ActionCtx,
+  params: {
+    app: Doc<"apps">;
+    store: "apple" | "play";
+    source: "api" | "apple_api" | "play_api";
+  },
+): Promise<{ githubSynced?: string[]; githubSyncWarning?: string }> {
+  try {
+    const res: { synced: string[]; skippedReason?: string } = await ctx.runAction(
+      internal.connections.internal.syncStoreGithubSecrets,
+      {
+        userId: params.app.userId,
+        appId: params.app._id,
+        store: params.store,
+      },
+    );
+    return res.synced.length > 0 ? { githubSynced: res.synced } : {};
+  } catch (err) {
+    const msg = convexErrorMessage(err);
+    if (msg === null) {
+      console.error(
+        `[publish] GitHub Actions secret sync failed after linking ${params.store} for app ${params.app._id}:`,
+        err,
+      );
+    }
+    const warning =
+      msg ??
+      `Syncing GitHub Actions secrets failed. Run \`disposabl connections sync-app --app-id ${params.app._id}\` or retry \`disposabl publish sync\`.`;
+    await ctx.runMutation(internal.publish.internal.appendEventInternal, {
+      appId: params.app._id,
+      store: params.store,
+      kind: "error",
+      status: "connected",
+      title: `GitHub Actions secret sync failed after linking ${params.store === "apple" ? "App Store Connect" : "Google Play"}`,
+      body: warning,
+      source: params.source,
+    });
+    return { githubSyncWarning: warning };
+  }
+}
+
 async function runAppleSync(
   ctx: ActionCtx,
   params: {
@@ -394,6 +436,7 @@ async function runAppleSync(
     storeRow?: Doc<"publishStores"> | null;
     identifier: string;
     source: "api" | "apple_api";
+    syncGithub?: boolean;
   },
 ): Promise<ConnectResult> {
   const urls = previewUrlsForApp(params.app._id);
@@ -525,7 +568,7 @@ async function runAppleSync(
     existingWebhookId: params.appConn?.appleStore?.webhookId,
   });
 
-  await ctx.runMutation(internal.publish.internal.upsertStoreStateInternal, {
+  const persisted = await ctx.runMutation(internal.publish.internal.upsertStoreStateInternal, {
     appId: params.app._id,
     store: "apple",
     identifier: params.identifier,
@@ -547,6 +590,34 @@ async function runAppleSync(
     eventTitle: `Synced App Store Connect (${snap.app.name || params.identifier})`,
   });
 
+  const ghResult =
+    persisted && params.syncGithub
+      ? await syncGithubAfterStoreConnect(ctx, {
+          app: params.app,
+          store: "apple",
+          source: params.source,
+        })
+      : {};
+  const extraNotes: string[] = [];
+  if (ghResult.githubSynced?.length) {
+    extraNotes.push(
+      `Synced ${ghResult.githubSynced.length} GitHub Actions secret(s) (${ghResult.githubSynced.join(", ")}).`,
+    );
+  }
+  if (
+    persisted &&
+    params.syncGithub &&
+    params.app.platforms.includes("ios") &&
+    !params.account?.apple?.iosCert
+  ) {
+    extraNotes.push(
+      `Configure your iOS Distribution .p12 certificate via \`disposabl connections save --apple ...\` and run \`disposabl connections sync-app --app-id ${params.app._id}\` to enable automatic TestFlight uploads.`,
+    );
+  }
+  if (ghResult.githubSyncWarning) {
+    extraNotes.push(`Warning: ${ghResult.githubSyncWarning}`);
+  }
+
   return {
     ok: true,
     store: "apple",
@@ -556,8 +627,13 @@ async function runAppleSync(
     webhookActive: wh.ok,
     ...(!wh.ok ? { webhookWarning: wh.warning } : {}),
     ...(notificationEmail ? { notificationEmail } : {}),
+    ...(ghResult.githubSynced ? { githubSynced: ghResult.githubSynced } : {}),
+    ...(ghResult.githubSyncWarning ? { githubSyncWarning: ghResult.githubSyncWarning } : {}),
     previewUrl: urls.appStore,
-    message: `Connected to App Store Connect app "${snap.app.name || params.identifier}" (${externalId}).`,
+    message: [
+      `Connected to App Store Connect app "${snap.app.name || params.identifier}" (${externalId}).`,
+      ...extraNotes,
+    ].join(" "),
   };
 }
 
@@ -572,12 +648,13 @@ async function runPlaySync(
     source: "api" | "play_api";
     skipLock?: boolean;
     skipLiveTargetKeys?: ReadonlySet<string>;
+    syncGithub?: boolean;
   },
 ): Promise<ConnectResult> {
   const sa = await unsealPlaySa(params.app.userId, params.account);
   const lockKey = playEditLockKey(sa, params.identifier);
 
-  const exec = async (): Promise<ConnectResult> => {
+  const exec = async (): Promise<{ result: ConnectResult; persisted: boolean }> => {
     const urls = previewUrlsForApp(params.app._id);
     const emailToken = params.appConn?.playStore?.emailToken ?? randomToken();
     const notificationEmail = notificationEmailForToken(emailToken);
@@ -604,15 +681,18 @@ async function runPlaySync(
           source: params.source,
         });
         return {
-          ok: false,
-          store: "play",
-          status: "error",
-          identifier: params.identifier,
-          ...(notificationEmail ? { notificationEmail } : {}),
-          previewUrl: urls.playStore,
-          message:
-            check.errorMessage ??
-            `Google Play verification failed for "${params.identifier}". Existing verified package "${existingVerifiedPkg}" was preserved.`,
+          persisted: false,
+          result: {
+            ok: false,
+            store: "play",
+            status: "error",
+            identifier: params.identifier,
+            ...(notificationEmail ? { notificationEmail } : {}),
+            previewUrl: urls.playStore,
+            message:
+              check.errorMessage ??
+              `Google Play verification failed for "${params.identifier}". Existing verified package "${existingVerifiedPkg}" was preserved.`,
+          },
         };
       }
 
@@ -639,20 +719,23 @@ async function runPlaySync(
         eventBody: check.errorMessage,
       });
       return {
-        ok: isNotCreated,
-        store: "play",
-        status: isNotCreated ? "unlinked" : "error",
-        identifier: params.identifier,
-        ...(notificationEmail ? { notificationEmail } : {}),
-        previewUrl: urls.playStore,
-        message: isNotCreated
-          ? `Package "${params.identifier}" does not exist on Google Play yet. Create it once in Play Console (see /docs/publishing), then re-run connect.`
-          : check.errorMessage ?? "Google Play access failed.",
+        persisted: false,
+        result: {
+          ok: isNotCreated,
+          store: "play",
+          status: isNotCreated ? "unlinked" : "error",
+          identifier: params.identifier,
+          ...(notificationEmail ? { notificationEmail } : {}),
+          previewUrl: urls.playStore,
+          message: isNotCreated
+            ? `Package "${params.identifier}" does not exist on Google Play yet. Create it once in Play Console (see /docs/publishing), then re-run connect.`
+            : check.errorMessage ?? "Google Play access failed.",
+        },
       };
     }
 
     const snap = await fetchFullPlayAppSnapshot(sa, params.identifier);
-    await ctx.runMutation(internal.publish.internal.upsertStoreStateInternal, {
+    const persisted = await ctx.runMutation(internal.publish.internal.upsertStoreStateInternal, {
       appId: params.app._id,
       store: "play",
       identifier: params.identifier,
@@ -673,18 +756,52 @@ async function runPlaySync(
     });
 
     return {
-      ok: true,
-      store: "play",
-      status: "connected",
-      identifier: params.identifier,
-      externalId: params.identifier,
-      ...(notificationEmail ? { notificationEmail } : {}),
-      previewUrl: urls.playStore,
-      message: `Connected to Google Play package "${params.identifier}".${notificationEmail ? ` Add ${notificationEmail} in Play Console email notifications for instant review status & comments.` : ""}`,
+      persisted,
+      result: {
+        ok: true,
+        store: "play",
+        status: "connected",
+        identifier: params.identifier,
+        externalId: params.identifier,
+        ...(notificationEmail ? { notificationEmail } : {}),
+        previewUrl: urls.playStore,
+        message: `Connected to Google Play package "${params.identifier}".${notificationEmail ? ` Add ${notificationEmail} in Play Console email notifications for instant review status & comments.` : ""}`,
+      },
     };
   };
 
-  return params.skipLock ? exec() : withPlayEditLock(ctx, lockKey, () => exec());
+  const { result, persisted } = params.skipLock
+    ? await exec()
+    : await withPlayEditLock(ctx, lockKey, () => exec());
+
+  if (persisted && result.status === "connected" && params.syncGithub) {
+    const ghResult = await syncGithubAfterStoreConnect(ctx, {
+      app: params.app,
+      store: "play",
+      source: params.source,
+    });
+    const extraNotes: string[] = [];
+    if (ghResult.githubSynced?.length) {
+      extraNotes.push(
+        `Synced ${ghResult.githubSynced.length} GitHub Actions secret(s) (${ghResult.githubSynced.join(", ")}).`,
+      );
+    }
+    if (params.app.platforms.includes("android") && !params.appConn?.androidKeystore) {
+      extraNotes.push(
+        `Configure an Android upload keystore via \`disposabl connections set-app --app-id ${params.app._id} --android-keystore ... --sync\` to sign release .aab builds for Google Play Internal Testing.`,
+      );
+    }
+    if (ghResult.githubSyncWarning) {
+      extraNotes.push(`Warning: ${ghResult.githubSyncWarning}`);
+    }
+    return {
+      ...result,
+      ...(ghResult.githubSynced ? { githubSynced: ghResult.githubSynced } : {}),
+      ...(ghResult.githubSyncWarning ? { githubSyncWarning: ghResult.githubSyncWarning } : {}),
+      ...(extraNotes.length ? { message: [result.message, ...extraNotes].join(" ") } : {}),
+    };
+  }
+  return result;
 }
 
 export const connectStoreNode = internalAction({
@@ -741,6 +858,7 @@ export const connectStoreNode = internalAction({
           storeRow,
           identifier,
           source: "api",
+          syncGithub: true,
         })
       : runPlaySync(ctx, {
           app: data.app,
@@ -749,6 +867,7 @@ export const connectStoreNode = internalAction({
           storeRow,
           identifier,
           source: "api",
+          syncGithub: true,
         });
   },
 });
@@ -831,6 +950,7 @@ export const syncStoreNode = internalAction({
                 storeRow,
                 identifier,
                 source: "apple_api",
+                syncGithub: data.accessRole === "owner",
               })
             : await runPlaySync(ctx, {
                 app: data.app,
@@ -839,9 +959,14 @@ export const syncStoreNode = internalAction({
                 storeRow,
                 identifier,
                 source: "play_api",
+                syncGithub: data.accessRole === "owner",
               });
-        if (res.ok) syncedStores.push(store);
-        else errors.push(`${store}: ${res.message}`);
+        if (res.ok) {
+          syncedStores.push(store);
+          if (res.githubSyncWarning) errors.push(`${store}: ${res.githubSyncWarning}`);
+        } else {
+          errors.push(`${store}: ${res.message}`);
+        }
       } catch (err) {
         errors.push(`${store}: ${err instanceof Error ? err.message : String(err)}`);
       }

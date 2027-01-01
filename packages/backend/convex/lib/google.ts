@@ -91,37 +91,78 @@ export function resolveGoogleAuth(
   return { ready, source, clientId: creds?.clientId, creds: ready ? creds : null };
 }
 
-export async function collectGoogleSecrets(
+async function unsealAndroidKeystoreGithubSecrets(
   userId: Id<"users">,
-  app: GoogleTargetApp,
+  appId: Id<"apps">,
+  androidKeystore: NonNullable<Doc<"appConnections">["androidKeystore"]>,
+): Promise<Array<[string, string]>> {
+  const ks = await unsealJson<{ base64: string; password: string }>(
+    userId,
+    SCOPES.appKeystore(appId),
+    androidKeystore.keystore,
+    "Android upload keystore",
+  );
+  return [
+    ["ANDROID_KEYSTORE_BASE64", ks.base64],
+    ["ANDROID_KEYSTORE_PASSWORD", ks.password],
+    ["ANDROID_KEY_ALIAS", androidKeystore.alias],
+  ];
+}
+
+export async function collectPlayStoreGithubSecrets(
+  userId: Id<"users">,
+  app: Pick<GoogleTargetApp, "_id" | "platforms">,
   account: Doc<"connections"> | null,
   appConn: Doc<"appConnections"> | null,
-  opts: { iap: boolean; clearUnconfiguredAuth: boolean; clearRemovedKeystore: boolean },
-) {
-  const gh: Array<[string, string | null]> = [],
-    cx: Array<[string, string | null]> = [],
-    hasAndroid = app.platforms.includes("android");
-  if (account?.play && (hasAndroid || opts.iap)) {
+): Promise<Array<[string, string]>> {
+  if (!app.platforms.includes("android")) return [];
+  const gh: Array<[string, string]> = [];
+  if (account?.play) {
     const sa = await unsealOrThrow(
       userId,
       SCOPES.play,
       account.play.serviceAccount,
       "Google Play service account",
     );
-    if (hasAndroid) gh.push(["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]);
+    gh.push(["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]);
+  }
+  if (appConn?.androidKeystore) {
+    gh.push(
+      ...(await unsealAndroidKeystoreGithubSecrets(userId, app._id, appConn.androidKeystore)),
+    );
+  }
+  return gh;
+}
+
+export async function collectGoogleSecrets(
+  userId: Id<"users">,
+  app: GoogleTargetApp,
+  account: Doc<"connections"> | null,
+  appConn: Doc<"appConnections"> | null,
+  opts: {
+    iap: boolean;
+    clearUnconfiguredAuth: boolean;
+    clearRemovedKeystore: boolean;
+    playStoreLinked: boolean;
+  },
+) {
+  const gh: Array<[string, string | null]> = [],
+    cx: Array<[string, string | null]> = [],
+    hasAndroid = app.platforms.includes("android"),
+    wantPlayStore = hasAndroid && opts.playStoreLinked;
+  if (account?.play && (wantPlayStore || opts.iap)) {
+    const sa = await unsealOrThrow(
+      userId,
+      SCOPES.play,
+      account.play.serviceAccount,
+      "Google Play service account",
+    );
+    if (wantPlayStore) gh.push(["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]);
     if (opts.iap) cx.push(["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]);
   }
   if (hasAndroid && appConn?.androidKeystore) {
-    const ks = await unsealJson<{ base64: string; password: string }>(
-      userId,
-      SCOPES.appKeystore(app._id),
-      appConn.androidKeystore.keystore,
-      "Android upload keystore",
-    );
     gh.push(
-      ["ANDROID_KEYSTORE_BASE64", ks.base64],
-      ["ANDROID_KEYSTORE_PASSWORD", ks.password],
-      ["ANDROID_KEY_ALIAS", appConn.androidKeystore.alias],
+      ...(await unsealAndroidKeystoreGithubSecrets(userId, app._id, appConn.androidKeystore)),
     );
   } else if (opts.clearRemovedKeystore && !appConn?.androidKeystore)
     for (const name of ANDROID_KS_VARS) gh.push([name, null]);

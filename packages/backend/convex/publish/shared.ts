@@ -496,6 +496,8 @@ export const connectResultView = v.object({
   webhookActive: v.optional(v.boolean()),
   webhookWarning: v.optional(v.string()),
   notificationEmail: v.optional(v.string()),
+  githubSynced: v.optional(v.array(v.string())),
+  githubSyncWarning: v.optional(v.string()),
   previewUrl: v.string(),
   message: v.string(),
 });

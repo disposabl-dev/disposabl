@@ -2,6 +2,14 @@
 
 ## 2027-01-01
 
+### Store delivery secrets wait until an app is linked
+Platforms: iOS, Android, CLI
+
+Brand-new apps no longer receive TestFlight or Google Play delivery secrets before they are linked to a store app, keeping initial builds fast and quiet, and linking an app automatically configures all required GitHub Actions secrets.
+
+- Delays syncing Apple TestFlight and Google Play GitHub Actions secrets until the app is linked to App Store Connect or Google Play Console while preserving Android signing keystores and macOS notarization.
+- Automatically pushes the relevant GitHub Actions store secrets when you connect an app to Apple App Store Connect or Google Play.
+
 ### Non-blocking store preflight and guided TestFlight / Google Play setup
 Platforms: iOS, Android, CLI
 

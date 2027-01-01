@@ -346,6 +346,8 @@ describe("disposabl publish CLI", () => {
       expect(out.nextCommand).toBe(
         "disposabl publish connect --app offx --store apple --identifier com.example.offx",
       );
+      expect(out.ciBehavior).toContain("disposabl publish connect");
+      expect(out.ciBehavior).toContain("skip store delivery");
 
       await expect(
         runPublishCommand({

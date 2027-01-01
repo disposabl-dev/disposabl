@@ -15,7 +15,7 @@ All edits, dry runs, and submissions are driven via the **CLI** (`disposabl publ
 
 Connecting your Apple Developer or Google Play credentials in **Disposabl → Connections** authorizes your developer account, not each individual app. Neither Apple nor Google allows creating a brand-new app record purely through their REST APIs — **first-time app creation is never auto-triggered by CI**.
 
-- **CI builds still succeed before setup:** When you push a new app to `main`, Disposabl CI builds and uploads your native artifacts independently of store delivery, then preflights App Store Connect and Google Play readiness. If the app has not been created in a store yet, the build stays **green** (matching apps without TestFlight or Google Play) and marks store delivery as **Setup required** in the workflow summary.
+- **Store secrets stay opt-in per app until linked:** Disposabl does not sync TestFlight (`IOS_DISTRIBUTION_P12_*`, iOS `APP_STORE_CONNECT_*`) or Google Play (`GOOGLE_PLAY_SERVICE_ACCOUNT`) GitHub Actions secrets to a new app until you link that app with `disposabl publish connect`. Brand-new apps skip store delivery cleanly in CI with zero store API calls, and linking via `disposabl publish connect` automatically syncs all relevant GitHub Actions secrets for that store. (If store secrets are configured manually on a repo before first-time store creation, Disposabl CI also preflights readiness and marks delivery **Setup required** without failing the build.)
 - **Guided setup CLI (copy-paste or browser auto-fill):** Run `disposabl publish setup` to print the exact app name, Bundle ID / Package Name, suggested SKU, store creation URLs, Disposabl Store Preview link, and step-by-step checklist (works with `--app <slug>` or directly inside a local app directory containing `disposabl.json`). Pass `--open` to launch the store creation pages in your browser, or hand the JSON `fields` and `urls` to a browser-assisted session to fill out the Apple / Google forms:
   ```sh
   disposabl publish setup --app <slug>
@@ -32,7 +32,7 @@ Prepare all of your listing text and screenshots in Disposabl first, then comple
    ```sh
    disposabl publish connect --app <slug> --store apple
    ```
-   Disposabl looks up your app by Bundle ID, registers an **App Store Connect webhook** (`/webhooks/apple`) for real-time version and build status updates, and syncs the live listing snapshot.
+   Disposabl looks up your app by Bundle ID, registers an **App Store Connect webhook** (`/webhooks/apple`) for real-time version and build status updates, syncs the live listing snapshot, and pushes your Apple App Store Connect and iOS distribution certificate secrets to the app's GitHub Actions repository.
 4. Deliver your first TestFlight build: once both the Bundle ID and App Store Connect app record exist, future native builds pass CI preflight and automatically sign and upload to TestFlight internal testing whenever your Apple API key and iOS distribution certificate are saved in **Disposabl → Connections**. Because frontend-only merges to `main` ship via OTA updates when a native baseline already exists, trigger **Actions → Pipeline → Run workflow** (`force_native: true`) or merge a native change to send the first TestFlight build right away.
 5. *(Optional for Resolution Center messages)* Apple's API reports rejection states (`REJECTED`, `METADATA_REJECTED`, `UNRESOLVED_ISSUES`) but does not expose reviewer prose. Forward App Store Connect notification emails to the `publish+<token>@...` address shown by `disposabl publish connect` to capture reviewer messages automatically in your status log.
 
@@ -44,7 +44,7 @@ Prepare all of your listing text and screenshots in Disposabl first, then comple
    ```sh
    disposabl publish connect --app <slug> --store play
    ```
-   After that first manual Play Console upload, future native builds pass CI preflight and automatically upload signed `.aab` builds to Google Play Internal Testing (trigger **Actions → Pipeline → Run workflow** with `force_native: true`, or merge a native change, to send an immediate Play build instead of an OTA-only update).
+   Disposabl verifies Play Console access and automatically syncs your Google Play Service Account (and upload keystore) to the app's GitHub Actions secrets. After that first manual Play Console upload, future native builds automatically upload signed `.aab` builds to Google Play Internal Testing (trigger **Actions → Pipeline → Run workflow** with `force_native: true`, or merge a native change, to send an immediate Play build instead of an OTA-only update).
 5. **Connect Resend inbound review emails (recommended for Play):** Google Play has no review-status webhook or REST status for *"In review"* or policy rejection text. Add the unique `publish+<token>@...` address printed by `connect` as a notification recipient (or forwarding target) for Play Console alerts so Disposabl automatically updates your submission state (`reviewing`, `approved` / Managed Publishing ready, `rejected`, `live`) and saves the full policy comment in your review log.
 
 ---

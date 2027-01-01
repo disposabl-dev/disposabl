@@ -13,7 +13,7 @@ const PLAY_CONSOLE_URL = "https://play.google.com/console";
 const PLAY_OFFICIAL_DOCS_URL = "https://developers.google.com/android-publisher/edits";
 
 const CI_BEHAVIOR_NOTE =
-  "Disposabl CI does not auto-create store apps. Until first-time store setup is completed, native builds still succeed and mark TestFlight / Google Play delivery as setup required.";
+  "Disposabl CI does not auto-create store apps or sync TestFlight / Google Play GitHub Actions secrets until you link the app with `disposabl publish connect`. Until linked, native builds succeed and skip store delivery with zero store API calls (and if store secrets were set manually, CI preflight marks delivery as setup required without failing the build).";
 
 const MIME_BY_EXT = {
   ".png": "image/png",

@@ -2,13 +2,20 @@ import type { InternalCtx, JobCtx } from "@convex-dev/state-machines";
 import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
-import type { ActionCtx, QueryCtx } from "../_generated/server";
-import { getOwnedApp, loadAppBundle, readAppConn, readAppSecrets } from "../apps/access";
+import { internalAction, type ActionCtx, type QueryCtx } from "../_generated/server";
+import {
+  getOwnedApp,
+  loadAppBundle,
+  readAppConn,
+  readAppSecrets,
+  readLinkedStores,
+} from "../apps/access";
 import { internalMutation, internalQuery, platform } from "../functions";
 import { readAccount } from "../lib/account";
 import {
   apnsEnvironment,
   collectAppleSecrets,
+  collectAppleStoreGithubSecrets,
   mergeAccountAppleAuth,
   mergeApns,
   mergeAppAppleAuth,
@@ -33,13 +40,16 @@ import {
 import { defined, SCOPES, secretName, unsealOrThrow } from "../lib/crypto";
 import { primaryVerifiedDomain } from "../lib/domains";
 import {
+  appGithub,
   githubConnectionKey,
   githubFlowUrls,
+  resolveGithubInstallationId,
   syncGithubSecrets,
   type SecretChange,
 } from "../lib/github";
 import {
   collectGoogleSecrets,
+  collectPlayStoreGithubSecrets,
   resolveGoogleAuth,
   sealAndroidKeystore,
   sealGoogleAuth,
@@ -97,6 +107,7 @@ type AppContext = {
   account: Doc<"connections"> | null;
   appConn: Doc<"appConnections"> | null;
   secrets: Doc<"appSecrets">[];
+  linkedStores: { apple: boolean; play: boolean };
 };
 
 export const disconnectSlot = v.union(
@@ -503,15 +514,20 @@ export async function runAppSync(
   opts?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean; clearRemovedKeystore?: boolean },
 ): Promise<Infer<typeof syncView>> {
   const appCtx = await requireAppCtx(ctx, userId, appId),
-    { app, account, appConn, secrets } = appCtx;
+    { app, account, appConn, secrets, linkedStores } = appCtx;
   const iap = Boolean(opts?.includeIap) || app.features.includes("payments"),
     clearUnconfiguredAuth = Boolean(opts?.clearUnconfiguredAuth);
   const [appleSecrets, googleSecrets, unsealedCustom] = await Promise.all([
-    collectAppleSecrets(userId, app, account, appConn, { iap, clearUnconfiguredAuth }),
+    collectAppleSecrets(userId, app, account, appConn, {
+      iap,
+      clearUnconfiguredAuth,
+      appleStoreLinked: linkedStores.apple,
+    }),
     collectGoogleSecrets(userId, app, account, appConn, {
       iap,
       clearUnconfiguredAuth,
       clearRemovedKeystore: Boolean(opts?.clearRemovedKeystore),
+      playStoreLinked: linkedStores.play,
     }),
     Promise.all(
       secrets.map(async (row) => ({
@@ -559,6 +575,43 @@ export async function runAppSync(
   };
 }
 
+export const syncStoreGithubSecrets = internalAction({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    store: v.union(v.literal("apple"), v.literal("play")),
+  },
+  returns: v.object({
+    synced: v.array(v.string()),
+    skippedReason: v.optional(v.string()),
+  }),
+  handler: async (
+    ctx,
+    { userId, appId, store },
+  ): Promise<{ synced: string[]; skippedReason?: string }> => {
+    const appCtx = await requireAppCtx(ctx, userId, appId),
+      { app, account, appConn, secrets, linkedStores } = appCtx;
+    if (!linkedStores[store]) return { synced: [], skippedReason: "store_not_linked" };
+    if (app.state.kind !== "ready") return { synced: [], skippedReason: "app_not_ready" };
+    const ghInfo = appGithub(app);
+    if (!ghInfo || !resolveGithubInstallationId(ghInfo, account)) {
+      return { synced: [], skippedReason: "github_not_connected" };
+    }
+    const customGithubNames = new Set(
+      secrets.filter((row) => row.target !== "convex").map((row) => row.name),
+    );
+    const derived =
+      store === "apple"
+        ? await collectAppleStoreGithubSecrets(userId, app, account)
+        : await collectPlayStoreGithubSecrets(userId, app, account, appConn);
+    const changes: SecretChange[] = derived
+      .filter(([name]) => !customGithubNames.has(name))
+      .map(([name, value]) => ({ name, value }));
+    if (!changes.length) return { synced: [] };
+    return { synced: await syncGithubSecrets(ctx, app, account, changes) };
+  },
+});
+
 export const getAccountRow = internalQuery({
   args: { userId: v.id("users") },
   returns: v.union(schema.doc("connections"), v.null()),
@@ -573,13 +626,16 @@ export const getAppContext = internalQuery({
       account: v.union(schema.doc("connections"), v.null()),
       appConn: v.union(schema.doc("appConnections"), v.null()),
       secrets: v.array(schema.doc("appSecrets")),
+      linkedStores: v.object({ apple: v.boolean(), play: v.boolean() }),
     }),
     v.null(),
   ),
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return null;
-    return { app, ...(await loadAppBundle(ctx, app)) };
+    const bundle = await loadAppBundle(ctx, app);
+    const linkedStores = await readLinkedStores(ctx, app._id, bundle.appConn);
+    return { app, ...bundle, linkedStores };
   },
 });
 

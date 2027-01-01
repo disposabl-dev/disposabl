@@ -98,6 +98,40 @@ export async function loadAppBundle(
   return { account, appConn, secrets };
 }
 
+export function resolveLinkedStores(
+  appConn: Pick<Doc<"appConnections">, "appleStore" | "playStore"> | null,
+  publishStores: ReadonlyArray<Pick<Doc<"publishStores">, "store" | "state">>,
+): { apple: boolean; play: boolean } {
+  const verifiedExternalId = (store: "apple" | "play"): string | undefined => {
+    const row = publishStores.find((r) => r.store === store);
+    if (!row) return undefined;
+    return row.state.kind === "connected" || row.state.kind === "error"
+      ? row.state.externalId?.trim() || undefined
+      : undefined;
+  };
+  const hasRow = (store: "apple" | "play") => publishStores.some((r) => r.store === store);
+  const appleExt = appConn?.appleStore?.externalId?.trim();
+  const playPkg = appConn?.playStore?.packageName?.trim();
+  const appleRowExt = verifiedExternalId("apple");
+  const playRowExt = verifiedExternalId("play");
+  return {
+    apple: Boolean(appleExt && (!hasRow("apple") || appleRowExt === appleExt)),
+    play: Boolean(playPkg && playRowExt === playPkg),
+  };
+}
+
+export async function readLinkedStores(
+  ctx: Pick<QueryCtx, "db">,
+  appId: Id<"apps">,
+  appConn: Pick<Doc<"appConnections">, "appleStore" | "playStore"> | null,
+): Promise<{ apple: boolean; play: boolean }> {
+  const publishStores = await ctx.db
+    .query("publishStores")
+    .withIndex("by_app_store", (q) => q.eq("appId", appId))
+    .collect();
+  return resolveLinkedStores(appConn, publishStores);
+}
+
 export async function resolveVerifiedUserEmail(
   ctx: QueryCtx,
   userId: Id<"users">,

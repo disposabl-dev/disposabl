@@ -7900,6 +7900,15 @@
           "notificationEmail": {
             "type": "string"
           },
+          "githubSynced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "githubSyncWarning": {
+            "type": "string"
+          },
           "previewUrl": {
             "type": "string"
           },
