@@ -4,16 +4,16 @@ import type config from '../e2e.config.ts'
 const test = base.extend<{}, {}, typeof config>()
 
 describe('public site', () => {
-  test('landing page renders primary hero heading', async ({ app, screen }) => {
-    await app.open('/')
+  test('landing page renders primary hero heading', async ({ screen }) => {
+    await screen.navigate('/')
 
     await expect(
       screen.getByRole('heading', { name: /Build native apps from one prompt/i }),
     ).toBeVisible()
   })
 
-  test('docs page navigates to agent docs index', async ({ app, screen }) => {
-    await app.open('/docs')
+  test('docs page navigates to agent docs index', async ({ screen }) => {
+    await screen.navigate('/docs')
     await screen.getByRole('heading', { name: /Disposabl Documentation/i }).waitFor()
 
     await screen.getByRole('link', { name: /Agent docs index/i }).tap()
@@ -23,22 +23,22 @@ describe('public site', () => {
     ).toBeVisible()
   })
 
-  test('agent docs index renders directly', async ({ app, screen }) => {
-    await app.open('/docs/agent')
+  test('agent docs index renders directly', async ({ screen }) => {
+    await screen.navigate('/docs/agent')
 
     await expect(
       screen.getByRole('heading', { name: /Disposabl Kit Documentation/i }),
     ).toBeVisible()
   })
 
-  test('pricing page renders plan heading', async ({ app, screen }) => {
-    await app.open('/pricing')
+  test('pricing page renders plan heading', async ({ screen }) => {
+    await screen.navigate('/pricing')
 
     await expect(screen.getByRole('heading', { name: /Simple credit plans/i })).toBeVisible()
   })
 
-  test('changelog page renders release heading', async ({ app, screen }) => {
-    await app.open('/changelog')
+  test('changelog page renders release heading', async ({ screen }) => {
+    await screen.navigate('/changelog')
 
     await expect(screen.getByRole('heading', { name: /^What['’]s new$/i })).toBeVisible()
   })

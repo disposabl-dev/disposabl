@@ -4,8 +4,8 @@ import type config from '../e2e.config.ts'
 const test = base.extend<{}, {}, typeof config>()
 
 describe('store previews and publishing docs', () => {
-  test('publishing guide renders at /docs/publishing', async ({ app, screen }) => {
-    await app.open('/docs/publishing')
+  test('publishing guide renders at /docs/publishing', async ({ screen }) => {
+    await screen.navigate('/docs/publishing')
 
     await expect(
       screen.getByRole('heading', { name: /App Store & Google Play Publishing/i }),
@@ -13,10 +13,9 @@ describe('store previews and publishing docs', () => {
   })
 
   test('live App Store preview hides unsubmitted caution and opens/closes pending ! diff popover', async ({
-    app,
     screen,
   }) => {
-    await app.open('/apps/snowglobe-3d/stores/app-store?demo=1')
+    await screen.navigate('/apps/snowglobe-3d/stores/app-store?demo=1')
 
     await expect(screen.getByRole('heading', { name: /SnowGlobe 3D/i })).toBeVisible()
     await expect(screen.getByText(/Live on App Store/i)).toBeVisible()
@@ -39,10 +38,9 @@ describe('store previews and publishing docs', () => {
   })
 
   test('unsubmitted Play Store preview shows caution callout and opens Submission Guide dialog', async ({
-    app,
     screen,
   }) => {
-    await app.open('/apps/snowglobe-3d/stores/play-store?demo=1')
+    await screen.navigate('/apps/snowglobe-3d/stores/play-store?demo=1')
 
     await expect(screen.getByRole('heading', { name: /SnowGlobe 3D/i })).toBeVisible()
     await expect(
