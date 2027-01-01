@@ -695,10 +695,10 @@ export const upsertStoreStateInternal = internalMutation({
     eventBody: v.optional(v.string()),
     expectedExternalId: v.optional(v.union(v.string(), v.null())),
   },
-  returns: v.null(),
-  handler: async (ctx, args): Promise<null> => {
+  returns: v.boolean(),
+  handler: async (ctx, args): Promise<boolean> => {
     const app = await ctx.db.get("apps", args.appId);
-    if (!app || app.state.kind === "deleting") return null;
+    if (!app || app.state.kind === "deleting") return false;
     const now = Date.now();
 
     const existingStore = await ctx.db
@@ -716,7 +716,7 @@ export const upsertStoreStateInternal = internalMutation({
     if (args.expectedExternalId !== undefined) {
       const currentObserved = currentVerifiedExternalId ?? null;
       if (currentObserved !== args.expectedExternalId) {
-        return null;
+        return false;
       }
     }
 
@@ -855,7 +855,7 @@ export const upsertStoreStateInternal = internalMutation({
         createdAt: now,
       });
     }
-    return null;
+    return true;
   },
 });
 

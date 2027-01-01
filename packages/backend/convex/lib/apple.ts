@@ -403,13 +403,15 @@ export async function collectAppleSecrets(
   app: AppleTargetApp,
   account: Doc<"connections"> | null,
   appConn: Doc<"appConnections"> | null,
-  opts: { iap: boolean; clearUnconfiguredAuth: boolean },
+  opts: { iap: boolean; clearUnconfiguredAuth: boolean; appleStoreLinked: boolean },
 ) {
   const gh: Array<[string, string | null]> = [],
     cx: Array<[string, string | null]> = [],
     hasIos = app.platforms.includes("ios"),
-    hasMacos = app.platforms.includes("macos");
-  if (account?.apple && (hasIos || hasMacos || opts.iap)) {
+    hasMacos = app.platforms.includes("macos"),
+    wantIosStore = hasIos && opts.appleStoreLinked,
+    wantMacosNotarize = hasMacos && Boolean(account?.apple?.macosCert);
+  if (account?.apple && (wantIosStore || wantMacosNotarize || opts.iap)) {
     const a = account.apple,
       apiKey = await unsealOrThrow(
         userId,
@@ -417,13 +419,13 @@ export async function collectAppleSecrets(
         a.apiKey,
         "Apple App Store Connect API key",
       );
-    if (hasIos || hasMacos)
+    if (wantIosStore || wantMacosNotarize)
       gh.push(
         ["APP_STORE_CONNECT_ISSUER_ID", a.issuerId],
         ["APP_STORE_CONNECT_KEY_ID", a.keyId],
         ["APP_STORE_CONNECT_PRIVATE_KEY", apiKey],
       );
-    if (hasIos && a.iosCert) {
+    if (wantIosStore && a.iosCert) {
       const c = await unsealJson<{ p12: string; password: string }>(
         userId,
         SCOPES.appleIosCert,
@@ -435,7 +437,7 @@ export async function collectAppleSecrets(
         ["IOS_DISTRIBUTION_P12_PASSWORD", c.password],
       );
     }
-    if (hasMacos && a.macosCert) {
+    if (wantMacosNotarize && a.macosCert) {
       const c = await unsealJson<{ p12: string; password: string }>(
         userId,
         SCOPES.appleMacosCert,

@@ -96,19 +96,25 @@ export async function collectGoogleSecrets(
   app: GoogleTargetApp,
   account: Doc<"connections"> | null,
   appConn: Doc<"appConnections"> | null,
-  opts: { iap: boolean; clearUnconfiguredAuth: boolean; clearRemovedKeystore: boolean },
+  opts: {
+    iap: boolean;
+    clearUnconfiguredAuth: boolean;
+    clearRemovedKeystore: boolean;
+    playStoreLinked: boolean;
+  },
 ) {
   const gh: Array<[string, string | null]> = [],
     cx: Array<[string, string | null]> = [],
-    hasAndroid = app.platforms.includes("android");
-  if (account?.play && (hasAndroid || opts.iap)) {
+    hasAndroid = app.platforms.includes("android"),
+    wantPlayStore = hasAndroid && opts.playStoreLinked;
+  if (account?.play && (wantPlayStore || opts.iap)) {
     const sa = await unsealOrThrow(
       userId,
       SCOPES.play,
       account.play.serviceAccount,
       "Google Play service account",
     );
-    if (hasAndroid) gh.push(["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]);
+    if (wantPlayStore) gh.push(["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]);
     if (opts.iap) cx.push(["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]);
   }
   if (hasAndroid && appConn?.androidKeystore) {
