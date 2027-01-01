@@ -73,8 +73,14 @@ export function isEmbeddedFrame(): boolean {
   // Production builds and sandboxed MCP iframes (origin === "null") stay strictly blocked.
   if (process.env.NODE_ENV !== 'development') return true
   try {
+    // Reject opaque/sandboxed frames (e.g. sandbox="allow-scripts" without allow-same-origin)
+    // where window.origin is "null" even if window.location.origin is loopback.
+    if (typeof window.origin === 'string' && (!window.origin || window.origin === 'null')) {
+      return true
+    }
     const loc = window.location
     if (!loc || !loc.origin || loc.origin === 'null') return true
+    if (typeof window.origin === 'string' && window.origin !== loc.origin) return true
     if (loc.protocol !== 'http:' && loc.protocol !== 'https:') return true
     if (!LOOPBACK_HOSTS.has(loc.hostname.toLowerCase())) return true
     if (hasCanvasLiveHash(loc.hash || '')) return false

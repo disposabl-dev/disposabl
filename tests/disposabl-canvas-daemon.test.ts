@@ -297,18 +297,30 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
     expect(mock.sent.some((m) => m.method === 'Browser.close')).toBe(true)
   })
 
-  test('CdpConnection rejects pending commands on Target.detachedFromTarget and socket drop', async () => {
+  test('CdpConnection rejects pending commands on Target.detachedFromTarget and socket drop, and CdpBrowser runs onClose cleanup on unexpected drop', async () => {
     const mock = createMockCdpTransport(() => {
       // Intentionally never respond
     })
     const conn = new CdpConnection(mock.transport)
+    let onCloseCalls = 0
+    const browser = createCdpBrowser(conn, {
+      onClose: () => {
+        onCloseCalls += 1
+      },
+    })
     const p1 = conn.send('Page.captureScreenshot', undefined, 'sid-a', 5_000)
     const p2 = conn.send('Page.captureScreenshot', undefined, 'sid-b', 5_000)
     mock.emit({ method: 'Target.detachedFromTarget', params: { sessionId: 'sid-a' } })
     await expect(p1).rejects.toThrow('detached')
     mock.simulateDrop('browser crashed')
     await expect(p2).rejects.toThrow('browser crashed')
+    await Bun.sleep(10)
     expect(conn.isClosed()).toBe(true)
+    expect(browser.isConnected()).toBe(false)
+    expect(onCloseCalls).toBe(1)
+    // Subsequent explicit close remains idempotent
+    await browser.close()
+    expect(onCloseCalls).toBe(1)
   })
 
   test('pushMjpegChunk enforces desiredSize backpressure and prunes closed controllers', () => {
@@ -581,6 +593,64 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
       expect(errRes.ok).toBe(false)
       expect(errRes.error).not.toContain(secretAccess)
       expect(errRes.error).toContain('[redacted]')
+
+      // 6. Failed handoff after start resets prior currentSessionTag and cleans up resultKey
+      const failState = {
+        slotId: 'ios-17-pro',
+        simId: 'sim-1',
+        currentSessionTag: 'user-old' as string | null,
+        currentRoute: '/rooms' as string | null,
+      }
+      const rejectingGlobal: Record<string, unknown> = {
+        __disposablCanvasBridge: {
+          async applyHandoff() {
+            throw new Error('session write failed')
+          },
+        },
+      }
+      const rejRes = await applyCanvasAuthHandoff({
+        state: failState,
+        requestedSessionTag: 'user-new',
+        accessToken: secretAccess,
+        handoffStore: store,
+        canvasPort: handoffServer.port!,
+        evalTenantJs: async (expr) => {
+          const fn = new Function('globalThis', 'fetch', `return (${expr})`)
+          return { ok: true, value: fn(rejectingGlobal, fetch) }
+        },
+        pollIntervalMs: 5,
+      })
+      expect(rejRes.ok).toBe(false)
+      expect(failState.currentSessionTag).toBeNull()
+      expect(failState.currentRoute).toBeNull()
+
+      // Poll error after start also resets currentSessionTag and deletes resultKey
+      const pollErrState = {
+        slotId: 'ios-17-pro',
+        simId: 'sim-1',
+        currentSessionTag: 'user-old' as string | null,
+        currentRoute: '/rooms' as string | null,
+      }
+      const pollCalls: string[] = []
+      let callIdx = 0
+      const pollErrRes = await applyCanvasAuthHandoff({
+        state: pollErrState,
+        requestedSessionTag: 'user-new',
+        handoffStore: store,
+        canvasPort: handoffServer.port!,
+        evalTenantJs: async (expr) => {
+          pollCalls.push(expr)
+          callIdx += 1
+          if (callIdx === 1) return { ok: true, value: { supported: true, started: true } }
+          if (callIdx === 2) return { ok: false, error: 'bridge disconnected' }
+          return { ok: true, value: true }
+        },
+        pollIntervalMs: 5,
+      })
+      expect(pollErrRes.ok).toBe(false)
+      expect(pollErrState.currentSessionTag).toBeNull()
+      expect(pollErrState.currentRoute).toBeNull()
+      expect(pollCalls.at(-1)).toContain('delete globalThis[')
     } finally {
       store.clear()
       handoffServer.stop(true)
@@ -623,6 +693,54 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
       pollIntervalMs: 5,
     })
     expect(same).toEqual({ supported: true, skipped: true })
+
+    // Async navigate() without route getter must await the Promise and honor false/rejection
+    const asyncFailGlobal: Record<string, unknown> = {
+      __disposablCanvasBridge: {
+        navigate: async () => false,
+      },
+    }
+    const asyncFail = await navigateViaCanvasBridge({
+      route: '/broken',
+      evalTenantJs: async (expr) => {
+        const fn = new Function('globalThis', `return (${expr})`)
+        return { ok: true, value: fn(asyncFailGlobal) }
+      },
+      pollIntervalMs: 5,
+    })
+    expect(asyncFail).toEqual({ supported: false })
+
+    const asyncRejectGlobal: Record<string, unknown> = {
+      __disposablCanvasBridge: {
+        navigate: async () => {
+          throw new Error('route not found')
+        },
+      },
+    }
+    const asyncReject = await navigateViaCanvasBridge({
+      route: '/missing',
+      evalTenantJs: async (expr) => {
+        const fn = new Function('globalThis', `return (${expr})`)
+        return { ok: true, value: fn(asyncRejectGlobal) }
+      },
+      pollIntervalMs: 5,
+    })
+    expect(asyncReject).toEqual({ supported: false })
+
+    const asyncOkGlobal: Record<string, unknown> = {
+      __disposablCanvasBridge: {
+        navigate: async () => ({ ok: true }),
+      },
+    }
+    const asyncOk = await navigateViaCanvasBridge({
+      route: '/ok',
+      evalTenantJs: async (expr) => {
+        const fn = new Function('globalThis', `return (${expr})`)
+        return { ok: true, value: fn(asyncOkGlobal) }
+      },
+      pollIntervalMs: 5,
+    })
+    expect(asyncOk).toEqual({ supported: true, skipped: false })
   })
 
   test('applySimCacheUpdates clears currentSessionTag on reset/defaults/storage and preserves it on do/settings', () => {
@@ -743,6 +861,18 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
       const missingHandoff = await fetch(`${base}/__canvas_handoff/${'a'.repeat(48)}`)
       expect(missingHandoff.status).toBe(404)
       expect(missingHandoff.headers.get('cache-control')).toBe('no-store')
+
+      // Proxied requests with X-Forwarded-For or Forwarded are strictly rejected (403)
+      const xffHandoff = await fetch(`${base}/__canvas_handoff/${'a'.repeat(48)}`, {
+        headers: { 'X-Forwarded-For': '203.0.113.10' },
+      })
+      expect(xffHandoff.status).toBe(403)
+      expect(xffHandoff.headers.get('cache-control')).toBe('no-store')
+
+      const fwdHandoff = await fetch(`${base}/__canvas_handoff/${'a'.repeat(48)}`, {
+        headers: { Forwarded: 'for=203.0.113.10' },
+      })
+      expect(fwdHandoff.status).toBe(403)
     } finally {
       await fetch(`${base}/api/stop`, { method: 'POST' }).catch(() => {})
       await new Promise<void>((res) => {
@@ -768,6 +898,7 @@ describe('isEmbeddedFrame() loopback dev Canvas allowlist', () => {
       nodeEnv: string
       embedded: boolean
       topThrows?: boolean
+      windowOrigin?: string
       origin: string
       protocol?: string
       hostname: string
@@ -779,6 +910,7 @@ describe('isEmbeddedFrame() loopback dev Canvas allowlist', () => {
     const selfObj: Record<string, unknown> = {}
     const fakeWindow: Record<string, unknown> = {
       self: selfObj,
+      origin: opts.windowOrigin ?? opts.origin,
       location: {
         origin: opts.origin,
         protocol: opts.protocol ?? 'http:',
@@ -879,6 +1011,21 @@ describe('isEmbeddedFrame() loopback dev Canvas allowlist', () => {
         nodeEnv: 'development',
         embedded: true,
         origin: 'null',
+        hostname: '127.0.0.1',
+        hash: '#__canvas_live',
+      },
+      () => {
+        expect(isEmbeddedFrame()).toBe(true)
+      },
+    )
+
+    // Sandboxed iframe without allow-same-origin: location.origin is loopback, but window.origin is "null" -> strictly blocked
+    withFakeWindow(
+      {
+        nodeEnv: 'development',
+        embedded: true,
+        windowOrigin: 'null',
+        origin: 'http://127.0.0.1:3000',
         hostname: '127.0.0.1',
         hash: '#__canvas_live',
       },
