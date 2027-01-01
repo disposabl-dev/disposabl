@@ -552,6 +552,47 @@ describe('disposabl analytics CLI command', () => {
         // Already-anonymous runs preserve the same anonymous ID instead of churning
         expect(cmdEvents[2]?.distinct_id).toBe(cmdEvents[1]?.distinct_id)
 
+        // Direct user_A -> user_B account switch resets first so user_A never leaks into anonymous_id / $anon_distinct_id
+        const switchOrigin = 'https://switch-account.convex.cloud'
+        const userA = createCliTelemetry({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          version: '6.0.0',
+          projectToken: 'phc_switch_acct',
+          host: ingestHost,
+          cloudOrigin: switchOrigin,
+          skipRemoteDiscovery: true,
+          env,
+        })
+        userA.identify('user_A')
+        userA.capture('cli_switch_event', { who: 'A' })
+        await userA.shutdown(400)
+
+        const userB = createCliTelemetry({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          version: '6.0.0',
+          projectToken: 'phc_switch_acct',
+          host: ingestHost,
+          cloudOrigin: switchOrigin,
+          skipRemoteDiscovery: true,
+          env,
+        })
+        userB.identify('user_B')
+        userB.capture('cli_switch_event', { who: 'B' })
+        await userB.shutdown(400)
+
+        const switchState = JSON.parse(readFileSync(statePath, 'utf8')) as {
+          deployments?: Record<string, { sdkState?: Record<string, unknown> }>
+        }
+        const switchSdk = switchState.deployments?.[switchOrigin]?.sdkState
+        expect(switchSdk?.distinct_id).toBe('user_B')
+        expect(switchSdk?.anonymous_id).not.toBe('user_A')
+        const identifyB = capturedEvents.find(
+          (e) => e.event === '$identify' && e.distinct_id === 'user_B',
+        ) as { properties?: { $anon_distinct_id?: string } } | undefined
+        expect(identifyB?.properties?.$anon_distinct_id).not.toBe('user_A')
+
         // Cold-cache resetIdentity scrubs stale identified sdkState on disk before remote discovery resolves
         const coldOrigin = 'https://cold-reset.convex.cloud'
         const coldState = JSON.parse(readFileSync(statePath, 'utf8')) as {

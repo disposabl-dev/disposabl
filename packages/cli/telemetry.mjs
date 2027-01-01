@@ -415,6 +415,16 @@ class DisposablCliPostHog extends PostHogCore {
     return true;
   }
 
+  identifyUser(distinctId, properties) {
+    if (this._detached || !distinctId) return;
+    if (isIdentifiedSdkState(this._sdkState) && this._sdkState.distinct_id !== distinctId) {
+      // Reset before switching accounts so the previous user's distinct_id is never persisted
+      // as anonymous_id / $anon_distinct_id and aliased onto the new account.
+      this.reset();
+    }
+    this.identify(distinctId, properties);
+  }
+
   abortInflight() {
     for (const ctrl of this._inflightControllers) {
       try {
@@ -659,7 +669,7 @@ export function createCliTelemetry({
           previousClient?.detach();
           if (lastIdentify) {
             try {
-              client.identify(lastIdentify.distinctId, lastIdentify.properties);
+              client.identifyUser(lastIdentify.distinctId, lastIdentify.properties);
             } catch {}
           }
           for (const op of pendingOps.splice(0, pendingOps.length)) {
@@ -707,7 +717,7 @@ export function createCliTelemetry({
       const token = { distinctId, properties };
       lastIdentify = token;
       runOrQueue((c) => {
-        if (lastIdentify === token) c.identify(distinctId, properties);
+        if (lastIdentify === token) c.identifyUser(distinctId, properties);
       });
     },
     resetIdentity: () => {
