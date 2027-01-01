@@ -731,6 +731,9 @@ export async function runAppSync(
           userId,
           appId,
           expectedConfigSeq: analyticsSeqBefore,
+          ...(appConn?.posthog?.projectId !== undefined
+            ? { pushedProjectId: appConn.posthog.projectId }
+            : {}),
         })
         .catch(() => {});
     }
