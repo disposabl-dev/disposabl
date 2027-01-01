@@ -2044,6 +2044,16 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       projectToken: "phc_live_token",
       host: "https://eu.i.posthog.com",
     });
+    expect(
+      resolveAnalyticsPublicConfig({
+        POSTHOG_PROJECT_TOKEN: "phc_proxy_token",
+        POSTHOG_HOST: "https://example.com/ingest/",
+      }),
+    ).toEqual({
+      enabled: true,
+      projectToken: "phc_proxy_token",
+      host: "https://example.com/ingest",
+    });
 
     expect(inferAiProvider("anthropic/claude-sonnet-4")).toBe("anthropic");
     expect(inferAiProvider("openai/gpt-5")).toBe("openai");
