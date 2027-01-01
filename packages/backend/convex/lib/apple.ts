@@ -463,7 +463,7 @@ export async function collectAppleSecrets(
   const appleAppId = normalizeNumericAppleAppId(appConn?.appleStore?.externalId);
   if (wantIosStore) {
     if (appleAppId) gh.push(["APPLE_APP_ID", appleAppId]);
-  } else if (appleAppId || appConn?.appleStore?.appleAppIdCleanupPending) {
+  } else if (appConn?.appleStore?.appleAppIdSynced) {
     gh.push(["APPLE_APP_ID", null]);
   }
   if (account?.apple && (wantIosStore || wantMacosNotarize || opts.iap)) {

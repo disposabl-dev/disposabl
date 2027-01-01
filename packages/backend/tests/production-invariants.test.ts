@@ -394,6 +394,7 @@ describe("production invariants", () => {
 
     const actionCtx = {
       runQuery: (fn: unknown, args: unknown) => t.query(fn as never, args as never),
+      runMutation: (fn: unknown, args: unknown) => t.mutation(fn as never, args as never),
       runAction: (fn: unknown, args: unknown) => t.action(fn as never, args as never),
     } as unknown as ActionCtx;
 
@@ -630,6 +631,7 @@ describe("production invariants", () => {
 
     const actionCtx = {
       runQuery: (fn: unknown, args: unknown) => t.query(fn as never, args as never),
+      runMutation: (fn: unknown, args: unknown) => t.mutation(fn as never, args as never),
       runAction: (fn: unknown, args: unknown) => t.action(fn as never, args as never),
     } as unknown as ActionCtx;
 
@@ -859,7 +861,46 @@ describe("production invariants", () => {
     expect(linkedIosSync.derivedSynced).toContain("APPLE_APP_ID");
     expect(linkedIosDeleted).toEqual([]);
 
-    // Dropping "ios" from a linked app reconciles stale APPLE_APP_ID via GitHub DELETE
+    // Linked macOS-only app (never synced APPLE_APP_ID by Disposabl) must NEVER delete an unmanaged GitHub APPLE_APP_ID
+    const linkedMacOnlyId = await seedReadyApp(t, userId, "offx-mac-only", 891, ["web", "macos"]);
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId: linkedMacOnlyId,
+      store: "apple",
+      identifier: "com.acme.offxmaconly",
+      status: "connected",
+      externalId: "6805446872",
+      snapshotJson: "{}",
+      appleStoreConn: {
+        bundleId: "com.acme.offxmaconly",
+        externalId: "6805446872",
+        emailToken: "tok_m",
+      },
+      source: "api",
+    });
+    const macOnlyDeleted: string[] = [];
+    const beforeMacOnlyFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      if (url === "https://api.github.com/repos/acme/offx-mac-only/actions/secrets/public-key")
+        return Response.json({ key_id: "kid_1", key: pubKey });
+      const m =
+        /^https:\/\/api\.github\.com\/repos\/acme\/offx-mac-only\/actions\/secrets\/([^/]+)$/.exec(
+          url,
+        );
+      if (m) {
+        if (method === "DELETE") macOnlyDeleted.push(m[1]!);
+        return new Response(null, { status: 204 });
+      }
+      return beforeMacOnlyFetch(input, init);
+    }) as typeof fetch;
+    const macOnlySync = await runAppSync(actionCtx, userId, linkedMacOnlyId);
+    expect(macOnlySync.githubSynced).not.toContain("APPLE_APP_ID");
+    expect(macOnlyDeleted).toEqual([]);
+
+    // Dropping "ios" from an app where Disposabl synced APPLE_APP_ID reconciles stale APPLE_APP_ID via GitHub DELETE once
     await t.run(async (ctx) => {
       await ctx.db.patch("apps", linkedIosAppId, { platforms: ["web"] });
     });
@@ -869,7 +910,17 @@ describe("production invariants", () => {
     expect(droppedIosSync.githubSynced).toContain("APPLE_APP_ID");
     expect(linkedIosDeleted).toEqual(["APPLE_APP_ID"]);
 
-    // Custom GitHub APPLE_APP_ID override is preserved even when "ios" is dropped
+    // Subsequent runAppSync does not repeatedly DELETE once appleAppIdSynced is cleared
+    linkedIosDeleted.length = 0;
+    const droppedIosRepeat = await runAppSync(actionCtx, userId, linkedIosAppId);
+    expect(droppedIosRepeat.githubSynced).not.toContain("APPLE_APP_ID");
+    expect(linkedIosDeleted).toEqual([]);
+
+    // Custom GitHub APPLE_APP_ID override is preserved even when appleAppIdSynced was previously true
+    await t.mutation(internal.connections.internal.setAppleAppIdSynced, {
+      appId: linkedIosAppId,
+      synced: true,
+    });
     const customAppleIdOverride = await sealSecret(
       userId,
       SCOPES.appSecret(linkedIosAppId, "APPLE_APP_ID"),
@@ -954,7 +1005,12 @@ describe("production invariants", () => {
         status: "connected",
         externalId,
         snapshotJson: "{}",
-        appleStoreConn: { bundleId, externalId, emailToken: `tok_${externalId}` },
+        appleStoreConn: {
+          bundleId,
+          externalId,
+          emailToken: `tok_${externalId}`,
+          appleAppIdSynced: true,
+        },
         source: "api",
       });
     }
@@ -1158,9 +1214,25 @@ describe("production invariants", () => {
     expect(ownerSyncWarn.errors).toHaveLength(1);
     expect(ownerSyncWarn.errors[0]).toContain("apple:");
 
-    // 5. Losing a previously verified Apple app on refresh deletes stale APPLE_APP_ID on GitHub
-    // (while respecting custom overrides and keeping collaborator syncs free of GitHub writes)
+    // 5. Stale unlink cleanup exits cleanly without pushing secrets if store was concurrently re-linked
     failGithubPut = false;
+    putSecrets.length = 0;
+    deletedSecrets.length = 0;
+    githubRequests.length = 0;
+    const relinkGuard = await t.action(internal.connections.internal.syncStoreGithubSecrets, {
+      userId: ownerId,
+      appId: appOkId,
+      store: "apple",
+      clearUnlinkedAppleAppId: true,
+    });
+    expect(relinkGuard).toEqual({ synced: [], skippedReason: "store_relinked" });
+    expect(githubRequests).toEqual([]);
+
+    // 6. Losing a previously verified Apple app on refresh deletes stale APPLE_APP_ID on GitHub,
+    // even if "ios" was already dropped from platforms before unlink
+    await t.run(async (ctx) => {
+      await ctx.db.patch("apps", appOkId, { platforms: ["web"] });
+    });
     putSecrets.length = 0;
     deletedSecrets.length = 0;
     delete appsByBundle["com.acme.orbitok"];

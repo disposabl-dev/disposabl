@@ -521,10 +521,6 @@ async function runAppleSync(
         message: `No App Store Connect app found for bundle ID "${params.identifier}". Existing verified link was preserved.`,
       };
     }
-    const needsAppleAppIdCleanup = Boolean(
-      (existingVerifiedExternalId && params.app.platforms.includes("ios")) ||
-      params.appConn?.appleStore?.appleAppIdCleanupPending,
-    );
     const persisted = await ctx.runMutation(internal.publish.internal.upsertStoreStateInternal, {
       appId: params.app._id,
       store: "apple",
@@ -533,7 +529,6 @@ async function runAppleSync(
       appleStoreConn: {
         bundleId: params.identifier,
         emailToken,
-        ...(needsAppleAppIdCleanup ? { appleAppIdCleanupPending: true } : {}),
       },
       expectedExternalId,
       source: params.source,
@@ -542,7 +537,9 @@ async function runAppleSync(
         "Stage your metadata & screenshots in Disposabl now, then create the app record once in App Store Connect (see /docs/publishing) and reconnect.",
     });
     const ghResult =
-      persisted && params.syncGithub && needsAppleAppIdCleanup
+      persisted &&
+      params.syncGithub &&
+      (existingVerifiedExternalId || params.appConn?.appleStore?.appleAppIdSynced)
         ? await syncGithubAfterStoreConnect(ctx, {
             app: params.app,
             store: "apple",

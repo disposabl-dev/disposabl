@@ -14,11 +14,7 @@ import { resolveAppAccess } from "../apps/access";
 import { internalMutation, internalQuery, platform } from "../functions";
 import { base64ToBytes, ensure, sealSecret, unsealSecret } from "../lib/core";
 import { defined, SCOPES } from "../lib/crypto";
-import {
-  publishDraftMachine,
-  publishStoreMachine,
-  publishSubmissionMachine,
-} from "../machines";
+import { publishDraftMachine, publishStoreMachine, publishSubmissionMachine } from "../machines";
 import schema, { appleStoreAppConnection, playStoreAppConnection } from "../schema";
 import {
   publishChangeOp,
@@ -89,12 +85,7 @@ function detectAllowedMediaMime(bytes: Uint8Array): string | null {
     return "image/webp";
   }
   if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
-    const brand = String.fromCharCode(
-      bytes[8] ?? 0,
-      bytes[9] ?? 0,
-      bytes[10] ?? 0,
-      bytes[11] ?? 0,
-    );
+    const brand = String.fromCharCode(bytes[8] ?? 0, bytes[9] ?? 0, bytes[10] ?? 0, bytes[11] ?? 0);
     return brand === "qt  " ? "video/quicktime" : "video/mp4";
   }
   return null;
@@ -725,8 +716,17 @@ export const upsertStoreStateInternal = internalMutation({
         .query("appConnections")
         .withIndex("by_appId", (q) => q.eq("appId", args.appId))
         .unique();
+      const nextAppleStore = args.appleStoreConn
+        ? {
+            ...args.appleStoreConn,
+            ...(args.appleStoreConn.appleAppIdSynced === undefined &&
+            existingConn?.appleStore?.appleAppIdSynced
+              ? { appleAppIdSynced: true }
+              : {}),
+          }
+        : undefined;
       const patch = defined({
-        appleStore: args.appleStoreConn,
+        appleStore: nextAppleStore,
         playStore: args.playStoreConn,
       });
       if (existingConn) await ctx.db.patch("appConnections", existingConn._id, patch);
@@ -1093,7 +1093,7 @@ export const recordPushOutcomeInternal = internalMutation({
       submissionId = await recordPushSubmission(args.submission);
     }
     await recordExtras();
-    if (!args.submission && !(args.extraSubmissions?.length)) {
+    if (!args.submission && !args.extraSubmissions?.length) {
       await ctx.db.insert("publishEvents", {
         appId: draft.appId,
         store: draft.store,
@@ -1185,9 +1185,9 @@ export const recordSubmissionUpdateInternal = internalMutation({
     // so emails referencing another package never alter this app's policy or release state.
     const playPackageMismatch = Boolean(
       args.store === "play" &&
-        args.packageHint &&
-        appConn?.playStore?.packageName &&
-        args.packageHint.toLowerCase() !== appConn.playStore.packageName.toLowerCase(),
+      args.packageHint &&
+      appConn?.playStore?.packageName &&
+      args.packageHint.toLowerCase() !== appConn.playStore.packageName.toLowerCase(),
     );
 
     if (!playPackageMismatch && args.store === "play" && args.managedPublishingDetected) {
@@ -1518,10 +1518,7 @@ export const checkSyncRateLimitInternal = internalMutation({
     store: publishStoreKind,
   },
   returns: v.object({ ok: v.boolean(), cooldownRemainingMs: v.number() }),
-  handler: async (
-    ctx,
-    { appId, store },
-  ): Promise<{ ok: boolean; cooldownRemainingMs: number }> => {
+  handler: async (ctx, { appId, store }): Promise<{ ok: boolean; cooldownRemainingMs: number }> => {
     const res = await storeRateLimiter.limit(ctx, "syncStore", { key: `${appId}:${store}` });
     if (!res.ok) {
       return { ok: false, cooldownRemainingMs: Math.max(0, Math.round(res.retryAfter ?? 0)) };
@@ -1809,8 +1806,8 @@ export const stage = platform.internalMutation({
       const identifier =
         (isOwner ? args.identifier?.trim() : undefined) ||
         (args.store === "apple"
-          ? appConn?.appleStore?.bundleId ?? appConn?.applePush?.bundleId
-          : appConn?.playStore?.packageName ?? appConn?.androidPush?.packageName) ||
+          ? (appConn?.appleStore?.bundleId ?? appConn?.applePush?.bundleId)
+          : (appConn?.playStore?.packageName ?? appConn?.androidPush?.packageName)) ||
         app.state.slug;
       await publishStoreMachine.create(
         ctx,
@@ -2114,9 +2111,7 @@ export const submit = platform.internalMutation({
         ? storeRow.state.externalId
         : undefined;
     const connBoundId =
-      args.store === "apple"
-        ? appConn?.appleStore?.externalId
-        : appConn?.playStore?.packageName;
+      args.store === "apple" ? appConn?.appleStore?.externalId : appConn?.playStore?.packageName;
     ensure(
       verifiedStoreExternalId && (!connBoundId || connBoundId === verifiedStoreExternalId),
       args.store === "apple"
@@ -2136,8 +2131,7 @@ export const submit = platform.internalMutation({
     );
     const sorted = drafts.sort((a, b) => b.updatedAt - a.updatedAt);
     const draft =
-      sorted.find((d) => d.state.kind === "draft") ??
-      sorted.find((d) => d.state.kind === "failed");
+      sorted.find((d) => d.state.kind === "draft") ?? sorted.find((d) => d.state.kind === "failed");
     ensure(draft, "No staged publishing draft found for this store.", 404);
     ensure(draft.changes.length > 0, "Draft has no staged changes to submit.", 400);
 
@@ -2339,7 +2333,11 @@ export const addComment = platform.internalMutation({
   handler: async (ctx, args): Promise<{ eventId: Id<"publishEvents"> }> => {
     await requireAppRole(ctx, args.appId, args.userId, "write");
     const body = args.body.trim();
-    ensure(body.length > 0 && body.length <= 8_000, "Comment body must be 1–8,000 characters.", 400);
+    ensure(
+      body.length > 0 && body.length <= 8_000,
+      "Comment body must be 1–8,000 characters.",
+      400,
+    );
     if (args.submissionId) {
       const sub = await ctx.db.get("publishSubmissions", args.submissionId);
       ensure(
