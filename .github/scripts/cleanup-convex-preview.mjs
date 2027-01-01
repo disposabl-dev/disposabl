@@ -17,6 +17,14 @@ const MAX_GITHUB_PR_PAGES = 50;
 const DEFAULT_CANCEL_WAIT_TIMEOUT_MS = 90_000;
 const DEFAULT_CANCEL_POLL_INTERVAL_MS = 3_000;
 const PIPELINE_WORKFLOW_PATH = ".github/workflows/pipeline.yml";
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MIN_PLAUSIBLE_EPOCH_MS = Date.UTC(2000, 0, 1);
+const MAX_PLAUSIBLE_EPOCH_MS = Date.UTC(2200, 0, 1);
+const MIN_PLAUSIBLE_EPOCH_SEC = MIN_PLAUSIBLE_EPOCH_MS / 1000;
+const MAX_PLAUSIBLE_EPOCH_SEC = MAX_PLAUSIBLE_EPOCH_MS / 1000;
+const NON_NEGATIVE_DECIMAL_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 const str = (v) => (typeof v === "string" ? v.trim() : "");
 const positiveInt = (v) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
 const convexHeaders = (token, extra = {}) => ({
@@ -87,11 +95,71 @@ export const extractPrNumberFromPreviewName = (previewName) => {
   return m ? positiveInt(Number(m[1])) : null;
 };
 
+export function parseMaxAgeDays(value) {
+  if (value === undefined || value === null) return null;
+  let parsed;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (!NON_NEGATIVE_DECIMAL_RE.test(trimmed))
+      throw new Error(
+        `Invalid MAX_PREVIEW_AGE_DAYS value "${trimmed}": expected a non-negative number.`,
+      );
+    parsed = Number(trimmed);
+  } else if (typeof value === "number") {
+    parsed = value;
+  } else {
+    throw new Error("Invalid maxAgeDays value: expected a non-negative finite number.");
+  }
+  if (!Number.isFinite(parsed) || parsed < 0 || !Number.isFinite(parsed * MS_PER_DAY))
+    throw new Error(
+      `Invalid maxAgeDays value "${String(value)}": expected a non-negative finite number.`,
+    );
+  return parsed === 0 ? null : parsed;
+}
+
+function normalizeNumericTimestampMs(n) {
+  if (typeof n !== "number" || !Number.isFinite(n)) return null;
+  if (n >= MIN_PLAUSIBLE_EPOCH_SEC && n <= MAX_PLAUSIBLE_EPOCH_SEC) return Math.round(n * 1000);
+  if (n >= MIN_PLAUSIBLE_EPOCH_MS && n <= MAX_PLAUSIBLE_EPOCH_MS) return n;
+  return null;
+}
+
+export function extractDeploymentCreatedAtMs(deployment) {
+  if (!deployment || typeof deployment !== "object") return null;
+  const raw =
+    deployment.createTime !== undefined && deployment.createTime !== null
+      ? deployment.createTime
+      : deployment.createdAt;
+  if (typeof raw === "number") return normalizeNumericTimestampMs(raw);
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (NON_NEGATIVE_DECIMAL_RE.test(trimmed)) return normalizeNumericTimestampMs(Number(trimmed));
+    if (ISO_TIMESTAMP_RE.test(trimmed)) {
+      const parsed = Date.parse(trimmed);
+      return Number.isFinite(parsed) &&
+        parsed >= MIN_PLAUSIBLE_EPOCH_MS &&
+        parsed <= MAX_PLAUSIBLE_EPOCH_MS
+        ? parsed
+        : null;
+    }
+  }
+  return null;
+}
+
 export function findMatchingPreviewDeployments(
   deployments,
-  { previewName, openPrNumbers, projectId } = {},
+  { previewName, openPrNumbers, projectId, maxAgeDays, nowMs = Date.now() } = {},
 ) {
   if (!Array.isArray(deployments)) return [];
+  const parsedMaxAgeDays = parseMaxAgeDays(maxAgeDays);
+  const maxAgeMs = parsedMaxAgeDays !== null ? parsedMaxAgeDays * MS_PER_DAY : null;
+  if (
+    maxAgeMs !== null &&
+    (typeof nowMs !== "number" || !Number.isFinite(nowMs) || nowMs < MIN_PLAUSIBLE_EPOCH_MS)
+  )
+    throw new Error("Invalid current timestamp for maxAgeDays comparison.");
   const openSet =
     openPrNumbers instanceof Set
       ? openPrNumbers
@@ -99,7 +167,8 @@ export function findMatchingPreviewDeployments(
         ? new Set(openPrNumbers.map(Number).filter((n) => positiveInt(n) !== null))
         : null;
   const target = str(previewName).toLowerCase();
-  if (!openSet && !target) return [];
+  const isSweep = Boolean(openSet || maxAgeMs !== null);
+  if (!isSweep && !target) return [];
 
   const matched = [];
   for (const dep of deployments) {
@@ -110,9 +179,20 @@ export function findMatchingPreviewDeployments(
     const name = validateDeploymentName(dep.name);
     const identifier = name ? extractPreviewIdentifier(dep) : null;
     if (!name || !identifier) continue;
-    if (openSet) {
-      const prNum = extractPrNumberFromPreviewName(identifier);
-      if (prNum !== null && !openSet.has(prNum)) matched.push({ ...dep, name, identifier });
+    if (isSweep) {
+      const matchReasons = [];
+      if (openSet) {
+        const prNum = extractPrNumberFromPreviewName(identifier);
+        if (prNum !== null && !openSet.has(prNum)) matchReasons.push(`closed PR #${prNum}`);
+      }
+      if (maxAgeMs !== null) {
+        const createdAtMs = extractDeploymentCreatedAtMs(dep);
+        if (createdAtMs !== null && nowMs - createdAtMs > maxAgeMs) {
+          const ageDays = ((nowMs - createdAtMs) / MS_PER_DAY).toFixed(1);
+          matchReasons.push(`older than ${parsedMaxAgeDays}d (${ageDays}d)`);
+        }
+      }
+      if (matchReasons.length) matched.push({ ...dep, name, identifier, matchReasons });
     } else if (identifier.toLowerCase() === target) {
       matched.push({ ...dep, name, identifier });
     }
@@ -414,6 +494,7 @@ export async function cleanupPreviewDeployment({
   prNumber,
   previewName: explicitPreviewName,
   pruneClosedPrs = false,
+  maxAgeDays,
   githubToken: rawGithubToken,
   githubRepository,
   currentRunId,
@@ -425,6 +506,8 @@ export async function cleanupPreviewDeployment({
   log = console.log,
   notice = (msg) => console.log(`::notice::${msg}`),
 } = {}) {
+  const parsedMaxAgeDays = parseMaxAgeDays(maxAgeDays);
+  const isSweep = pruneClosedPrs || parsedMaxAgeDays !== null;
   const teamToken = str(rawTeamToken);
   const previewDeployKey = str(rawPreviewDeployKey);
   const githubToken = str(rawGithubToken);
@@ -452,7 +535,7 @@ export async function cleanupPreviewDeployment({
     str(explicitPreviewName) || (branch ? computePreviewName(branch, prNumber) : "");
 
   if (
-    !pruneClosedPrs &&
+    !isSweep &&
     githubToken &&
     githubRepository &&
     positiveInt(Number(prNumber)) !== null
@@ -476,7 +559,7 @@ export async function cleanupPreviewDeployment({
   }
 
   if (teamToken) {
-    if (!pruneClosedPrs && !targetPreviewName)
+    if (!isSweep && !targetPreviewName)
       throw new Error("Missing PREVIEW_NAME or PREVIEW_BRANCH for Convex preview cleanup.");
     const projectId = await resolveProjectId({ teamToken, projectSlug, fetchImpl, secrets });
     const headers = convexHeaders(teamToken);
@@ -497,13 +580,20 @@ export async function cleanupPreviewDeployment({
       : undefined;
     const matches = findMatchingPreviewDeployments(deployments, {
       projectId,
-      ...(pruneClosedPrs ? { openPrNumbers } : { previewName: targetPreviewName }),
+      nowMs: nowFn(),
+      ...(isSweep
+        ? { openPrNumbers, maxAgeDays: parsedMaxAgeDays }
+        : { previewName: targetPreviewName }),
     });
     if (!matches.length) {
       log(
-        pruneClosedPrs
-          ? "No closed-PR Convex preview deployments found to delete."
-          : `No Convex preview deployment found for "${targetPreviewName}"; nothing to delete.`,
+        pruneClosedPrs && parsedMaxAgeDays !== null
+          ? `No closed-PR or expired (>${parsedMaxAgeDays}d) Convex preview deployments found to delete.`
+          : pruneClosedPrs
+            ? "No closed-PR Convex preview deployments found to delete."
+            : parsedMaxAgeDays !== null
+              ? `No Convex preview deployments older than ${parsedMaxAgeDays}d found to delete.`
+              : `No Convex preview deployment found for "${targetPreviewName}"; nothing to delete.`,
       );
       return {
         mode: "delete",
@@ -518,6 +608,8 @@ export async function cleanupPreviewDeployment({
     const alreadyMissing = [];
     const failures = [];
     await mapWithConcurrency(matches, DELETE_CONCURRENCY, async (dep) => {
+      const reasonSuffix =
+        isSweep && dep.matchReasons?.length ? `; ${dep.matchReasons.join(", ")}` : "";
       const res = await fetchJson(
         fetchImpl,
         `${CONVEX_API_ORIGIN}/v1/deployments/${encodeURIComponent(dep.name)}/delete`,
@@ -526,10 +618,12 @@ export async function cleanupPreviewDeployment({
       );
       if (res.ok) {
         deleted.push(dep.name);
-        log(`Deleted Convex preview deployment ${dep.name} (${dep.identifier}).`);
+        log(`Deleted Convex preview deployment ${dep.name} (${dep.identifier}${reasonSuffix}).`);
       } else if (isNotFoundResponse(res.status, res.error)) {
         alreadyMissing.push(dep.name);
-        log(`Convex preview deployment ${dep.name} (${dep.identifier}) was already deleted.`);
+        log(
+          `Convex preview deployment ${dep.name} (${dep.identifier}${reasonSuffix}) was already deleted.`,
+        );
       } else failures.push(`${dep.name} (HTTP ${res.status}): ${res.error.message}`);
     });
     if (failures.length)
@@ -537,10 +631,17 @@ export async function cleanupPreviewDeployment({
     return { mode: "delete", skipped: false, deleted, paused: [], alreadyMissing };
   }
 
-  if (pruneClosedPrs)
+  if (isSweep) {
+    const modeLabel =
+      pruneClosedPrs && parsedMaxAgeDays !== null
+        ? "prune_closed_prs / max_age_days sweep"
+        : pruneClosedPrs
+          ? "prune_closed_prs"
+          : "max_age_days expiry sweep";
     throw new Error(
-      "prune_closed_prs requires CONVEX_TEAM_TOKEN (or CONVEX_MANAGEMENT_TOKEN) to list and permanently delete preview deployments.",
+      `${modeLabel} requires CONVEX_TEAM_TOKEN (or CONVEX_MANAGEMENT_TOKEN) to list and permanently delete preview deployments.`,
     );
+  }
   if (!targetPreviewName)
     throw new Error("Missing PREVIEW_NAME or PREVIEW_BRANCH for Convex preview cleanup.");
 
@@ -636,6 +737,7 @@ if (isEntrypoint) {
     prNumber: e.PR_NUMBER,
     previewName: e.PREVIEW_NAME,
     pruneClosedPrs: /^(1|true|yes)$/i.test(e.PRUNE_CLOSED_PRS ?? ""),
+    maxAgeDays: e.MAX_PREVIEW_AGE_DAYS,
     githubToken: e.GITHUB_TOKEN,
     githubRepository: e.GITHUB_REPOSITORY,
     currentRunId: e.GITHUB_RUN_ID,

@@ -4,7 +4,9 @@ import {
   cleanupPreviewDeployment,
   computePreviewName,
   CONVEX_API_ORIGIN,
+  extractDeploymentCreatedAtMs,
   findMatchingPreviewDeployments,
+  parseMaxAgeDays,
   parsePreviewDeployKey,
   validateConvexCloudOrigin,
 } from "../.github/scripts/cleanup-convex-preview.mjs";
@@ -117,6 +119,128 @@ describe("cleanup-convex-preview helpers", () => {
     expect(
       findMatchingPreviewDeployments(deployments, { projectId: 900, openPrNumbers: new Set([11]) }).map((d) => d.name),
     ).toEqual(["prev-closed-10", "prev-closed-12"]);
+  });
+
+  test("parseMaxAgeDays parses positive/zero/empty values and rejects invalid inputs fail-closed", () => {
+    expect(parseMaxAgeDays(undefined)).toBeNull();
+    expect(parseMaxAgeDays(null)).toBeNull();
+    expect(parseMaxAgeDays("")).toBeNull();
+    expect(parseMaxAgeDays("   ")).toBeNull();
+    expect(parseMaxAgeDays(0)).toBeNull();
+    expect(parseMaxAgeDays("0")).toBeNull();
+    expect(parseMaxAgeDays("0.0")).toBeNull();
+    expect(parseMaxAgeDays(7)).toBe(7);
+    expect(parseMaxAgeDays(" 7 ")).toBe(7);
+    expect(parseMaxAgeDays("1.5")).toBe(1.5);
+
+    for (const bad of [-1, "-7", "abc", "1e500", Number.NaN, Number.POSITIVE_INFINITY, true, {}]) {
+      expect(() => parseMaxAgeDays(bad as never)).toThrow(/Invalid/i);
+    }
+  });
+
+  test("extractDeploymentCreatedAtMs handles Unix ms, Unix seconds, ISO strings, and rejects missing/invalid timestamps", () => {
+    const ms = Date.UTC(2026, 11, 20, 0, 0, 0);
+    const sec = Math.floor(ms / 1000);
+
+    expect(extractDeploymentCreatedAtMs({ createTime: ms })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createTime: sec })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createTime: sec + 0.25 })).toBe(ms + 250);
+    expect(extractDeploymentCreatedAtMs({ createdAt: ms })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createdAt: sec })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createTime: null, createdAt: sec })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createdAt: String(ms) })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createdAt: String(sec) })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createdAt: "2026-12-20T00:00:00Z" })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createdAt: "2026-12-20T02:00:00+02:00" })).toBe(ms);
+
+    // Fail-closed on missing, zero, negative, microsecond, non-ISO, or corrupt timestamps
+    for (const dep of [
+      null,
+      {},
+      { createTime: undefined },
+      { createTime: null },
+      { createTime: 0 },
+      { createTime: -sec },
+      { createTime: 42 },
+      { createTime: ms * 1000 },
+      { createTime: Number.NaN },
+      { createTime: Number.POSITIVE_INFINITY },
+      { createTime: "not-a-date" },
+      { createTime: "2026-12-20" },
+      { createTime: "1" },
+      { createTime: "invalid", createdAt: ms },
+      { createdAt: true },
+    ]) {
+      expect(extractDeploymentCreatedAtMs(dep as never)).toBeNull();
+    }
+  });
+
+  test("findMatchingPreviewDeployments enforces 7-day expiry safely across ms/sec timestamps, fail-closed invalid dates, and never matches prod/dev", () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const nowMs = Date.UTC(2027, 0, 1, 12, 0, 0);
+    const eightDaysAgoMs = nowMs - 8 * DAY_MS;
+    const eightDaysAgoSec = Math.floor(eightDaysAgoMs / 1000);
+    const exactSevenDaysAgoMs = nowMs - 7 * DAY_MS;
+    const threeDaysAgoMs = nowMs - 3 * DAY_MS;
+
+    const deployments = [
+      // Never touch prod/dev/local/other-project regardless of age
+      { name: "prod-ancient", deploymentType: "prod", projectId: 900, previewIdentifier: "prod-1", createTime: eightDaysAgoMs },
+      { name: "dev-ancient", deploymentType: "dev", projectId: 900, previewIdentifier: "dev-1", createTime: eightDaysAgoMs },
+      { name: "local-ancient", deploymentType: "preview", kind: "local", projectId: 900, previewIdentifier: "local-1", createTime: eightDaysAgoMs },
+      { name: "other-proj-ancient", deploymentType: "preview", projectId: 999, previewIdentifier: "feat-other-1", createTime: eightDaysAgoMs },
+      // Stale (>7d) open PR preview (Unix ms) -> deleted
+      { name: "open-stale-ms", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-open-11", createTime: eightDaysAgoMs },
+      // Stale (>7d) non-PR-suffixed preview (Unix seconds via createdAt) -> deleted
+      { name: "manual-stale-sec", deploymentType: "preview", projectId: 900, previewIdentifier: "manual-staging", createdAt: eightDaysAgoSec },
+      // Stale (>7d) closed PR preview -> deleted once with both reasons
+      { name: "closed-stale", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-closed-10", createTime: eightDaysAgoMs },
+      // Fresh (<7d) closed PR preview -> deleted only when openPrNumbers is supplied
+      { name: "closed-fresh", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-closed-12", createTime: threeDaysAgoMs },
+      // Fresh (<7d) open PR preview -> kept
+      { name: "open-fresh", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-open-13", createTime: threeDaysAgoMs },
+      // Exact 7d boundary -> kept (must be strictly older than 7 days)
+      { name: "open-exact-7d", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-boundary-14", createTime: exactSevenDaysAgoMs },
+      // Fresh non-PR preview -> kept
+      { name: "manual-fresh", deploymentType: "preview", projectId: 900, previewIdentifier: "staging-fresh", createTime: threeDaysAgoMs },
+      // Missing/invalid/zero timestamps on open or non-PR previews -> kept (fail-closed)
+      { name: "open-missing-ts", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-no-ts-15" },
+      { name: "open-zero-ts", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-zero-16", createTime: 0 },
+      { name: "manual-bad-ts", deploymentType: "preview", projectId: 900, previewIdentifier: "manual-bad", createTime: "corrupt" },
+      // Closed PR preview with missing timestamp -> still deleted because PR is closed
+      { name: "closed-missing-ts", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-closed-17" },
+    ];
+
+    // Combined schedule sweep: closed PRs + >7d expiry
+    const combined = findMatchingPreviewDeployments(deployments, {
+      projectId: 900,
+      openPrNumbers: new Set([11, 13, 14, 15, 16]),
+      maxAgeDays: 7,
+      nowMs,
+    });
+    expect(combined.map((d) => d.name)).toEqual([
+      "open-stale-ms",
+      "manual-stale-sec",
+      "closed-stale",
+      "closed-fresh",
+      "closed-missing-ts",
+    ]);
+    expect(combined.find((d) => d.name === "closed-stale")?.matchReasons).toEqual([
+      "closed PR #10",
+      "older than 7d (8.0d)",
+    ]);
+
+    // Age-only sweep (no openPrNumbers): deletes only >7d previews
+    const ageOnly = findMatchingPreviewDeployments(deployments, {
+      projectId: 900,
+      maxAgeDays: 7,
+      nowMs,
+    });
+    expect(ageOnly.map((d) => d.name)).toEqual([
+      "open-stale-ms",
+      "manual-stale-sec",
+      "closed-stale",
+    ]);
   });
 });
 
@@ -303,6 +427,87 @@ describe("cleanupPreviewDeployment flows", () => {
         notice: () => {},
       }),
     ).rejects.toThrow(/GitHub API failed listing open PRs/);
+  });
+
+  test("Path A (schedule / maxAgeDays sweep): deletes closed-PR previews and >7d previews while keeping fresh open previews and skipping prod/dev", async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const fixedNow = Date.UTC(2027, 0, 1, 4, 17, 0);
+    const deletedNames: string[] = [];
+    const githubCalls: string[] = [];
+    const logs: string[] = [];
+
+    const sweepFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/v1/token_details")) return Response.json({ type: "teamToken", teamId: 42 });
+      if (url.includes("/v1/teams/42/projects")) return Response.json([{ id: 900, slug: "disposabl" }]);
+      if (url.includes("/list_deployments")) {
+        return Response.json([
+          { name: "prod-main", projectId: 900, deploymentType: "prod", previewIdentifier: "prod", createTime: fixedNow - 30 * DAY_MS },
+          { name: "dev-main", projectId: 900, deploymentType: "dev", previewIdentifier: "dev", createTime: fixedNow - 30 * DAY_MS },
+          { name: "open-expired-ms", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-long-177", createTime: fixedNow - 8 * DAY_MS },
+          { name: "manual-expired-sec", projectId: 900, deploymentType: "preview", previewIdentifier: "manual-demo", createdAt: Math.floor((fixedNow - 9 * DAY_MS) / 1000) },
+          { name: "closed-fresh", projectId: 900, deploymentType: "preview", previewIdentifier: "fix-done-12", createTime: fixedNow - 2 * DAY_MS },
+          { name: "open-fresh", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-active-179", createTime: fixedNow - 2 * DAY_MS },
+          { name: "open-no-ts", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-no-ts-180" },
+        ]);
+      }
+      if (url.startsWith("https://api.github.com/")) {
+        githubCalls.push(url);
+        return Response.json([{ number: 177 }, { number: 179 }, { number: 180 }]);
+      }
+      const delMatch = /\/v1\/deployments\/([^/]+)\/delete$/.exec(url);
+      if (delMatch) {
+        deletedNames.push(delMatch[1]);
+        return new Response(null, { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const combinedResult = await cleanupPreviewDeployment({
+      teamToken: "team:disposabl-dev|tok",
+      previewDeployKey: "preview:disposabl-dev:disposabl|key",
+      pruneClosedPrs: true,
+      maxAgeDays: "7",
+      githubToken: "ghs_test_token",
+      githubRepository: "disposabl-dev/disposabl",
+      nowFn: () => fixedNow,
+      fetchImpl: sweepFetch,
+      log: (m) => logs.push(m),
+      notice: () => {},
+    });
+
+    expect(combinedResult.mode).toBe("delete");
+    expect(combinedResult.deleted.sort()).toEqual(["closed-fresh", "manual-expired-sec", "open-expired-ms"]);
+    expect(deletedNames.sort()).toEqual(["closed-fresh", "manual-expired-sec", "open-expired-ms"]);
+    expect(githubCalls).toHaveLength(1);
+    expect(logs.some((l) => l.includes("older than 7d"))).toBe(true);
+
+    // Age-only sweep (pruneClosedPrs=false, maxAgeDays=7) does not call GitHub API
+    deletedNames.length = 0;
+    githubCalls.length = 0;
+    const ageOnlyResult = await cleanupPreviewDeployment({
+      teamToken: "team:disposabl-dev|tok",
+      projectSlug: "disposabl",
+      pruneClosedPrs: false,
+      maxAgeDays: 7,
+      nowFn: () => fixedNow,
+      fetchImpl: sweepFetch,
+      log: () => {},
+      notice: () => {},
+    });
+    expect(ageOnlyResult.deleted.sort()).toEqual(["manual-expired-sec", "open-expired-ms"]);
+    expect(githubCalls).toHaveLength(0);
+
+    // Sweeps without CONVEX_TEAM_TOKEN fail with a clear error instead of trying Path B pause fallback
+    await expect(
+      cleanupPreviewDeployment({
+        previewDeployKey: "preview:disposabl-dev:disposabl|key",
+        maxAgeDays: "7",
+        fetchImpl: sweepFetch,
+        log: () => {},
+        notice: () => {},
+      }),
+    ).rejects.toThrow(/CONVEX_TEAM_TOKEN/);
   });
 
   test("Path B: authorizes existing preview without creating one, pauses it, emits upgrade notice, and handles 404/invalid origins", async () => {
