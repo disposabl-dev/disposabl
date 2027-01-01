@@ -235,7 +235,9 @@ export default defineSchema({
     posthogUncertainStreams: v.optional(
       v.object({
         logs: v.optional(v.boolean()),
+        logsRev: v.optional(v.string()),
         errors: v.optional(v.boolean()),
+        errorsRev: v.optional(v.string()),
         logsTokens: v.optional(v.array(sealed)),
         errorsTokens: v.optional(v.array(sealed)),
       }),
