@@ -156,7 +156,7 @@ class DisposablBackendAnalytics extends PostHog {
     return Boolean((env.POSTHOG_PROJECT_TOKEN ?? "").trim());
   }
 
-  async captureIfEnabled(
+  override async capture(
     ctx: SchedulerCtx,
     args: Parameters<PostHog["capture"]>[1],
   ): Promise<void> {
@@ -164,7 +164,31 @@ class DisposablBackendAnalytics extends PostHog {
     await super.capture(ctx, args);
   }
 
-  async captureExceptionIfEnabled(
+  override async identify(
+    ctx: SchedulerCtx,
+    args: Parameters<PostHog["identify"]>[1],
+  ): Promise<void> {
+    if (!this.enabled) return;
+    await super.identify(ctx, args);
+  }
+
+  override async groupIdentify(
+    ctx: SchedulerCtx,
+    args: Parameters<PostHog["groupIdentify"]>[1],
+  ): Promise<void> {
+    if (!this.enabled) return;
+    await super.groupIdentify(ctx, args);
+  }
+
+  override async alias(
+    ctx: SchedulerCtx,
+    args: Parameters<PostHog["alias"]>[1],
+  ): Promise<void> {
+    if (!this.enabled) return;
+    await super.alias(ctx, args);
+  }
+
+  override async captureException(
     ctx: SchedulerCtx,
     args: Parameters<PostHog["captureException"]>[1],
   ): Promise<void> {
@@ -172,9 +196,102 @@ class DisposablBackendAnalytics extends PostHog {
     await super.captureException(ctx, args);
   }
 
+  override async reloadFeatureFlags(
+    ctx: Parameters<PostHog["reloadFeatureFlags"]>[0],
+  ): ReturnType<PostHog["reloadFeatureFlags"]> {
+    if (!this.enabled) return { status: "skipped", reason: "disabled" };
+    return super.reloadFeatureFlags(ctx);
+  }
+
+  override async getFeatureFlag(
+    ctx: Parameters<PostHog["getFeatureFlag"]>[0],
+    args: Parameters<PostHog["getFeatureFlag"]>[1],
+  ): ReturnType<PostHog["getFeatureFlag"]> {
+    if (!this.enabled) return undefined;
+    return super.getFeatureFlag(ctx, args);
+  }
+
+  override async isFeatureEnabled(
+    ctx: Parameters<PostHog["isFeatureEnabled"]>[0],
+    args: Parameters<PostHog["isFeatureEnabled"]>[1],
+  ): ReturnType<PostHog["isFeatureEnabled"]> {
+    if (!this.enabled) return undefined;
+    return super.isFeatureEnabled(ctx, args);
+  }
+
+  override async getFeatureFlagPayload(
+    ctx: Parameters<PostHog["getFeatureFlagPayload"]>[0],
+    args: Parameters<PostHog["getFeatureFlagPayload"]>[1],
+  ): ReturnType<PostHog["getFeatureFlagPayload"]> {
+    if (!this.enabled) return undefined;
+    return super.getFeatureFlagPayload(ctx, args);
+  }
+
+  override async getFeatureFlagResult(
+    ctx: Parameters<PostHog["getFeatureFlagResult"]>[0],
+    args: Parameters<PostHog["getFeatureFlagResult"]>[1],
+  ): ReturnType<PostHog["getFeatureFlagResult"]> {
+    if (!this.enabled) return undefined;
+    return super.getFeatureFlagResult(ctx, args);
+  }
+
+  override async getAllFlags(
+    ctx: Parameters<PostHog["getAllFlags"]>[0],
+    args: Parameters<PostHog["getAllFlags"]>[1],
+  ): ReturnType<PostHog["getAllFlags"]> {
+    if (!this.enabled) return {};
+    return super.getAllFlags(ctx, args);
+  }
+
+  override async getAllFlagsAndPayloads(
+    ctx: Parameters<PostHog["getAllFlagsAndPayloads"]>[0],
+    args: Parameters<PostHog["getAllFlagsAndPayloads"]>[1],
+  ): ReturnType<PostHog["getAllFlagsAndPayloads"]> {
+    if (!this.enabled) return { featureFlags: {}, featureFlagPayloads: {} };
+    return super.getAllFlagsAndPayloads(ctx, args);
+  }
+
+  override async evaluateFlag(
+    ctx: Parameters<PostHog["evaluateFlag"]>[0],
+    args: Parameters<PostHog["evaluateFlag"]>[1],
+  ): ReturnType<PostHog["evaluateFlag"]> {
+    if (!this.enabled) return null;
+    return super.evaluateFlag(ctx, args);
+  }
+
+  override async evaluateFlagPayload(
+    ctx: Parameters<PostHog["evaluateFlagPayload"]>[0],
+    args: Parameters<PostHog["evaluateFlagPayload"]>[1],
+  ): ReturnType<PostHog["evaluateFlagPayload"]> {
+    if (!this.enabled) return null;
+    return super.evaluateFlagPayload(ctx, args);
+  }
+
+  override async evaluateAllFlags(
+    ctx: Parameters<PostHog["evaluateAllFlags"]>[0],
+    args: Parameters<PostHog["evaluateAllFlags"]>[1],
+  ): ReturnType<PostHog["evaluateAllFlags"]> {
+    if (!this.enabled) return { featureFlags: {}, featureFlagPayloads: {} };
+    return super.evaluateAllFlags(ctx, args);
+  }
+
+  async captureIfEnabled(
+    ctx: SchedulerCtx,
+    args: Parameters<PostHog["capture"]>[1],
+  ): Promise<void> {
+    await this.capture(ctx, args);
+  }
+
+  async captureExceptionIfEnabled(
+    ctx: SchedulerCtx,
+    args: Parameters<PostHog["captureException"]>[1],
+  ): Promise<void> {
+    await this.captureException(ctx, args);
+  }
+
   async captureAiGeneration(ctx: SchedulerCtx, event: AiGenerationEvent): Promise<void> {
     if (!this.enabled) return;
-    await super.capture(ctx, {
+    await this.capture(ctx, {
       ...(event.distinctId ? { distinctId: event.distinctId } : {}),
       event: "$ai_generation",
       properties: buildAiGenerationProperties(event),

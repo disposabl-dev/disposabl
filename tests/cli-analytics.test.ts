@@ -315,12 +315,116 @@ describe('disposabl analytics CLI command', () => {
         fetchImpl: mockFetch,
       })
       expect(tel.enabled).toBe(true)
-      await tel.shutdown(50)
-      expect(getCliTelemetryStatus({ scheme: 'disposabl', bin: 'disposabl', env })).toMatchObject({
+      await tel.shutdown(100)
+      expect(
+        getCliTelemetryStatus({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          cloudOrigin: 'https://patient-giraffe-483.convex.cloud',
+          env,
+        }),
+      ).toMatchObject({
         enabled: true,
         configured: true,
         host: 'https://us.i.posthog.com',
       })
+      expect(
+        getCliTelemetryStatus({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          cloudOrigin: 'https://other-deployment.convex.cloud',
+          env,
+        }),
+      ).toMatchObject({
+        enabled: false,
+        configured: false,
+      })
+
+      // Rotating cached token/host must NOT persist opted_out: true into sdkState
+      const { readFileSync, writeFileSync } = await import('node:fs')
+      const { join } = await import('node:path')
+      const statePath = join(tmpHome, 'disposabl', 'analytics.json')
+      writeFileSync(
+        statePath,
+        JSON.stringify({
+          telemetryDisabled: false,
+          deployments: {
+            'https://rotate.convex.cloud': {
+              remoteConfig: {
+                enabled: true,
+                projectToken: 'phc_old',
+                host: 'https://us.i.posthog.com',
+                fetchedAt: 1,
+              },
+              sdkState: {},
+            },
+          },
+        }),
+      )
+      const rotated = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        cloudOrigin: 'https://rotate.convex.cloud',
+        env,
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              status: 'success',
+              value: {
+                enabled: true,
+                projectToken: 'phc_rotated_new',
+                host: 'https://eu.i.posthog.com',
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )) as unknown as typeof fetch,
+      })
+      await rotated.shutdown(200)
+      const saved = JSON.parse(readFileSync(statePath, 'utf8')) as {
+        deployments?: Record<
+          string,
+          { remoteConfig?: { projectToken?: string }; sdkState?: Record<string, unknown> }
+        >
+      }
+      expect(saved.deployments?.['https://rotate.convex.cloud']?.remoteConfig?.projectToken).toBe(
+        'phc_rotated_new',
+      )
+      expect(saved.deployments?.['https://rotate.convex.cloud']?.sdkState?.opted_out).toBeUndefined()
+
+      // Concurrent telemetry off is never clobbered by an in-flight config refresh
+      let resolveDelayed!: (res: Response) => void
+      const delayedFetch = (() =>
+        new Promise<Response>((r) => {
+          resolveDelayed = r
+        })) as unknown as typeof fetch
+      const raceTel = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        cloudOrigin: 'https://race.convex.cloud',
+        env,
+        fetchImpl: delayedFetch,
+      })
+      await runTelemetryCommand({
+        bin: 'disposabl',
+        scheme: 'disposabl',
+        tail: ['off'],
+        showHelp: false,
+        output: () => {},
+        env,
+      })
+      resolveDelayed(
+        new Response(
+          JSON.stringify({
+            status: 'success',
+            value: { enabled: true, projectToken: 'phc_race', host: 'https://us.i.posthog.com' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      await raceTel.shutdown(100)
+      expect(isCliTelemetryOptedOut(env, null, 'disposabl')).toBe(true)
     } finally {
       rmSync(tmpHome, { recursive: true, force: true })
     }

@@ -46,12 +46,17 @@ function tryResolveCliOrigins(flagOrigin, manifest, pkg) {
 
 let telemetry = null;
 let commandName = "help";
+let attachedCrashListeners = false;
 const startedAt = Date.now();
+// Use uncaughtExceptionMonitor so Node's default crash logging and non-zero exit stay intact.
 const onUncaught = (err) => {
   telemetry?.captureException(err, { cli_command: commandName, mechanism: "uncaughtException" });
 };
 const onUnhandled = (reason) => {
   telemetry?.captureException(reason, { cli_command: commandName, mechanism: "unhandledRejection" });
+  console.error(reason instanceof Error ? reason.stack || reason.message : String(reason));
+  process.exitCode = 1;
+  void (telemetry?.shutdown(300) ?? Promise.resolve()).finally(() => process.exit(1));
 };
 let span = null;
 
@@ -59,26 +64,36 @@ try {
   const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
   const manifest = loadManifest(pkgDir);
   const argv = process.argv.slice(2);
-  let flagOrigin;
+  let parsedFlags = null;
   try {
-    flagOrigin = extractGlobalFlags(argv).origin;
+    parsedFlags = extractGlobalFlags(argv);
   } catch {
     /* flag errors are reported by extractGlobalFlags below */
   }
-  const { origin, cloudOrigin } = tryResolveCliOrigins(flagOrigin, manifest, pkg);
+  const { origin, cloudOrigin } = tryResolveCliOrigins(parsedFlags?.origin, manifest, pkg);
+  const skipDiscovery = Boolean(
+    parsedFlags &&
+      (parsedFlags.version ||
+        parsedFlags.help ||
+        !parsedFlags.rest.length ||
+        parsedFlags.rest[0] === "help" ||
+        parsedFlags.rest[0] === "telemetry"),
+  );
   telemetry = createCliTelemetry({
     scheme: manifest.scheme,
     bin: manifest.bin,
     version: pkg.version,
     cloudOrigin,
+    skipRemoteDiscovery: skipDiscovery,
     env: process.env,
   });
   const savedUserId = readSavedSessionUserId(origin, manifest.scheme || manifest.bin, process.env);
-  if (savedUserId && telemetry.enabled) {
+  if (!skipDiscovery && savedUserId && telemetry.enabled) {
     telemetry.identify(savedUserId);
   }
-  if (telemetry.enabled) {
-    process.on("uncaughtException", onUncaught);
+  attachedCrashListeners = !skipDiscovery && telemetry.configured;
+  if (attachedCrashListeners) {
+    process.on("uncaughtExceptionMonitor", onUncaught);
     process.on("unhandledRejection", onUnhandled);
   }
 
@@ -163,6 +178,7 @@ try {
             tail,
             showHelp,
             output,
+            cloudOrigin,
             env: process.env,
           }),
       },
@@ -199,9 +215,11 @@ try {
   console.error(err instanceof Error ? err.message : String(err));
   process.exitCode = 1;
 } finally {
-  if (telemetry?.enabled) {
-    process.off("uncaughtException", onUncaught);
+  if (attachedCrashListeners) {
+    process.off("uncaughtExceptionMonitor", onUncaught);
     process.off("unhandledRejection", onUnhandled);
-    await telemetry.shutdown(800);
+  }
+  if (telemetry?.enabled) {
+    await telemetry.shutdown(telemetry.configured ? 800 : 1_200);
   }
 }

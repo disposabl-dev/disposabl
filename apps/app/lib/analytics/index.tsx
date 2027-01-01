@@ -1,5 +1,5 @@
-import { useConvexAuth, useQuery } from "convex/react";
-import { One, usePathname } from "one";
+import { useConvexAuth, useQuery } from 'convex/react'
+import { One, usePathname } from 'one'
 import {
   Component,
   createContext,
@@ -12,12 +12,12 @@ import {
   useSyncExternalStore,
   type ErrorInfo,
   type ReactNode,
-} from "react";
-import { useConvexAvailable } from "@disposabl/kit/client/auth";
-import { Button, Switch } from "@disposabl/kit/client/ui";
-import { createAnalyticsAdapter } from "./adapter";
-import { addBreadcrumb, getBreadcrumbs, persistCrashMarker } from "./breadcrumbs";
-import { readAnalyticsOptOut, subscribeAnalyticsOptOut, writeAnalyticsOptOut } from "./storage";
+} from 'react'
+import { useConvexAvailable } from '@disposabl/kit/client/auth'
+import { Button, Switch } from '@disposabl/kit/client/ui'
+import { createAnalyticsAdapter } from './adapter'
+import { addBreadcrumb, getBreadcrumbs, persistCrashMarker } from './breadcrumbs'
+import { readAnalyticsOptOut, subscribeAnalyticsOptOut, writeAnalyticsOptOut } from './storage'
 import {
   createNoopAnalyticsClient,
   DEFAULT_POSTHOG_HOST,
@@ -27,190 +27,201 @@ import {
   type AnalyticsPublicConfig,
   type FeatureFlagResult,
   type FeatureFlagValue,
-} from "./types";
+} from './types'
 
-export * from "./types";
+export * from './types'
 export {
   ANALYTICS_LAST_CRASH_KEY,
   ANALYTICS_OPT_OUT_KEY,
   readAnalyticsOptOut,
   subscribeAnalyticsOptOut,
   writeAnalyticsOptOut,
-} from "./storage";
-export { addBreadcrumb, clearBreadcrumbs, consumeCrashMarker, getBreadcrumbs } from "./breadcrumbs";
+} from './storage'
+export { addBreadcrumb, clearBreadcrumbs, consumeCrashMarker, getBreadcrumbs } from './breadcrumbs'
 
 type AnalyticsContextValue = {
-  client: AnalyticsClient;
-  enabled: boolean;
-  optedOut: boolean;
-  setOptedOut: (optedOut: boolean) => void;
-};
+  client: AnalyticsClient
+  enabled: boolean
+  optedOut: boolean
+  setOptedOut: (optedOut: boolean) => void
+}
 
-const defaultNoop = createNoopAnalyticsClient(false);
+const defaultNoop = createNoopAnalyticsClient(false)
 
 const AnalyticsContext = createContext<AnalyticsContextValue>({
   client: defaultNoop,
   enabled: false,
   optedOut: false,
   setOptedOut: (optedOut) => writeAnalyticsOptOut(optedOut),
-});
+})
 
 function isAnalyticsSuppressed(): boolean {
-  if (process.env.ONE_PUBLIC_POSTHOG_DISABLED === "1") return true;
-  if (process.env.ONE_PUBLIC_DISPOSABL_CANVAS_DEV === "1") return true;
-  if (process.env.ONE_PLATFORM === "web" && typeof window !== "undefined") {
+  if (process.env.ONE_PUBLIC_POSTHOG_DISABLED === '1') return true
+  if (process.env.ONE_PUBLIC_DISPOSABL_CANVAS_DEV === '1') return true
+  if (process.env.ONE_PLATFORM === 'web' && typeof window !== 'undefined') {
     try {
       const win = window as unknown as {
-        location?: { hash?: string };
-        top?: unknown;
-        self?: unknown;
-      };
-      const hash = win.location?.hash || "";
-      if (/(?:^|[#&])__canvas_live(?:=|&|$)/.test(hash)) return true;
-      if (process.env.NODE_ENV === "development" && win.top !== win.self) return true;
+        location?: { hash?: string }
+        top?: unknown
+        self?: unknown
+      }
+      const hash = win.location?.hash || ''
+      if (/(?:^|[#&])__canvas_live(?:=|&|$)/.test(hash)) return true
+      if (process.env.NODE_ENV === 'development' && win.top !== win.self) return true
     } catch {
       /* ignore cross-origin frame checks */
     }
   }
-  return false;
+  return false
 }
 
 function readBuildTimeConfig(): AnalyticsPublicConfig {
-  const token = (process.env.ONE_PUBLIC_POSTHOG_KEY ?? "").trim() || null;
-  const host = normalizePostHogHost(process.env.ONE_PUBLIC_POSTHOG_HOST);
+  const token = (process.env.ONE_PUBLIC_POSTHOG_KEY ?? '').trim() || null
+  const host = normalizePostHogHost(process.env.ONE_PUBLIC_POSTHOG_HOST)
   return {
     enabled: Boolean(token),
     projectToken: token,
     host,
-  };
+  }
 }
 
 function extractConvexTracingHosts(): string[] {
-  const hosts: string[] = [];
-  const raw = process.env.VITE_CONVEX_URL;
+  const hosts: string[] = []
+  const raw = process.env.VITE_CONVEX_URL
   if (raw) {
     try {
-      hosts.push(new URL(raw).host);
+      hosts.push(new URL(raw).host)
     } catch {
       /* ignore */
     }
   }
-  return hosts;
+  return hosts
 }
 
 function ConvexAnalyticsConfigSync({
   configQuery,
   onConfig,
 }: {
-  configQuery: AnalyticsConfigQuery;
-  onConfig: (config: AnalyticsPublicConfig | undefined) => void;
+  configQuery: AnalyticsConfigQuery
+  onConfig: (config: AnalyticsPublicConfig | undefined) => void
 }) {
-  const remote = useQuery(configQuery, {});
+  const remote = useQuery(configQuery, {})
   useEffect(() => {
-    onConfig(remote);
-  }, [remote, onConfig]);
-  return null;
+    onConfig(remote)
+  }, [remote, onConfig])
+  return null
 }
 
 function ConvexAnalyticsIdentitySync({
   client,
+  optedOut,
   accountQuery,
 }: {
-  client: AnalyticsClient;
-  accountQuery?: Parameters<typeof useQuery>[0];
+  client: AnalyticsClient
+  optedOut: boolean
+  accountQuery?: Parameters<typeof useQuery>[0]
 }) {
-  const { isAuthenticated, isLoading } = useConvexAuth();
+  const { isAuthenticated, isLoading } = useConvexAuth()
   const account = useQuery(
     (accountQuery ?? (null as never)) as never,
-    accountQuery && isAuthenticated ? ({} as never) : "skip",
-  ) as {
-    userId?: string;
-    id?: string;
-    _id?: string;
-    email?: string | null;
-    username?: string | null;
-    label?: string;
-  } | null | undefined;
-  const lastIdRef = useRef<string | null>(null);
+    accountQuery && isAuthenticated ? ({} as never) : 'skip',
+  ) as
+    | {
+        userId?: string
+        id?: string
+        _id?: string
+        email?: string | null
+        username?: string | null
+        label?: string
+      }
+    | null
+    | undefined
+  const lastIdentifiedRef = useRef<{ client: AnalyticsClient; id: string } | null>(null)
 
   useEffect(() => {
-    if (!client.enabled || isLoading) return;
+    if (!client.enabled || isLoading) return
     if (!isAuthenticated) {
-      if (lastIdRef.current) {
-        lastIdRef.current = null;
-        client.reset();
+      if (lastIdentifiedRef.current?.client === client) {
+        lastIdentifiedRef.current = null
+        client.reset()
+      } else {
+        lastIdentifiedRef.current = null
       }
-      return;
+      return
     }
-    const id = account?.userId || account?.id || account?._id;
-    if (id && id !== lastIdRef.current) {
-      lastIdRef.current = id;
+    if (optedOut || client.optedOut) return
+    const id = account?.userId || account?.id || account?._id
+    if (
+      id &&
+      (lastIdentifiedRef.current?.client !== client || lastIdentifiedRef.current.id !== id)
+    ) {
+      lastIdentifiedRef.current = { client, id }
       client.identify(id, {
         ...(account?.email ? { email: account.email } : {}),
         ...(account?.username ? { username: account.username } : {}),
         ...(account?.label ? { name: account.label } : {}),
-      });
+      })
     }
-  }, [client, isAuthenticated, isLoading, account]);
+  }, [client, optedOut, isAuthenticated, isLoading, account])
 
-  return null;
+  return null
 }
 
 function AnalyticsRouteTracker({ client }: { client: AnalyticsClient }) {
-  const pathname = usePathname();
-  const prevPathRef = useRef<string | null>(null);
+  const pathname = usePathname()
+  const prevPathRef = useRef<string | null>(null)
 
   useEffect(() => {
-    const cleanPath = pathname || "/";
-    if (prevPathRef.current === cleanPath) return;
-    prevPathRef.current = cleanPath;
-    client.addBreadcrumb("navigation", `Route -> ${cleanPath}`);
+    const cleanPath = pathname || '/'
+    if (prevPathRef.current === cleanPath) return
+    prevPathRef.current = cleanPath
+    client.addBreadcrumb('navigation', `Route -> ${cleanPath}`)
     // On web, posthog-js captures $pageview automatically via history_change.
     // On native platforms, explicitly record $screen events.
-    const platform = (One as unknown as { platform?: string })?.platform;
-    if (platform && platform !== "web") {
-      client.screen(cleanPath);
+    const platform = (One as unknown as { platform?: string })?.platform
+    if (platform && platform !== 'web') {
+      client.screen(cleanPath)
     }
-  }, [client, pathname]);
+  }, [client, pathname])
 
-  return null;
+  return null
 }
 
 export type AnalyticsProviderProps = {
   /** Convex `api.analytics.config` query for dynamic runtime enablement (including post-launch apps). */
-  configQuery?: AnalyticsConfigQuery;
+  configQuery?: AnalyticsConfigQuery
   /** Optional Convex `api.auth.account` query for automatic user identification when authenticated. */
-  accountQuery?: Parameters<typeof useQuery>[0];
+  accountQuery?: Parameters<typeof useQuery>[0]
   /** Explicit distinctId override (useful when auth comes from a custom source). */
-  distinctId?: string | null;
+  distinctId?: string | null
   /** Optional user traits sent alongside `distinctId`. */
-  userProperties?: Record<string, unknown>;
+  userProperties?: Record<string, unknown>
   /** App name used for OTLP service.name and event context. */
-  appName?: string;
+  appName?: string
   /** App version used for OTLP service.version and crash reports. */
-  appVersion?: string;
+  appVersion?: string
   /** Static project token override (falls back to Convex query then `ONE_PUBLIC_POSTHOG_KEY`). */
-  projectToken?: string | null;
+  projectToken?: string | null
   /** Static PostHog ingest host override (falls back to Convex query then `ONE_PUBLIC_POSTHOG_HOST`). */
-  host?: string | null;
+  host?: string | null
   /** Explicitly disable analytics (e.g. during tests or Canvas previews). */
-  disabled?: boolean;
+  disabled?: boolean
   /** Enable web session replay when analytics is active (default true). */
-  enableSessionReplay?: boolean;
+  enableSessionReplay?: boolean
   /** Enable console log capture when analytics is active (default true). */
-  enableConsoleLogs?: boolean;
+  enableConsoleLogs?: boolean
   /** Wrap children automatically in `<AnalyticsErrorBoundary>` (default true). */
-  errorBoundary?: boolean;
-  children: ReactNode;
-};
+  errorBoundary?: boolean
+  children: ReactNode
+}
 
-const subscribeHydration = () => () => {};
+const subscribeHydration = () => () => {}
 function useIsClient(): boolean {
   return useSyncExternalStore(
     subscribeHydration,
     () => true,
     () => false,
-  );
+  )
 }
 
 export function AnalyticsProvider({
@@ -218,7 +229,7 @@ export function AnalyticsProvider({
   accountQuery,
   distinctId,
   userProperties,
-  appName = "Disposabl App",
+  appName = 'Disposabl App',
   appVersion,
   projectToken: explicitToken,
   host: explicitHost,
@@ -228,48 +239,51 @@ export function AnalyticsProvider({
   errorBoundary = true,
   children,
 }: AnalyticsProviderProps) {
-  const isClient = useIsClient();
-  const convexAvailable = useConvexAvailable();
-  const [remoteConfig, setRemoteConfig] = useState<AnalyticsPublicConfig | undefined>(undefined);
+  const isClient = useIsClient()
+  const convexAvailable = useConvexAvailable()
+  const [remoteConfig, setRemoteConfig] = useState<AnalyticsPublicConfig | undefined>(undefined)
   const optedOut = useSyncExternalStore(
     subscribeAnalyticsOptOut,
     () => (isClient ? readAnalyticsOptOut() : false),
     () => false,
-  );
+  )
 
-  const buildConfig = useMemo(() => readBuildTimeConfig(), []);
+  const buildConfig = useMemo(() => readBuildTimeConfig(), [])
 
   // Remote Convex config is authoritative once loaded (so disabling analytics on a live app turns it off
   // immediately even if a build-time token was baked in, and enabling on a live app turns it on immediately).
   const resolved = useMemo<AnalyticsPublicConfig>(() => {
     if (disabled || isAnalyticsSuppressed()) {
-      return { enabled: false, projectToken: null, host: DEFAULT_POSTHOG_HOST };
+      return { enabled: false, projectToken: null, host: DEFAULT_POSTHOG_HOST }
     }
     if (explicitToken !== undefined) {
-      const clean = explicitToken?.trim() || null;
+      const clean = explicitToken?.trim() || null
       return {
         enabled: Boolean(clean),
         projectToken: clean,
         host: normalizePostHogHost(explicitHost ?? buildConfig.host),
-      };
+      }
     }
     if (remoteConfig !== undefined) {
-      const clean = remoteConfig.enabled && remoteConfig.projectToken?.trim() ? remoteConfig.projectToken.trim() : null;
+      const clean =
+        remoteConfig.enabled && remoteConfig.projectToken?.trim()
+          ? remoteConfig.projectToken.trim()
+          : null
       return {
         enabled: Boolean(clean),
         projectToken: clean,
         host: normalizePostHogHost(remoteConfig.host),
-      };
+      }
     }
-    return buildConfig;
-  }, [disabled, explicitToken, explicitHost, remoteConfig, buildConfig]);
+    return buildConfig
+  }, [disabled, explicitToken, explicitHost, remoteConfig, buildConfig])
 
-  const [client, setClient] = useState<AnalyticsClient>(() => defaultNoop);
+  const [client, setClient] = useState<AnalyticsClient>(() => defaultNoop)
 
   useEffect(() => {
     if (!isClient || !resolved.enabled || !resolved.projectToken) {
-      setClient(defaultNoop);
-      return;
+      setClient(defaultNoop)
+      return
     }
     const adapter = createAnalyticsAdapter({
       projectToken: resolved.projectToken,
@@ -280,11 +294,11 @@ export function AnalyticsProvider({
       tracingHosts: extractConvexTracingHosts(),
       enableSessionReplay,
       enableConsoleLogs,
-    });
-    setClient(adapter);
+    })
+    setClient(adapter)
     return () => {
-      adapter.destroy();
-    };
+      adapter.destroy()
+    }
   }, [
     isClient,
     resolved.enabled,
@@ -294,36 +308,43 @@ export function AnalyticsProvider({
     appVersion,
     enableSessionReplay,
     enableConsoleLogs,
-  ]);
+  ])
 
   useEffect(() => {
-    if (!client.enabled) return;
-    if (optedOut && !client.optedOut) client.optOut();
-    else if (!optedOut && client.optedOut) client.optIn();
-  }, [client, optedOut]);
+    if (!client.enabled) return
+    if (optedOut && !client.optedOut) client.optOut()
+    else if (!optedOut && client.optedOut) client.optIn()
+  }, [client, optedOut])
 
-  const prevExplicitIdRef = useRef<string | null>(null);
+  const prevExplicitRef = useRef<{ client: AnalyticsClient; id: string } | null>(null)
   useEffect(() => {
-    if (!client.enabled || distinctId === undefined) return;
-    if (distinctId && distinctId !== prevExplicitIdRef.current) {
-      prevExplicitIdRef.current = distinctId;
-      client.identify(distinctId, userProperties);
-    } else if (!distinctId && prevExplicitIdRef.current) {
-      prevExplicitIdRef.current = null;
-      client.reset();
+    if (!client.enabled || distinctId === undefined) return
+    if (!distinctId) {
+      if (prevExplicitRef.current?.client === client) {
+        prevExplicitRef.current = null
+        client.reset()
+      } else {
+        prevExplicitRef.current = null
+      }
+      return
     }
-  }, [client, distinctId, userProperties]);
+    if (optedOut || client.optedOut) return
+    if (prevExplicitRef.current?.client !== client || prevExplicitRef.current.id !== distinctId) {
+      prevExplicitRef.current = { client, id: distinctId }
+      client.identify(distinctId, userProperties)
+    }
+  }, [client, optedOut, distinctId, userProperties])
 
   const setOptedOut = useCallback(
     (next: boolean) => {
-      writeAnalyticsOptOut(next);
+      writeAnalyticsOptOut(next)
       if (client.enabled) {
-        if (next) client.optOut();
-        else client.optIn();
+        if (next) client.optOut()
+        else client.optIn()
       }
     },
     [client],
-  );
+  )
 
   const ctxValue = useMemo<AnalyticsContextValue>(
     () => ({
@@ -333,13 +354,13 @@ export function AnalyticsProvider({
       setOptedOut,
     }),
     [client, resolved.enabled, optedOut, setOptedOut],
-  );
+  )
 
   const content = errorBoundary ? (
     <AnalyticsErrorBoundary appVersion={appVersion}>{children}</AnalyticsErrorBoundary>
   ) : (
     children
-  );
+  )
 
   return (
     <AnalyticsContext.Provider value={ctxValue}>
@@ -347,100 +368,104 @@ export function AnalyticsProvider({
         <ConvexAnalyticsConfigSync configQuery={configQuery} onConfig={setRemoteConfig} />
       )}
       {convexAvailable && accountQuery && distinctId === undefined && (
-        <ConvexAnalyticsIdentitySync client={client} accountQuery={accountQuery} />
+        <ConvexAnalyticsIdentitySync
+          client={client}
+          optedOut={optedOut}
+          accountQuery={accountQuery}
+        />
       )}
       {isClient && client.enabled && <AnalyticsRouteTracker client={client} />}
       {content}
     </AnalyticsContext.Provider>
-  );
+  )
 }
 
 export function useAnalytics(): AnalyticsClient {
-  return useContext(AnalyticsContext).client;
+  return useContext(AnalyticsContext).client
 }
 
 export function useAnalyticsOptOut(): {
-  enabled: boolean;
-  optedOut: boolean;
-  setOptedOut: (optedOut: boolean) => void;
-  toggle: () => void;
+  enabled: boolean
+  optedOut: boolean
+  setOptedOut: (optedOut: boolean) => void
+  toggle: () => void
 } {
-  const { enabled, optedOut, setOptedOut } = useContext(AnalyticsContext);
-  const toggle = useCallback(() => setOptedOut(!optedOut), [optedOut, setOptedOut]);
-  return { enabled, optedOut, setOptedOut, toggle };
+  const { enabled, optedOut, setOptedOut } = useContext(AnalyticsContext)
+  const toggle = useCallback(() => setOptedOut(!optedOut), [optedOut, setOptedOut])
+  return { enabled, optedOut, setOptedOut, toggle }
 }
 
 function useFlagSubscription(): AnalyticsClient {
-  const { client } = useContext(AnalyticsContext);
-  const [, setVersion] = useState(0);
+  const { client } = useContext(AnalyticsContext)
+  const [, setVersion] = useState(0)
   useEffect(() => {
-    if (!client.enabled) return;
-    return client.subscribeFlags(() => setVersion((v) => v + 1));
-  }, [client]);
-  return client;
+    if (!client.enabled) return
+    return client.subscribeFlags(() => setVersion((v) => v + 1))
+  }, [client])
+  return client
 }
 
 export function useFeatureFlag(key: string): FeatureFlagValue | undefined {
-  const isClient = useIsClient();
-  const client = useFlagSubscription();
-  if (!isClient || !client.enabled) return undefined;
-  return client.getFeatureFlag(key);
+  const isClient = useIsClient()
+  const client = useFlagSubscription()
+  if (!isClient || !client.enabled) return undefined
+  return client.getFeatureFlag(key)
 }
 
 export function useFeatureFlagEnabled(key: string): boolean | undefined {
-  const isClient = useIsClient();
-  const client = useFlagSubscription();
-  if (!isClient || !client.enabled) return undefined;
-  return client.isFeatureEnabled(key);
+  const isClient = useIsClient()
+  const client = useFlagSubscription()
+  if (!isClient || !client.enabled) return undefined
+  return client.isFeatureEnabled(key)
 }
 
 export function useFeatureFlagPayload(key: string): unknown {
-  const isClient = useIsClient();
-  const client = useFlagSubscription();
-  if (!isClient || !client.enabled) return undefined;
-  return client.getFeatureFlagPayload(key);
+  const isClient = useIsClient()
+  const client = useFlagSubscription()
+  if (!isClient || !client.enabled) return undefined
+  return client.getFeatureFlagPayload(key)
 }
 
 export function useFeatureFlagResult(key: string): FeatureFlagResult | undefined {
-  const isClient = useIsClient();
-  const client = useFlagSubscription();
-  if (!isClient || !client.enabled) return undefined;
-  return client.getFeatureFlagResult(key);
+  const isClient = useIsClient()
+  const client = useFlagSubscription()
+  if (!isClient || !client.enabled) return undefined
+  return client.getFeatureFlagResult(key)
 }
 
 export function useAllFeatureFlags(): Record<string, FeatureFlagValue> {
-  const isClient = useIsClient();
-  const client = useFlagSubscription();
-  if (!isClient || !client.enabled) return {};
-  return client.getAllFeatureFlags();
+  const isClient = useIsClient()
+  const client = useFlagSubscription()
+  if (!isClient || !client.enabled) return {}
+  return client.getAllFeatureFlags()
 }
 
 export type AnalyticsErrorBoundaryProps = {
-  children: ReactNode;
-  appVersion?: string;
-  fallback?: (props: { error: Error; reset: () => void }) => ReactNode;
-};
+  children: ReactNode
+  appVersion?: string
+  fallback?: (props: { error: Error; reset: () => void }) => ReactNode
+}
 
-type ErrorBoundaryState = { error: Error | null };
+type ErrorBoundaryState = { error: Error | null }
 
 class AnalyticsErrorBoundaryInner extends Component<
   AnalyticsErrorBoundaryProps & { client: AnalyticsClient },
   ErrorBoundaryState
 > {
-  state: ErrorBoundaryState = { error: null };
+  state: ErrorBoundaryState = { error: null }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { error };
+    return { error }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    const { client, appVersion } = this.props;
-    addBreadcrumb("error", `React ErrorBoundary: ${error.message}`);
-    const platform = (One as unknown as { platform?: string })?.platform ?? "web";
+    const { client, appVersion } = this.props
+    addBreadcrumb('error', `React ErrorBoundary: ${error.message}`)
+    const platform = (One as unknown as { platform?: string })?.platform ?? 'web'
     const route =
-      process.env.ONE_PLATFORM === "web" && typeof window !== "undefined"
+      process.env.ONE_PLATFORM === 'web' && typeof window !== 'undefined'
         ? (window as unknown as { location?: { pathname?: string } }).location?.pathname
-        : undefined;
+        : undefined
     persistCrashMarker({
       timestamp: Date.now(),
       route,
@@ -449,25 +474,25 @@ class AnalyticsErrorBoundaryInner extends Component<
       errorName: error.name,
       errorMessage: error.message,
       breadcrumbs: getBreadcrumbs(),
-    });
+    })
     client.captureException(error, {
       $exception_handled: false,
-      $exception_mechanism: "react_error_boundary",
+      $exception_mechanism: 'react_error_boundary',
       component_stack: info.componentStack ?? undefined,
       route,
-    });
-    void client.flush();
+    })
+    void client.flush()
   }
 
   private reset = () => {
-    this.setState({ error: null });
-  };
+    this.setState({ error: null })
+  }
 
   render() {
-    const { error } = this.state;
+    const { error } = this.state
     if (error) {
       if (this.props.fallback) {
-        return this.props.fallback({ error, reset: this.reset });
+        return this.props.fallback({ error, reset: this.reset })
       }
       return (
         <div
@@ -482,34 +507,34 @@ class AnalyticsErrorBoundaryInner extends Component<
             Try again
           </Button>
         </div>
-      );
+      )
     }
-    return this.props.children;
+    return this.props.children
   }
 }
 
 export function AnalyticsErrorBoundary(props: AnalyticsErrorBoundaryProps) {
-  const client = useAnalytics();
-  return <AnalyticsErrorBoundaryInner {...props} client={client} />;
+  const client = useAnalytics()
+  return <AnalyticsErrorBoundaryInner {...props} client={client} />
 }
 
 export function AnalyticsPrivacyRow({
-  label = "Usage analytics & crash reports",
-  subtitle = "Help improve the app with anonymous usage data, session diagnostics, and crash reports.",
+  label = 'Usage analytics & crash reports',
+  subtitle = 'Help improve the app with anonymous usage data, session diagnostics, and crash reports.',
   className,
 }: {
-  label?: string;
-  subtitle?: string;
-  className?: string;
+  label?: string
+  subtitle?: string
+  className?: string
 }) {
-  const { enabled, optedOut, setOptedOut } = useAnalyticsOptOut();
-  if (!enabled) return null;
-  const capturing = !optedOut;
+  const { enabled, optedOut, setOptedOut } = useAnalyticsOptOut()
+  if (!enabled) return null
+  const capturing = !optedOut
   return (
     <div
       className={
         className ??
-        "flex min-h-12 w-full min-w-0 items-center justify-between gap-3 px-4 py-3 text-left"
+        'flex min-h-12 w-full min-w-0 items-center justify-between gap-3 px-4 py-3 text-left'
       }
     >
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -521,15 +546,15 @@ export function AnalyticsPrivacyRow({
         checked={capturing}
         onCheckedChange={(checked) => {
           try {
-            One.Haptics?.selection?.();
+            One.Haptics?.selection?.()
           } catch {
             /* ignore */
           }
-          setOptedOut(!checked);
+          setOptedOut(!checked)
         }}
       />
     </div>
-  );
+  )
 }
 
 export function AnalyticsPrivacyCard({
@@ -537,15 +562,15 @@ export function AnalyticsPrivacyCard({
   subtitle,
   className,
 }: {
-  label?: string;
-  subtitle?: string;
-  className?: string;
+  label?: string
+  subtitle?: string
+  className?: string
 }) {
-  const { enabled } = useAnalyticsOptOut();
-  if (!enabled) return null;
+  const { enabled } = useAnalyticsOptOut()
+  if (!enabled) return null
   return (
-    <div className={className ?? "rounded-xl border border-border bg-card"}>
+    <div className={className ?? 'rounded-xl border border-border bg-card'}>
       <AnalyticsPrivacyRow label={label} subtitle={subtitle} />
     </div>
-  );
+  )
 }

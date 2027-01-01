@@ -236,8 +236,8 @@ jobs:
           CONVEX_DEPLOY_KEY_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.CONVEX_DEPLOY_KEY_PREVIEW || '' }}
           CONVEX_DEPLOY_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || '' }}
           APPLE_APP_ID: ${{ secrets.APPLE_APP_ID }}
-          ONE_PUBLIC_POSTHOG_KEY: ${{ secrets.ONE_PUBLIC_POSTHOG_KEY }}
-          ONE_PUBLIC_POSTHOG_HOST: ${{ secrets.ONE_PUBLIC_POSTHOG_HOST }}
+          ONE_PUBLIC_POSTHOG_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.ONE_PUBLIC_POSTHOG_KEY || '' }}
+          ONE_PUBLIC_POSTHOG_HOST: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.ONE_PUBLIC_POSTHOG_HOST || '' }}
         run: |
           set -euo pipefail
           deploy_log=""
