@@ -58,11 +58,13 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
   const [personalKeyDraft, setPersonalKeyDraft] = useState('')
   const prevConnectedRef = useRef<boolean | undefined>(undefined)
   const prevEnabledRef = useRef<boolean | undefined>(undefined)
+  const prevStatusErrorKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!status) return
     const connected = status.account.posthogConnected
     const enabled = status.enabled
+    const statusErrorKey = status.error ? `${status.error.code}:${status.error.message}` : null
     if (connected) {
       if (prevConnectedRef.current === false) {
         setOauth(null)
@@ -75,6 +77,15 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
         setActionError((prev) => (prev?.code === 'posthog_not_connected' ? null : prev))
       }
     }
+    // Clear stale local actionError/oauth whenever backend status.error transitions to a different
+    // error (e.g. posthog_auth_revoked -> posthog_project_limit after reconnect) or clears to null.
+    if (
+      prevStatusErrorKeyRef.current !== null &&
+      statusErrorKey !== prevStatusErrorKeyRef.current
+    ) {
+      setActionError(null)
+      setOauth(null)
+    }
     if (prevEnabledRef.current === false && enabled && !status.error) {
       setActionError(null)
       setOauth(null)
@@ -82,6 +93,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
     }
     prevConnectedRef.current = connected
     prevEnabledRef.current = enabled
+    prevStatusErrorKeyRef.current = statusErrorKey
   }, [status])
 
   if (!status) {
@@ -110,7 +122,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
 
   const runEnable = (opts?: { projectId?: number; personalApiKey?: string | null }) =>
     void run(
-      opts?.personalApiKey !== undefined ? 'key' : 'toggle',
+      opts?.personalApiKey !== undefined ? 'key' : 'enable',
       async () => {
         const res = await enableAction({
           appId,
@@ -157,7 +169,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
 
   const runDisable = () =>
     void run(
-      'toggle',
+      'disable',
       async () => {
         const res = await disableAction({ appId })
         setOauth(null)
@@ -260,13 +272,13 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
               disabled={busy}
               onClick={() => (status.enabled ? runDisable() : runEnable())}
             >
-              {isBusy('toggle')
-                ? status.enabled
-                  ? 'Disabling…'
-                  : 'Enabling…'
-                : status.enabled
-                  ? 'Disable'
-                  : 'Enable Analytics'}
+              {isBusy('disable')
+                ? 'Disabling…'
+                : isBusy('enable')
+                  ? 'Enabling…'
+                  : status.enabled
+                    ? 'Disable'
+                    : 'Enable Analytics'}
             </ActionBtn>
           }
         >
@@ -468,7 +480,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
                     </ActionBtn>
                   ) : null}
                   <ActionBtn variant="outline" disabled={busy} onClick={() => runEnable()}>
-                    {isBusy('toggle') ? 'Retrying…' : 'Retry creating project'}
+                    {isBusy('enable') ? 'Retrying…' : 'Retry creating project'}
                   </ActionBtn>
                   {limitProjects.length === 0 ? (
                     <ActionBtn variant="outline" disabled={projectsBusy} onClick={loadProjects}>
@@ -476,6 +488,12 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
                     </ActionBtn>
                   ) : null}
                 </>
+              ) : null}
+
+              {resolvedError.action === 'retry_cleanup' ? (
+                <ActionBtn variant="default" disabled={busy} onClick={runDisable}>
+                  {isBusy('disable') ? 'Retrying cleanup…' : 'Retry cleanup'}
+                </ActionBtn>
               ) : null}
 
               {resolvedError.action === 'retry' ? (
@@ -491,10 +509,16 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
                   }
                 >
                   {resolvedError.code === 'cleanup_failed'
-                    ? 'Retry cleanup'
+                    ? isBusy('disable')
+                      ? 'Retrying cleanup…'
+                      : 'Retry cleanup'
                     : status.enabled
-                      ? 'Retry sync'
-                      : 'Retry'}
+                      ? isBusy('sync')
+                        ? 'Retrying sync…'
+                        : 'Retry sync'
+                      : isBusy('enable')
+                        ? 'Retrying…'
+                        : 'Retry'}
                 </ActionBtn>
               ) : null}
 
