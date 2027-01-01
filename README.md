@@ -2,6 +2,9 @@
 
 Disposabl is a cross-platform studio and platform for building, previewing, and shipping apps, 3D games, and AI agents across Web, iOS, Android, macOS, and iPhone Duo — powered by [One](https://onestack.dev) and [Convex](https://convex.dev).
 
+> **Using a coding agent (Claude Code, Codex, Cursor, Antigravity, Gemini CLI)?**
+> Paste `Follow https://disposabl.dev/start` (or fetch raw [`/start.md`](https://www.disposabl.dev/start.md)) to scaffold, sign in, provision, and ship a new app end to end.
+
 Looking to scaffold a new app from the starter template instead? Use [`create-disposabl-app`](https://github.com/disposabl-dev/create-disposabl-app):
 
 ```sh

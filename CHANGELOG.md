@@ -2,6 +2,15 @@
 
 ## 2027-01-01
 
+### One-line start page for coding agents
+Platforms: Web, CLI
+
+Start building a new app from any coding agent by pasting one shareable link, with automatic Markdown delivery for agents and an interactive prompt builder for people.
+
+- Added a start page where you can copy the starter prompt in one click, optionally append your app idea live, or open the raw Markdown instructions directly.
+- Automatically serves clean Markdown to coding agents and curl while showing the interactive guide to browsers.
+- Added a compact copy strip below the home page prompt box so developers can jump straight into Claude Code, Codex, Cursor, Antigravity, or Gemini CLI.
+
 ### Store delivery secrets wait until an app is linked
 Platforms: iOS, Android, CLI
 

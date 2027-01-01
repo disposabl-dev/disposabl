@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, statSync } from 'node:fs'
 import { join, posix, resolve, sep } from 'node:path'
+import { resolveStartRouteTarget } from '../packages/backend/convex/lib/startRoute'
 
 const portFlagIdx = process.argv.indexOf('--port')
 if (portFlagIdx >= 0 && (portFlagIdx + 1 >= process.argv.length || process.argv[portFlagIdx + 1].startsWith('-'))) {
@@ -55,6 +56,19 @@ const server = Bun.serve({
   port,
   fetch(req) {
     const url = new URL(req.url)
+    const cleanPath = url.pathname.replace(/\/+$/, '') || '/'
+    if (cleanPath === '/start' || cleanPath === '/start.md' || cleanPath === '/start.html') {
+      const target = resolveStartRouteTarget(cleanPath, req.headers.get('Accept'))
+      const file = resolveStaticFile(target.assetPath)
+      if (!file) return new Response('Not found', { status: 404 })
+      const headers: Record<string, string> = {
+        'Content-Type': target.contentType,
+        'X-Content-Type-Options': 'nosniff',
+        ...(target.varyAccept ? { Vary: 'Accept' } : {}),
+        ...(target.cors ? { 'Access-Control-Allow-Origin': '*' } : {}),
+      }
+      return new Response(Bun.file(file), { status: 200, headers })
+    }
     const file = resolveStaticFile(url.pathname)
     if (!file) return new Response('Not found', { status: 404 })
     return new Response(Bun.file(file))

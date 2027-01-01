@@ -5,7 +5,8 @@ import { apiEnabled } from '../../lib/features'
 import { DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 
-export type PublicPageId = 'landing' | 'showcase' | 'pricing' | 'downloads' | 'changelog' | 'legal'
+export type PublicPageId =
+  'landing' | 'start' | 'showcase' | 'pricing' | 'downloads' | 'changelog' | 'legal'
 
 export const PUB_HERO_CLASS = 'flex flex-col items-center text-center gap-4'
 export const PUB_H1_CLASS =

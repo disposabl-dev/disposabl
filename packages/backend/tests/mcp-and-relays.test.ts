@@ -24,13 +24,19 @@ const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/componen
 const SITE_URL = "https://some.convex.site";
 const ENC_KEY = btoa("0123456789abcdef0123456789abcdef");
 
-function setupTest() {
+function setupTest(staticAssets: Record<string, { storageUrl: string; etag?: string }> = {}) {
   const t = convexTest(schema, modules);
   registerStateMachines(t);
   rateLimiterTest.register(t);
   t.registerComponent("auth", defineSchema({}), { "./_generated/api.js": async () => ({}) });
   t.registerComponent("staticHosting", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
+    "./lib.ts": async () => ({
+      resolveAssetForHttp: queryGeneric({
+        args: { path: v.string(), spaFallback: v.optional(v.boolean()) },
+        handler: async (_ctx, { path }) => staticAssets[path] ?? null,
+      }),
+    }),
   });
   t.registerComponent("mcp", defineSchema({}), {
     "./_generated/api.js": async () => ({}),
@@ -555,5 +561,101 @@ describe("MCP and signed relay invariants", () => {
     expect(bigPush.length).toBeLessThan(12_000);
     expect(new TextEncoder().encode(bigPush).byteLength).toBeGreaterThan(12_000);
     expect((await send(await sign(bigPush), bigPush)).status).toBe(413);
+  });
+
+  test("GET /start and /start.md negotiate HTML vs raw Markdown with CORS, Vary, and ETag", async () => {
+    const startAssets: Record<string, { storageUrl: string; etag: string; body: string }> = {
+      "/start.md": {
+        storageUrl: "https://storage.example/start.md",
+        etag: '"start-md-v1"',
+        body: "# Build an App with Disposabl\n\nFollow these steps.\n",
+      },
+      "/start.html": {
+        storageUrl: "https://storage.example/start.html",
+        etag: '"start-html-v1"',
+        body: '<!doctype html><html><head><link rel="alternate" type="text/markdown" href="/start.md"></head><body><h1>Start with your coding agent</h1></body></html>',
+      },
+    };
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      const match = Object.values(startAssets).find((a) => a.storageUrl === url);
+      if (!match) return new Response("Not Found", { status: 404 });
+      return new Response(match.body, { status: 200 });
+    }) as typeof fetch;
+
+    const t = setupTest(
+      Object.fromEntries(
+        Object.entries(startAssets).map(([k, v]) => [
+          k,
+          { storageUrl: v.storageUrl, etag: v.etag },
+        ]),
+      ),
+    );
+
+    const rawMd = await t.fetch("/start.md", {
+      method: "GET",
+      headers: { Accept: "text/html,application/xhtml+xml" },
+    });
+    expect(rawMd.status).toBe(200);
+    expect(rawMd.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+    expect(rawMd.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(await rawMd.text()).toContain("# Build an App with Disposabl");
+
+    const browserHtml = await t.fetch("/start", {
+      method: "GET",
+      headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+    });
+    expect(browserHtml.status).toBe(200);
+    expect(browserHtml.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(browserHtml.headers.get("Vary")).toBe("Accept");
+    expect(browserHtml.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    expect(browserHtml.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(await browserHtml.text()).toContain("Start with your coding agent");
+
+    for (const accept of [
+      undefined,
+      "*/*",
+      "text/markdown",
+      "text/plain",
+      "text/html, text/markdown",
+    ]) {
+      const res = await t.fetch("/start", {
+        method: "GET",
+        headers: accept ? { Accept: accept } : undefined,
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+      expect(res.headers.get("Vary")).toBe("Accept");
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+      expect(await res.text()).toContain("# Build an App with Disposabl");
+    }
+
+    // Trailing slash /start/ matches /start negotiation for both browsers and agents
+    const slashHtml = await t.fetch("/start/", {
+      method: "GET",
+      headers: { Accept: "text/html" },
+    });
+    expect(slashHtml.status).toBe(200);
+    expect(slashHtml.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(slashHtml.headers.get("Vary")).toBe("Accept");
+
+    const slashMd = await t.fetch("/start/", {
+      method: "GET",
+      headers: { Accept: "*/*" },
+    });
+    expect(slashMd.status).toBe(200);
+    expect(slashMd.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+    expect(slashMd.headers.get("Vary")).toBe("Accept");
+    expect(slashMd.headers.get("Access-Control-Allow-Origin")).toBe("*");
+
+    const notModified = await t.fetch("/start", {
+      method: "GET",
+      headers: { Accept: "*/*", "If-None-Match": '"start-md-v1"' },
+    });
+    expect(notModified.status).toBe(304);
+    expect(notModified.headers.get("Vary")).toBe("Accept");
+    expect(notModified.headers.get("ETag")).toBe('"start-md-v1"');
+
+    expect((await setupTest({}).fetch("/start.md", { method: "GET" })).status).toBe(404);
   });
 });
