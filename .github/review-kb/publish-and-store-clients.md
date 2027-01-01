@@ -1,6 +1,9 @@
 ---
 paths:
   - packages/backend/convex/publish/**
+  - packages/backend/convex/connections/internal.ts
+  - packages/backend/convex/lib/apple.ts
+  - packages/backend/convex/lib/google.ts
   - packages/store-clients/**
   - apps/app/components/publish/**
   - packages/cli/publish.mjs
