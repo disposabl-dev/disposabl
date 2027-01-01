@@ -179,7 +179,7 @@ function UserMessageRow({ msg, compact }: { msg: ChatMessageItem; compact: boole
             title: a.filename,
           }))}
         >
-          <div className="flex flex-wrap justify-end gap-2">
+          <div data-ph-block className="flex flex-wrap justify-end gap-2">
             {imageAtts.map((att, idx) => (
               <MediaViewer.Thumbnail
                 key={`${att.url}-${idx}`}
@@ -340,7 +340,7 @@ function ChatComposer(p: {
   const body = (
     <>
       {pendingFiles.length > 0 && (
-        <div data-ph-mask className="flex flex-wrap gap-2 px-1 pt-0.5">
+        <div data-ph-block className="flex flex-wrap gap-2 px-1 pt-0.5">
           {pendingFiles.map((att) => (
             <div
               key={att.id}

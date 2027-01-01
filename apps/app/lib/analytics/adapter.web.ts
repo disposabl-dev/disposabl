@@ -153,6 +153,27 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         maskTextSelector: '[data-ph-mask]',
         blockSelector:
           '[data-ph-block], img[data-ph-mask], video[data-ph-mask], canvas[data-ph-mask], [data-ph-mask] img, [data-ph-mask] video, [data-ph-mask] canvas',
+        maskAttributeFn: (name, value, element) => {
+          if (!value || !element || typeof element.closest !== 'function') return value
+          if (!element.closest('[data-ph-mask], [data-ph-block]')) return value
+          const lower = name.toLowerCase()
+          if (
+            lower === 'aria-label' ||
+            lower === 'aria-description' ||
+            lower === 'aria-valuetext' ||
+            lower === 'title' ||
+            lower === 'alt' ||
+            lower === 'href' ||
+            lower === 'src' ||
+            lower === 'srcset' ||
+            lower === 'placeholder' ||
+            lower === 'rr_src' ||
+            lower === 'rr_dataurl'
+          ) {
+            return '*'.repeat(value.length)
+          }
+          return value
+        },
         recordCrossOriginIframes: false,
       },
       disable_surveys: false,

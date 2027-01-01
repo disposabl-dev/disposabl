@@ -212,37 +212,130 @@ function ConvexAnalyticsPreferenceSync({
   const persistPref = useMutation(setPreferenceMutation) as unknown as (args: {
     optedOut: boolean
   }) => Promise<unknown>
+  const mountedRef = useRef(true)
   const initializedRef = useRef(false)
   const prevLocalRef = useRef<boolean | null>(null)
   const prevRemoteRef = useRef<boolean | null | undefined>(undefined)
   const inFlightCountRef = useRef(0)
+  const desiredPersistRef = useRef<boolean | null>(null)
+  const persistSeqRef = useRef(0)
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const retryAttemptRef = useRef(0)
+  const retryPendingRef = useRef(false)
+  const [retryTick, setRetryTick] = useState(0)
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      persistSeqRef.current += 1
+      clearRetryTimer()
+    }
+  }, [clearRetryTimer])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+    const handleOnline = () => {
+      if (desiredPersistRef.current !== null) {
+        clearRetryTimer()
+        retryAttemptRef.current = 0
+        retryPendingRef.current = true
+        setRetryTick((n) => n + 1)
+      }
+    }
+    window.addEventListener('online', handleOnline)
+    return () => window.removeEventListener('online', handleOnline)
+  }, [clearRetryTimer])
 
   const sendPersist = useCallback(
     (next: boolean) => {
+      clearRetryTimer()
+      retryPendingRef.current = false
+      desiredPersistRef.current = next
+      const seq = ++persistSeqRef.current
       inFlightCountRef.current += 1
-      void persistPref({ optedOut: next })
-        .catch(() => {})
+      let request: Promise<unknown>
+      try {
+        request = Promise.resolve(persistPref({ optedOut: next }))
+      } catch (err) {
+        request = Promise.reject(err)
+      }
+      void request
+        .then(() => {
+          if (persistSeqRef.current === seq) {
+            desiredPersistRef.current = null
+            retryAttemptRef.current = 0
+            retryPendingRef.current = false
+          }
+        })
+        .catch(() => {
+          if (!mountedRef.current || persistSeqRef.current !== seq) return
+          if (retryAttemptRef.current >= 5) return
+          const delayMs = Math.min(16_000, 1_000 * 2 ** retryAttemptRef.current)
+          retryAttemptRef.current += 1
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null
+            if (
+              mountedRef.current &&
+              persistSeqRef.current === seq &&
+              desiredPersistRef.current !== null
+            ) {
+              retryPendingRef.current = true
+              setRetryTick((n) => n + 1)
+            }
+          }, delayMs)
+        })
         .finally(() => {
           inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1)
+          if (
+            mountedRef.current &&
+            inFlightCountRef.current === 0 &&
+            desiredPersistRef.current !== null &&
+            retryPendingRef.current
+          ) {
+            setRetryTick((n) => n + 1)
+          }
         })
     },
-    [persistPref],
+    [persistPref, clearRetryTimer],
   )
 
   useEffect(() => {
     if (isLoading) {
+      clearRetryTimer()
+      if (desiredPersistRef.current !== null) {
+        retryAttemptRef.current = 0
+        retryPendingRef.current = true
+      }
       onResolved(false)
       return
     }
     if (!isAuthenticated) {
+      clearRetryTimer()
+      persistSeqRef.current += 1
       initializedRef.current = false
       prevLocalRef.current = null
       prevRemoteRef.current = undefined
       inFlightCountRef.current = 0
+      desiredPersistRef.current = null
+      retryAttemptRef.current = 0
+      retryPendingRef.current = false
       onResolved(true)
       return
     }
     if (remotePref === undefined || remotePref === null) {
+      clearRetryTimer()
+      if (desiredPersistRef.current !== null) {
+        retryAttemptRef.current = 0
+        retryPendingRef.current = true
+      }
       onResolved(false)
       return
     }
@@ -260,6 +353,7 @@ function ConvexAnalyticsPreferenceSync({
       prevLocalRef.current = optedOut
       if (optedOut && remote !== true) {
         // Local opt-out always wins over a missing or previously opted-in account preference.
+        retryAttemptRef.current = 0
         sendPersist(true)
       }
       onResolved(true)
@@ -271,9 +365,24 @@ function ConvexAnalyticsPreferenceSync({
     if (localChanged) {
       prevLocalRef.current = optedOut
       prevRemoteRef.current = remote
+      retryAttemptRef.current = 0
       // Always persist every local toggle so rapid true -> false -> true transitions never drop
       // the latest choice while an earlier mutation's query echo is still in flight.
       sendPersist(optedOut)
+      onResolved(true)
+      return
+    }
+    if (desiredPersistRef.current !== null) {
+      prevRemoteRef.current = remote
+      if (remote === desiredPersistRef.current && inFlightCountRef.current === 0) {
+        clearRetryTimer()
+        desiredPersistRef.current = null
+        retryAttemptRef.current = 0
+        retryPendingRef.current = false
+      } else if (retryPendingRef.current && inFlightCountRef.current === 0) {
+        retryPendingRef.current = false
+        sendPersist(desiredPersistRef.current)
+      }
       onResolved(true)
       return
     }
@@ -285,7 +394,16 @@ function ConvexAnalyticsPreferenceSync({
       }
     }
     onResolved(true)
-  }, [isAuthenticated, isLoading, optedOut, remotePref, sendPersist, onResolved])
+  }, [
+    isAuthenticated,
+    isLoading,
+    optedOut,
+    remotePref,
+    retryTick,
+    sendPersist,
+    clearRetryTimer,
+    onResolved,
+  ])
 
   return null
 }
