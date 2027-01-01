@@ -1,5 +1,9 @@
 import './styles/globals.css'
+import { formatAppleItunesAppContent } from '@disposabl/kit/features'
 import { MetaTheme, SchemeProvider, Slot } from 'one'
+import { appleAppId } from './lib/features'
+
+const appleItunesApp = formatAppleItunesAppContent(appleAppId)
 
 export default function RootLayout() {
   return (
@@ -24,6 +28,7 @@ export default function RootLayout() {
         />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
         <link rel="manifest" href="/manifest.webmanifest" />
+        {appleItunesApp && <meta name="apple-itunes-app" content={appleItunesApp} />}
         <MetaTheme lightColor="#f8f5ef" darkColor="#000000" />
       </head>
       <body>

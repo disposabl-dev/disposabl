@@ -602,7 +602,7 @@ export const syncStoreGithubSecrets = internalAction({
     );
     const derived =
       store === "apple"
-        ? await collectAppleStoreGithubSecrets(userId, app, account)
+        ? await collectAppleStoreGithubSecrets(userId, app, account, appConn)
         : await collectPlayStoreGithubSecrets(userId, app, account, appConn);
     const changes: SecretChange[] = derived
       .filter(([name]) => !customGithubNames.has(name))

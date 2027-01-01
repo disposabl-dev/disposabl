@@ -2,6 +2,14 @@
 
 ## 2027-01-02
 
+### iOS Smart App Banner on Disposabl and generated apps
+Platforms: Web, iOS
+
+Opening Disposabl or any App Store-linked generated app in Safari on iPhone or iPad now shows Apple's native Smart App Banner so visitors can launch or install the iOS app in one tap.
+
+- Added the iOS Smart App Banner across Disposabl's public web pages so mobile Safari visitors can jump straight to the iOS app.
+- Automatically syncs each linked app's Apple App Store ID when connecting App Store Connect so generated web apps include the Smart App Banner by default with zero manual configuration.
+
 ### One-click CLI login approval and sign-in status check
 Platforms: Web, CLI
 

@@ -543,7 +543,11 @@ describe("production invariants", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     await seedAccount(t, userId);
 
-    const sealedApiKey = await sealSecret(userId, SCOPES.appleApiKey, "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----");
+    const sealedApiKey = await sealSecret(
+      userId,
+      SCOPES.appleApiKey,
+      "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+    );
     const sealedIosCert = await sealSecret(
       userId,
       SCOPES.appleIosCert,
@@ -614,9 +618,8 @@ describe("production invariants", () => {
         return Response.json({ token: "ghs_tok" });
       if (url === "https://api.github.com/repos/acme/offx/actions/secrets/public-key")
         return Response.json({ key_id: "kid_1", key: pubKey });
-      const secretMatch = /^https:\/\/api\.github\.com\/repos\/acme\/offx\/actions\/secrets\/([^/]+)$/.exec(
-        url,
-      );
+      const secretMatch =
+        /^https:\/\/api\.github\.com\/repos\/acme\/offx\/actions\/secrets\/([^/]+)$/.exec(url);
       if (secretMatch) {
         if (method === "PUT") putSecrets.push(secretMatch[1]!);
         if (method === "DELETE") deletedSecrets.push(secretMatch[1]!);
@@ -728,6 +731,7 @@ describe("production invariants", () => {
       store: "apple",
     });
     expect(syncedApple.synced.sort()).toEqual([
+      "APPLE_APP_ID",
       "APP_STORE_CONNECT_ISSUER_ID",
       "APP_STORE_CONNECT_PRIVATE_KEY",
       "IOS_DISTRIBUTION_P12_BASE64",
@@ -814,6 +818,41 @@ describe("production invariants", () => {
       "MACOS_DEVELOPER_ID_P12_PASSWORD",
       "MACOS_SIGNING_IDENTITY",
     ]);
+
+    // Linked iOS app also syncs APPLE_APP_ID on runAppSync (while unlinked macOS app above did not)
+    const linkedIosAppId = await seedReadyApp(t, userId, "offx-ios", 890, ["web", "ios"]);
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId: linkedIosAppId,
+      store: "apple",
+      identifier: "com.acme.offxios",
+      status: "connected",
+      externalId: "6805446871",
+      snapshotJson: "{}",
+      appleStoreConn: {
+        bundleId: "com.acme.offxios",
+        externalId: "6805446871",
+        emailToken: "tok_i",
+      },
+      source: "api",
+    });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      if (url === "https://api.github.com/repos/acme/offx-ios/actions/secrets/public-key")
+        return Response.json({ key_id: "kid_1", key: pubKey });
+      if (
+        /^https:\/\/api\.github\.com\/repos\/acme\/offx-ios\/actions\/secrets\/[^/]+$/.test(url) &&
+        method === "PUT"
+      )
+        return new Response(null, { status: 204 });
+      return prevFetch(input, init);
+    }) as typeof fetch;
+    const linkedIosSync = await runAppSync(actionCtx, userId, linkedIosAppId);
+    expect(linkedIosSync.githubSynced).toContain("APPLE_APP_ID");
+    expect(linkedIosSync.derivedSynced).toContain("APPLE_APP_ID");
   });
 
   test("connectStoreNode auto-syncs GitHub secrets, degrades GitHub errors to warnings, and syncStoreNode skips GitHub writes for collaborators", async () => {
@@ -886,7 +925,11 @@ describe("production invariants", () => {
 
     const appsByBundle: Record<string, { id: string; name: string; bundleId: string }> = {
       "com.acme.orbitok": { id: "6740000001", name: "Orbit OK", bundleId: "com.acme.orbitok" },
-      "com.acme.orbitwarn": { id: "6740000002", name: "Orbit Warn", bundleId: "com.acme.orbitwarn" },
+      "com.acme.orbitwarn": {
+        id: "6740000002",
+        name: "Orbit Warn",
+        bundleId: "com.acme.orbitwarn",
+      },
       "com.acme.orbitcollab": {
         id: "6740000003",
         name: "Orbit Collab",
@@ -984,7 +1027,7 @@ describe("production invariants", () => {
       return Response.json({ message: `unexpected ${method} ${urlStr}` }, { status: 404 });
     }) as typeof fetch;
 
-    // 1. connectStoreNode auto-syncs all 5 Apple TestFlight secrets on connect
+    // 1. connectStoreNode auto-syncs all 6 Apple secrets (TestFlight + APPLE_APP_ID Smart App Banner) on connect
     const connectOk = await t.action(internal.publish.actions.connectStoreNode, {
       userId: ownerId,
       appId: appOkId,
@@ -996,13 +1039,20 @@ describe("production invariants", () => {
     expect(connectOk.externalId).toBe("6740000001");
     expect(connectOk.githubSyncWarning).toBeUndefined();
     expect(connectOk.githubSynced?.sort()).toEqual([
+      "APPLE_APP_ID",
       "APP_STORE_CONNECT_ISSUER_ID",
       "APP_STORE_CONNECT_KEY_ID",
       "APP_STORE_CONNECT_PRIVATE_KEY",
       "IOS_DISTRIBUTION_P12_BASE64",
       "IOS_DISTRIBUTION_P12_PASSWORD",
     ]);
-    expect(putSecrets.filter((p) => p.repo === "orbit-ok").map((p) => p.name).sort()).toEqual([
+    expect(
+      putSecrets
+        .filter((p) => p.repo === "orbit-ok")
+        .map((p) => p.name)
+        .sort(),
+    ).toEqual([
+      "APPLE_APP_ID",
       "APP_STORE_CONNECT_ISSUER_ID",
       "APP_STORE_CONNECT_KEY_ID",
       "APP_STORE_CONNECT_PRIVATE_KEY",

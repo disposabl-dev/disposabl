@@ -20,6 +20,7 @@
   "id": "dev.disposabl.mobile",
   "androidId": "com.yastai.disposabl",
   "macosId": "dev.disposabl.one",
+  "appleAppId": "6805446871",
   "version": "1.2.0",
   "scheme": "disposabl",
   "features": [
