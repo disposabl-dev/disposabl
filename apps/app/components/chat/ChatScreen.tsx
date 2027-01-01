@@ -326,7 +326,7 @@ function ChatComposer(p: {
   const hasContent = Boolean(liveDraft.trim() || pendingFiles.length)
   const expanded =
     p.isFirstScreen || focused || hasContent || voice.active || pendingFiles.length > 0
-  const isNative = platform === 'ios' || platform === 'android' || platform === 'macos'
+  const isMobileNative = platform === 'ios' || platform === 'android'
 
   const body = (
     <>
@@ -559,7 +559,7 @@ function ChatComposer(p: {
       )}
       {canvasPillBtn ? (
         <div className="mb-2 flex justify-center">
-          {isNative ? (
+          {isMobileNative ? (
             <DsGlass interactive className="rounded-full">
               {canvasPillBtn}
             </DsGlass>
@@ -570,7 +570,7 @@ function ChatComposer(p: {
           )}
         </div>
       ) : null}
-      {isNative ? (
+      {isMobileNative ? (
         <DsGlass
           className={cn(
             'flex flex-col gap-2 border-0 shadow-none contrast-more:border contrast-more:border-ds-border-strong',

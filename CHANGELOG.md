@@ -1,5 +1,15 @@
 # Changelog
 
+## 2027-01-01
+
+### macOS Canvas screenshots and desktop app polish
+Platforms: Mac, Web, iOS, Android
+
+Disposabl Canvas now captures native Mac app screenshots on Apple Silicon Macs with full comment pinning, alongside desktop layout and build reliability fixes for the Mac app.
+
+- Captures light and dark native Mac app windows directly inside Disposabl Canvas on Apple Silicon Macs while skipping automatically on unsupported hosts.
+- Fixes Mac desktop app packaging, menu command startup, and title bar spacing across the welcome screen, workspace views, and chat composer.
+
 ## 2026-12-31
 
 ### Faster live Canvas previews and cleaner AI errors

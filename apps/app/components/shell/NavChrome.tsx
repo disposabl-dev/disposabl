@@ -44,8 +44,10 @@ const RAIL_TAB = cn(
   BTN,
   'relative min-h-8 min-w-9 rounded-lg border-0 bg-transparent px-2 text-[13px] font-medium text-ds-ink-secondary hover:bg-ds-hover hover:text-ds-ink data-[active=true]:bg-ds-selected data-[active=true]:font-semibold data-[active=true]:text-ds-ink',
 )
-const TOPBAR =
-  'sticky top-0 z-20 flex min-h-12 flex-row items-center justify-between gap-2 bg-ds-bg px-4 pt-[calc(8px+env(safe-area-inset-top,0px))] pb-2 box-border'
+const TOPBAR = cn(
+  'sticky top-0 z-20 flex min-h-12 flex-row items-center justify-between gap-2 bg-ds-bg px-4 pb-2 box-border',
+  platform === 'macos' ? 'pt-2' : 'pt-[calc(8px+env(safe-area-inset-top,0px))]',
+)
 const TOP_ICON_SIZE =
   platform === 'android'
     ? 'h-12 w-12 min-h-12 min-w-12 rounded-full'

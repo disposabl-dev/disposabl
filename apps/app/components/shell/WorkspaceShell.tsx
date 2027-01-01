@@ -604,6 +604,7 @@ function DesktopSidebarBody() {
           <div
             className={cn(
               'relative flex min-h-0 min-w-0 flex-1 flex-col',
+              platform === 'macos' && 'pt-[env(safe-area-inset-top,0px)]',
               fixedStage && 'h-dvh max-h-dvh overflow-hidden',
             )}
           >

@@ -35,7 +35,7 @@ export function DesktopWelcome({
 
   return (
     <div
-      className={`ds-desktop-surface mobile-${scheme} scheme-${scheme} box-border flex h-dvh w-full flex-col items-center justify-between gap-4 overflow-hidden bg-background px-8 pt-6 pb-8 font-sans text-foreground`}
+      className={`ds-desktop-surface mobile-${scheme} scheme-${scheme} box-border flex h-dvh w-full flex-col items-center justify-between gap-4 overflow-hidden bg-background px-8 pt-[calc(24px+env(safe-area-inset-top,0px))] pb-8 font-sans text-foreground`}
     >
       <WelcomeBrandHeader className="flex w-full max-w-[960px] flex-row items-center justify-between gap-3" />
       <WelcomeHeading maxW="max-w-[520px]">
