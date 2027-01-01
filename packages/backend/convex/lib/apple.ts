@@ -398,6 +398,44 @@ export function resolveAppleAuth(
   return { ready, source, servicesId, creds: ready ? creds : null };
 }
 
+async function unsealIosCertGithubSecrets(
+  userId: Id<"users">,
+  iosCert: NonNullable<NonNullable<Doc<"connections">["apple"]>["iosCert"]>,
+): Promise<Array<[string, string]>> {
+  const c = await unsealJson<{ p12: string; password: string }>(
+    userId,
+    SCOPES.appleIosCert,
+    iosCert.p12,
+    "iOS Distribution certificate",
+  );
+  return [
+    ["IOS_DISTRIBUTION_P12_BASE64", c.p12],
+    ["IOS_DISTRIBUTION_P12_PASSWORD", c.password],
+  ];
+}
+
+export async function collectAppleStoreGithubSecrets(
+  userId: Id<"users">,
+  app: Pick<AppleTargetApp, "platforms">,
+  account: Doc<"connections"> | null,
+): Promise<Array<[string, string]>> {
+  if (!app.platforms.includes("ios") || !account?.apple) return [];
+  const a = account.apple;
+  const apiKey = await unsealOrThrow(
+    userId,
+    SCOPES.appleApiKey,
+    a.apiKey,
+    "Apple App Store Connect API key",
+  );
+  const gh: Array<[string, string]> = [
+    ["APP_STORE_CONNECT_ISSUER_ID", a.issuerId],
+    ["APP_STORE_CONNECT_KEY_ID", a.keyId],
+    ["APP_STORE_CONNECT_PRIVATE_KEY", apiKey],
+  ];
+  if (a.iosCert) gh.push(...(await unsealIosCertGithubSecrets(userId, a.iosCert)));
+  return gh;
+}
+
 export async function collectAppleSecrets(
   userId: Id<"users">,
   app: AppleTargetApp,
@@ -426,16 +464,7 @@ export async function collectAppleSecrets(
         ["APP_STORE_CONNECT_PRIVATE_KEY", apiKey],
       );
     if (wantIosStore && a.iosCert) {
-      const c = await unsealJson<{ p12: string; password: string }>(
-        userId,
-        SCOPES.appleIosCert,
-        a.iosCert.p12,
-        "iOS Distribution certificate",
-      );
-      gh.push(
-        ["IOS_DISTRIBUTION_P12_BASE64", c.p12],
-        ["IOS_DISTRIBUTION_P12_PASSWORD", c.password],
-      );
+      gh.push(...(await unsealIosCertGithubSecrets(userId, a.iosCert)));
     }
     if (wantMacosNotarize && a.macosCert) {
       const c = await unsealJson<{ p12: string; password: string }>(

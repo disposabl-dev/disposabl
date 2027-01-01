@@ -15,6 +15,7 @@ import { readAccount } from "../lib/account";
 import {
   apnsEnvironment,
   collectAppleSecrets,
+  collectAppleStoreGithubSecrets,
   mergeAccountAppleAuth,
   mergeApns,
   mergeAppAppleAuth,
@@ -48,6 +49,7 @@ import {
 } from "../lib/github";
 import {
   collectGoogleSecrets,
+  collectPlayStoreGithubSecrets,
   resolveGoogleAuth,
   sealAndroidKeystore,
   sealGoogleAuth,
@@ -505,20 +507,6 @@ async function pushIndependent(
   };
 }
 
-const APPLE_STORE_GH_SECRETS = new Set([
-  "APP_STORE_CONNECT_ISSUER_ID",
-  "APP_STORE_CONNECT_KEY_ID",
-  "APP_STORE_CONNECT_PRIVATE_KEY",
-  "IOS_DISTRIBUTION_P12_BASE64",
-  "IOS_DISTRIBUTION_P12_PASSWORD",
-]);
-const PLAY_STORE_GH_SECRETS = new Set([
-  "GOOGLE_PLAY_SERVICE_ACCOUNT",
-  "ANDROID_KEYSTORE_BASE64",
-  "ANDROID_KEYSTORE_PASSWORD",
-  "ANDROID_KEY_ALIAS",
-]);
-
 export async function runAppSync(
   ctx: ActionCtx,
   userId: Id<"users">,
@@ -609,31 +597,15 @@ export const syncStoreGithubSecrets = internalAction({
     if (!ghInfo || !resolveGithubInstallationId(ghInfo, account)) {
       return { synced: [], skippedReason: "github_not_connected" };
     }
-    const allowed = store === "apple" ? APPLE_STORE_GH_SECRETS : PLAY_STORE_GH_SECRETS;
     const customGithubNames = new Set(
       secrets.filter((row) => row.target !== "convex").map((row) => row.name),
     );
     const derived =
       store === "apple"
-        ? (
-            await collectAppleSecrets(userId, app, account, appConn, {
-              iap: false,
-              clearUnconfiguredAuth: false,
-              appleStoreLinked: true,
-            })
-          ).gh
-        : (
-            await collectGoogleSecrets(userId, app, account, appConn, {
-              iap: false,
-              clearUnconfiguredAuth: false,
-              clearRemovedKeystore: false,
-              playStoreLinked: true,
-            })
-          ).gh;
+        ? await collectAppleStoreGithubSecrets(userId, app, account)
+        : await collectPlayStoreGithubSecrets(userId, app, account, appConn);
     const changes: SecretChange[] = derived
-      .filter(
-        ([name, value]) => allowed.has(name) && value !== null && !customGithubNames.has(name),
-      )
+      .filter(([name]) => !customGithubNames.has(name))
       .map(([name, value]) => ({ name, value }));
     if (!changes.length) return { synced: [] };
     return { synced: await syncGithubSecrets(ctx, app, account, changes) };

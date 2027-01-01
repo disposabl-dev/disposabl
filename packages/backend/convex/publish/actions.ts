@@ -413,7 +413,7 @@ async function syncGithubAfterStoreConnect(
     }
     const warning =
       msg ??
-      "Syncing GitHub Actions secrets failed. Run `disposabl connections sync-app` or retry `disposabl publish sync`.";
+      `Syncing GitHub Actions secrets failed. Run \`disposabl connections sync-app --app-id ${params.app._id}\` or retry \`disposabl publish sync\`.`;
     await ctx.runMutation(internal.publish.internal.appendEventInternal, {
       appId: params.app._id,
       store: params.store,
@@ -611,7 +611,7 @@ async function runAppleSync(
     !params.account?.apple?.iosCert
   ) {
     extraNotes.push(
-      "Upload your iOS Distribution .p12 certificate in Disposabl Connections and sync secrets to enable automatic TestFlight uploads.",
+      `Configure your iOS Distribution .p12 certificate via \`disposabl connections save --apple ...\` and run \`disposabl connections sync-app --app-id ${params.app._id}\` to enable automatic TestFlight uploads.`,
     );
   }
   if (ghResult.githubSyncWarning) {
@@ -788,7 +788,7 @@ async function runPlaySync(
     }
     if (params.app.platforms.includes("android") && !params.appConn?.androidKeystore) {
       extraNotes.push(
-        "Configure an Android upload keystore in App Settings to sign release .aab builds for Google Play Internal Testing.",
+        `Configure an Android upload keystore via \`disposabl connections set-app --app-id ${params.app._id} --android-keystore ... --sync\` to sign release .aab builds for Google Play Internal Testing.`,
       );
     }
     if (ghResult.githubSyncWarning) {
