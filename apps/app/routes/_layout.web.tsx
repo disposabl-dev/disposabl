@@ -2,7 +2,8 @@ import type { AuthApi } from '@disposabl/kit/client/auth'
 import { WebAuthProvider } from '@disposabl/kit/client/auth/web'
 import { Slot } from 'one'
 import { api } from '../../../packages/backend/convex/_generated/api'
-import { features } from '../lib/features'
+import { AnalyticsProvider } from '../lib/analytics'
+import { app, features } from '../lib/features'
 
 export default function Layout() {
   return (
@@ -11,7 +12,14 @@ export default function Layout() {
       deleteAccount={api.users.deleteAccount}
       features={features}
     >
-      <Slot />
+      <AnalyticsProvider
+        configQuery={api.analytics.index.config}
+        accountQuery={api.users.me}
+        appName={app.name}
+        appVersion={features.appVersion}
+      >
+        <Slot />
+      </AnalyticsProvider>
     </WebAuthProvider>
   )
 }

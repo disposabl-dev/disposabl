@@ -2,7 +2,15 @@ import { register as registerStateMachines } from "@convex-dev/state-machines/te
 import { afterEach, describe, expect, test } from "bun:test";
 import { convexTest } from "convex-test";
 import { defineSchema } from "convex/server";
-import { internal } from "../convex/_generated/api";
+import {
+  buildAiGenerationProperties,
+  detectApiPlatform,
+  detectMcpPlatform,
+  inferAiProvider,
+  isRequestTelemetryOptedOut,
+  resolveAnalyticsPublicConfig,
+} from "../convex/analytics/runtime";
+import { api, internal } from "../convex/_generated/api";
 import { hashState, sealSecret } from "../convex/lib/core";
 import { SCOPES } from "../convex/lib/crypto";
 import {
@@ -591,6 +599,14 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
         project: null,
       });
       expect(st?.error).toBeUndefined();
+
+      // 4. Public analytics config query reports disabled when POSTHOG_PROJECT_TOKEN is unset.
+      const cfg = await t.query(api.analytics.index.config, {});
+      expect(cfg).toEqual({
+        enabled: false,
+        projectToken: null,
+        host: "https://us.i.posthog.com",
+      });
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
@@ -2006,5 +2022,82 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       if (prevSite === undefined) delete process.env.CONVEX_SITE_URL;
       else process.env.CONVEX_SITE_URL = prevSite;
     }
+  });
+
+  test("PostHog LLM Analytics properties & all-platform detectors work accurately", () => {
+    expect(resolveAnalyticsPublicConfig({})).toEqual({
+      enabled: false,
+      projectToken: null,
+      host: "https://us.i.posthog.com",
+    });
+    expect(
+      resolveAnalyticsPublicConfig({
+        POSTHOG_PROJECT_TOKEN: "phc_live_token",
+        POSTHOG_HOST: "https://eu.i.posthog.com/",
+      }),
+    ).toEqual({
+      enabled: true,
+      projectToken: "phc_live_token",
+      host: "https://eu.i.posthog.com",
+    });
+
+    expect(inferAiProvider("anthropic/claude-sonnet-4")).toBe("anthropic");
+    expect(inferAiProvider("openai/gpt-5")).toBe("openai");
+    expect(inferAiProvider("gemini-2.5-pro")).toBe("google");
+
+    expect(
+      buildAiGenerationProperties({
+        traceId: "thread_9",
+        spanId: "req_9",
+        spanName: "agent",
+        model: "anthropic/claude-sonnet-4",
+        inputTokens: 800,
+        outputTokens: 200,
+        cachedInputTokens: 300,
+        latencySeconds: 1.25,
+        totalCostUsd: 0.008,
+        isError: false,
+        properties: { app_id: "app_1" },
+      }),
+    ).toEqual({
+      $ai_trace_id: "thread_9",
+      $ai_span_id: "req_9",
+      $ai_span_name: "agent",
+      $ai_model: "anthropic/claude-sonnet-4",
+      $ai_provider: "anthropic",
+      $ai_input_tokens: 800,
+      $ai_output_tokens: 200,
+      $ai_cache_read_input_tokens: 300,
+      $ai_latency: 1.25,
+      $ai_total_cost_usd: 0.008,
+      $ai_is_error: false,
+      app_id: "app_1",
+    });
+
+    expect(detectApiPlatform(new Request("https://www.disposabl.dev/api/apps/list"))).toBe("api");
+    expect(
+      detectApiPlatform(
+        new Request("https://www.disposabl.dev/api/apps/list", {
+          headers: { "X-Disposabl-Platform": "cli" },
+        }),
+      ),
+    ).toBe("cli");
+    expect(
+      detectApiPlatform(
+        new Request("https://www.disposabl.dev/api/apps/list", {
+          headers: { "User-Agent": "disposabl-sdk/1.0.0" },
+        }),
+      ),
+    ).toBe("sdk");
+    expect(detectMcpPlatform("https://claude.ai/client")).toBe("claude-plugin");
+    expect(detectMcpPlatform("codex-mcp")).toBe("codex-plugin");
+    expect(detectMcpPlatform("cursor")).toBe("mcp");
+    expect(
+      isRequestTelemetryOptedOut(
+        new Request("https://www.disposabl.dev/api/apps/list", {
+          headers: { "X-Disposabl-Telemetry": "off" },
+        }),
+      ),
+    ).toBe(true);
   });
 });

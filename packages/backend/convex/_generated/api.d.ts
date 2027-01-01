@@ -66,6 +66,7 @@ import type * as lib_secretsNode from "../lib/secretsNode.js";
 import type * as machines from "../machines.js";
 import type * as analytics_index from "../analytics/index.js";
 import type * as analytics_internal from "../analytics/internal.js";
+import type * as analytics_runtime from "../analytics/runtime.js";
 import type * as notifications_index from "../notifications/index.js";
 import type * as notifications_internal from "../notifications/internal.js";
 import type * as notifications_machine from "../notifications/machine.js";
@@ -154,6 +155,7 @@ declare const fullApi: ApiFromModules<{
   machines: typeof machines;
   "analytics/index": typeof analytics_index;
   "analytics/internal": typeof analytics_internal;
+  "analytics/runtime": typeof analytics_runtime;
   "notifications/index": typeof notifications_index;
   "notifications/internal": typeof notifications_internal;
   "notifications/machine": typeof notifications_machine;
@@ -223,4 +225,5 @@ export declare const components: {
   macosHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"macosHosting">;
   otaHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"otaHosting">;
   files: import("@disposabl/kit/server/files/_generated/component.js").ComponentApi<"files">;
+  posthog: import("@posthog/convex/_generated/component.js").ComponentApi<"posthog">;
 };

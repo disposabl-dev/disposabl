@@ -1,6 +1,16 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { classifyAppSecret } from '../apps/app/lib/settingsData'
 import { runAnalyticsCommand } from '../packages/cli/analytics.mjs'
+import {
+  createCliTelemetry,
+  fetchRemoteAnalyticsConfig,
+  getCliTelemetryStatus,
+  isCliTelemetryOptedOut,
+  runTelemetryCommand,
+} from '../packages/cli/telemetry.mjs'
 
 describe('disposabl analytics CLI command', () => {
   const appsList = [
@@ -238,5 +248,81 @@ describe('disposabl analytics CLI command', () => {
     expect(classifyAppSecret('ONE_PUBLIC_POSTHOG_HOST')).toBe('custom')
     expect(classifyAppSecret('OPENAI_API_KEY')).toBe('custom')
     expect(classifyAppSecret('CONVEX_DEPLOY_KEY')).toBe('system')
+  })
+
+  test('disposabl telemetry command toggles persistent opt-out and discovers live analytics/index:config', async () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), 'disposabl-cli-telemetry-'))
+    try {
+      const env = { XDG_CONFIG_HOME: tmpHome }
+      const out: unknown[] = []
+
+      expect(isCliTelemetryOptedOut({ DO_NOT_TRACK: '1' })).toBe(true)
+      expect(isCliTelemetryOptedOut({ DISPOSABL_TELEMETRY_DISABLED: 'true' })).toBe(true)
+
+      await runTelemetryCommand({
+        bin: 'disposabl',
+        scheme: 'disposabl',
+        tail: ['off'],
+        showHelp: false,
+        output: (v) => out.push(v),
+        env,
+      })
+      expect(getCliTelemetryStatus({ scheme: 'disposabl', bin: 'disposabl', env })).toMatchObject({
+        enabled: false,
+        optedOut: true,
+        optedOutBy: 'config',
+      })
+
+      await runTelemetryCommand({
+        bin: 'disposabl',
+        scheme: 'disposabl',
+        tail: ['on'],
+        showHelp: false,
+        output: (v) => out.push(v),
+        env,
+      })
+      expect(isCliTelemetryOptedOut(env, null, 'disposabl')).toBe(false)
+
+      const mockFetch = (async () =>
+        new Response(
+          JSON.stringify({
+            status: 'success',
+            value: {
+              enabled: true,
+              projectToken: 'phc_disposabl_live',
+              host: 'https://us.i.posthog.com',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )) as unknown as typeof fetch
+
+      const remote = await fetchRemoteAnalyticsConfig(
+        'https://patient-giraffe-483.convex.cloud',
+        mockFetch,
+      )
+      expect(remote).toMatchObject({
+        enabled: true,
+        projectToken: 'phc_disposabl_live',
+        host: 'https://us.i.posthog.com',
+      })
+
+      const tel = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        cloudOrigin: 'https://patient-giraffe-483.convex.cloud',
+        env,
+        fetchImpl: mockFetch,
+      })
+      expect(tel.enabled).toBe(true)
+      await tel.shutdown(50)
+      expect(getCliTelemetryStatus({ scheme: 'disposabl', bin: 'disposabl', env })).toMatchObject({
+        enabled: true,
+        configured: true,
+        host: 'https://us.i.posthog.com',
+      })
+    } finally {
+      rmSync(tmpHome, { recursive: true, force: true })
+    }
   })
 })

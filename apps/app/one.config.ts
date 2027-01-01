@@ -18,6 +18,13 @@ const { options } = resolveApp(app, configurePayments(app, import.meta))
 
 export default {
   ...options,
+  build: {
+    ...options.build,
+    securityScan: {
+      level: 'error',
+      safePatterns: ['ONE_PUBLIC_', 'phc_'],
+    },
+  },
   native: options.native
     ? {
         ...options.native,
