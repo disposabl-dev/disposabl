@@ -350,17 +350,28 @@ export const claimStaleReconcileOrDefer = internalMutation({
 
     const winningSeq = app.analyticsConfigSeq ?? 0;
     const existing = await readAppConn(ctx, appId);
+    const account = await ctx.db
+      .query("connections")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
     const now = Date.now();
     const activelyProvisioning = Boolean(
       existing?.posthogProvisioning &&
         existing.posthogProvisioning.configSeq === winningSeq &&
         existing.posthogProvisioning.expiresAt > now,
     );
-    if (activelyProvisioning && existing) {
-      // A newer enable is actively running: do NOT issue competing remote writes against its
-      // in-flight secrets/streams. Increment posthogRemoteDirtyCount (and strip any stream IDs we
-      // deleted) so the winning enable atomically detects the stale write before committing and
-      // runs one clean serial resync after we finish.
+    const activeMatchesAccountClean = Boolean(
+      existing?.posthog?.active &&
+        !existing.posthogPending &&
+        (!account?.posthog ||
+          (existing.posthog.organizationId === account.posthog.organizationId &&
+            existing.posthog.region === account.posthog.region)),
+    );
+    if ((activelyProvisioning || !activeMatchesAccountClean) && existing) {
+      // A newer enable is actively running, pending an org/region switch, or has pending choices:
+      // do NOT issue competing remote writes against stale active rows. Increment
+      // posthogRemoteDirtyCount (and strip any stream IDs we deleted) so the winning enable
+      // atomically detects the stale write before committing and runs one clean serial resync.
       const ph = existing.posthog;
       let nextPh = ph;
       if (
@@ -400,8 +411,39 @@ export const claimStaleReconcileOrDefer = internalMutation({
       return { mode: "deferred" as const };
     }
 
-    if (!existing?.posthog?.active) return { mode: "noop" as const };
+    if (!activeMatchesAccountClean) return { mode: "noop" as const };
     return { mode: "reconcile_active" as const, winningSeq };
+  },
+});
+
+export const recordUncertainStreams = internalMutation({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    expectedConfigSeq: v.number(),
+    logs: v.optional(v.boolean()),
+    errors: v.optional(v.boolean()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, appId, expectedConfigSeq, logs, errors }) => {
+    const app = await getOwnedApp(ctx, userId, appId);
+    if (!app || app.state.kind === "deleting" || (app.analyticsConfigSeq ?? 0) !== expectedConfigSeq) {
+      return null;
+    }
+    const existing = await readAppConn(ctx, appId);
+    const prev = existing?.posthogUncertainStreams;
+    const nextLogs = logs ?? prev?.logs;
+    const nextErrors = errors ?? prev?.errors;
+    const next =
+      nextLogs || nextErrors
+        ? { ...(nextLogs ? { logs: true } : {}), ...(nextErrors ? { errors: true } : {}) }
+        : undefined;
+    if (existing) {
+      await ctx.db.patch("appConnections", existing._id, { posthogUncertainStreams: next });
+    } else if (next) {
+      await upsertAppConn(ctx, appId, { posthogUncertainStreams: next }, existing);
+    }
+    return null;
   },
 });
 
@@ -566,17 +608,27 @@ export const checkpointPostHogProject = internalMutation({
     const stillCurrent =
       app.features.includes("analytics") && (app.analyticsConfigSeq ?? 0) === expectedConfigSeq;
     const existing = await readAppConn(ctx, appId);
+    const account = await ctx.db
+      .query("connections")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
     const prevPh = existing?.posthog;
     const ownsLease = existing?.posthogCreatingLease?.configSeq === expectedConfigSeq;
     const waitingSeq = ownsLease ? existing?.posthogCreatingLease?.waitingConfigSeq : undefined;
 
     // Persist the checkpoint when still current, OR immediately after creating a brand-new PostHog
-    // project when no active project exists in the target org/region (including active org/region
-    // switches) so a waiting retry reuses the newly created project instead of creating a duplicate.
-    const differentOrgOrRegion =
-      Boolean(prevPh) && (prevPh!.organizationId !== organizationId || prevPh!.region !== region);
+    // project ONLY if it belongs to the user's CURRENT connected PostHog org/region and no active
+    // project is already committed for that org/region (so a stale org-A create never clobbers a
+    // newer committed org-B project, while an active org-A -> org-B switch persists org-B's project).
+    const matchesCurrentAccount = Boolean(
+      !account?.posthog ||
+        (account.posthog.organizationId === organizationId && account.posthog.region === region),
+    );
+    const prevAlreadyActiveInTargetOrg = Boolean(
+      prevPh?.active && prevPh.organizationId === organizationId && prevPh.region === region,
+    );
     const canPersistNewProject =
-      createdNewProject && (!prevPh || !prevPh.active || differentOrgOrRegion);
+      createdNewProject && matchesCurrentAccount && !prevAlreadyActiveInTargetOrg;
     let nextPh = prevPh;
     if (stillCurrent || canPersistNewProject) {
       const sameProject =
@@ -624,10 +676,6 @@ export const checkpointPostHogProject = internalMutation({
     // Wake a newer configSeq ONLY if it actually backed off waiting on our lease and the app is not
     // already cleanly active in the current PostHog org/region.
     const currentSeq = app.analyticsConfigSeq ?? 0;
-    const account = await ctx.db
-      .query("connections")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .unique();
     const activeMatchesAccount = Boolean(
       nextPh?.active &&
         !existing?.posthogPending &&
@@ -674,7 +722,17 @@ export const recordAnalyticsError = internalMutation({
     const isEnabled = app.features.includes("analytics");
     if (requireEnabled !== isEnabled) return false;
     const existing = await readAppConn(ctx, appId);
-    if (skipIfActive && existing?.posthog?.active && !existing.posthogPending) return false;
+    if (skipIfActive && existing?.posthog?.active && !existing.posthogPending) {
+      const account = await ctx.db
+        .query("connections")
+        .withIndex("by_userId", (q) => q.eq("userId", userId))
+        .unique();
+      const matchesAccount =
+        !account?.posthog ||
+        (existing.posthog.organizationId === account.posthog.organizationId &&
+          existing.posthog.region === account.posthog.region);
+      if (matchesAccount) return false;
+    }
     const clearProv =
       requireEnabled && existing?.posthogProvisioning?.configSeq === expectedConfigSeq;
     if (existing) {
@@ -737,6 +795,9 @@ export const recordReconciledStreams = internalMutation({
         provisionedAt: ph.provisionedAt,
       },
       ...(error ? { posthogError: stripEphemeralErrorFields(error) } : {}),
+      ...(status === "active" || status === "pro_plan_required"
+        ? { posthogUncertainStreams: undefined }
+        : {}),
     });
     return true;
   },
@@ -767,6 +828,27 @@ export const commitPostHogProvision = internalMutation({
     const existing = await readAppConn(ctx, appId);
     const currentDirty = existing?.posthogRemoteDirtyCount ?? 0;
     if (expectedDirtyCount !== undefined && currentDirty !== expectedDirtyCount) {
+      // Persist any newly created Convex Pro stream IDs before retrying so if the retry throws or
+      // exhausts attempts, a later disable still knows about and deletes those live streams.
+      if (
+        existing?.posthog &&
+        ((posthog.convexLogsIntegrationId &&
+          posthog.convexLogsIntegrationId !== existing.posthog.convexLogsIntegrationId) ||
+          (posthog.convexErrorsIntegrationId &&
+            posthog.convexErrorsIntegrationId !== existing.posthog.convexErrorsIntegrationId))
+      ) {
+        await ctx.db.patch("appConnections", existing._id, {
+          posthog: {
+            ...existing.posthog,
+            ...(posthog.convexLogsIntegrationId
+              ? { convexLogsIntegrationId: posthog.convexLogsIntegrationId }
+              : {}),
+            ...(posthog.convexErrorsIntegrationId
+              ? { convexErrorsIntegrationId: posthog.convexErrorsIntegrationId }
+              : {}),
+          },
+        });
+      }
       return "dirty_retry" as const;
     }
     const nextPostHog = { ...posthog, active: true };
@@ -776,6 +858,10 @@ export const commitPostHogProvision = internalMutation({
         posthogPending: undefined,
         posthogError: undefined,
         posthogProvisioning: undefined,
+        ...(posthog.convexIntegrationsStatus === "active" ||
+        posthog.convexIntegrationsStatus === "pro_plan_required"
+          ? { posthogUncertainStreams: undefined }
+          : {}),
       });
     } else {
       await upsertAppConn(ctx, appId, { posthog: nextPostHog }, existing);
@@ -886,6 +972,7 @@ export const mergeDisableCleanup = internalMutation({
     const patch: Partial<Doc<"appConnections">> = {
       posthogPending: undefined,
       posthogError: nextError,
+      ...(!hasStrandedStreams && !nextError ? { posthogUncertainStreams: undefined } : {}),
     };
     if (ph) {
       patch.posthog = {
@@ -947,6 +1034,12 @@ export const claimPendingApps = internalMutation({
       const appConn = await readAppConn(ctx, app._id);
       if (appConn?.posthog?.active && !appConn.posthogPending) continue;
       const nextSeq = await bumpAnalyticsConfigSeq(ctx, app._id);
+      await upsertAppConn(
+        ctx,
+        app._id,
+        { posthogProvisioning: { configSeq: nextSeq, expiresAt: Date.now() + 120_000 } },
+        appConn,
+      );
       claimed.push({ appId: app._id, configSeq: nextSeq });
     }
     return claimed;
@@ -1134,7 +1227,7 @@ async function reconcileRemoteAfterStaleWrite(
 
   // Bounded convergence loop so if desired state flips again while reconciling (e.g. enable ->
   // disable -> re-enable), we converge cleanly without infinite loops.
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 4; pass++) {
     const fresh: AnalyticsBundle | null = await ctx.runQuery(
       internal.analytics.internal.getBundle,
       { userId, appId },
@@ -1309,11 +1402,32 @@ async function reconcileRemoteAfterStaleWrite(
               serviceName: latestFresh.app.state.slug,
               existingLogsId: winPh.convexLogsIntegrationId ?? extraLogsId,
               existingErrorsId: winPh.convexErrorsIntegrationId ?? extraErrorsId,
+              adoptUncertainLogs: Boolean(latestFresh.appConn?.posthogUncertainStreams?.logs),
+              adoptUncertainErrors: Boolean(latestFresh.appConn?.posthogUncertainStreams?.errors),
             }),
           stillWinning,
         );
         if (streamRes.skipped && streamRes.aborted) {
           continue;
+        }
+        // Track any newly created stream IDs immediately so if a superseding disable wins before
+        // recordReconciledStreams commits, the next disabled-cleanup pass deletes them too.
+        if (!streamRes.skipped) {
+          if (streamRes.result.logsIntegrationId) {
+            extraLogsId = streamRes.result.logsIntegrationId;
+          }
+          if (streamRes.result.errorsIntegrationId) {
+            extraErrorsId = streamRes.result.errorsIntegrationId;
+          }
+          if (streamRes.result.uncertainLogsCreate || streamRes.result.uncertainErrorsCreate) {
+            await ctx.runMutation(internal.analytics.internal.recordUncertainStreams, {
+              userId,
+              appId,
+              expectedConfigSeq: winningSeq,
+              ...(streamRes.result.uncertainLogsCreate ? { logs: true } : {}),
+              ...(streamRes.result.uncertainErrorsCreate ? { errors: true } : {}),
+            });
+          }
         }
         if (streamRes.skipped || streamRes.result.status === "failed") {
           const reason = streamRes.skipped
@@ -1557,6 +1671,7 @@ async function provisionAnalyticsForApp(
   let createdNewProject = false;
   let existingAppUrls: string[] | undefined;
   let pushedRemoteSecrets = false;
+  let keepProvisioningMarker = false;
   let touchedStreams: { logsIntegrationId?: string; errorsIntegrationId?: string } = {};
 
   const rollbackSupersededSetup = () =>
@@ -1643,6 +1758,9 @@ async function provisionAnalyticsForApp(
         ttlMs: 90_000,
       });
       if (lease === "stale" || lease === "busy") {
+        // Keep posthogProvisioning active when backing off on "busy" so stale reconciles still
+        // defer until the lease holder wakes our waitingConfigSeq and finishes provisioning.
+        if (lease === "busy") keepProvisioningMarker = true;
         const fresh = await ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
         return buildAnalyticsStatus(fresh ?? bundle);
       }
@@ -1882,6 +2000,8 @@ async function provisionAnalyticsForApp(
             serviceName: preSyncBundle.app.state.slug,
             existingLogsId: latestLogsId,
             existingErrorsId: latestErrorsId,
+            adoptUncertainLogs: Boolean(preSyncBundle.appConn?.posthogUncertainStreams?.logs),
+            adoptUncertainErrors: Boolean(preSyncBundle.appConn?.posthogUncertainStreams?.errors),
           }),
         isStillCurrent,
       );
@@ -1890,6 +2010,15 @@ async function provisionAnalyticsForApp(
         break;
       }
       if (!syncedStreams.skipped) {
+        if (syncedStreams.result.uncertainLogsCreate || syncedStreams.result.uncertainErrorsCreate) {
+          await ctx.runMutation(internal.analytics.internal.recordUncertainStreams, {
+            userId,
+            appId,
+            expectedConfigSeq: configSeq,
+            ...(syncedStreams.result.uncertainLogsCreate ? { logs: true } : {}),
+            ...(syncedStreams.result.uncertainErrorsCreate ? { errors: true } : {}),
+          });
+        }
         convexIntegrations = {
           status: syncedStreams.result.status,
           ...(syncedStreams.result.logsIntegrationId
@@ -1973,13 +2102,15 @@ async function provisionAnalyticsForApp(
       action: "retry",
     });
   } finally {
-    await ctx
-      .runMutation(internal.analytics.internal.clearProvisioningMarker, {
-        userId,
-        appId,
-        expectedConfigSeq: configSeq,
-      })
-      .catch(() => {});
+    if (!keepProvisioningMarker) {
+      await ctx
+        .runMutation(internal.analytics.internal.clearProvisioningMarker, {
+          userId,
+          appId,
+          expectedConfigSeq: configSeq,
+        })
+        .catch(() => {});
+    }
   }
 }
 
