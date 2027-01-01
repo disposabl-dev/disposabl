@@ -1,6 +1,19 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
+import { openHttpUrl } from "@disposabl/kit/cli";
 import { resolveApp } from "./notifications.mjs";
+
+const PUBLISHING_DOCS_URL = "https://www.disposabl.dev/docs/publishing";
+const APPLE_REGISTER_BUNDLE_ID_URL =
+  "https://developer.apple.com/account/resources/identifiers/add/bundleId";
+const APPLE_CREATE_APP_URL = "https://appstoreconnect.apple.com/apps";
+const APPLE_OFFICIAL_DOCS_URL =
+  "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app";
+const PLAY_CONSOLE_URL = "https://play.google.com/console";
+const PLAY_OFFICIAL_DOCS_URL = "https://developers.google.com/android-publisher/edits";
+
+const CI_BEHAVIOR_NOTE =
+  "Disposabl CI does not auto-create store apps. Until first-time store setup is completed, native builds still succeed and mark TestFlight / Google Play delivery as setup required.";
 
 const MIME_BY_EXT = {
   ".png": "image/png",
@@ -26,7 +39,14 @@ function parseFlags(tokens, schema) {
     const type = schema[name];
     if (!type) throw new Error(`Unknown option "${name}".`);
     if (type === "boolean") {
-      opts[name] = eq > 0 ? token.slice(eq + 1) !== "false" : true;
+      if (eq > 0) {
+        const raw = token.slice(eq + 1).trim().toLowerCase();
+        if (raw === "true" || raw === "1") opts[name] = true;
+        else if (raw === "false" || raw === "0") opts[name] = false;
+        else throw new Error(`Invalid boolean for ${name}: "${token.slice(eq + 1)}". Use true or false.`);
+      } else {
+        opts[name] = true;
+      }
     } else {
       const value = eq > 0 ? token.slice(eq + 1) : tokens[++i];
       if (value === undefined) throw new Error(`Option ${name} requires a value.`);
@@ -43,11 +63,169 @@ function normalizeStore(raw) {
   throw new Error(`Invalid --store "${raw ?? ""}". Choose apple or play.`);
 }
 
+function readSetupManifest(manifestPath, app, appLinks, cwd) {
+  const explicit = manifestPath !== undefined;
+  if (explicit && !manifestPath.trim()) {
+    throw new Error("--manifest cannot be blank.");
+  }
+  const fullPath = resolve(cwd, explicit ? manifestPath.trim() : "disposabl.json");
+  if (!existsSync(fullPath)) {
+    if (explicit) throw new Error(`Manifest file not found: ${fullPath}`);
+    return null;
+  }
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(fullPath, "utf8"));
+  } catch {
+    if (explicit) throw new Error(`Invalid JSON in manifest file: ${fullPath}`);
+    return null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    if (explicit) throw new Error(`Manifest file must contain a JSON object: ${fullPath}`);
+    return null;
+  }
+  const str = (v) => (typeof v === "string" ? v.trim() : "");
+  const name = str(raw.name);
+  const scheme = str(raw.scheme);
+  const bundleId = str(raw.id);
+  const androidId = str(raw.androidId);
+  const packageName = androidId || bundleId;
+  const platforms = Array.isArray(raw.platforms)
+    ? raw.platforms
+        .map(str)
+        .map((s) => s.toLowerCase())
+        .filter(Boolean)
+    : [];
+  const locale = str(raw.seo?.locale) || "en-US";
+  if (!explicit && app) {
+    const slug = app.slug?.toLowerCase();
+    const candidates = [
+      app.packageName,
+      appLinks?.apple?.bundleId,
+      appLinks?.play?.packageName,
+    ]
+      .map(str)
+      .map((s) => s.toLowerCase())
+      .filter(Boolean);
+    const localIds = [bundleId, androidId].map((s) => s.toLowerCase()).filter(Boolean);
+    const matchesSlug = Boolean(slug && scheme && scheme.toLowerCase() === slug);
+    const matchesId = Boolean(candidates.some((id) => localIds.includes(id)));
+    if (!matchesSlug && !matchesId) return null;
+  }
+  return {
+    ...(name ? { name } : {}),
+    ...(scheme ? { scheme } : {}),
+    ...(bundleId ? { bundleId } : {}),
+    ...(packageName ? { packageName } : {}),
+    ...(platforms.length ? { platforms } : {}),
+    locale,
+  };
+}
+
+function extractStagedField(draft, fields) {
+  const changes = Array.isArray(draft?.changes) ? draft.changes : [];
+  for (let i = changes.length - 1; i >= 0; i--) {
+    const item = changes[i];
+    if (!item || item.op === "delete") continue;
+    if (fields.includes(item.field) && typeof item.after === "string" && item.after.trim()) {
+      return item.after.trim();
+    }
+  }
+  return "";
+}
+
+function suggestAppleSku(slug, bundleId, appName) {
+  const base = (slug || bundleId || appName || "app")
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${base || "app"}-ios`;
+}
+
+function buildStoreSetupGuide({ store, bin, appSlug, appName, identifier, platforms, locale, data }) {
+  const isApple = store === "apple";
+  const storeRow = data?.stores?.[store];
+  const connected = storeRow?.state?.kind === "connected";
+  const status = data ? (connected ? "connected" : "setup_required") : "unknown";
+  const accountConnected = data ? Boolean(data.accountReady?.[store]) : null;
+  const previewUrl = isApple ? data?.previewUrls?.appStore : data?.previewUrls?.playStore;
+  const slugArg = appSlug || "<slug>";
+  const idDisplay = identifier || (isApple ? "<bundle-id>" : "<package-name>");
+  const nameDisplay = appName || "<App Name>";
+  const nextCommand = `${bin} publish connect --app ${slugArg} --store ${store}${identifier ? ` --identifier ${identifier}` : ""}`;
+
+  if (isApple) {
+    const sku = suggestAppleSku(appSlug, identifier, appName);
+    const applePlatforms =
+      platforms.includes("ios") || !platforms.includes("macos")
+        ? ["iOS", ...(platforms.includes("macos") ? ["macOS"] : [])]
+        : ["macOS"];
+    return {
+      store: "apple",
+      status,
+      ...(accountConnected !== null ? { accountConnected } : {}),
+      autoTriggeredInCi: false,
+      bundleId: identifier || null,
+      fields: {
+        appName: appName || null,
+        bundleId: identifier || null,
+        sku,
+        primaryLocale: locale,
+        platforms: applePlatforms,
+      },
+      urls: {
+        registerBundleId: APPLE_REGISTER_BUNDLE_ID_URL,
+        createApp: APPLE_CREATE_APP_URL,
+        ...(previewUrl ? { preview: previewUrl } : {}),
+        docs: `${PUBLISHING_DOCS_URL}#apple-app-store-connect`,
+        officialDocs: APPLE_OFFICIAL_DOCS_URL,
+      },
+      steps: [
+        `Register Bundle ID "${idDisplay}" at ${APPLE_REGISTER_BUNDLE_ID_URL} (Explicit App ID for ${applePlatforms.join(" / ")}).`,
+        `Open ${APPLE_CREATE_APP_URL}, click + -> New App, and enter Name "${nameDisplay}", Bundle ID "${idDisplay}", Primary Language (${locale}), and SKU "${sku}".`,
+        `Link the app in Disposabl: ${nextCommand}`,
+        "Run Actions -> Pipeline -> Run workflow (force_native: true) or merge a native change — Disposabl CI preflight will pass and automatically deliver signed builds to TestFlight internal testing.",
+      ],
+      nextCommand,
+    };
+  }
+
+  return {
+    store: "play",
+    status,
+    ...(accountConnected !== null ? { accountConnected } : {}),
+    autoTriggeredInCi: false,
+    packageName: identifier || null,
+    fields: {
+      appName: appName || null,
+      packageName: identifier || null,
+      defaultLocale: locale,
+      track: "internal",
+    },
+    urls: {
+      createApp: PLAY_CONSOLE_URL,
+      ...(previewUrl ? { preview: previewUrl } : {}),
+      docs: `${PUBLISHING_DOCS_URL}#google-play-console`,
+      officialDocs: PLAY_OFFICIAL_DOCS_URL,
+    },
+    steps: [
+      `Open ${PLAY_CONSOLE_URL}, click Create app, and enter App name "${nameDisplay}" and Default language (${locale}).`,
+      `Upload your first signed .aab matching package "${idDisplay}" manually in Play Console -> Testing -> Internal testing -> Create new release (required once before Google's Android Publisher API recognizes the package).`,
+      "Confirm your Google Play Service Account has release and store presence permissions in Play Console -> Users and permissions.",
+      `Link the app in Disposabl: ${nextCommand}`,
+      "Run Actions -> Pipeline -> Run workflow (force_native: true) or merge a native change — Disposabl CI preflight will pass and automatically deliver signed .aab builds to Google Play Internal Testing.",
+    ],
+    nextCommand,
+  };
+}
+
 export function formatPublishHelp(bin) {
   return [
     `Usage: ${bin} publish <subcommand> [options]`,
     "",
     "Subcommands:",
+    "  setup         [--app <slug|id>] [--store apple|play] [--identifier <id>] [--manifest <path>] [--open]",
+    "                                                                Print first-time TestFlight / Google Play setup fields, URLs, and checklist",
     "  status        --app <slug|id> [--store apple|play]            Show store sync, drafts, submissions, and review log",
     "  preview       --app <slug|id> [--store apple|play]            Print live App Store & Google Play preview URLs",
     "  connect       --app <slug|id> --store <apple|play> [--identifier <id>]",
@@ -63,13 +241,141 @@ export function formatPublishHelp(bin) {
   ].join("\n");
 }
 
-export async function runPublishCommand({ bin, tail, showHelp, callApi, output }) {
+export async function runPublishCommand({
+  bin,
+  tail,
+  showHelp,
+  callApi,
+  output,
+  cwd = process.cwd(),
+  openUrl = openHttpUrl,
+}) {
   if (showHelp || !tail.length) {
     console.log(formatPublishHelp(bin));
     return;
   }
 
   const [sub, ...rest] = tail;
+
+  if (sub === "setup") {
+    const { opts, positionals } = parseFlags(rest, {
+      "--app": "string",
+      "--store": "string",
+      "--identifier": "string",
+      "--manifest": "string",
+      "--open": "boolean",
+    });
+    if (positionals.length) {
+      throw new Error(`Unexpected argument "${positionals[0]}".`);
+    }
+    if (opts["--app"] !== undefined && !opts["--app"].trim()) {
+      throw new Error("--app cannot be blank.");
+    }
+    if (opts["--identifier"] !== undefined && !opts["--identifier"].trim()) {
+      throw new Error("--identifier cannot be blank.");
+    }
+    const explicitStore = opts["--store"] !== undefined ? normalizeStore(opts["--store"]) : null;
+    const explicitId = opts["--identifier"]?.trim() || "";
+
+    let app = null;
+    let data = null;
+    if (opts["--app"]) {
+      app = await resolveApp(opts["--app"], callApi);
+      data = await callApi("publish/get", "GET", { appId: app.appId });
+    }
+    const manifest = readSetupManifest(opts["--manifest"], app, data?.appLinks, cwd);
+    if (!app && !manifest) {
+      throw new Error(
+        "Missing required option --app <slug|id> (or run inside a directory containing disposabl.json).",
+      );
+    }
+
+    const appSlug = data?.app?.slug || app?.slug || manifest?.scheme || "";
+    const baseName = data?.app?.name || app?.name || manifest?.name || "";
+    const platforms = manifest?.platforms ?? (Array.isArray(app?.platforms) ? app.platforms : []);
+    const locale = manifest?.locale || "en-US";
+
+    let targetStores;
+    if (explicitStore) {
+      targetStores = [explicitStore];
+    } else if (platforms.some((p) => p === "ios" || p === "android")) {
+      targetStores = [];
+      if (platforms.includes("ios") || platforms.includes("macos")) targetStores.push("apple");
+      if (platforms.includes("android")) targetStores.push("play");
+    } else {
+      targetStores = ["apple", "play"];
+    }
+
+    const stores = {};
+    for (const store of targetStores) {
+      const isApple = store === "apple";
+      const stagedName = extractStagedField(
+        data?.drafts?.[store],
+        isApple ? ["appInfoLocalization.name", "app.name"] : ["listing.title"],
+      );
+      const identifier =
+        explicitId ||
+        (isApple ? data?.appLinks?.apple?.bundleId : data?.appLinks?.play?.packageName) ||
+        data?.stores?.[store]?.state?.identifier ||
+        (isApple ? manifest?.bundleId : manifest?.packageName) ||
+        app?.packageName ||
+        "";
+      stores[store] = buildStoreSetupGuide({
+        store,
+        bin,
+        appSlug,
+        appName: stagedName || baseName,
+        identifier,
+        platforms,
+        locale,
+        data,
+      });
+    }
+
+    const openedUrls = [];
+    if (opts["--open"]) {
+      const toOpen = [];
+      if (stores.apple) {
+        if (stores.apple.status === "connected") {
+          toOpen.push(stores.apple.urls.preview || stores.apple.urls.createApp);
+        } else {
+          toOpen.push(stores.apple.urls.registerBundleId, stores.apple.urls.createApp);
+        }
+      }
+      if (stores.play) {
+        if (stores.play.status === "connected") {
+          toOpen.push(stores.play.urls.preview || stores.play.urls.createApp);
+        } else {
+          toOpen.push(stores.play.urls.createApp);
+        }
+      }
+      for (const u of new Set(toOpen.filter(Boolean))) {
+        if (openUrl(u)) openedUrls.push(u);
+      }
+    }
+
+    const appSummary = {
+      ...(app?.appId ? { appId: app.appId } : {}),
+      ...(appSlug ? { slug: appSlug } : {}),
+      ...(baseName ? { name: baseName } : {}),
+    };
+    if (explicitStore) {
+      return output({
+        app: appSummary,
+        ciBehavior: CI_BEHAVIOR_NOTE,
+        docsUrl: PUBLISHING_DOCS_URL,
+        ...stores[explicitStore],
+        ...(opts["--open"] ? { openedUrls } : {}),
+      });
+    }
+    return output({
+      app: appSummary,
+      ciBehavior: CI_BEHAVIOR_NOTE,
+      docsUrl: PUBLISHING_DOCS_URL,
+      stores,
+      ...(opts["--open"] ? { openedUrls } : {}),
+    });
+  }
 
   if (sub === "status") {
     const { opts } = parseFlags(rest, { "--app": "string", "--store": "string" });

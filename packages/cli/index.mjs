@@ -60,8 +60,8 @@ try {
         run: runNotificationsCommand,
       },
       publish: {
-        usage: "publish [status|preview|connect|sync|stage|upload-media|dry-run|submit|discard|action|comment|check]",
-        summary: "Stage, preview, dry-run, submit, and monitor App Store & Google Play releases",
+        usage: "publish [setup|status|preview|connect|sync|stage|upload-media|dry-run|submit|discard|action|comment|check]",
+        summary: "Set up, stage, preview, dry-run, submit, and monitor App Store & Google Play releases",
         run: runPublishCommand,
       },
     },

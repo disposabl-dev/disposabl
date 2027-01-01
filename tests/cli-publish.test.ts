@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runPublishCommand } from "../packages/cli/publish.mjs";
 
 function makeMockApi() {
@@ -232,5 +235,133 @@ describe("disposabl publish CLI", () => {
         output: () => {},
       }),
     ).rejects.toThrow("--platform cannot be blank");
+  });
+
+  test("setup returns copy/autofill fields, console URLs, and checklist for both stores via --app", async () => {
+    const { calls, callApi } = makeMockApi();
+    const dir = mkdtempSync(join(tmpdir(), "cli-publish-setup-"));
+    try {
+      writeFileSync(
+        join(dir, "disposabl.json"),
+        JSON.stringify({
+          name: "Orbit Weather",
+          scheme: "orbit-weather",
+          id: "com.example.orbit",
+          androidId: "com.example.orbit.android",
+          platforms: ["web", "ios", "android"],
+        }),
+      );
+      let out: any;
+      const opened: string[] = [];
+      await runPublishCommand({
+        bin: "disposabl",
+        tail: ["setup", "--app", "orbit-weather", "--open"],
+        showHelp: false,
+        callApi,
+        cwd: dir,
+        openUrl: (u: string) => {
+          opened.push(u);
+          return true;
+        },
+        output: (v: unknown) => {
+          out = v;
+        },
+      });
+      expect(calls.map((c) => c.path)).toEqual(["apps/list", "publish/get"]);
+      expect(out.stores.apple.status).toBe("setup_required");
+      expect(out.stores.apple.autoTriggeredInCi).toBe(false);
+      expect(out.stores.apple.fields).toMatchObject({
+        appName: "Orbit Weather",
+        bundleId: "com.example.orbit",
+        sku: "orbit-weather-ios",
+      });
+      expect(out.stores.apple.urls.registerBundleId).toContain("developer.apple.com");
+      expect(out.stores.apple.urls.createApp).toBe("https://appstoreconnect.apple.com/apps");
+      expect(out.stores.apple.urls.preview).toBe(
+        "https://www.disposabl.dev/apps/app_123/stores/app-store",
+      );
+      expect(out.stores.play.status).toBe("setup_required");
+      expect(out.stores.play.fields).toMatchObject({
+        appName: "Orbit Weather",
+        packageName: "com.example.orbit.android",
+        track: "internal",
+      });
+      expect(out.stores.play.urls.createApp).toBe("https://play.google.com/console");
+      expect(opened).toEqual([
+        "https://developer.apple.com/account/resources/identifiers/add/bundleId",
+        "https://appstoreconnect.apple.com/apps",
+        "https://play.google.com/console",
+      ]);
+      expect(out.openedUrls).toEqual(opened);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("setup works locally from disposabl.json without --app and filters by --store", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cli-publish-setup-local-"));
+    try {
+      writeFileSync(
+        join(dir, "disposabl.json"),
+        JSON.stringify({
+          name: "OffX",
+          scheme: "offx",
+          id: "com.example.offx",
+          platforms: ["web", "ios"],
+        }),
+      );
+      let called = false;
+      let out: any;
+      await runPublishCommand({
+        bin: "disposabl",
+        tail: ["setup", "--store=apple"],
+        showHelp: false,
+        callApi: async () => {
+          called = true;
+          return {};
+        },
+        cwd: dir,
+        openUrl: () => true,
+        output: (v: unknown) => {
+          out = v;
+        },
+      });
+      expect(called).toBe(false);
+      expect(out.store).toBe("apple");
+      expect(out.status).toBe("unknown");
+      expect(out.bundleId).toBe("com.example.offx");
+      expect(out.fields).toMatchObject({
+        appName: "OffX",
+        bundleId: "com.example.offx",
+        sku: "offx-ios",
+      });
+      expect(out.nextCommand).toBe(
+        "disposabl publish connect --app offx --store apple --identifier com.example.offx",
+      );
+
+      await expect(
+        runPublishCommand({
+          bin: "disposabl",
+          tail: ["setup", "--app", "  "],
+          showHelp: false,
+          callApi: async () => ({}),
+          cwd: dir,
+          output: () => {},
+        }),
+      ).rejects.toThrow("--app cannot be blank");
+
+      await expect(
+        runPublishCommand({
+          bin: "disposabl",
+          tail: ["setup", "--identifier", ""],
+          showHelp: false,
+          callApi: async () => ({}),
+          cwd: dir,
+          output: () => {},
+        }),
+      ).rejects.toThrow("--identifier cannot be blank");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
