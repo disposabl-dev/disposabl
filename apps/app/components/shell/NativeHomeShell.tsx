@@ -12,9 +12,11 @@ import {
 } from '@disposabl/kit/client/auth/native'
 import type { FeedbackApi } from '@disposabl/kit/client/feedback'
 import { FeedbackDialog } from '@disposabl/kit/client/feedback/ui'
-import { One } from 'one'
+import { useQuery } from 'convex/react'
+import { One, usePathname, useSearchParams } from 'one'
 import { SafeArea } from 'one/ui'
 import { useEffect, useState, type ReactNode } from 'react'
+import { api } from '../../../../packages/backend/convex/_generated/api'
 import { app, paymentsEnabled } from '../../lib/features'
 import { readStorage, writeStorage } from '../../lib/native'
 import { NativeAuthDialog } from '../auth/NativeAuthDialog'
@@ -48,6 +50,7 @@ function MobileShellChrome(p: {
   feedback?: FeedbackApi
   site?: string
   signedIn?: boolean
+  demoMode?: boolean
   userLabel?: string
   onOpenLogin?: () => void
 }) {
@@ -71,6 +74,7 @@ function MobileShellChrome(p: {
         onOpenLogin={p.onOpenLogin}
         onOpenPlans={paymentsEnabled ? trigger(() => setPlansOpen(true)) : undefined}
         signedIn={p.signedIn}
+        demoMode={p.demoMode}
         userLabel={p.userLabel}
         scheme={p.scheme}
       />
@@ -114,6 +118,21 @@ function ConnectedNativeHomeShell({
     enabled,
   } = useNativeAuthState(authApi)
   const scheme = useAppScheme()
+  const pathname = usePathname()
+  const searchParams = useSearchParams({ global: true })
+  const devPreviewQuery = useQuery(api.canvas.devPreviewEnabled, {})
+  const buildDevPreview = process.env.ONE_PUBLIC_DEV_CANVAS_PREVIEW === '1'
+  const demoParam = searchParams.get('demo') === '1' || searchParams.get('demo') === 'true'
+  const isStudioTabPath =
+    pathname === '/apps' ||
+    pathname.startsWith('/apps/') ||
+    pathname === '/guides' ||
+    pathname.startsWith('/guides/')
+  const wantsDevStudio = !signedIn && (demoParam || isStudioTabPath)
+  const devPreview =
+    devPreviewQuery === false ? false : buildDevPreview || devPreviewQuery === true
+  const devPreviewPending = wantsDevStudio && !buildDevPreview && devPreviewQuery === undefined
+  const devDemoStudio = wantsDevStudio && devPreview
   const [haptics, setHaptics] = useHapticsPref()
   const [open, setOpen] = useState(false)
   const [pendingFlow, setPendingFlow] = useState<{ flow: EmailFlowKind; code: string } | null>(null)
@@ -169,8 +188,9 @@ function ConnectedNativeHomeShell({
   const openLogin = () => !loading && !closingForAuth && setOpen(true)
 
   if (isMobilePlatform) {
-    const mobileBody = !mobileSignedIn ? (
-      loading && !open && !closingForAuth ? (
+    const showMobileStudio = mobileSignedIn || devDemoStudio
+    const mobileBody = !showMobileStudio ? (
+      (loading || devPreviewPending) && !open && !closingForAuth ? (
         <SafeArea.View
           className={`mobile-${scheme.value} scheme-${scheme.value} flex flex-1 items-center justify-center bg-background text-foreground`}
         >
@@ -189,6 +209,7 @@ function ConnectedNativeHomeShell({
         feedback={feedback}
         site={site}
         signedIn={mobileSignedIn}
+        demoMode={devDemoStudio}
         userLabel={account?.label}
         onOpenLogin={openLogin}
       />
@@ -215,11 +236,23 @@ function ConnectedNativeHomeShell({
     )
   }
 
-  const desktopBody = !signedIn ? (
-    <DesktopWelcome onContinue={() => setOpen(true)} paused={open} />
+  const showDesktopStudio = signedIn || devDemoStudio
+  const desktopBody = !showDesktopStudio ? (
+    (loading || devPreviewPending) && !open ? (
+      <div
+        className={`ds-desktop-surface mobile-${scheme.value} scheme-${scheme.value} flex h-dvh w-full flex-1 items-center justify-center bg-background text-foreground`}
+        role="status"
+        aria-label="Loading Disposabl"
+      >
+        <DisposablMark size={40} />
+      </div>
+    ) : (
+      <DesktopWelcome onContinue={() => setOpen(true)} paused={open} />
+    )
   ) : (
     <NativeTabsLayoutShell
       signedIn={signedIn}
+      demoMode={devDemoStudio}
       userLabel={account?.label}
       onOpenLogin={() => setOpen(true)}
       onOpenSettings={() => setOpen(true)}

@@ -21,6 +21,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useSyncExternalStore,
   type ComponentProps,
   type ComponentType,
   type ReactNode,
@@ -30,7 +31,7 @@ import type { AppItem, TabId } from '../../lib/types'
 import { extractAppIdFromPath } from '../../lib/urlSync'
 import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
-import { canUseLiveConvex } from '../../lib/workspaceData'
+import { canUseLiveConvex, hasStoredConvexSession } from '../../lib/workspaceData'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph, type GlyphName } from '../design/Icons'
 import { DuoContainer } from '../duo/DuoContainer'
@@ -489,6 +490,12 @@ function MobileHeaderChrome(p: {
   )
 }
 
+const subscribeStorage = (cb: () => void) => {
+  if (typeof window === 'undefined') return () => {}
+  window.addEventListener('storage', cb)
+  return () => window.removeEventListener('storage', cb)
+}
+
 function DesktopSidebarBody() {
   const duo = useDuoState()
   const router = useRouter()
@@ -505,16 +512,30 @@ function DesktopSidebarBody() {
     generateUploadUrl,
     setChatDraft,
   } = useWorkspaceActions()
+  const hasStoredSession = useSyncExternalStore(
+    subscribeStorage,
+    hasStoredConvexSession,
+    () => false,
+  )
   const isWide = useWidthAtLeast(768)
   const useSidebar = platform === 'macos' || isWide
   const selectedApp = useMemo(() => findSelectedApp(apps, selectedAppSlug), [apps, selectedAppSlug])
   const routeAppId = platform === 'web' ? extractAppIdFromPath(pathname) : null
+  const waitingForAuth =
+    platform === 'web' &&
+    !isAuthenticated &&
+    !demoWorkspaceOpen &&
+    !webLandingOpen &&
+    authLoading &&
+    hasStoredSession
   const showingLanding =
-    platform === 'web' && ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)
+    platform === 'web' &&
+    !waitingForAuth &&
+    ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)
   const isSettingsActive = settingsPageOpen || pathname === '/settings'
 
   useAutoOpenSandboxSplit(duo, {
-    enabled: !showingLanding && !isSettingsActive && useSidebar,
+    enabled: !showingLanding && !waitingForAuth && !isSettingsActive && useSidebar,
     sandboxRunning: sandboxCanvas.running,
     hasApps: apps.length > 0,
   })
@@ -542,6 +563,21 @@ function DesktopSidebarBody() {
             <LazySharedApp appId={routeAppId} />
           </LazySlot>
         )}
+        <SharedOverlays />
+      </>
+    )
+  }
+
+  if (waitingForAuth) {
+    return (
+      <>
+        <div
+          className="flex min-h-dvh w-full flex-1 items-center justify-center bg-ds-bg p-6 font-sans text-ds-ink box-border"
+          role="status"
+          aria-label="Loading workspace"
+        >
+          <DisposablLoader label="Loading workspace" />
+        </div>
         <SharedOverlays />
       </>
     )
@@ -693,6 +729,7 @@ type LayoutShellProps = {
   onOpenLogin?: () => void
   onOpenPlans?: () => void
   signedIn?: boolean
+  demoMode?: boolean
   userLabel?: string
   scheme?: string
 }

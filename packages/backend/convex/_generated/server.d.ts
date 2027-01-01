@@ -61,6 +61,7 @@ type Env = {
   readonly CUBICLE_SANDBOX_SIZE: string | undefined;
   readonly CUBICLE_SNAPSHOT_ID: string | undefined;
   readonly CUBICLE_SSH_PRIVATE_KEY: string | undefined;
+  readonly DISPOSABL_ENV: string | undefined;
   readonly DISPOSABL_SANDBOX_PROVIDER: string | undefined;
   readonly DISPOSABL_SANDBOX_SNAPSHOT: string | undefined;
   readonly DISPOSABL_SITE_URL: string | undefined;

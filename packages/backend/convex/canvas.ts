@@ -1,6 +1,6 @@
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { type Infer, v } from "convex/values";
-import { action } from "./_generated/server";
+import { action, query } from "./_generated/server";
 import {
   getStudioCanvasSession,
   heartbeatCanvasSandbox,
@@ -9,6 +9,7 @@ import {
   stopCanvasSandbox,
 } from "./agent/sandboxCore";
 import { platform } from "./functions";
+import { isDevDeployment } from "./lib/devEnv";
 
 const userArgs = { userId: v.id("users") },
   providerV = v.union(v.literal("boat"), v.literal("cubicle"));
@@ -61,6 +62,12 @@ const studioSessionReturns = v.object({
   appId: v.union(v.string(), v.null()),
   state: v.string(),
   provider: providerV,
+});
+
+export const devPreviewEnabled = query({
+  args: {},
+  returns: v.boolean(),
+  handler: async () => isDevDeployment(),
 });
 
 export const getStudioSession = action({
