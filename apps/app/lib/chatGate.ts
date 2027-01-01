@@ -1,0 +1,47 @@
+import { plans, topups, type Product } from '../../../payments'
+
+export type ChatGateKind = 'billing' | 'connections' | null
+export type ReconnectProvider = 'github' | 'convex'
+
+const RECONNECT_GATE_RE = /\breconnect\s+(github|convex)\s+to\s+continue\b/i
+const CONNECT_GATE_RE = /\bconnect\s+(?:github|convex)\s+to\s+continue\b/i
+
+export function parseChatGate(text: string): {
+  kind: ChatGateKind
+  checkoutUrls: Partial<Record<string, string>>
+  reconnectProvider?: ReconnectProvider
+} {
+  if (text.includes('[[disposabl:billing]]') || /out of credits/i.test(text)) {
+    const checkoutUrls: Partial<Record<string, string>> = {}
+    for (const m of text.matchAll(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)\s*<!--\s*product:([^\s]+)\s*-->/g,
+    )) {
+      if (m[2] && m[3]) checkoutUrls[m[3]] = m[2]
+    }
+    if (!Object.keys(checkoutUrls).length) {
+      const all: readonly Product[] = [...plans, ...topups]
+      for (const m of text.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)) {
+        const found =
+          m[2] && all.find((p) => (m[1] ?? '').toLowerCase().includes(p.name.toLowerCase()))
+        if (found) checkoutUrls[found.id] = m[2]
+      }
+    }
+    return { kind: 'billing', checkoutUrls }
+  }
+  const reconnectMatch = RECONNECT_GATE_RE.exec(text)
+  if (reconnectMatch?.[1]) {
+    const provider = reconnectMatch[1].toLowerCase() as ReconnectProvider
+    return {
+      kind: 'connections',
+      checkoutUrls: {},
+      reconnectProvider: provider,
+    }
+  }
+  return {
+    kind:
+      text.includes('[[disposabl:connections]]') || CONNECT_GATE_RE.test(text)
+        ? 'connections'
+        : null,
+    checkoutUrls: {},
+  }
+}

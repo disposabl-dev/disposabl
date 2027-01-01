@@ -8,7 +8,7 @@ import {
 } from '@disposabl/kit/client/seo/schema'
 import { buttonVariants } from '@disposabl/kit/client/ui'
 import { useConvexAuth } from 'convex/react'
-import { Link, usePathname } from 'one'
+import { Link, usePathname, useRouter } from 'one'
 import { plans, topups } from '../../../../payments'
 import { DesktopSidebarLayoutShell } from '../../components/shell/WorkspaceShell'
 import { app, authenticationEnabled, features } from '../../lib/features'
@@ -24,17 +24,39 @@ const PRIVATE_TITLES: Record<string, string> = {
 function ConnectedWebAuthMenu() {
   const { isAuthenticated } = useConvexAuth()
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex shrink-0 items-center gap-2">
       {isAuthenticated ? (
-        <Link href="/sign-in" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
+        <Link
+          href="/sign-in"
+          className={buttonVariants({
+            variant: 'outline',
+            size: 'sm',
+            className: 'min-h-11 px-3.5 md:min-h-9 md:px-3',
+          })}
+        >
           Account
         </Link>
       ) : (
         <>
-          <Link href="/sign-in" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+          <Link
+            href="/sign-in"
+            className={buttonVariants({
+              variant: 'outline',
+              size: 'sm',
+              className:
+                'min-h-11 px-3.5 md:min-h-9 md:border-transparent md:bg-transparent md:px-3',
+            })}
+          >
             Sign in
           </Link>
-          <Link href="/get-started" className={buttonVariants({ variant: 'default', size: 'sm' })}>
+          <Link
+            href="/get-started"
+            className={buttonVariants({
+              variant: 'default',
+              size: 'sm',
+              className: 'hidden md:inline-flex',
+            })}
+          >
             Get started
           </Link>
         </>
@@ -51,6 +73,7 @@ function WebAuthActions() {
 
 export default function WebTabsLayout() {
   const pathname = usePathname()
+  const router = useRouter()
   const isHome = pathname === '/'
   const siteUrl = features.siteUrl
   const privateLabel = PRIVATE_TITLES[pathname]
@@ -116,7 +139,10 @@ export default function WebTabsLayout() {
           noindex
         />
       )}
-      <DesktopSidebarLayoutShell actions={authenticationEnabled ? <WebAuthActions /> : undefined} />
+      <DesktopSidebarLayoutShell
+        actions={authenticationEnabled ? <WebAuthActions /> : undefined}
+        onOpenLogin={authenticationEnabled ? () => router.push('/login') : undefined}
+      />
     </>
   )
 }

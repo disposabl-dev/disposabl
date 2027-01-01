@@ -13,6 +13,7 @@ export const hapticNotification = (type: 'success' | 'warning' | 'error' = 'succ
   safe(() => One.Haptics.notification(type))
 
 export const openExternalUrl = (url: string) => One.Linking.open(url)
+export const navigateCheckoutUrl = (url: string) => One.Linking.open(url)
 export const copyText = (text: string): Promise<boolean> => One.Clipboard.setString(text)
 
 export function readStorage(key: string): string | null {

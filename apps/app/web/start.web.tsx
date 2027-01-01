@@ -136,7 +136,7 @@ export default function StartPage() {
               onChange={(e) => setIdea(e.target.value)}
               placeholder="a habit tracker for iPhone, Mac, and web"
               autoComplete="off"
-              className="min-h-11 w-full rounded-[10px] border border-ds-border-strong bg-ds-bg-editorial px-3.5 font-sans text-[15px] text-ds-ink placeholder:text-ds-ink-muted transition-[border-color] duration-[140ms] ease-ds focus:border-ds-focus focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus motion-reduce:transition-none"
+              className="min-h-11 w-full rounded-[10px] border border-ds-border-strong bg-ds-bg-editorial px-3.5 font-sans text-base text-ds-ink placeholder:text-ds-ink-muted transition-[border-color] duration-[140ms] ease-ds focus:border-ds-focus focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus motion-reduce:transition-none sm:text-[15px]"
             />
           </div>
 

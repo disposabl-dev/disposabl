@@ -16,7 +16,7 @@ const SHOWCASE_APPS = SAMPLE_APPS.filter(
 const SWITCH =
   'inline-flex items-center gap-1 rounded-xl border border-ds-border bg-ds-surface-2 p-1'
 const TAB =
-  'min-h-8 cursor-pointer rounded-lg border-0 bg-transparent px-4 font-sans text-[13px] font-medium text-ds-ink-muted transition-[background-color,color] duration-[140ms] ease-ds aria-[pressed=true]:bg-ds-surface aria-[pressed=true]:text-ds-ink aria-[pressed=true]:shadow-ds-sm motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+  'min-h-11 sm:min-h-8 cursor-pointer rounded-lg border-0 bg-transparent px-4 font-sans text-[13px] font-medium text-ds-ink-muted transition-[background-color,color] duration-[140ms] ease-ds aria-[pressed=true]:bg-ds-surface aria-[pressed=true]:text-ds-ink aria-[pressed=true]:shadow-ds-sm motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 
 const SwitchGroup = <T extends string>(p: {
   ariaLabel: string
@@ -94,7 +94,7 @@ export function LandingPage({
       <PublicHero
         ariaLabel="Start building"
         title="Build native apps from one prompt"
-        subtitle="Built for 3D apps, games, and agents with Astra 6.3 and Opus 5.6 — ship to iPhone, Android, Mac, and web"
+        subtitle="Built for 3D apps, games, and agents — ship to iPhone, Android, Mac, and web"
       />
 
       <section
@@ -249,7 +249,7 @@ export function LandingPage({
               <a
                 key={item.key}
                 href={item.href}
-                className="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-ds-ink no-underline transition-opacity duration-[140ms] ease-ds hover:opacity-72 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
+                className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ds-ink no-underline transition-opacity duration-[140ms] ease-ds hover:opacity-72 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus sm:min-h-10"
               >
                 <PlatformIcon platform={item.key} size={16} />
                 <span>{item.cta}</span>

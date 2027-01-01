@@ -106,7 +106,7 @@ export function AppsListScreen() {
           autoCapitalize="none"
           value={value}
           onValueChange={onChange}
-          className="min-h-9 w-full min-w-0 flex-1 border-0 bg-transparent font-sans text-[13px] text-ds-ink caret-ds-ink focus:outline-none"
+          className="min-h-11 w-full min-w-0 flex-1 border-0 bg-transparent font-sans text-base text-ds-ink caret-ds-ink focus:outline-none sm:min-h-9 sm:text-[13px]"
         />
       )}
       renderRowWrapper={

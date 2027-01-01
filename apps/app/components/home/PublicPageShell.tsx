@@ -1,5 +1,5 @@
 import { Link } from 'one'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { hasBlog, hasDocs } from '../../content.generated'
 import { apiEnabled } from '../../lib/features'
 import { DisposablMark } from '../design/Brand'
@@ -18,9 +18,9 @@ export const PUB_ACCENT_CTA_CLASS =
 export const PUB_SECONDARY_CTA_CLASS =
   'inline-flex flex-row items-center justify-center gap-2 min-h-11 px-5 rounded-[10px] border border-ds-border-strong bg-transparent text-ds-ink font-sans text-[15px] font-medium no-underline whitespace-nowrap cursor-pointer transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 export const PUB_NAV_LINK_CLASS =
-  'inline-flex flex-row items-center justify-center min-w-9 min-h-9 px-1.5 border-0 bg-transparent no-underline whitespace-nowrap font-sans text-sm font-normal text-ds-ink-muted cursor-pointer transition-colors duration-[140ms] ease-ds hover:text-ds-ink aria-[current=page]:text-ds-ink aria-[current=page]:font-medium motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+  'inline-flex flex-row items-center justify-center min-w-11 min-h-11 min-[720px]:min-w-9 min-[720px]:min-h-9 px-1.5 border-0 bg-transparent no-underline whitespace-nowrap font-sans text-sm font-normal text-ds-ink-muted cursor-pointer transition-colors duration-[140ms] ease-ds hover:text-ds-ink aria-[current=page]:text-ds-ink aria-[current=page]:font-medium motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 const STUDIO_BTN =
-  'inline-flex flex-row items-center justify-center min-h-9 px-2.5 min-[720px]:px-4 rounded-lg border border-ds-border-strong bg-ds-surface text-ds-ink font-sans text-[13px] min-[720px]:text-sm font-medium no-underline whitespace-nowrap cursor-pointer transition-[background-color,border-color] duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+  'inline-flex flex-row items-center justify-center min-h-11 px-3.5 min-[720px]:min-h-9 min-[720px]:px-4 rounded-lg border border-ds-border-strong bg-ds-surface text-ds-ink font-sans text-[13px] min-[720px]:text-sm font-medium no-underline whitespace-nowrap cursor-pointer transition-[background-color,border-color] duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 const MOBILE_LINK =
   'flex items-center min-h-11 no-underline text-[15px] font-medium text-ds-ink-secondary bg-transparent border-0 border-b border-ds-border last:border-b-0 text-start cursor-pointer aria-[current=page]:text-ds-ink aria-[current=page]:font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 
@@ -108,6 +108,14 @@ export function PublicPageShell({
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const closeMenu = () => setMenuOpen(false)
+  useEffect(() => {
+    if (!menuOpen || typeof window === 'undefined') return
+    const onKeyDown = (e: Event) => {
+      if ((e as { key?: string }).key === 'Escape') setMenuOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [menuOpen])
   const cta = (cls: string, close?: boolean) =>
     isSignedIn && onBackToStudio ? (
       <button
@@ -136,7 +144,7 @@ export function PublicPageShell({
         <div className="mx-auto flex min-h-14 w-full max-w-[1040px] flex-row items-center justify-between gap-2 px-3 py-2.5 min-[720px]:min-h-[60px] min-[720px]:gap-4 min-[720px]:px-6 min-[720px]:py-3">
           <Link
             href="/"
-            className="inline-flex min-h-9 min-w-0 max-w-full items-center gap-2 text-[15px] font-semibold tracking-normal text-ds-ink no-underline min-[720px]:text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
+            className="inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 text-[15px] font-semibold tracking-normal text-ds-ink no-underline min-[720px]:min-h-9 min-[720px]:text-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
             aria-label="Disposabl home"
           >
             <DisposablMark size={24} />
@@ -160,7 +168,7 @@ export function PublicPageShell({
             {cta(STUDIO_BTN)}
             <button
               type="button"
-              className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-ds-border bg-ds-surface text-ds-ink transition-[background-color,border-color] duration-[140ms] ease-ds hover:border-ds-border-strong hover:bg-ds-hover motion-reduce:transition-none min-[720px]:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
+              className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-ds-border bg-ds-surface text-ds-ink transition-[background-color,border-color] duration-[140ms] ease-ds hover:border-ds-border-strong hover:bg-ds-hover motion-reduce:transition-none min-[720px]:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus"
               aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
