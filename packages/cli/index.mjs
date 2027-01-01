@@ -47,7 +47,19 @@ function tryResolveCliOrigins(flagOrigin, manifest, pkg) {
 let telemetry = null;
 let commandName = "help";
 let attachedCrashListeners = false;
+let resolvedOrigin = undefined;
+let resolvedScheme = "disposabl";
+let skipDiscoveryFlag = true;
 const startedAt = Date.now();
+const resetIfSignedOut = () => {
+  if (
+    !skipDiscoveryFlag &&
+    telemetry &&
+    !readSavedSessionUserId(resolvedOrigin, resolvedScheme, process.env)
+  ) {
+    telemetry.resetIdentity();
+  }
+};
 // Use uncaughtExceptionMonitor so Node's default crash logging and non-zero exit stay intact.
 const onUncaught = (err) => {
   telemetry?.captureException(err, { cli_command: commandName, mechanism: "uncaughtException" });
@@ -71,6 +83,8 @@ try {
     /* flag errors are reported by extractGlobalFlags below */
   }
   const { origin, cloudOrigin } = tryResolveCliOrigins(parsedFlags?.origin, manifest, pkg);
+  resolvedOrigin = origin;
+  resolvedScheme = manifest.scheme || manifest.bin;
   const skipDiscovery = Boolean(
     parsedFlags &&
       (parsedFlags.version ||
@@ -79,6 +93,7 @@ try {
         parsedFlags.rest[0] === "help" ||
         parsedFlags.rest[0] === "telemetry"),
   );
+  skipDiscoveryFlag = skipDiscovery;
   telemetry = createCliTelemetry({
     scheme: manifest.scheme,
     bin: manifest.bin,
@@ -87,9 +102,13 @@ try {
     skipRemoteDiscovery: skipDiscovery,
     env: process.env,
   });
-  const savedUserId = readSavedSessionUserId(origin, manifest.scheme || manifest.bin, process.env);
-  if (!skipDiscovery && savedUserId && telemetry.enabled) {
-    telemetry.identify(savedUserId);
+  const savedUserId = readSavedSessionUserId(origin, resolvedScheme, process.env);
+  if (!skipDiscovery) {
+    if (savedUserId && telemetry.enabled) {
+      telemetry.identify(savedUserId);
+    } else if (!savedUserId) {
+      telemetry.resetIdentity();
+    }
   }
   attachedCrashListeners = !skipDiscovery && telemetry.configured;
   if (attachedCrashListeners) {
@@ -184,6 +203,7 @@ try {
       },
     },
   });
+  resetIfSignedOut();
   if (shouldTrackCommand) {
     const durationMs = Date.now() - startedAt;
     const exitCode = typeof process.exitCode === "number" ? process.exitCode : 0;
@@ -201,6 +221,7 @@ try {
   span?.end();
 } catch (err) {
   const durationMs = Date.now() - startedAt;
+  resetIfSignedOut();
   if (telemetry?.enabled) {
     telemetry.capture("cli_command_failed", {
       cli_command: commandName,

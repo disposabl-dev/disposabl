@@ -13,7 +13,7 @@ export function normalizePostHogHost(raw?: string | null): string {
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return DEFAULT_POSTHOG_HOST;
     }
-    return parsed.origin;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
   } catch {
     return DEFAULT_POSTHOG_HOST;
   }

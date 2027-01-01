@@ -474,6 +474,128 @@ describe('disposabl analytics CLI command', () => {
         for (const s of sockets) s.destroy()
         await new Promise<void>((resolve) => blackhole.close(() => resolve()))
       }
+
+      // Signed-out sessions reset persisted identity without churning anonymous IDs or leaking previous user IDs
+      const { gunzipSync } = await import('node:zlib')
+      const capturedEvents: Array<{ event?: string; distinct_id?: string }> = []
+      const ingestServer = createServer(async (req, res) => {
+        const chunks: Buffer[] = []
+        for await (const c of req) chunks.push(Buffer.from(c))
+        const rawBuf = Buffer.concat(chunks)
+        const body =
+          req.headers['content-encoding'] === 'gzip'
+            ? gunzipSync(rawBuf).toString('utf8')
+            : rawBuf.toString('utf8')
+        if (req.url?.startsWith('/batch')) {
+          try {
+            const parsed = JSON.parse(body) as {
+              batch?: Array<{ event?: string; distinct_id?: string }>
+            }
+            if (Array.isArray(parsed.batch)) capturedEvents.push(...parsed.batch)
+          } catch {}
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ status: 1 }))
+      })
+      await new Promise<void>((resolve) => ingestServer.listen(0, '127.0.0.1', resolve))
+      const ingestPort = (ingestServer.address() as import('node:net').AddressInfo).port
+      const ingestHost = `http://127.0.0.1:${ingestPort}`
+      const idCloudOrigin = 'https://identity-reset.convex.cloud'
+      try {
+        const signedIn = createCliTelemetry({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          version: '6.0.0',
+          projectToken: 'phc_id_reset',
+          host: ingestHost,
+          cloudOrigin: idCloudOrigin,
+          skipRemoteDiscovery: true,
+          env,
+        })
+        signedIn.identify('user_123')
+        signedIn.capture('cli_command_succeeded', { cli_command: 'whoami' })
+        await signedIn.shutdown(400)
+
+        const signedOut1 = createCliTelemetry({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          version: '6.0.0',
+          projectToken: 'phc_id_reset',
+          host: ingestHost,
+          cloudOrigin: idCloudOrigin,
+          skipRemoteDiscovery: true,
+          env,
+        })
+        signedOut1.resetIdentity()
+        signedOut1.capture('cli_command_succeeded', { cli_command: 'status_1' })
+        await signedOut1.shutdown(400)
+
+        const signedOut2 = createCliTelemetry({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          version: '6.0.0',
+          projectToken: 'phc_id_reset',
+          host: ingestHost,
+          cloudOrigin: idCloudOrigin,
+          skipRemoteDiscovery: true,
+          env,
+        })
+        signedOut2.resetIdentity()
+        signedOut2.capture('cli_command_succeeded', { cli_command: 'status_2' })
+        await signedOut2.shutdown(400)
+
+        const cmdEvents = capturedEvents.filter((e) => e.event === 'cli_command_succeeded')
+        expect(cmdEvents).toHaveLength(3)
+        expect(cmdEvents[0]?.distinct_id).toBe('user_123')
+        expect(cmdEvents[1]?.distinct_id).toBeTruthy()
+        expect(cmdEvents[1]?.distinct_id).not.toBe('user_123')
+        // Already-anonymous runs preserve the same anonymous ID instead of churning
+        expect(cmdEvents[2]?.distinct_id).toBe(cmdEvents[1]?.distinct_id)
+
+        // Cold-cache resetIdentity scrubs stale identified sdkState on disk before remote discovery resolves
+        const coldOrigin = 'https://cold-reset.convex.cloud'
+        const coldState = JSON.parse(readFileSync(statePath, 'utf8')) as {
+          deployments?: Record<string, { remoteConfig?: unknown; sdkState?: Record<string, unknown> }>
+        }
+        coldState.deployments = {
+          ...(coldState.deployments || {}),
+          [coldOrigin]: {
+            sdkState: {
+              distinct_id: 'user_stale',
+              anonymous_id: 'anon_old',
+              person_mode: 'identified',
+            },
+          },
+        }
+        writeFileSync(statePath, JSON.stringify(coldState))
+        const coldTel = createCliTelemetry({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          version: '6.0.0',
+          cloudOrigin: coldOrigin,
+          env,
+          fetchImpl: (async () =>
+            new Response(
+              JSON.stringify({
+                status: 'success',
+                value: {
+                  enabled: true,
+                  projectToken: 'phc_cold_reset',
+                  host: ingestHost,
+                },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            )) as unknown as typeof fetch,
+        })
+        coldTel.resetIdentity()
+        coldTel.capture('cli_cold_after_reset', {})
+        await coldTel.shutdown(500)
+        const coldEvent = capturedEvents.find((e) => e.event === 'cli_cold_after_reset')
+        expect(coldEvent?.distinct_id).toBeTruthy()
+        expect(coldEvent?.distinct_id).not.toBe('user_stale')
+      } finally {
+        await new Promise<void>((resolve) => ingestServer.close(() => resolve()))
+      }
     } finally {
       rmSync(tmpHome, { recursive: true, force: true })
     }

@@ -16,6 +16,25 @@ const DEFAULT_HOST = "https://us.i.posthog.com";
 const REMOTE_CONFIG_TTL_MS = 15 * 60_000;
 const REMOTE_CONFIG_TIMEOUT_MS = 1_500;
 const DEFAULT_DEPLOYMENT_KEY = "__default__";
+const RESET_KEEP_KEYS = new Set(["queue", "ai_queue", "ai_capture_queue", "logs_queue"]);
+
+function isIdentifiedSdkState(sdkState) {
+  if (!sdkState || typeof sdkState !== "object") return false;
+  if (sdkState.person_mode === "identified") return true;
+  const distinctId = typeof sdkState.distinct_id === "string" ? sdkState.distinct_id : "";
+  const anonId = typeof sdkState.anonymous_id === "string" ? sdkState.anonymous_id : "";
+  return Boolean(distinctId && distinctId !== anonId);
+}
+
+function scrubIdentifiedSdkState(sdkState) {
+  const kept = {};
+  if (sdkState && typeof sdkState === "object") {
+    for (const [k, v] of Object.entries(sdkState)) {
+      if (RESET_KEEP_KEYS.has(k)) kept[k] = v;
+    }
+  }
+  return kept;
+}
 
 const SILENT_INTERNAL_LOGGER = {
   critical: () => {},
@@ -390,6 +409,12 @@ class DisposablCliPostHog extends PostHogCore {
     }));
   }
 
+  resetIfIdentified() {
+    if (this._detached || !isIdentifiedSdkState(this._sdkState)) return false;
+    this.reset();
+    return true;
+  }
+
   abortInflight() {
     for (const ctrl of this._inflightControllers) {
       try {
@@ -679,8 +704,31 @@ export function createCliTelemetry({
       }),
     identify: (distinctId, properties) => {
       if (!distinctId) return;
-      lastIdentify = { distinctId, properties };
-      runOrQueue((c) => c.identify(distinctId, properties));
+      const token = { distinctId, properties };
+      lastIdentify = token;
+      runOrQueue((c) => {
+        if (lastIdentify === token) c.identify(distinctId, properties);
+      });
+    },
+    resetIdentity: () => {
+      lastIdentify = null;
+      if (optedOut || closed) return;
+      if (client) {
+        try {
+          client.resetIfIdentified();
+        } catch {}
+        return;
+      }
+      const latest = readStateFile(statePath);
+      if (isCliTelemetryOptedOut(env, latest)) return;
+      const bucket = getDeploymentBucket(latest, depKey);
+      if (isIdentifiedSdkState(bucket.sdkState)) {
+        mergeDeploymentBucket(statePath, depKey, (curr) =>
+          isIdentifiedSdkState(curr.sdkState)
+            ? { ...curr, sdkState: scrubIdentifiedSdkState(curr.sdkState) }
+            : curr,
+        );
+      }
     },
     log: (level, message, attributes) => runOrQueue((c) => c.log(level, message, attributes)),
     count: (name, value = 1, attributes) => runOrQueue((c) => c.count(name, value, attributes)),
