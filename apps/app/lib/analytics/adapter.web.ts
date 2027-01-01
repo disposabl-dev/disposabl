@@ -40,6 +40,23 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
   const environment = options.environment || process.env.NODE_ENV || 'production'
   let isOptedOut = options.optedOut
   let destroyed = false
+  let crashRecoveryChecked = false
+  const emitPriorCrashIfAny = (ph: Pick<PostHog, 'capture'>) => {
+    if (crashRecoveryChecked || destroyed || isOptedOut) return
+    crashRecoveryChecked = true
+    const priorCrash = consumeCrashMarker()
+    if (priorCrash) {
+      ph.capture('$app_crash_recovery', {
+        crash_timestamp: priorCrash.timestamp,
+        crash_route: priorCrash.route,
+        crash_app_version: priorCrash.appVersion,
+        crash_platform: priorCrash.platform,
+        crash_error_name: priorCrash.errorName,
+        crash_error_message: priorCrash.errorMessage,
+        crash_breadcrumbs: priorCrash.breadcrumbs,
+      })
+    }
+  }
   const flagListeners = new Set<() => void>()
   const notifyFlags = () => {
     for (const listener of flagListeners) {
@@ -120,7 +137,14 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       capture_performance: { web_vitals: true, network_timing: true },
       capture_heatmaps: true,
       enable_heatmaps: true,
-      capture_dead_clicks: true,
+      capture_dead_clicks: {
+        css_selector_ignorelist: [
+          '.ph-no-deadclick',
+          '.ph-no-capture',
+          '[data-ph-mask]',
+          '[data-ph-block]',
+        ],
+      },
       capture_webmcp: true,
       disable_session_recording: !enableReplay,
       enable_recording_console_log: enableConsole,
@@ -128,7 +152,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         maskAllInputs: true,
         maskTextSelector: '[data-ph-mask]',
         blockSelector:
-          '[data-ph-block], [data-ph-mask] img, [data-ph-mask] video, [data-ph-mask] canvas',
+          '[data-ph-block], img[data-ph-mask], video[data-ph-mask], canvas[data-ph-mask], [data-ph-mask] img, [data-ph-mask] video, [data-ph-mask] canvas',
         recordCrossOriginIframes: false,
       },
       disable_surveys: false,
@@ -177,18 +201,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
           /* ignore */
         }
         if (!isOptedOut) {
-          const priorCrash = consumeCrashMarker()
-          if (priorCrash) {
-            posthogInst.capture('$app_crash_recovery', {
-              crash_timestamp: priorCrash.timestamp,
-              crash_route: priorCrash.route,
-              crash_app_version: priorCrash.appVersion,
-              crash_platform: priorCrash.platform,
-              crash_error_name: priorCrash.errorName,
-              crash_error_message: priorCrash.errorMessage,
-              crash_breadcrumbs: priorCrash.breadcrumbs,
-            })
-          }
+          emitPriorCrashIfAny(posthogInst)
         }
         notifyFlags()
       },
@@ -334,6 +347,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       instance.opt_out_capturing()
     } else {
       instance.opt_in_capturing({ captureEventName: null })
+      emitPriorCrashIfAny(instance)
       if (enableReplay) {
         try {
           instance.startSessionRecording()
