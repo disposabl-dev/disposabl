@@ -111,14 +111,21 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
     // Always start a fresh PostHog OAuth flow so clicking Connect PostHog never reopens a
     // 10-minute expired or superseded authorization URL from an earlier attempt.
     void runAux('ph:oauth', async () => {
+      let url: string | undefined
       try {
         const flow = await connectProvider('posthog')
-        if (flow?.url) {
-          setOauth({ connectUrl: flow.url })
-          await openExternalUrl(flow.url)
+        url = flow?.url
+        if (url) {
+          setOauth({ connectUrl: url, connectUrlError: undefined })
+          await openExternalUrl(url)
+        } else {
+          setOauth({
+            connectUrl: undefined,
+            connectUrlError: 'Could not start PostHog OAuth flow.',
+          })
         }
       } catch (err) {
-        setOauth({ connectUrlError: settingsErrorMessage(err) })
+        setOauth({ connectUrl: url, connectUrlError: settingsErrorMessage(err) })
       }
     })
   }
@@ -474,6 +481,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
                   {resolvedError.connectUrl ? (
                     <ActionBtn
                       icon="copy"
+                      disabled={oauthBusy}
                       onClick={() => copy(resolvedError.connectUrl!, 'PostHog OAuth link copied')}
                     >
                       Copy link
