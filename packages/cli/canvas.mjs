@@ -10,6 +10,9 @@ const LOCAL_ONLY_FLAGS = new Set([
   "--dev-port",
   "--dev-url",
   "--fresh",
+  "--rebuild",
+  "--auto-mobile",
+  "--connect",
   "--no-open",
   "--detach",
   "-d",
@@ -55,10 +58,10 @@ const normalizeLocalArgs = (args) => {
 const CANVAS_HELP = (bin) => `Disposabl Canvas — local multi-platform studio & cloud mobile sandbox
 
 Local board (inside any Disposabl app repo):
-  ${bin} canvas [open] [--app <id>] [--dev-port <p>] [--port <p>] [--no-open] [--detach]
+  ${bin} canvas [open] [--app <id>] [--dev-port <p>] [--port <p>] [--auto-mobile] [--no-open] [--detach]
                                                           Launch local Canvas board (add --detach/-d to return immediately)
   ${bin} canvas status --local [--app <id>] [--json]      Inspect local board, screens, frame paths, and open comments
-  ${bin} canvas sync [--route <r>] [--target <t>] [--theme <m>] [--fresh] [--connect] [--json]
+  ${bin} canvas sync [--route <r>] [--target <t>] [--theme <m>] [--fresh] [--rebuild] [--connect] [--json]
                                                           Capture/refresh affected screens headlessly or via running board
   ${bin} canvas view [--route <r>] [--target <t>] [--theme <m>] [--live|--no-live] [--json]
                                                           Control the running Canvas board view in real time
