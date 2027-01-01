@@ -2,6 +2,15 @@
 
 ## 2027-01-01
 
+### Non-blocking store preflight and guided TestFlight / Google Play setup
+Platforms: iOS, Android, CLI
+
+Native builds now stay green when your Apple or Google developer account is connected but a new app has not been created in the stores yet, alongside a guided setup command and updated publishing documentation.
+
+- Preflights App Store Connect and Google Play readiness before attempting delivery so missing first-time store setup marks delivery as setup required instead of failing your native build.
+- Adds a guided publish setup command in the CLI that prints the exact app name, bundle or package identifier, suggested SKU, store console links, and checklist, with an option to open the creation pages in your browser.
+- Updates the publishing guide with clear one-time setup steps for Apple App Store Connect and Google Play Console.
+
 ### macOS Canvas screenshots and desktop app polish
 Platforms: Mac, Web, iOS, Android
 
