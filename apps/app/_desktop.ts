@@ -1,7 +1,9 @@
 import { defineDesktop } from 'one/desktop'
+import commands from './_commands'
 
 export default defineDesktop({
   lastWindowClosed: 'platform',
+  commands,
   windows: {
     main: {
       route: '/',

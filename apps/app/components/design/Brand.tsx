@@ -155,6 +155,15 @@ export function DsGlass({
         {children}
       </MaterialSurface>
     )
+  if (platform === 'macos')
+    return (
+      <div
+        className={cn('border border-ds-border-strong bg-ds-surface shadow-ds-sm', className)}
+        style={style}
+      >
+        {children}
+      </div>
+    )
   return (
     <Glass
       variant={variant}
