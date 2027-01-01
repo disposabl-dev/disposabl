@@ -186,11 +186,13 @@ function wrapShellCommand(command: string, opts: { cwd?: string; pty?: boolean }
   return `T=$(mktemp /tmp/.dsp-pty.XXXXXX) && trap 'rm -f "$T"' EXIT && printf '%s' '${Buffer.from(full, "utf8").toString("base64")}' | base64 -d > "$T" && if command -v script >/dev/null 2>&1; then script -qefc "bash '$T'" /dev/null; else python3 -c 'import pty,sys; sys.exit(pty.spawn(["bash", sys.argv[1]]))' "$T"; fi`;
 }
 
+export const CONNECTIONS_GATE_MARKER = "[[disposabl:connections]]";
+
 export async function prepareTurn(ctx: ActionCtx, userId: Id<"users">) {
   await checkCredits(ctx, userId);
   const saved = await ctx.runQuery(internal.connections.internal.getAccountRow, { userId }),
     github = saved?.github;
-  if (!github) throw new ConvexError("Connect GitHub to continue.");
+  if (!github) throw new ConvexError(`${CONNECTIONS_GATE_MARKER}\n\nConnect GitHub to continue.`);
   const gh = await resolveGithubToken(userId, github, async (tokens) => {
     await ctx.runMutation(internal.connections.internal.updateGithubTokens, {
       userId,
@@ -198,8 +200,11 @@ export async function prepareTurn(ctx: ActionCtx, userId: Id<"users">) {
       ...tokens,
     });
   }).catch(() => null);
+  // Keep reconnect errors plain text: ChatConnectionsCard checks Boolean(connections.github && connections.convex)
+  // and would render a green "connected" badge while hiding the reconnect prompt if the rows still exist.
   if (!gh) throw new ConvexError("Reconnect GitHub to continue.");
-  if (!saved.convex) throw new ConvexError("Connect Convex to continue.");
+  if (!saved.convex)
+    throw new ConvexError(`${CONNECTIONS_GATE_MARKER}\n\nConnect Convex to continue.`);
   const cxRes = await verifyConvexToken(userId, saved.convex).catch(() => null);
   if (!cxRes?.ok) throw new ConvexError("Reconnect Convex to continue.");
   const cx = cxRes.data;

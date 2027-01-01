@@ -23,6 +23,94 @@ const NOW = 1_765_800_000_000
 const HISTORY_PAGE_SIZE = 20
 const MAX_ACTIVE_STREAM_CURSORS = 16
 
+export const BILLING_RETURN_RETRY_DELAYS_MS = [1_500, 3_000, 6_000] as const
+
+export type BalanceSnapshot = { credits: number; plan: string | null }
+
+export function extractBillingSuccessStripTarget(href: string): string | null {
+  try {
+    const url = new URL(href)
+    if (!url.searchParams.getAll('billing').includes('success')) return null
+    url.searchParams.delete('billing')
+    const search = url.searchParams.toString()
+    return `${url.pathname}${search ? `?${search}` : ''}${url.hash}`
+  } catch {
+    return null
+  }
+}
+
+export function hasBalanceImproved(
+  baseline: BalanceSnapshot | null,
+  current: BalanceSnapshot,
+): boolean {
+  if (!baseline) return false
+  return (
+    current.credits > baseline.credits || (current.plan !== null && current.plan !== baseline.plan)
+  )
+}
+
+export async function runBillingReturnSync(opts: {
+  initialBalance: BalanceSnapshot | null
+  fetchStatus: () => Promise<BalanceSnapshot | null>
+  isCancelled: () => boolean
+  delaysMs?: readonly number[]
+  wait?: (ms: number) => Promise<boolean>
+}): Promise<{ attempts: number; updated: boolean; latest: BalanceSnapshot | null }> {
+  const delays = opts.delaysMs ?? BILLING_RETURN_RETRY_DELAYS_MS
+  const wait =
+    opts.wait ??
+    ((ms: number) =>
+      new Promise<boolean>((resolve) => {
+        setTimeout(() => resolve(!opts.isCancelled()), ms)
+      }))
+  let baseline = opts.initialBalance
+  let latest: BalanceSnapshot | null = null
+  let attempts = 0
+
+  const pollOnce = async (): Promise<boolean> => {
+    attempts += 1
+    let next: BalanceSnapshot | null = null
+    try {
+      next = await opts.fetchStatus()
+    } catch {
+      next = null
+    }
+    if (opts.isCancelled()) return true
+    if (next) {
+      latest = next
+      if (baseline !== null) {
+        if (hasBalanceImproved(baseline, next)) return true
+      } else {
+        baseline = next
+      }
+    }
+    return false
+  }
+
+  if (await pollOnce()) {
+    return {
+      attempts,
+      updated: !opts.isCancelled() && latest !== null && hasBalanceImproved(baseline, latest),
+      latest,
+    }
+  }
+
+  for (const delay of delays) {
+    if (opts.isCancelled()) break
+    const ok = await wait(delay)
+    if (!ok || opts.isCancelled()) break
+    if (await pollOnce()) {
+      return {
+        attempts,
+        updated: !opts.isCancelled() && latest !== null && hasBalanceImproved(baseline, latest),
+        latest,
+      }
+    }
+  }
+
+  return { attempts, updated: false, latest }
+}
+
 const dep = (
   _id: string,
   platform: PlatformKey,
@@ -916,29 +1004,111 @@ export function useLiveWorkspaceData(
   )
 
   const lastRefreshRef = useRef(0)
-  const refreshBalance = useCallback(async () => {
-    if (!authReady) return
+  const balanceRef = useRef<BalanceSnapshot | null>(null)
+  balanceRef.current = balance
+  const balanceSeqRef = useRef(0)
+  const balanceInFlightRef = useRef<Promise<BalanceSnapshot | null> | null>(null)
+  const pendingBillingReturnRef = useRef(false)
+
+  const fetchBalance = useCallback(async (): Promise<BalanceSnapshot | null> => {
+    if (!authReady) return null
+    if (balanceInFlightRef.current) return balanceInFlightRef.current
+    const seq = ++balanceSeqRef.current
     lastRefreshRef.current = Date.now()
-    try {
-      const next = await fetchPaymentStatus({})
-      if (next)
-        setBalance({
+    let request: Promise<BalanceSnapshot | null> | null = null
+    request = (async (): Promise<BalanceSnapshot | null> => {
+      try {
+        const next = await fetchPaymentStatus({})
+        if (seq !== balanceSeqRef.current || !next) return null
+        const snapshot: BalanceSnapshot = {
           credits: Number.isFinite(next.credits) && next.credits > 0 ? Math.round(next.credits) : 0,
           plan: next.plan,
-        })
-    } catch {}
+        }
+        balanceRef.current = snapshot
+        setBalance(snapshot)
+        return snapshot
+      } catch {
+        return null
+      } finally {
+        if (balanceInFlightRef.current === request) balanceInFlightRef.current = null
+      }
+    })()
+    balanceInFlightRef.current = request
+    return request
   }, [authReady, fetchPaymentStatus])
+
+  const refreshBalance = useCallback(async () => {
+    await fetchBalance()
+  }, [fetchBalance])
 
   const prevActiveRef = useRef(false)
   const attemptedAttachRef = useRef(false)
   const lastAttachedAppKeyRef = useRef<string | null>(null)
   useEffect(() => {
     if (!authReady) {
+      balanceSeqRef.current++
+      balanceInFlightRef.current = null
+      balanceRef.current = null
+      pendingBillingReturnRef.current = false
       setBalance(null)
       return
     }
     void refreshBalance()
   }, [authReady, liveAccount?.label, refreshBalance])
+  useEffect(() => {
+    if (process.env.ONE_PLATFORM === 'web') {
+      if (!authReady) return
+      const win = globalThis as unknown as {
+        location?: { href?: string }
+        history?: { state?: unknown; replaceState?: (s: unknown, t: string, url: string) => void }
+      }
+      const href = win.location?.href
+      if (typeof href === 'string') {
+        const stripTarget = extractBillingSuccessStripTarget(href)
+        if (stripTarget !== null) {
+          pendingBillingReturnRef.current = true
+          try {
+            win.history?.replaceState?.(win.history.state, '', stripTarget)
+          } catch {}
+        }
+      }
+      if (!pendingBillingReturnRef.current) return
+      let cancelled = false
+      let activeTimer: ReturnType<typeof setTimeout> | null = null
+      let resolveActiveWait: ((ok: boolean) => void) | null = null
+      const wait = (ms: number) =>
+        new Promise<boolean>((resolve) => {
+          if (cancelled) return resolve(false)
+          resolveActiveWait = resolve
+          activeTimer = setTimeout(() => {
+            activeTimer = null
+            resolveActiveWait = null
+            resolve(!cancelled)
+          }, ms)
+        })
+      void runBillingReturnSync({
+        initialBalance: balanceRef.current,
+        fetchStatus: fetchBalance,
+        isCancelled: () => cancelled,
+        wait,
+      }).then(() => {
+        if (!cancelled) pendingBillingReturnRef.current = false
+      })
+      return () => {
+        cancelled = true
+        if (activeTimer) {
+          clearTimeout(activeTimer)
+          activeTimer = null
+        }
+        if (resolveActiveWait) {
+          const done = resolveActiveWait
+          resolveActiveWait = null
+          done(false)
+        }
+      }
+    }
+    return undefined
+  }, [authReady, fetchBalance])
   useEffect(() => {
     if (!authReady) {
       studioReqSeqRef.current++
