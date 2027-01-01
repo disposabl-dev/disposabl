@@ -23,7 +23,13 @@ import { ActionBtn, SettingRow, SettingSection, useBusyTask } from '../shared/Se
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { ApnsCredentialsForm } from './ApnsCredentialsForm'
 
-export type SettingsFocusSection = 'overview' | 'apple' | 'google' | 'googleCloud' | 'apns'
+export type SettingsFocusSection =
+  | 'overview'
+  | 'apple'
+  | 'google'
+  | 'googleCloud'
+  | 'apns'
+  | 'posthog'
 type Props = { initialSection?: SettingsFocusSection; embeddedPage?: boolean }
 type LiveProps = Props & {
   liveMode: boolean
@@ -43,6 +49,7 @@ function SettingsContent(p: LiveProps) {
       : null,
   )
   const [pendingGc, setPendingGc] = useState<{ url: string; prev?: number } | null>(null)
+  const [pendingPh, setPendingPh] = useState<{ url: string; prev?: number } | null>(null)
 
   const planName = ws.activePlan
     ? (plans.find((x) => x.id === ws.activePlan)?.name ?? ws.activePlan)
@@ -50,6 +57,7 @@ function SettingsContent(p: LiveProps) {
   const apple = p.conn?.appleAuth ?? null
   const google = p.conn?.googleAuth ?? null
   const gc = p.conn?.googleCloud ?? null
+  const ph = p.conn?.posthog ?? null
   const apns = p.conn?.apns ?? null
   const [appleDraft, setAppleDraft] = useState<AppleAuthDraft>(() => emptyAppleDraft(apple))
   const [googleDraft, setGoogleDraft] = useState<GoogleAuthDraft>(() =>
@@ -69,33 +77,48 @@ function SettingsContent(p: LiveProps) {
       setGoogleDraft((d) => (d.clientId ? d : { ...d, clientId: google.clientId }))
   }, [google?.clientId])
 
-  const connect = (prov: 'github' | 'convex' | 'googleCloud') =>
+  const connect = (prov: 'github' | 'convex' | 'googleCloud' | 'posthog') =>
     p.liveMode &&
-    void run(prov === 'googleCloud' ? 'gc:connect' : prov, async () => {
-      hapticSelection()
-      const flow = await ws.connectProvider(prov)
-      if (flow?.url) {
-        if (prov === 'googleCloud') setPendingGc({ url: flow.url, prev: gc?.connectedAt })
-        await openExternalUrl(flow.url)
-      } else
-        ws.showToast(
-          `Sign in first to connect ${prov === 'github' ? 'GitHub' : prov === 'convex' ? 'Convex' : 'Google Cloud'}`,
-          'neutral',
-        )
-    })
+    void run(
+      prov === 'googleCloud' ? 'gc:connect' : prov === 'posthog' ? 'ph:connect' : prov,
+      async () => {
+        hapticSelection()
+        const flow = await ws.connectProvider(prov)
+        if (flow?.url) {
+          if (prov === 'googleCloud') setPendingGc({ url: flow.url, prev: gc?.connectedAt })
+          if (prov === 'posthog') setPendingPh({ url: flow.url, prev: ph?.connectedAt })
+          await openExternalUrl(flow.url)
+        } else {
+          const label =
+            prov === 'github'
+              ? 'GitHub'
+              : prov === 'convex'
+                ? 'Convex'
+                : prov === 'posthog'
+                  ? 'PostHog'
+                  : 'Google Cloud'
+          ws.showToast(`Sign in first to connect ${label}`, 'neutral')
+        }
+      },
+    )
 
   const disconnect = (
-    slot: 'cloudflare' | 'googleCloud' | 'appleAuth' | 'googleAuth',
+    slot: 'cloudflare' | 'googleCloud' | 'posthog' | 'appleAuth' | 'googleAuth',
     lbl: string,
     errSlot?: 'apple' | 'google',
   ) =>
     p.disc &&
     run(
-      slot === 'googleCloud' ? 'gc:disconnect' : (errSlot ?? slot),
+      slot === 'googleCloud'
+        ? 'gc:disconnect'
+        : slot === 'posthog'
+          ? 'ph:disconnect'
+          : (errSlot ?? slot),
       async () => {
         hapticSelection()
         await p.disc!({ slot })
         if (slot === 'googleCloud') setPendingGc(null)
+        if (slot === 'posthog') setPendingPh(null)
         if (slot === 'appleAuth') setAppleDraft(emptyAppleDraft(null))
         if (slot === 'googleAuth') setGoogleDraft(emptyGoogleDraft())
         if (errSlot) setOpenEd(null)
@@ -162,6 +185,7 @@ function SettingsContent(p: LiveProps) {
     },
   })
   const gcBusy = isBusy('gc:connect') || isBusy('gc:disconnect')
+  const phBusy = isBusy('ph:connect') || isBusy('ph:disconnect')
 
   return (
     <div
@@ -248,6 +272,70 @@ function SettingsContent(p: LiveProps) {
             }
           />
         ) : null}
+      </SettingSection>
+
+      <SettingSection label="Analytics">
+        <SettingRow
+          icon={<Glyph name="analytics" size={18} />}
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>PostHog</span>
+              {ph ? (
+                <Badge variant="secondary">{`${ph.region.toUpperCase()} Cloud`}</Badge>
+              ) : null}
+            </span>
+          }
+          subtitle={
+            ph
+              ? `${ph.organizationName}${ph.email ? ` · ${ph.email}` : ''}`
+              : 'Events, session replay, error tracking, feature flags & AI usage via OAuth'
+          }
+          trailing={
+            p.liveMode ? (
+              <>
+                {ph ? (
+                  <ActionBtn
+                    danger
+                    disabled={phBusy}
+                    onClick={() => void disconnect('posthog', 'PostHog')}
+                  >
+                    {isBusy('ph:disconnect') ? 'Disconnecting…' : 'Disconnect'}
+                  </ActionBtn>
+                ) : null}
+                <ActionBtn
+                  variant={ph ? 'outline' : 'default'}
+                  disabled={phBusy}
+                  onClick={() => connect('posthog')}
+                >
+                  {isBusy('ph:connect') ? 'Opening…' : ph ? 'Reconnect' : 'Connect'}
+                </ActionBtn>
+              </>
+            ) : (
+              <Badge variant={ws.connections.posthog ? 'success' : 'secondary'}>
+                {ws.connections.posthog ? 'Connected' : 'Connect'}
+              </Badge>
+            )
+          }
+        >
+          {p.liveMode && pendingPh && ph?.connectedAt === pendingPh.prev ? (
+            <>
+              <span className="text-xs text-muted-foreground">
+                If your browser blocked the new tab, open PostHog authorization directly:
+              </span>
+              <ActionBtn
+                variant="default"
+                endIcon="external"
+                className="self-start"
+                onClick={() => {
+                  hapticSelection()
+                  void openExternalUrl(pendingPh.url)
+                }}
+              >
+                Open PostHog OAuth
+              </ActionBtn>
+            </>
+          ) : null}
+        </SettingRow>
       </SettingSection>
 
       <SettingSection label="Sign-In Defaults">

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractGlobalFlags, loadManifest, maybeSelfUpdate, runCli } from "@disposabl/kit/cli";
+import { runAnalyticsCommand } from "./analytics.mjs";
 import { runAuthSetupCommand } from "./auth-setup.mjs";
 import { runCanvasCommand } from "./canvas.mjs";
 import { runNotificationsCommand } from "./notifications.mjs";
@@ -37,6 +38,11 @@ try {
     argv,
     passwordAuth: "email",
     commands: {
+      analytics: {
+        usage: "analytics [status|enable|disable|sync|projects|connect-posthog]",
+        summary: "Connect PostHog OAuth, enable/disable app analytics, and sync Convex streams",
+        run: runAnalyticsCommand,
+      },
       auth: {
         usage: "auth [cmd]",
         summary: "Configure account-level & per-app Sign in with Apple / Google",

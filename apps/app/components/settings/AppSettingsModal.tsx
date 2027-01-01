@@ -35,9 +35,10 @@ import {
 } from '../shared/SettingRow'
 import { useWorkspaceActions } from '../shell/WorkspaceContext'
 import { Segmented } from '../ui/segmented'
+import { AppAnalyticsTab } from './AppAnalyticsTab'
 import { AppNotificationsTab } from './AppNotificationsTab'
 
-type Tab = 'secrets' | 'auth' | 'notifications' | 'general'
+type Tab = 'secrets' | 'auth' | 'analytics' | 'notifications' | 'general'
 type Live = {
   appConn: NonNullable<ReturnType<typeof useQuery<typeof api.connections.index.getApp>>>
   account: NonNullable<ReturnType<typeof useQuery<typeof api.connections.index.get>>>
@@ -246,11 +247,14 @@ function AppSettingsContent(p: {
             label: customSecrets.length ? `Secrets (${customSecrets.length})` : 'Secrets',
           },
           { value: 'auth', label: 'Sign-In' },
+          { value: 'analytics', label: 'Analytics' },
           { value: 'notifications', label: 'Notifications' },
           { value: 'general', label: 'General' },
         ]}
         onChange={setTab}
       />
+
+      {tab === 'analytics' ? <AppAnalyticsTab app={app} liveMode={liveMode} /> : null}
 
       {tab === 'notifications' ? <AppNotificationsTab app={app} liveMode={liveMode} /> : null}
 
