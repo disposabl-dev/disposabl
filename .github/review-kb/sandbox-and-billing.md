@@ -25,3 +25,5 @@ paths:
   - Hash-deduped `commitFrame` pushers must still emit non-visual status transitions (`booting → ready`).
   - Interactive overlays inside pan/zoom canvases must stop `mousedown`/`mouseup`/`pointerdown`, not just `click`.
   - `timeout <sec>` cannot execute Bash shell functions (e.g., `as_sb`). Verify Playwright Chromium switches don't clobber `--enable-features=CDPScreenshotNewSurface`.
+  - Sandbox shell scripts: never use `pkill -f` matching the bootstrap `bash -lc` command, match `sudo`/user permissions on `mktemp` files, bound `curl` with `--retry-max-time`, and use synchronous `systemctl restart` (never `--no-block`) before readiness polling or clearing `*.pending` markers.
+  - `disposabl-canvas.ts` / `canvasStudioProxy.ts`: enforce `desiredSize` backpressure on `/api/stream`, close `streamClients` on eviction/abort/failed activation, bound refresh independently of Studio attach's 25s deadline, and compare match scores (`wsScore > boardScore`, not `boardScore === 0`) when switching workspaces.
