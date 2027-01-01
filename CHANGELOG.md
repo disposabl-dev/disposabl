@@ -2,6 +2,15 @@
 
 ## 2027-01-02
 
+### Faster sign-in to Studio, instant checkout balance sync, and guided account setup
+Platforms: Web, iOS, Android, Mac
+
+Signing in now takes you straight into Studio, returning from checkout refreshes your credit balance automatically, and chat shows interactive connection prompts when GitHub or Convex still need to be linked.
+
+- Automatically opens Studio right after signing in or creating an account, while keeping direct account management visits on your account page with an Open Studio button and expanding plans when arriving from pricing.
+- Automatically refreshes your credit balance with short retries when returning from web checkout and cleans up the return parameter from the address bar.
+- Displays the interactive GitHub and Convex connection card directly in chat when either account is not connected yet.
+
 ### Mobile web chat and responsive layout polish
 Platforms: Web
 
