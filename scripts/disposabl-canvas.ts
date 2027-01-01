@@ -1,8 +1,16 @@
 #!/usr/bin/env bun
 /** Disposabl Mobile Simulator Service — headless iOS, Android, and Foldable Duo simulator daemon for Disposabl Canvas. */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { type ChildProcess, spawn } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ServerWebSocket } from "bun";
@@ -169,8 +177,200 @@ export function viewportForSlot(
   return { width: 520, height: 960 };
 }
 
-export function buildChromiumLaunchArgs(platform: string, spki?: string): string[] {
+export type ChromiumBinary = {
+  executable: string;
+  isHeadlessShell: boolean;
+};
+
+function compareVersionDesc(a: string, b: string): number {
+  const pa = (a.match(/\d+/g) ?? []).map(Number);
+  const pb = (b.match(/\d+/g) ?? []).map(Number);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da !== db) return db - da;
+  }
+  return b.localeCompare(a);
+}
+
+export function discoverChromiumBinary(opts?: {
+  env?: Record<string, string | undefined>;
+  platform?: NodeJS.Platform;
+  arch?: string;
+  homeDir?: string;
+  exists?: (p: string) => boolean;
+  readDir?: (p: string) => string[];
+}): ChromiumBinary | null {
+  const env = opts?.env ?? process.env;
+  const platform = opts?.platform ?? process.platform;
+  const arch = opts?.arch ?? process.arch;
+  const home = opts?.homeDir ?? os.homedir();
+  const exists = opts?.exists ?? existsSync;
+  const readDir =
+    opts?.readDir ??
+    ((dir: string) => {
+      try {
+        return readdirSync(dir);
+      } catch {
+        return [];
+      }
+    });
+
+  const explicit = env.DISPOSABL_CHROME_BIN?.trim();
+  if (explicit && exists(explicit)) {
+    return {
+      executable: explicit,
+      isHeadlessShell: /headless[-_]?shell/i.test(path.basename(explicit)),
+    };
+  }
+
+  const cacheRoots: string[] = [];
+  const pushRoot = (dir?: string) => {
+    const trimmed = dir?.trim();
+    if (!trimmed || trimmed === "0") return;
+    if (!cacheRoots.includes(trimmed)) cacheRoots.push(trimmed);
+  };
+  pushRoot(env.E2E_BROWSERS_PATH);
+  pushRoot(env.PLAYWRIGHT_BROWSERS_PATH);
+  if (platform === "darwin") {
+    pushRoot(path.join(home, "Library/Caches/e2e/browsers"));
+    pushRoot(path.join(home, ".cache/e2e/browsers"));
+    pushRoot(path.join(home, "Library/Caches/ms-playwright"));
+    pushRoot(path.join(home, ".cache/ms-playwright"));
+  } else {
+    pushRoot(path.join(home, ".cache/e2e/browsers"));
+    pushRoot(path.join(home, "Library/Caches/e2e/browsers"));
+    pushRoot(path.join(home, ".cache/ms-playwright"));
+    pushRoot(path.join(home, "Library/Caches/ms-playwright"));
+  }
+
+  const headlessRelPaths =
+    platform === "darwin"
+      ? arch === "arm64"
+        ? [
+            "chrome-headless-shell-mac-arm64/chrome-headless-shell",
+            "chrome-headless-shell-mac-x64/chrome-headless-shell",
+            "chrome-mac/headless_shell",
+          ]
+        : [
+            "chrome-headless-shell-mac-x64/chrome-headless-shell",
+            "chrome-headless-shell-mac-arm64/chrome-headless-shell",
+            "chrome-mac/headless_shell",
+          ]
+      : arch === "arm64"
+        ? [
+            "chrome-headless-shell-linux-arm64/chrome-headless-shell",
+            "chrome-headless-shell-linux64/chrome-headless-shell",
+            "chrome-linux/headless_shell",
+            "chrome-linux64/headless_shell",
+          ]
+        : [
+            "chrome-headless-shell-linux64/chrome-headless-shell",
+            "chrome-headless-shell-linux-arm64/chrome-headless-shell",
+            "chrome-linux/headless_shell",
+            "chrome-linux64/headless_shell",
+          ];
+
+  for (const root of cacheRoots) {
+    if (!exists(root)) continue;
+    const dirs = readDir(root)
+      .filter((d) => /^chromium[-_]headless[-_]shell[-_]/i.test(d))
+      .sort(compareVersionDesc);
+    for (const dir of dirs) {
+      for (const rel of headlessRelPaths) {
+        const candidate = path.join(root, dir, rel);
+        if (exists(candidate)) {
+          return { executable: candidate, isHeadlessShell: true };
+        }
+      }
+    }
+  }
+
+  const systemCandidates =
+    platform === "darwin"
+      ? [
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+          "/Applications/Chromium.app/Contents/MacOS/Chromium",
+          "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+          "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ]
+      : [
+          "/usr/bin/google-chrome",
+          "/usr/bin/google-chrome-stable",
+          "/usr/bin/chromium",
+          "/usr/bin/chromium-browser",
+          "/snap/bin/chromium",
+        ];
+
+  for (const candidate of systemCandidates) {
+    if (exists(candidate)) {
+      return { executable: candidate, isHeadlessShell: false };
+    }
+  }
+
+  const pathDirs = (env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const pathNames = [
+    "chrome-headless-shell",
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+  ];
+  for (const name of pathNames) {
+    for (const dir of pathDirs) {
+      const candidate = path.join(dir, name);
+      if (exists(candidate)) {
+        return {
+          executable: candidate,
+          isHeadlessShell: /headless[-_]?shell/i.test(name),
+        };
+      }
+    }
+  }
+
+  const fullRelPaths =
+    platform === "darwin"
+      ? arch === "arm64"
+        ? [
+            "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+          ]
+        : [
+            "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+          ]
+      : ["chrome-linux64/chrome", "chrome-linux/chrome"];
+
+  for (const root of cacheRoots) {
+    if (!exists(root)) continue;
+    const dirs = readDir(root)
+      .filter((d) => /^chromium[-_]\d/i.test(d))
+      .sort(compareVersionDesc);
+    for (const dir of dirs) {
+      for (const rel of fullRelPaths) {
+        const candidate = path.join(root, dir, rel);
+        if (exists(candidate)) {
+          return { executable: candidate, isHeadlessShell: false };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export function buildChromiumLaunchArgs(
+  platform: string,
+  spki?: string,
+  opts?: { isHeadlessShell?: boolean; userDataDir?: string },
+): string[] {
   return [
+    opts?.isHeadlessShell === false ? "--headless=new" : "--headless",
+    "--remote-debugging-port=0",
     "--no-sandbox",
     "--disable-dev-shm-usage",
     "--hide-scrollbars",
@@ -179,6 +379,16 @@ export function buildChromiumLaunchArgs(platform: string, spki?: string): string
     "--use-fake-device-for-media-stream",
     "--use-fake-ui-for-media-stream",
     "--auto-accept-this-tab-capture",
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-extensions",
+    "--disable-sync",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--password-store=basic",
+    "--use-mock-keychain",
+    "--metrics-recording-only",
     "--js-flags=--no-concurrent-marking",
     ...(platform === "linux"
       ? [
@@ -195,14 +405,755 @@ export function buildChromiumLaunchArgs(platform: string, spki?: string): string
           "--font-render-hinting=none",
         ]
       : [
+          "--use-gl=angle",
           "--use-angle=metal",
           "--enable-gpu",
           "--enable-gpu-rasterization",
           "--ignore-gpu-blocklist",
           "--enable-unsafe-webgpu",
+          "--enable-features=CDPScreenshotNewSurface",
         ]),
     ...(spki ? [`--ignore-certificate-errors-spki-list=${spki}`] : []),
+    ...(opts?.userDataDir ? [`--user-data-dir=${opts.userDataDir}`] : []),
   ];
+}
+
+export interface CdpTransport {
+  send(data: string): void;
+  close(): void;
+  onMessage(handler: (data: string) => void): void;
+  onClose(handler: (reason?: string) => void): void;
+}
+
+export type CdpSession = {
+  sessionId: string;
+  send: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  on: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
+  off: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
+  removeListener: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
+  detach: () => Promise<void>;
+};
+
+export type CdpPage = {
+  targetId: string;
+  sessionId: string;
+  goto: (u: string, o?: { waitUntil?: "domcontentloaded" | "load"; timeout?: number }) => Promise<void>;
+  title: () => Promise<string>;
+  bringToFront: () => Promise<void>;
+  setViewportSize: (s: { width: number; height: number }) => Promise<void>;
+  screenshot: (o?: { type?: "png" | "jpeg"; quality?: number }) => Promise<Buffer>;
+  close: () => Promise<void>;
+};
+
+export type CdpContext = {
+  browserContextId: string;
+  newPage: () => Promise<CdpPage>;
+  newCDPSession: (page: CdpPage) => Promise<CdpSession>;
+  close: () => Promise<void>;
+};
+
+export type CdpBrowser = {
+  isConnected: () => boolean;
+  onDisconnect: (listener: (reason?: string) => void) => () => void;
+  newContext: (o: {
+    viewport: { width: number; height: number };
+    ignoreHTTPSErrors?: boolean;
+    deviceScaleFactor?: number;
+  }) => Promise<CdpContext>;
+  close: () => Promise<void>;
+};
+
+export class CdpConnection {
+  private nextId = 1;
+  private closed = false;
+  private readonly pending = new Map<
+    number,
+    {
+      resolve: (res: Record<string, unknown>) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+      sessionId?: string;
+    }
+  >();
+  private readonly eventListeners = new Map<
+    string,
+    Set<(params: Record<string, unknown>) => void>
+  >();
+  private readonly closeListeners = new Set<(reason?: string) => void>();
+
+  constructor(private readonly transport: CdpTransport) {
+    transport.onMessage((raw) => this.handleMessage(raw));
+    transport.onClose((reason) => this.handleClose(reason));
+  }
+
+  isClosed(): boolean {
+    return this.closed;
+  }
+
+  onClose(listener: (reason?: string) => void): () => void {
+    if (this.closed) {
+      queueMicrotask(() => listener("CDP connection already closed"));
+      return () => {};
+    }
+    this.closeListeners.add(listener);
+    return () => {
+      this.closeListeners.delete(listener);
+    };
+  }
+
+  send<T extends Record<string, unknown> = Record<string, unknown>>(
+    method: string,
+    params?: Record<string, unknown>,
+    sessionId?: string,
+    timeoutMs = 30_000,
+  ): Promise<T> {
+    if (this.closed) {
+      return Promise.reject(new Error(`CDP connection closed before sending ${method}`));
+    }
+    const id = this.nextId++;
+    const msg: Record<string, unknown> = { id, method };
+    if (params !== undefined) msg.params = params;
+    if (sessionId !== undefined) msg.sessionId = sessionId;
+
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP command ${method} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+      timer.unref?.();
+      this.pending.set(id, {
+        resolve: resolve as (res: Record<string, unknown>) => void,
+        reject,
+        timer,
+        sessionId,
+      });
+      try {
+        this.transport.send(JSON.stringify(msg));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  on(
+    method: string,
+    listener: (params: Record<string, unknown>) => void,
+    sessionId?: string,
+  ): void {
+    const key = `${sessionId ?? ""}\0${method}`;
+    let set = this.eventListeners.get(key);
+    if (!set) {
+      set = new Set();
+      this.eventListeners.set(key, set);
+    }
+    set.add(listener);
+  }
+
+  off(
+    method: string,
+    listener: (params: Record<string, unknown>) => void,
+    sessionId?: string,
+  ): void {
+    const key = `${sessionId ?? ""}\0${method}`;
+    const set = this.eventListeners.get(key);
+    if (!set) return;
+    set.delete(listener);
+    if (set.size === 0) this.eventListeners.delete(key);
+  }
+
+  clearSession(sessionId: string): void {
+    const prefix = `${sessionId}\0`;
+    for (const key of [...this.eventListeners.keys()]) {
+      if (key.startsWith(prefix)) this.eventListeners.delete(key);
+    }
+    for (const [id, entry] of [...this.pending.entries()]) {
+      if (entry.sessionId === sessionId) {
+        clearTimeout(entry.timer);
+        this.pending.delete(id);
+        entry.reject(new Error(`CDP session ${sessionId} detached`));
+      }
+    }
+  }
+
+  close(reason = "CDP connection closed"): void {
+    if (this.closed) return;
+    this.handleClose(reason);
+    try {
+      this.transport.close();
+    } catch {}
+  }
+
+  private handleMessage(raw: string): void {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (typeof msg.id === "number") {
+      const entry = this.pending.get(msg.id);
+      if (!entry) return;
+      this.pending.delete(msg.id);
+      clearTimeout(entry.timer);
+      if (msg.error && typeof msg.error === "object") {
+        const errObj = msg.error as { message?: string; code?: number };
+        entry.reject(new Error(errObj.message || JSON.stringify(errObj)));
+      } else {
+        entry.resolve((msg.result as Record<string, unknown> | undefined) ?? {});
+      }
+      return;
+    }
+    if (typeof msg.method === "string") {
+      const sessionId = typeof msg.sessionId === "string" ? msg.sessionId : "";
+      const params =
+        msg.params && typeof msg.params === "object"
+          ? (msg.params as Record<string, unknown>)
+          : {};
+      if (
+        msg.method === "Target.detachedFromTarget" &&
+        typeof params.sessionId === "string"
+      ) {
+        this.clearSession(params.sessionId);
+      }
+      const key = `${sessionId}\0${msg.method}`;
+      const listeners = this.eventListeners.get(key);
+      if (listeners) {
+        for (const fn of [...listeners]) {
+          try {
+            fn(params);
+          } catch {}
+        }
+      }
+    }
+  }
+
+  private handleClose(reason?: string): void {
+    if (this.closed) return;
+    this.closed = true;
+    const err = new Error(reason || "CDP connection closed");
+    for (const [id, entry] of [...this.pending.entries()]) {
+      clearTimeout(entry.timer);
+      this.pending.delete(id);
+      entry.reject(err);
+    }
+    this.eventListeners.clear();
+    const listeners = [...this.closeListeners];
+    this.closeListeners.clear();
+    for (const fn of listeners) {
+      try {
+        fn(reason);
+      } catch {}
+    }
+  }
+}
+
+export function createCdpBrowser(
+  connection: CdpConnection,
+  opts?: { onClose?: () => Promise<void> | void },
+): CdpBrowser {
+  let closePromise: Promise<void> | null = null;
+  const contexts = new Set<CdpContext>();
+
+  const browser: CdpBrowser = {
+    isConnected: () => !connection.isClosed(),
+    onDisconnect: (listener) => connection.onClose(listener),
+    async newContext(ctxOpts) {
+      const { browserContextId } = await connection.send<{ browserContextId: string }>(
+        "Target.createBrowserContext",
+        { disposeOnDetach: true },
+      );
+      if (!browserContextId) {
+        throw new Error("Target.createBrowserContext did not return browserContextId");
+      }
+      const deviceScaleFactor = ctxOpts.deviceScaleFactor ?? 1;
+      const pages = new Set<CdpPage>();
+      let ctxClosePromise: Promise<void> | null = null;
+
+      const context: CdpContext = {
+        browserContextId,
+        async newPage() {
+          const { targetId } = await connection.send<{ targetId: string }>("Target.createTarget", {
+            url: "about:blank",
+            browserContextId,
+          });
+          let sessionId: string | null = null;
+          try {
+            const attached = await connection.send<{ sessionId: string }>(
+              "Target.attachToTarget",
+              { targetId, flatten: true },
+            );
+            sessionId = attached.sessionId;
+            await connection.send("Page.enable", undefined, sessionId);
+            if (ctxOpts.ignoreHTTPSErrors) {
+              await connection
+                .send("Security.setIgnoreCertificateErrors", { ignore: true }, sessionId)
+                .catch(() => {});
+            }
+            await connection.send(
+              "Emulation.setDeviceMetricsOverride",
+              {
+                width: ctxOpts.viewport.width,
+                height: ctxOpts.viewport.height,
+                deviceScaleFactor,
+                mobile: false,
+              },
+              sessionId,
+            );
+          } catch (err) {
+            if (sessionId) connection.clearSession(sessionId);
+            await connection.send("Target.closeTarget", { targetId }).catch(() => {});
+            throw err;
+          }
+
+          const sid = sessionId;
+          let pageClosePromise: Promise<void> | null = null;
+
+          const page: CdpPage = {
+            targetId,
+            sessionId: sid,
+            async goto(url, navOpts) {
+              const eventName =
+                navOpts?.waitUntil === "load"
+                  ? "Page.loadEventFired"
+                  : "Page.domContentEventFired";
+              const timeoutMs = navOpts?.timeout ?? 30_000;
+              let settled = false;
+              let resolveEvent!: () => void;
+              let rejectEvent!: (err: Error) => void;
+              const eventPromise = new Promise<void>((resolve, reject) => {
+                resolveEvent = resolve;
+                rejectEvent = reject;
+              });
+              eventPromise.catch(() => {});
+              const onLifecycle = () => {
+                if (!settled) {
+                  settled = true;
+                  resolveEvent();
+                }
+              };
+              const unsubClose = connection.onClose((reason) => {
+                if (!settled) {
+                  settled = true;
+                  rejectEvent(new Error(reason || "CDP connection closed during navigation"));
+                }
+              });
+              const timer = setTimeout(() => {
+                if (!settled) {
+                  settled = true;
+                  rejectEvent(new Error(`Navigation to ${url} timed out after ${timeoutMs}ms`));
+                }
+              }, timeoutMs);
+              timer.unref?.();
+              connection.on(eventName, onLifecycle, sid);
+              try {
+                const navRes = await connection.send<{ errorText?: string; loaderId?: string }>(
+                  "Page.navigate",
+                  { url },
+                  sid,
+                  timeoutMs,
+                );
+                if (navRes.errorText) {
+                  throw new Error(`Navigation failed: ${navRes.errorText}`);
+                }
+                if (!navRes.loaderId) {
+                  settled = true;
+                  return;
+                }
+                await eventPromise;
+              } finally {
+                clearTimeout(timer);
+                connection.off(eventName, onLifecycle, sid);
+                unsubClose();
+              }
+            },
+            async title() {
+              const res = await connection.send<{ result?: { value?: unknown } }>(
+                "Runtime.evaluate",
+                { expression: "document.title", returnByValue: true },
+                sid,
+                5_000,
+              );
+              return typeof res.result?.value === "string" ? res.result.value : "";
+            },
+            async bringToFront() {
+              await connection.send("Page.bringToFront", undefined, sid);
+            },
+            async setViewportSize(size) {
+              await connection.send(
+                "Emulation.setDeviceMetricsOverride",
+                {
+                  width: size.width,
+                  height: size.height,
+                  deviceScaleFactor,
+                  mobile: false,
+                },
+                sid,
+              );
+            },
+            async screenshot(shotOpts) {
+              const format = shotOpts?.type ?? "png";
+              const res = await connection.send<{ data?: string }>(
+                "Page.captureScreenshot",
+                {
+                  format,
+                  ...(format === "jpeg" && shotOpts?.quality !== undefined
+                    ? { quality: shotOpts.quality }
+                    : {}),
+                },
+                sid,
+                15_000,
+              );
+              return Buffer.from(typeof res.data === "string" ? res.data : "", "base64");
+            },
+            close() {
+              if (!pageClosePromise) {
+                pageClosePromise = (async () => {
+                  pages.delete(page);
+                  connection.clearSession(sid);
+                  if (!connection.isClosed()) {
+                    await connection
+                      .send("Target.closeTarget", { targetId }, undefined, 5_000)
+                      .catch(() => {});
+                  }
+                })();
+              }
+              return pageClosePromise;
+            },
+          };
+          pages.add(page);
+          return page;
+        },
+        async newCDPSession(page) {
+          const attached = await connection.send<{ sessionId: string }>(
+            "Target.attachToTarget",
+            { targetId: page.targetId, flatten: true },
+          );
+          const cdpSid = attached.sessionId;
+          try {
+            await connection.send("Page.enable", undefined, cdpSid);
+          } catch (err) {
+            connection.clearSession(cdpSid);
+            await connection
+              .send("Target.detachFromTarget", { sessionId: cdpSid }, undefined, 3_000)
+              .catch(() => {});
+            throw err;
+          }
+          let detachPromise: Promise<void> | null = null;
+          const off = (event: string, listener: (payload: Record<string, unknown>) => void) => {
+            connection.off(event, listener, cdpSid);
+          };
+          return {
+            sessionId: cdpSid,
+            send: (method, params) => connection.send(method, params, cdpSid),
+            on: (event, listener) => connection.on(event, listener, cdpSid),
+            off,
+            removeListener: off,
+            detach() {
+              if (!detachPromise) {
+                detachPromise = (async () => {
+                  connection.clearSession(cdpSid);
+                  if (!connection.isClosed()) {
+                    await connection
+                      .send("Target.detachFromTarget", { sessionId: cdpSid }, undefined, 3_000)
+                      .catch(() => {});
+                  }
+                })();
+              }
+              return detachPromise;
+            },
+          };
+        },
+        close() {
+          if (!ctxClosePromise) {
+            ctxClosePromise = (async () => {
+              contexts.delete(context);
+              await Promise.all([...pages].map((p) => p.close().catch(() => {})));
+              if (!connection.isClosed()) {
+                await connection
+                  .send("Target.disposeBrowserContext", { browserContextId }, undefined, 5_000)
+                  .catch(() => {});
+              }
+            })();
+          }
+          return ctxClosePromise;
+        },
+      };
+      contexts.add(context);
+      return context;
+    },
+    close() {
+      if (!closePromise) {
+        closePromise = (async () => {
+          await Promise.all([...contexts].map((c) => c.close().catch(() => {})));
+          if (!connection.isClosed()) {
+            await connection.send("Browser.close", undefined, undefined, 2_000).catch(() => {});
+          }
+          connection.close("browser closed");
+          await opts?.onClose?.();
+        })();
+      }
+      return closePromise;
+    },
+  };
+  connection.onClose(() => {
+    void browser.close().catch(() => {});
+  });
+  return browser;
+}
+
+function createWebSocketCdpTransport(wsUrl: string, timeoutMs = 10_000): Promise<CdpTransport> {
+  return new Promise<CdpTransport>((resolve, reject) => {
+    let opened = false;
+    let closed = false;
+    let msgHandler: ((data: string) => void) | null = null;
+    let closeHandler: ((reason?: string) => void) | null = null;
+    const ws = new WebSocket(wsUrl);
+    const timer = setTimeout(() => {
+      if (!opened) {
+        closed = true;
+        try {
+          ws.close();
+        } catch {}
+        reject(new Error(`Timed out connecting to CDP WebSocket ${wsUrl}`));
+      }
+    }, timeoutMs);
+    timer.unref?.();
+
+    const notifyClose = (reason?: string) => {
+      if (closed) return;
+      closed = true;
+      closeHandler?.(reason);
+    };
+
+    ws.addEventListener("open", () => {
+      opened = true;
+      clearTimeout(timer);
+      resolve({
+        send(data: string) {
+          ws.send(data);
+        },
+        close() {
+          if (!closed) {
+            closed = true;
+            try {
+              ws.close();
+            } catch {}
+          }
+        },
+        onMessage(handler) {
+          msgHandler = handler;
+        },
+        onClose(handler) {
+          closeHandler = handler;
+          if (closed) queueMicrotask(() => handler("CDP WebSocket closed"));
+        },
+      });
+    });
+
+    ws.addEventListener("message", (ev) => {
+      const data = typeof ev.data === "string" ? ev.data : Buffer.from(ev.data as ArrayBuffer).toString("utf8");
+      msgHandler?.(data);
+    });
+
+    ws.addEventListener("error", () => {
+      if (!opened) {
+        clearTimeout(timer);
+        closed = true;
+        reject(new Error(`Failed to connect to CDP WebSocket ${wsUrl}`));
+      } else {
+        notifyClose("CDP WebSocket error");
+      }
+    });
+
+    ws.addEventListener("close", (ev) => {
+      if (!opened) {
+        clearTimeout(timer);
+        closed = true;
+        reject(new Error(`CDP WebSocket closed before open (${ev.code})`));
+      } else {
+        notifyClose(ev.reason || `CDP WebSocket closed (${ev.code})`);
+      }
+    });
+  });
+}
+
+function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  const pid = child.pid;
+  if (!pid) return;
+  if (process.platform !== "win32") {
+    try {
+      process.kill(-pid, signal);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ESRCH") return;
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {}
+}
+
+export async function launchCdpBrowser(opts?: {
+  spki?: string;
+  executable?: string;
+  isHeadlessShell?: boolean;
+  launchTimeoutMs?: number;
+}): Promise<CdpBrowser & { userDataDir: string; pid: number | undefined }> {
+  const binary = opts?.executable
+    ? {
+        executable: opts.executable,
+        isHeadlessShell:
+          opts.isHeadlessShell ?? /headless[-_]?shell/i.test(path.basename(opts.executable)),
+      }
+    : discoverChromiumBinary();
+  if (!binary) {
+    throw new Error(
+      "No Chromium binary found. Install chrome-headless-shell (e2e/playwright cache) or set DISPOSABL_CHROME_BIN.",
+    );
+  }
+
+  const userDataDir = mkdtempSync(path.join(os.tmpdir(), "disposabl-canvas-chrome-"));
+  const launchArgs = buildChromiumLaunchArgs(process.platform, opts?.spki, {
+    isHeadlessShell: binary.isHeadlessShell,
+    userDataDir,
+  });
+  const child = spawn(binary.executable, launchArgs, {
+    detached: process.platform !== "win32",
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+
+  let exited = false;
+  let resolveExit!: () => void;
+  const exitPromise = new Promise<void>((resolve) => {
+    resolveExit = resolve;
+  });
+
+  const cleanupProfile = () => {
+    try {
+      rmSync(userDataDir, { recursive: true, force: true });
+    } catch {}
+  };
+
+  const syncExitHandler = () => {
+    if (!exited) killProcessGroup(child, "SIGKILL");
+    cleanupProfile();
+  };
+  process.once("exit", syncExitHandler);
+
+  const detachExitHook = () => {
+    process.off("exit", syncExitHandler);
+  };
+
+  const teardownChild = async () => {
+    if (!exited) {
+      await Promise.race([exitPromise, Bun.sleep(1_500)]);
+    }
+    if (!exited) {
+      killProcessGroup(child, "SIGTERM");
+      await Promise.race([exitPromise, Bun.sleep(1_500)]);
+    }
+    if (!exited) {
+      killProcessGroup(child, "SIGKILL");
+      await Promise.race([exitPromise, Bun.sleep(1_000)]);
+    }
+    detachExitHook();
+    cleanupProfile();
+  };
+
+  let connection: CdpConnection | null = null;
+  child.once("error", () => {
+    if (!child.pid) {
+      exited = true;
+      resolveExit();
+    }
+  });
+  child.once("exit", () => {
+    exited = true;
+    resolveExit();
+    connection?.close("Chromium process exited");
+    detachExitHook();
+    cleanupProfile();
+  });
+
+  try {
+    const wsUrl = await new Promise<string>((resolve, reject) => {
+      let settled = false;
+      let buf = "";
+      let tail = "";
+      const timeoutMs = opts?.launchTimeoutMs ?? 20_000;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(
+            new Error(
+              `Timed out waiting for Chromium DevTools endpoint after ${timeoutMs}ms\n${tail.trim()}`,
+            ),
+          );
+        }
+      }, timeoutMs);
+      timer.unref?.();
+
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+
+      child.once("error", (err) => {
+        fail(new Error(`Failed to spawn Chromium (${binary.executable}): ${err.message}`));
+      });
+      child.once("exit", (code, sig) => {
+        fail(
+          new Error(
+            `Chromium exited before DevTools listening (${sig ?? String(code)})\n${tail.trim()}`,
+          ),
+        );
+      });
+
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        if (settled) return;
+        buf += text;
+        tail = (tail + text).slice(-4096);
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(line);
+          if (m?.[1]) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(m[1]);
+            return;
+          }
+        }
+      });
+    });
+    // Keep draining stderr so Chromium never blocks on a full stderr pipe buffer.
+    child.stderr?.resume();
+
+    const transport = await createWebSocketCdpTransport(wsUrl, 10_000);
+    connection = new CdpConnection(transport);
+    if (exited) {
+      connection.close("Chromium process exited");
+      throw new Error("Chromium exited immediately after DevTools WebSocket connected");
+    }
+    await connection
+      .send("Security.setIgnoreCertificateErrors", { ignore: true }, undefined, 3_000)
+      .catch(() => {});
+
+    const browser = createCdpBrowser(connection, {
+      onClose: teardownChild,
+    });
+    return Object.assign(browser, { userDataDir, pid: child.pid });
+  } catch (err) {
+    connection?.close("launch failed");
+    await teardownChild();
+    throw err;
+  }
 }
 
 export function parseThemeArg(args: readonly string[]): "light" | "dark" | null {
@@ -247,6 +1198,7 @@ export const ROUTE_INVALIDATING_VERBS = new Set([
   "mode",
 ]);
 export const THEME_INVALIDATING_VERBS = new Set(["reset", "defaults"]);
+export const SESSION_INVALIDATING_VERBS = new Set(["reset", "defaults", "storage"]);
 
 export function shouldSkipThemeSetting(
   args: readonly string[],
@@ -263,6 +1215,7 @@ export function applySimCacheUpdates(
     currentRoute: string | null;
     currentTheme: "light" | "dark" | null;
     currentPosture: string | null;
+    currentSessionTag?: string | null;
   },
   args: readonly string[],
 ): void {
@@ -275,6 +1228,9 @@ export function applySimCacheUpdates(
   } else if (hasThemeFlag(args)) {
     state.currentTheme = parseThemeArg(args);
   }
+  if (verb && SESSION_INVALIDATING_VERBS.has(verb) && "currentSessionTag" in state) {
+    state.currentSessionTag = null;
+  }
   if (verb === "device" && args[1] === "posture" && args[2]) {
     state.currentPosture = args[2];
   }
@@ -286,6 +1242,365 @@ export function formatMjpegChunk(jpeg: Buffer): Uint8Array {
   );
   const footer = Buffer.from("\r\n");
   return Buffer.concat([header, jpeg, footer]);
+}
+
+export function pushMjpegChunk(
+  clients: Set<ReadableStreamDefaultController<Uint8Array>>,
+  jpeg: Buffer,
+): { sent: number; dropped: number; removed: number } {
+  if (clients.size === 0) return { sent: 0, dropped: 0, removed: 0 };
+  const chunk = formatMjpegChunk(jpeg);
+  let sent = 0;
+  let dropped = 0;
+  let removed = 0;
+  for (const ctrl of [...clients]) {
+    // Backpressure guard: drop frames for slow/stalled viewers instead of growing queue memory
+    if (ctrl.desiredSize !== null && ctrl.desiredSize <= 0) {
+      dropped += 1;
+      continue;
+    }
+    try {
+      ctrl.enqueue(chunk);
+      sent += 1;
+    } catch {
+      clients.delete(ctrl);
+      removed += 1;
+    }
+  }
+  return { sent, dropped, removed };
+}
+
+export type CanvasAuthPayload = {
+  sessionTag: string;
+  accessToken?: string;
+  refreshToken?: string;
+};
+
+export class CanvasHandoffStore {
+  private readonly entries = new Map<
+    string,
+    { payload: CanvasAuthPayload; expiresAt: number; timer: ReturnType<typeof setTimeout> }
+  >();
+  private readonly defaultTtlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(defaultTtlMs = 10_000, maxEntries = 64) {
+    this.defaultTtlMs = defaultTtlMs;
+    this.maxEntries = maxEntries;
+  }
+
+  create(payload: CanvasAuthPayload, ttlMs = this.defaultTtlMs): string {
+    this.sweep();
+    while (this.entries.size >= this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (!oldestKey) break;
+      this.delete(oldestKey);
+    }
+    const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex");
+    const expiresAt = Date.now() + ttlMs;
+    const timer = setTimeout(() => {
+      this.entries.delete(nonce);
+    }, ttlMs);
+    timer.unref?.();
+    this.entries.set(nonce, { payload, expiresAt, timer });
+    return nonce;
+  }
+
+  consume(nonce: string): CanvasAuthPayload | null {
+    if (!/^[0-9a-f]{32,128}$/i.test(nonce)) return null;
+    const entry = this.entries.get(nonce);
+    if (!entry) return null;
+    this.entries.delete(nonce);
+    clearTimeout(entry.timer);
+    if (Date.now() > entry.expiresAt) return null;
+    return entry.payload;
+  }
+
+  delete(nonce: string): boolean {
+    const entry = this.entries.get(nonce);
+    if (!entry) return false;
+    this.entries.delete(nonce);
+    clearTimeout(entry.timer);
+    return true;
+  }
+
+  size(): number {
+    this.sweep();
+    return this.entries.size;
+  }
+
+  clear(): void {
+    for (const entry of this.entries.values()) clearTimeout(entry.timer);
+    this.entries.clear();
+  }
+
+  private sweep(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.entries) {
+      if (now > entry.expiresAt) {
+        clearTimeout(entry.timer);
+        this.entries.delete(key);
+      }
+    }
+  }
+}
+
+export function isLoopbackAddress(address: string | null | undefined): boolean {
+  if (!address) return false;
+  const clean = address.trim().toLowerCase();
+  return clean === "127.0.0.1" || clean === "::1" || clean === "::ffff:127.0.0.1";
+}
+
+function redactSecrets(message: string, secrets: Array<string | undefined>): string {
+  let out = message;
+  for (const secret of secrets) {
+    if (secret && secret.length > 0) {
+      out = out.split(secret).join("[redacted]");
+    }
+  }
+  return out;
+}
+
+export function buildCanvasAuthStartExpr(handoffUrl: string, resultKey: string): string {
+  const urlJson = JSON.stringify(handoffUrl);
+  const keyJson = JSON.stringify(resultKey);
+  return `(() => { const b = globalThis.__disposablCanvasBridge; if (!b || typeof b.applyHandoff !== "function") return { supported: false }; const k = ${keyJson}; globalThis[k] = { done: false, ok: false, error: null }; Promise.resolve().then(() => fetch(${urlJson}, { cache: "no-store" })).then((r) => { if (!r.ok) throw new Error("handoff HTTP " + r.status); return r.json(); }).then((p) => b.applyHandoff(p)).then((out) => { globalThis[k] = { done: true, ok: out === undefined ? true : Boolean(out && typeof out === "object" ? out.ok !== false : out), error: out && typeof out === "object" && typeof out.error === "string" ? out.error : null }; }).catch((e) => { globalThis[k] = { done: true, ok: false, error: e instanceof Error ? e.message : String(e) }; }); return { supported: true, started: true }; })()`;
+}
+
+export function buildCanvasAuthPollExpr(resultKey: string): string {
+  const keyJson = JSON.stringify(resultKey);
+  return `(() => { const k = ${keyJson}; const r = globalThis[k]; if (!r || !r.done) return { done: false }; delete globalThis[k]; return r; })()`;
+}
+
+export type TenantJsEvalFn = (
+  expr: string,
+  timeoutMs?: number,
+) => Promise<{ ok: boolean; value?: unknown; error?: string }>;
+
+export type CanvasAuthResult = {
+  ok: boolean;
+  id: string;
+  simId: string | null;
+  sessionTag: string | null;
+  supported: boolean;
+  applied: boolean;
+  skipped?: boolean;
+  error?: string;
+};
+
+export async function applyCanvasAuthHandoff(opts: {
+  state: {
+    slotId: string;
+    simId: string;
+    currentSessionTag: string | null;
+    currentRoute: string | null;
+  };
+  requestedSessionTag: string;
+  accessToken?: string;
+  refreshToken?: string;
+  force?: boolean;
+  handoffStore: CanvasHandoffStore;
+  canvasPort: number;
+  evalTenantJs: TenantJsEvalFn;
+  pollIntervalMs?: number;
+  maxPolls?: number;
+}): Promise<CanvasAuthResult> {
+  const { state, requestedSessionTag } = opts;
+  if (!opts.force && state.currentSessionTag === requestedSessionTag) {
+    return {
+      ok: true,
+      id: state.slotId,
+      simId: state.simId,
+      sessionTag: state.currentSessionTag,
+      supported: true,
+      applied: false,
+      skipped: true,
+    };
+  }
+
+  const payload: CanvasAuthPayload =
+    requestedSessionTag === "signed-out"
+      ? { sessionTag: "signed-out" }
+      : {
+          sessionTag: requestedSessionTag,
+          ...(opts.accessToken ? { accessToken: opts.accessToken } : {}),
+          ...(opts.refreshToken ? { refreshToken: opts.refreshToken } : {}),
+        };
+
+  const nonce = opts.handoffStore.create(payload);
+  const handoffUrl = `http://127.0.0.1:${opts.canvasPort}/__canvas_handoff/${nonce}`;
+  const resultKey = `__disposablCanvasHandoff_${nonce.slice(0, 16)}`;
+  const secrets = [opts.accessToken, opts.refreshToken];
+
+  try {
+    const start = await opts.evalTenantJs(buildCanvasAuthStartExpr(handoffUrl, resultKey), 8_000);
+    if (!start.ok) {
+      return {
+        ok: false,
+        id: state.slotId,
+        simId: state.simId,
+        sessionTag: state.currentSessionTag,
+        supported: false,
+        applied: false,
+        error: redactSecrets(start.error || "Failed to evaluate auth handoff", secrets),
+      };
+    }
+    const startVal = start.value as { supported?: boolean; started?: boolean } | null | undefined;
+    if (!startVal || typeof startVal !== "object" || startVal.supported === false) {
+      return {
+        ok: true,
+        id: state.slotId,
+        simId: state.simId,
+        sessionTag: state.currentSessionTag,
+        supported: false,
+        applied: false,
+      };
+    }
+
+    const pollExpr = buildCanvasAuthPollExpr(resultKey);
+    const cleanupResultKey = () =>
+      opts
+        .evalTenantJs(`(delete globalThis[${JSON.stringify(resultKey)}], true)`, 2_000)
+        .catch(() => {});
+    const maxPolls = opts.maxPolls ?? 60;
+    const pollIntervalMs = opts.pollIntervalMs ?? 100;
+    for (let attempt = 0; attempt < maxPolls; attempt++) {
+      const polled = await opts.evalTenantJs(pollExpr, 5_000);
+      if (!polled.ok) {
+        // Once startVal.supported was true, applyHandoff may have mutated/cleared the prior session.
+        state.currentSessionTag = null;
+        state.currentRoute = null;
+        await cleanupResultKey();
+        return {
+          ok: false,
+          id: state.slotId,
+          simId: state.simId,
+          sessionTag: state.currentSessionTag,
+          supported: true,
+          applied: false,
+          error: redactSecrets(polled.error || "Auth handoff poll failed", secrets),
+        };
+      }
+      const res = polled.value as { done?: boolean; ok?: boolean; error?: string | null } | undefined;
+      if (res && typeof res === "object" && res.done) {
+        if (res.ok) {
+          state.currentSessionTag = requestedSessionTag;
+          state.currentRoute = null;
+          return {
+            ok: true,
+            id: state.slotId,
+            simId: state.simId,
+            sessionTag: state.currentSessionTag,
+            supported: true,
+            applied: true,
+          };
+        }
+        state.currentSessionTag = null;
+        state.currentRoute = null;
+        return {
+          ok: false,
+          id: state.slotId,
+          simId: state.simId,
+          sessionTag: state.currentSessionTag,
+          supported: true,
+          applied: false,
+          error: redactSecrets(res.error || "Auth handoff rejected by app bridge", secrets),
+        };
+      }
+      if (attempt + 1 < maxPolls) await Bun.sleep(pollIntervalMs);
+    }
+
+    state.currentSessionTag = null;
+    state.currentRoute = null;
+    await cleanupResultKey();
+    return {
+      ok: false,
+      id: state.slotId,
+      simId: state.simId,
+      sessionTag: state.currentSessionTag,
+      supported: true,
+      applied: false,
+      error: "Auth handoff timed out",
+    };
+  } finally {
+    opts.handoffStore.delete(nonce);
+  }
+}
+
+export async function navigateViaCanvasBridge(opts: {
+  route: string;
+  force?: boolean;
+  evalTenantJs: TenantJsEvalFn;
+  pollIntervalMs?: number;
+  maxPolls?: number;
+}): Promise<{ supported: false } | { supported: true; skipped: boolean }> {
+  const routeJson = JSON.stringify(opts.route);
+  const forceJson = JSON.stringify(Boolean(opts.force));
+  const navKey = `__disposablCanvasNav_${Buffer.from(crypto.getRandomValues(new Uint8Array(8))).toString("hex")}`;
+  const navKeyJson = JSON.stringify(navKey);
+  const expr = `(() => { const b = globalThis.__disposablCanvasBridge; if (!b || typeof b.navigate !== "function") return { supported: false }; const get = typeof b.currentRoute === "function" ? () => b.currentRoute() : typeof b.getRoute === "function" ? () => b.getRoute() : null; const cur = get ? get() : undefined; const target = ${routeJson}; const match = (v) => v === target || (target === "/" && (v === "/" || v === "/index")); if (!${forceJson} && cur !== undefined && match(cur)) return { supported: true, skipped: true, done: true, ok: true, hasGetter: true }; const toOk = (res) => res === undefined ? true : Boolean(res && typeof res === "object" ? res.ok !== false : res); try { const res = b.navigate(target); if (res && typeof res.then === "function") { const k = ${navKeyJson}; globalThis[k] = { done: false, ok: false }; Promise.resolve(res).then((v) => { globalThis[k] = { done: true, ok: toOk(v) }; }, () => { globalThis[k] = { done: true, ok: false }; }); return { supported: true, skipped: false, pending: true, hasGetter: Boolean(get) }; } return { supported: true, skipped: false, done: true, ok: toOk(res), hasGetter: Boolean(get) }; } catch { return { supported: true, skipped: false, done: true, ok: false, hasGetter: Boolean(get) }; } })()`;
+  const invoked = await opts.evalTenantJs(expr, 6_000);
+  if (!invoked.ok) return { supported: false };
+  const val = invoked.value as
+    | {
+        supported?: boolean;
+        skipped?: boolean;
+        pending?: boolean;
+        done?: boolean;
+        ok?: boolean;
+        hasGetter?: boolean;
+      }
+    | null
+    | undefined;
+  if (!val || typeof val !== "object" || val.supported !== true) {
+    return { supported: false };
+  }
+  if (val.skipped) {
+    return { supported: true, skipped: true };
+  }
+  const pollIntervalMs = opts.pollIntervalMs ?? 100;
+  const maxPolls = opts.maxPolls ?? 24;
+
+  if (val.pending) {
+    const pollNavExpr = `(() => { const k = ${navKeyJson}; const r = globalThis[k]; if (!r || !r.done) return { done: false }; delete globalThis[k]; return r; })()`;
+    const cleanupNavKey = () =>
+      opts.evalTenantJs(`(delete globalThis[${navKeyJson}], true)`, 2_000).catch(() => {});
+    let resolvedOk: boolean | null = null;
+    for (let attempt = 0; attempt < maxPolls; attempt++) {
+      const polled = await opts.evalTenantJs(pollNavExpr, 4_000);
+      if (!polled.ok) {
+        await cleanupNavKey();
+        return { supported: false };
+      }
+      const res = polled.value as { done?: boolean; ok?: boolean } | null | undefined;
+      if (res && typeof res === "object" && res.done) {
+        resolvedOk = Boolean(res.ok);
+        break;
+      }
+      if (attempt + 1 < maxPolls) await Bun.sleep(pollIntervalMs);
+    }
+    if (resolvedOk === null) {
+      await cleanupNavKey();
+      return { supported: false };
+    }
+    if (!resolvedOk) return { supported: false };
+  } else if (val.ok === false) {
+    return { supported: false };
+  }
+
+  if (val.hasGetter) {
+    const checkExpr = `(() => { const b = globalThis.__disposablCanvasBridge; const v = typeof b?.currentRoute === "function" ? b.currentRoute() : typeof b?.getRoute === "function" ? b.getRoute() : undefined; const target = ${routeJson}; return v === target || (target === "/" && (v === "/" || v === "/index")); })()`;
+    for (let attempt = 0; attempt < maxPolls; attempt++) {
+      const checked = await opts.evalTenantJs(checkExpr, 4_000);
+      if (checked.ok && checked.value === true) {
+        return { supported: true, skipped: false };
+      }
+      if (attempt + 1 < maxPolls) await Bun.sleep(pollIntervalMs);
+    }
+    return { supported: false };
+  }
+  await Bun.sleep(pollIntervalMs);
+  return { supported: true, skipped: false };
 }
 
 export function validateSimArgs(
@@ -521,34 +1836,10 @@ function startCanvasServer(rawArgv: string[]) {
     ),
   );
 
-  type PwCdpSession = {
-    send: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-    on: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
-    off?: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
-    removeListener?: (event: string, listener: (payload: Record<string, unknown>) => void) => void;
-    detach: () => Promise<void>;
-  };
-  type PwPage = {
-    goto: (u: string, o?: Record<string, unknown>) => Promise<unknown>;
-    title: () => Promise<string>;
-    bringToFront: () => Promise<void>;
-    setViewportSize?: (s: { width: number; height: number }) => Promise<void>;
-    screenshot: (o?: Record<string, unknown>) => Promise<Buffer>;
-    close: () => Promise<void>;
-  };
-  type PwContext = {
-    newPage: () => Promise<PwPage>;
-    newCDPSession?: (page: PwPage) => Promise<PwCdpSession>;
-    close: () => Promise<void>;
-  };
-  type PwBrowser = {
-    newContext: (o: Record<string, unknown>) => Promise<PwContext>;
-    close: () => Promise<void>;
-  };
   type SlotState = {
     slot: DeviceSlot;
-    context?: PwContext;
-    page?: PwPage;
+    context?: CdpContext;
+    page?: CdpPage;
     simId: string | null;
     status: "idle" | "booting" | "ready" | "standby" | "error";
     appTarget: string | null;
@@ -556,6 +1847,7 @@ function startCanvasServer(rawArgv: string[]) {
     currentRoute: string | null;
     currentTheme: "light" | "dark" | null;
     currentPosture: string | null;
+    currentSessionTag: string | null;
     posture?: Posture;
     ptW: number;
     ptH: number;
@@ -567,7 +1859,7 @@ function startCanvasServer(rawArgv: string[]) {
     frameBase64?: string;
     frameHash?: bigint;
     streamClients: Set<ReadableStreamDefaultController<Uint8Array>>;
-    cdpSession?: PwCdpSession;
+    cdpSession?: CdpSession;
     cdpStartPromise?: Promise<void>;
     cdpFrameHandler?: (payload: Record<string, unknown>) => void;
     cdpGen: number;
@@ -618,6 +1910,7 @@ function startCanvasServer(rawArgv: string[]) {
         currentRoute: null,
         currentTheme: null,
         currentPosture: slot.posture ?? null,
+        currentSessionTag: null,
         posture: slot.posture,
         ptW: slot.ptW,
         ptH: slot.ptH,
@@ -633,7 +1926,8 @@ function startCanvasServer(rawArgv: string[]) {
     ]),
   );
   const tunnels = new Map<number, TunnelEntry>();
-  let sharedBrowser: PwBrowser | null = null,
+  const handoffStore = new CanvasHandoffStore(10_000);
+  let sharedBrowser: CdpBrowser | null = null,
     browserLaunchPromise: Promise<void> | null = null,
     shuttingDown = false,
     activeRequests = 0,
@@ -696,6 +1990,7 @@ function startCanvasServer(rawArgv: string[]) {
     currentRoute: st.currentRoute,
     currentTheme: st.currentTheme,
     currentPosture: st.currentPosture,
+    currentSessionTag: st.currentSessionTag,
     posture: st.posture ?? null,
     ptW: st.ptW,
     ptH: st.ptH,
@@ -733,16 +2028,7 @@ function startCanvasServer(rawArgv: string[]) {
     st.lastJpeg = jpeg;
     st.lastJpegAt = Date.now();
     if (st.streamClients.size === 0) return;
-    const chunk = formatMjpegChunk(jpeg);
-    for (const ctrl of [...st.streamClients]) {
-      // Backpressure guard: drop frames for slow/stalled viewers instead of growing queue memory
-      if (ctrl.desiredSize !== null && ctrl.desiredSize <= 0) continue;
-      try {
-        ctrl.enqueue(chunk);
-      } catch {
-        st.streamClients.delete(ctrl);
-      }
-    }
+    pushMjpegChunk(st.streamClients, jpeg);
     if (st.streamClients.size === 0) void stopScreencast(st);
   };
   const ensureScreencast = async (st: SlotState) => {
@@ -750,7 +2036,7 @@ function startCanvasServer(rawArgv: string[]) {
     if (st.cdpStartPromise) return st.cdpStartPromise;
     if (!st.context?.newCDPSession || !st.page || st.streamClients.size === 0) return;
     const myGen = ++st.cdpGen;
-    let cdp: PwCdpSession | undefined;
+    let cdp: CdpSession | undefined;
     let handler: ((payload: Record<string, unknown>) => void) | undefined;
     const myPromise = (async () => {
       try {
@@ -839,6 +2125,35 @@ function startCanvasServer(rawArgv: string[]) {
   const pushSlot = (_st: SlotState, _includeFrame = false) => {};
   const runSim = (simId: string, simArgs: string[], timeoutMs = 25000) =>
     runRuntime(["--sim", simId, "--port", String(bridgeMeta!.bridgePort), ...simArgs], timeoutMs);
+  const evalTenantJs = async (
+    simId: string,
+    expr: string,
+    timeoutMs = 8000,
+  ): Promise<{ ok: boolean; value?: unknown; error?: string }> => {
+    const result = await runSim(simId, ["debug", "js", expr, "--tenant"], timeoutMs);
+    if (!result.ok) {
+      return {
+        ok: false,
+        error: (result.stderr || result.stdout || "Simulator JS evaluation failed").trim(),
+      };
+    }
+    try {
+      const parsed = JSON.parse(result.stdout) as {
+        ok?: boolean;
+        value?: unknown;
+        error?: string;
+      };
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          error: typeof parsed.error === "string" ? parsed.error : "JS evaluation failed",
+        };
+      }
+      return { ok: true, value: parsed.value };
+    } catch {
+      return { ok: false, error: "Invalid JSON from simulator JS evaluation" };
+    }
+  };
 
   // One's development module ids include the compiler install path. Resolve
   // the router from this device's bundle, never from a client-supplied module.
@@ -891,9 +2206,23 @@ function startCanvasServer(rawArgv: string[]) {
     opts?: { noCapture?: boolean; force?: boolean },
   ): Promise<{ skipped?: boolean }> {
     const cleanRoute = route;
+    if (!st.simId) throw new Error("Native routes require a local One dev server.");
+    const bridgeResult = await navigateViaCanvasBridge({
+      route: cleanRoute,
+      force: opts?.force,
+      evalTenantJs: (expr, timeoutMs) => evalTenantJs(st.simId!, expr, timeoutMs),
+    });
+    if (bridgeResult.supported) {
+      st.currentRoute = cleanRoute;
+      if (!bridgeResult.skipped && !opts?.noCapture) {
+        await Bun.sleep(120);
+        await captureSlotFrame(st);
+      }
+      return bridgeResult.skipped ? { skipped: true } : {};
+    }
+
     const port = resolveLocalDevPort(st.appTarget);
-    if (!st.simId || port === null)
-      throw new Error("Native routes require a local One dev server.");
+    if (port === null) throw new Error("Native routes require a local One dev server.");
     const platform = st.slot.platform === "android" ? "android" : "ios";
     const read = async (expr: string) => {
       const result = await runSim(st.simId!, ["debug", "js", expr, "--tenant"], 6000);
@@ -1084,7 +2413,7 @@ function startCanvasServer(rawArgv: string[]) {
   }
 
   async function ensureSharedBrowser() {
-    if (sharedBrowser && bridgeMeta) return;
+    if (sharedBrowser?.isConnected() && bridgeMeta) return;
     if (browserLaunchPromise) return browserLaunchPromise;
     browserLaunchPromise = (async () => {
       for (let i = 0; i < 40 && !bridgeMeta; i++) {
@@ -1102,21 +2431,34 @@ function startCanvasServer(rawArgv: string[]) {
         await Bun.sleep(500);
       }
       bridgeMeta ??= readBridgeMetadata();
-      const pwBase = path.join(RUNTIME_HOME, "playwright-core"),
-        pwVer = existsSync(pwBase)
-          ? readdirSync(pwBase)
-              .filter((d) => existsSync(path.join(pwBase, d, "node_modules/playwright-core")))
-              .sort()
-              .at(-1)
-          : undefined;
-      if (!pwVer) throw new Error(`Playwright not found under ${pwBase}.`);
-      const { chromium } = createRequire(import.meta.url)(
-        path.join(pwBase, pwVer, "node_modules/playwright-core"),
-      ) as { chromium: { launch: (o: Record<string, unknown>) => Promise<PwBrowser> } };
-      sharedBrowser = await chromium.launch({
-        headless: true,
-        args: buildChromiumLaunchArgs(process.platform, bridgeMeta.spki),
+      const browser = await launchCdpBrowser({ spki: bridgeMeta.spki });
+      if (shuttingDown) {
+        await browser.close().catch(() => {});
+        return;
+      }
+      browser.onDisconnect(() => {
+        if (sharedBrowser !== browser) return;
+        sharedBrowser = null;
+        void browser.close().catch(() => {});
+        for (const st of slotStates.values()) {
+          void closeSlotStreams(st);
+          if (st.context) {
+            st.context = st.page = undefined;
+            st.simId = null;
+            st.currentRoute = null;
+            st.currentTheme = null;
+            st.currentPosture = null;
+            st.currentSessionTag = null;
+            st.lastJpeg = undefined;
+            st.lastJpegAt = 0;
+            if (st.status === "ready") {
+              st.status = "standby";
+              pushSlot(st, false);
+            }
+          }
+        }
       });
+      sharedBrowser = browser;
     })();
     try {
       await browserLaunchPromise;
@@ -1165,7 +2507,7 @@ function startCanvasServer(rawArgv: string[]) {
     }
     return preferInProcess ? null : shotPage();
   }
-  async function waitForSimId(page: PwPage, timeoutMs = 15000): Promise<string | null> {
+  async function waitForSimId(page: CdpPage, timeoutMs = 15000): Promise<string | null> {
     for (const deadline = Date.now() + timeoutMs; Date.now() < deadline;) {
       try {
         const m = (await page.title()).match(
@@ -1187,6 +2529,7 @@ function startCanvasServer(rawArgv: string[]) {
     st.currentRoute = null;
     st.currentTheme = null;
     st.currentPosture = null;
+    st.currentSessionTag = null;
     pushSlot(st, false);
     try {
       if (st.context) {
@@ -1216,6 +2559,7 @@ function startCanvasServer(rawArgv: string[]) {
               v.currentRoute = null;
               v.currentTheme = null;
               v.currentPosture = null;
+              v.currentSessionTag = null;
               v.lastJpeg = undefined;
               v.lastJpegAt = 0;
               if (v.status === "ready") {
@@ -1285,6 +2629,7 @@ function startCanvasServer(rawArgv: string[]) {
       st.currentRoute = null;
       st.currentTheme = null;
       st.currentPosture = null;
+      st.currentSessionTag = null;
       st.status = "error";
       st.error = err instanceof Error ? err.message.slice(0, 140) : String(err);
       pushSlot(st, false);
@@ -1430,6 +2775,7 @@ function startCanvasServer(rawArgv: string[]) {
   async function handleShutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
+    handoffStore.clear();
     for (const st of slotStates.values()) {
       await closeSlotStreams(st);
     }
@@ -1484,6 +2830,7 @@ function startCanvasServer(rawArgv: string[]) {
           canvasRoute: true,
           capabilities: {
             canvasRoute: true,
+            canvasAuth: true,
             batch: true,
             stream: true,
             skipCapture: true,
@@ -1498,6 +2845,31 @@ function startCanvasServer(rawArgv: string[]) {
           clients,
           tunnels: [...tunnels.keys()],
           items: [...slotStates.values()].map((s) => serializeSlot(s, false)),
+        });
+      }
+      if (p.startsWith("/__canvas_handoff/") && req.method === "GET") {
+        const remoteIp = srv.requestIP(req)?.address;
+        if (
+          !isLoopbackAddress(remoteIp) ||
+          req.headers.has("x-forwarded-for") ||
+          req.headers.has("forwarded")
+        ) {
+          return Response.json(
+            { error: "Forbidden" },
+            { status: 403, headers: { "Cache-Control": "no-store" } },
+          );
+        }
+        const nonce = p.slice("/__canvas_handoff/".length);
+        const payload = handoffStore.consume(nonce);
+        if (!payload) {
+          return Response.json(
+            { error: "Handoff nonce not found or expired" },
+            { status: 404, headers: { "Cache-Control": "no-store" } },
+          );
+        }
+        return Response.json(payload, {
+          status: 200,
+          headers: { "Cache-Control": "no-store", Pragma: "no-cache" },
         });
       }
       if (p === "/api/stream" && req.method === "GET") {
@@ -1612,6 +2984,7 @@ function startCanvasServer(rawArgv: string[]) {
           p === "/api/clear" ||
           p === "/api/capture" ||
           p === "/api/record" ||
+          p === "/api/canvas-auth" ||
           p === "/api/sim" ||
           p === "/api/sim/batch");
       if (isTrackedOp) {
@@ -1745,11 +3118,107 @@ function startCanvasServer(rawArgv: string[]) {
             })
           : errRes(res.error || "record failed", 500);
       }
+      if (p === "/api/canvas-auth" && post) {
+        const body = await jsonBody<{
+          slotId?: string;
+          slot?: string;
+          id?: string;
+          sessionTag?: unknown;
+          accessToken?: unknown;
+          refreshToken?: unknown;
+          force?: boolean;
+        }>(req);
+        const slotId = body.slotId || body.slot || body.id || "ios-17-pro";
+        const target = slotStates.get(slotId);
+        if (!target) return errRes(`slot '${slotId}' not found`, 404);
+        if (
+          typeof body.sessionTag !== "string" ||
+          body.sessionTag.trim().length === 0 ||
+          body.sessionTag.length > 256
+        ) {
+          return errRes("Non-empty sessionTag string is required.");
+        }
+        if (body.accessToken !== undefined && body.accessToken !== null && typeof body.accessToken !== "string") {
+          return errRes("accessToken must be a string when provided.");
+        }
+        if (body.refreshToken !== undefined && body.refreshToken !== null && typeof body.refreshToken !== "string") {
+          return errRes("refreshToken must be a string when provided.");
+        }
+        const requestedSessionTag = body.sessionTag.trim();
+        const accessToken =
+          requestedSessionTag === "signed-out"
+            ? undefined
+            : typeof body.accessToken === "string" && body.accessToken.length > 0
+              ? body.accessToken
+              : undefined;
+        const refreshToken =
+          requestedSessionTag === "signed-out"
+            ? undefined
+            : typeof body.refreshToken === "string" && body.refreshToken.length > 0
+              ? body.refreshToken
+              : undefined;
+        const result = await enqueueSlot(target.slot.id, async (s): Promise<CanvasAuthResult> => {
+          if (
+            !body.force &&
+            s.currentSessionTag === requestedSessionTag &&
+            s.context &&
+            s.simId &&
+            s.status === "ready"
+          ) {
+            s.lastUsedAt = Date.now();
+            return {
+              ok: true,
+              id: s.slot.id,
+              simId: s.simId,
+              sessionTag: s.currentSessionTag,
+              supported: true,
+              applied: false,
+              skipped: true,
+            };
+          }
+          if (!(await ensureSlotActive(s)) || !s.simId || !bridgeMeta) {
+            return {
+              ok: false,
+              id: s.slot.id,
+              simId: null,
+              sessionTag: s.currentSessionTag,
+              supported: false,
+              applied: false,
+              error: `slot '${slotId}' failed to activate`,
+            };
+          }
+          const stateRef = {
+            slotId: s.slot.id,
+            simId: s.simId,
+            currentSessionTag: s.currentSessionTag,
+            currentRoute: s.currentRoute,
+          };
+          const out = await applyCanvasAuthHandoff({
+            state: stateRef,
+            requestedSessionTag,
+            accessToken,
+            refreshToken,
+            force: Boolean(body.force),
+            handoffStore,
+            canvasPort: server?.port ?? canvasPort,
+            evalTenantJs: (expr, timeoutMs) => evalTenantJs(s.simId!, expr, timeoutMs),
+          });
+          s.currentSessionTag = stateRef.currentSessionTag;
+          s.currentRoute = stateRef.currentRoute;
+          s.lastUsedAt = Date.now();
+          return out;
+        });
+        return Response.json(result, {
+          status: result.ok ? 200 : 500,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
       if (p === "/api/sim/batch" && post) {
         const body = await jsonBody<{
           slot?: string;
           id?: string;
           steps?: unknown;
+          commands?: unknown;
           skipCapture?: boolean;
           capture?: boolean;
           includeData?: boolean;
@@ -1759,11 +3228,12 @@ function startCanvasServer(rawArgv: string[]) {
         const slotId = body.slot || body.id || "ios-17-pro";
         const target = slotStates.get(slotId);
         if (!target) return errRes(`slot '${slotId}' not found`, 404);
-        if (!Array.isArray(body.steps)) {
-          return errRes("steps[] array is required.");
+        const rawSteps = Array.isArray(body.steps) ? body.steps : body.commands;
+        if (!Array.isArray(rawSteps)) {
+          return errRes("steps[] or commands[] array is required.");
         }
         const validatedSteps: string[][] = [];
-        for (const rawStep of body.steps) {
+        for (const rawStep of rawSteps) {
           const checked = validateSimArgs(rawStep);
           if (!checked.ok) return errRes(checked.error);
           validatedSteps.push(checked.args);

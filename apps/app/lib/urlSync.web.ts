@@ -48,13 +48,46 @@ export function extractAppIdFromPath(pathname: string): string | null {
   }
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+
+function hasCanvasLiveHash(hash: string): boolean {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash
+  if (!raw) return false
+  if (raw === '__canvas_live') return true
+  const params = new URLSearchParams(raw)
+  if (!params.has('__canvas_live')) return false
+  const val = params.get('__canvas_live')
+  return val === '' || val === '1' || val === 'true'
+}
+
 export function isEmbeddedFrame(): boolean {
   if (typeof window === 'undefined') return false
+  let embedded = false
   try {
-    return window.top !== window.self
+    embedded = window.top !== window.self
+  } catch {
+    embedded = true
+  }
+  if (!embedded) return false
+  // Allow live Convex ONLY inside loopback dev Disposabl Canvas iframes tagged with #__canvas_live.
+  // Production builds and sandboxed MCP iframes (origin === "null") stay strictly blocked.
+  if (process.env.NODE_ENV !== 'development') return true
+  try {
+    // Reject opaque/sandboxed frames (e.g. sandbox="allow-scripts" without allow-same-origin)
+    // where window.origin is "null" even if window.location.origin is loopback.
+    if (typeof window.origin === 'string' && (!window.origin || window.origin === 'null')) {
+      return true
+    }
+    const loc = window.location
+    if (!loc || !loc.origin || loc.origin === 'null') return true
+    if (typeof window.origin === 'string' && window.origin !== loc.origin) return true
+    if (loc.protocol !== 'http:' && loc.protocol !== 'https:') return true
+    if (!LOOPBACK_HOSTS.has(loc.hostname.toLowerCase())) return true
+    if (hasCanvasLiveHash(loc.hash || '')) return false
   } catch {
     return true
   }
+  return true
 }
 
 export function readInitialRoute(): InitialRoute {
@@ -121,8 +154,10 @@ export function syncRouteUrl(tab: TabId, appSlug: string | null, section: AppSec
               : ''
       const next = new URL(`/apps/${encodeURIComponent(appSlug)}${suffix}`, url.origin)
       if (preserveDemo) next.searchParams.set('demo', '1')
-      const href = next.pathname + next.search
-      if (url.pathname + url.search !== href) window.history.pushState(null, '', href)
+      const preservedHash = hasCanvasLiveHash(url.hash) ? url.hash : ''
+      const href = next.pathname + next.search + preservedHash
+      if (url.pathname + url.search + (preservedHash ? url.hash : '') !== href)
+        window.history.pushState(null, '', href)
       return
     }
     if (

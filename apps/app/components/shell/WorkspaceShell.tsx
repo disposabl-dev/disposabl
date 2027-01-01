@@ -31,7 +31,7 @@ import type { AppItem, TabId } from '../../lib/types'
 import { extractAppIdFromPath } from '../../lib/urlSync'
 import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
-import { canUseLiveConvex, hasStoredConvexSession } from '../../lib/workspaceData'
+import { hasStoredConvexSession, useCanUseLiveConvex } from '../../lib/workspaceData'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph, type GlyphName } from '../design/Icons'
 import { DuoContainer } from '../duo/DuoContainer'
@@ -498,6 +498,7 @@ const subscribeStorage = (cb: () => void) => {
 }
 
 function DesktopSidebarBody() {
+  const liveConvex = useCanUseLiveConvex()
   const duo = useDuoState()
   const router = useRouter()
   const pathname = usePathname()
@@ -589,7 +590,7 @@ function DesktopSidebarBody() {
     return (
       <>
         <LandingPage
-          canSignIn={canUseLiveConvex()}
+          canSignIn={liveConvex}
           isSignedIn={isAuthenticated}
           onBackToStudio={isAuthenticated ? () => setWebLandingOpen(false) : undefined}
           onSignIn={goLogin}

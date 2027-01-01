@@ -4,7 +4,7 @@ import { Button } from 'one/ui'
 import { useMemo } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { AppItem, PlatformKey } from '../../lib/types'
-import { canUseLiveConvex } from '../../lib/workspaceData'
+import { useCanUseLiveConvex } from '../../lib/workspaceData'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import {
@@ -134,7 +134,8 @@ function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedde
 }
 
 export function SharedAppView({ appId, embedded = false }: { appId: string; embedded?: boolean }) {
-  if (!canUseLiveConvex()) {
+  const liveConvex = useCanUseLiveConvex()
+  if (!liveConvex) {
     return (
       <section className={STATE_SHELL_CLASS} aria-label="App unavailable">
         <Glyph name="apps" size={28} color="var(--ds-ink-muted)" />
