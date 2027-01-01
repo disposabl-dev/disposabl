@@ -7,6 +7,7 @@ export const features = resolveFeatures(app)
 
 export const {
   apiEnabled,
+  appleAppId,
   paymentsEnabled,
   billingEnabled,
   authenticationEnabled,

@@ -394,6 +394,7 @@ describe("production invariants", () => {
 
     const actionCtx = {
       runQuery: (fn: unknown, args: unknown) => t.query(fn as never, args as never),
+      runMutation: (fn: unknown, args: unknown) => t.mutation(fn as never, args as never),
       runAction: (fn: unknown, args: unknown) => t.action(fn as never, args as never),
     } as unknown as ActionCtx;
 
@@ -543,7 +544,11 @@ describe("production invariants", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     await seedAccount(t, userId);
 
-    const sealedApiKey = await sealSecret(userId, SCOPES.appleApiKey, "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----");
+    const sealedApiKey = await sealSecret(
+      userId,
+      SCOPES.appleApiKey,
+      "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+    );
     const sealedIosCert = await sealSecret(
       userId,
       SCOPES.appleIosCert,
@@ -614,9 +619,8 @@ describe("production invariants", () => {
         return Response.json({ token: "ghs_tok" });
       if (url === "https://api.github.com/repos/acme/offx/actions/secrets/public-key")
         return Response.json({ key_id: "kid_1", key: pubKey });
-      const secretMatch = /^https:\/\/api\.github\.com\/repos\/acme\/offx\/actions\/secrets\/([^/]+)$/.exec(
-        url,
-      );
+      const secretMatch =
+        /^https:\/\/api\.github\.com\/repos\/acme\/offx\/actions\/secrets\/([^/]+)$/.exec(url);
       if (secretMatch) {
         if (method === "PUT") putSecrets.push(secretMatch[1]!);
         if (method === "DELETE") deletedSecrets.push(secretMatch[1]!);
@@ -627,6 +631,7 @@ describe("production invariants", () => {
 
     const actionCtx = {
       runQuery: (fn: unknown, args: unknown) => t.query(fn as never, args as never),
+      runMutation: (fn: unknown, args: unknown) => t.mutation(fn as never, args as never),
       runAction: (fn: unknown, args: unknown) => t.action(fn as never, args as never),
     } as unknown as ActionCtx;
 
@@ -728,6 +733,7 @@ describe("production invariants", () => {
       store: "apple",
     });
     expect(syncedApple.synced.sort()).toEqual([
+      "APPLE_APP_ID",
       "APP_STORE_CONNECT_ISSUER_ID",
       "APP_STORE_CONNECT_PRIVATE_KEY",
       "IOS_DISTRIBUTION_P12_BASE64",
@@ -814,6 +820,215 @@ describe("production invariants", () => {
       "MACOS_DEVELOPER_ID_P12_PASSWORD",
       "MACOS_SIGNING_IDENTITY",
     ]);
+
+    // Linked iOS app also syncs APPLE_APP_ID on runAppSync (while unlinked macOS app above did not)
+    const linkedIosAppId = await seedReadyApp(t, userId, "offx-ios", 890, ["web", "ios"]);
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId: linkedIosAppId,
+      store: "apple",
+      identifier: "com.acme.offxios",
+      status: "connected",
+      externalId: "6805446871",
+      snapshotJson: "{}",
+      appleStoreConn: {
+        bundleId: "com.acme.offxios",
+        externalId: "6805446871",
+        emailToken: "tok_i",
+      },
+      source: "api",
+    });
+    const linkedIosDeleted: string[] = [];
+    const linkedIosPut: string[] = [];
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      if (url === "https://api.github.com/repos/acme/offx-ios/actions/secrets/public-key")
+        return Response.json({ key_id: "kid_1", key: pubKey });
+      const iosSecret =
+        /^https:\/\/api\.github\.com\/repos\/acme\/offx-ios\/actions\/secrets\/([^/]+)$/.exec(url);
+      if (iosSecret) {
+        if (method === "PUT") linkedIosPut.push(iosSecret[1]!);
+        if (method === "DELETE") linkedIosDeleted.push(iosSecret[1]!);
+        return new Response(null, { status: 204 });
+      }
+      return prevFetch(input, init);
+    }) as typeof fetch;
+    const linkedIosSync = await runAppSync(actionCtx, userId, linkedIosAppId);
+    expect(linkedIosSync.githubSynced).toContain("APPLE_APP_ID");
+    expect(linkedIosSync.derivedSynced).toContain("APPLE_APP_ID");
+    expect(linkedIosDeleted).toEqual([]);
+
+    // Linked macOS-only app (never synced APPLE_APP_ID by Disposabl) must NEVER delete an unmanaged GitHub APPLE_APP_ID
+    const linkedMacOnlyId = await seedReadyApp(t, userId, "offx-mac-only", 891, ["web", "macos"]);
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId: linkedMacOnlyId,
+      store: "apple",
+      identifier: "com.acme.offxmaconly",
+      status: "connected",
+      externalId: "6805446872",
+      snapshotJson: "{}",
+      appleStoreConn: {
+        bundleId: "com.acme.offxmaconly",
+        externalId: "6805446872",
+        emailToken: "tok_m",
+      },
+      source: "api",
+    });
+    const macOnlyDeleted: string[] = [];
+    const beforeMacOnlyFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      if (url === "https://api.github.com/repos/acme/offx-mac-only/actions/secrets/public-key")
+        return Response.json({ key_id: "kid_1", key: pubKey });
+      const m =
+        /^https:\/\/api\.github\.com\/repos\/acme\/offx-mac-only\/actions\/secrets\/([^/]+)$/.exec(
+          url,
+        );
+      if (m) {
+        if (method === "DELETE") macOnlyDeleted.push(m[1]!);
+        return new Response(null, { status: 204 });
+      }
+      return beforeMacOnlyFetch(input, init);
+    }) as typeof fetch;
+    const macOnlySync = await runAppSync(actionCtx, userId, linkedMacOnlyId);
+    expect(macOnlySync.githubSynced).not.toContain("APPLE_APP_ID");
+    expect(macOnlyDeleted).toEqual([]);
+
+    // Dropping "ios" from an app where Disposabl synced APPLE_APP_ID reconciles stale APPLE_APP_ID via GitHub DELETE once
+    await t.run(async (ctx) => {
+      await ctx.db.patch("apps", linkedIosAppId, { platforms: ["web"] });
+    });
+    linkedIosPut.length = 0;
+    linkedIosDeleted.length = 0;
+    const droppedIosSync = await runAppSync(actionCtx, userId, linkedIosAppId);
+    expect(droppedIosSync.githubSynced).toContain("APPLE_APP_ID");
+    expect(linkedIosDeleted).toEqual(["APPLE_APP_ID"]);
+
+    // Subsequent runAppSync does not repeatedly DELETE once appleAppIdSynced is cleared
+    linkedIosDeleted.length = 0;
+    const droppedIosRepeat = await runAppSync(actionCtx, userId, linkedIosAppId);
+    expect(droppedIosRepeat.githubSynced).not.toContain("APPLE_APP_ID");
+    expect(linkedIosDeleted).toEqual([]);
+
+    // Convex-only custom APPLE_APP_ID must NOT block tracking derived GitHub APPLE_APP_ID lifecycle
+    const convexOnlyAppleAppId = await seedReadyApp(t, userId, "offx-cx-apple", 892, [
+      "web",
+      "ios",
+    ]);
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId: convexOnlyAppleAppId,
+      store: "apple",
+      identifier: "com.acme.offxcx",
+      status: "connected",
+      externalId: "6805446873",
+      snapshotJson: "{}",
+      appleStoreConn: {
+        bundleId: "com.acme.offxcx",
+        externalId: "6805446873",
+        emailToken: "tok_c",
+      },
+      source: "api",
+    });
+    const sealedConvexOnly = await sealSecret(
+      userId,
+      SCOPES.appSecret(convexOnlyAppleAppId, "APPLE_APP_ID"),
+      "convex-only-val",
+    );
+    const sealedCxDeployKey = await sealSecret(
+      userId,
+      SCOPES.appSecret(convexOnlyAppleAppId, "CONVEX_DEPLOY_KEY"),
+      "prod:offx-cx-apple|tok",
+    );
+    await t.run(async (ctx) => {
+      await ctx.db.insert("appSecrets", {
+        appId: convexOnlyAppleAppId,
+        name: "APPLE_APP_ID",
+        value: sealedConvexOnly,
+        target: "convex",
+      });
+      await ctx.db.insert("appSecrets", {
+        appId: convexOnlyAppleAppId,
+        name: "CONVEX_DEPLOY_KEY",
+        value: sealedCxDeployKey,
+        target: "github",
+      });
+    });
+    const cxOnlyDeleted: string[] = [];
+    const beforeCxOnlyFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      if (url === "https://api.github.com/repos/acme/offx-cx-apple/actions/secrets/public-key")
+        return Response.json({ key_id: "kid_1", key: pubKey });
+      const m =
+        /^https:\/\/api\.github\.com\/repos\/acme\/offx-cx-apple\/actions\/secrets\/([^/]+)$/.exec(
+          url,
+        );
+      if (m) {
+        if (method === "DELETE") cxOnlyDeleted.push(m[1]!);
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/create_deploy_key"))
+        return Response.json({ deployKey: "prod:offx-cx-apple|tok" });
+      if (url.includes("/api/v1/update_environment_variables"))
+        return new Response(null, { status: 200 });
+      return beforeCxOnlyFetch(input, init);
+    }) as typeof fetch;
+    await runAppSync(actionCtx, userId, convexOnlyAppleAppId);
+    const cxConnAfterPut = await t.run((ctx) =>
+      ctx.db
+        .query("appConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", convexOnlyAppleAppId))
+        .unique(),
+    );
+    expect(cxConnAfterPut?.appleStore?.appleAppIdSynced).toBe(true);
+
+    // Dropping "ios" deletes GitHub APPLE_APP_ID and clears appleAppIdSynced even with Convex-only secret
+    await t.run(async (ctx) => {
+      await ctx.db.patch("apps", convexOnlyAppleAppId, { platforms: ["web"] });
+    });
+    await runAppSync(actionCtx, userId, convexOnlyAppleAppId);
+    expect(cxOnlyDeleted).toEqual(["APPLE_APP_ID"]);
+    const cxConnAfterDel = await t.run((ctx) =>
+      ctx.db
+        .query("appConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", convexOnlyAppleAppId))
+        .unique(),
+    );
+    expect(cxConnAfterDel?.appleStore?.appleAppIdSynced).toBeUndefined();
+
+    // Custom GitHub APPLE_APP_ID override is preserved even when appleAppIdSynced was previously true
+    await t.mutation(internal.connections.internal.setAppleAppIdSynced, {
+      appId: linkedIosAppId,
+      synced: true,
+    });
+    const customAppleIdOverride = await sealSecret(
+      userId,
+      SCOPES.appSecret(linkedIosAppId, "APPLE_APP_ID"),
+      "9999999999",
+    );
+    await t.run(async (ctx) => {
+      await ctx.db.insert("appSecrets", {
+        appId: linkedIosAppId,
+        name: "APPLE_APP_ID",
+        value: customAppleIdOverride,
+        target: "github",
+      });
+    });
+    linkedIosPut.length = 0;
+    linkedIosDeleted.length = 0;
+    const customOverrideSync = await runAppSync(actionCtx, userId, linkedIosAppId);
+    expect(customOverrideSync.customSynced).toContain("APPLE_APP_ID");
+    expect(linkedIosPut).toContain("APPLE_APP_ID");
+    expect(linkedIosDeleted).toEqual([]);
   });
 
   test("connectStoreNode auto-syncs GitHub secrets, degrades GitHub errors to warnings, and syncStoreNode skips GitHub writes for collaborators", async () => {
@@ -879,14 +1094,23 @@ describe("production invariants", () => {
         status: "connected",
         externalId,
         snapshotJson: "{}",
-        appleStoreConn: { bundleId, externalId, emailToken: `tok_${externalId}` },
+        appleStoreConn: {
+          bundleId,
+          externalId,
+          emailToken: `tok_${externalId}`,
+          appleAppIdSynced: true,
+        },
         source: "api",
       });
     }
 
     const appsByBundle: Record<string, { id: string; name: string; bundleId: string }> = {
       "com.acme.orbitok": { id: "6740000001", name: "Orbit OK", bundleId: "com.acme.orbitok" },
-      "com.acme.orbitwarn": { id: "6740000002", name: "Orbit Warn", bundleId: "com.acme.orbitwarn" },
+      "com.acme.orbitwarn": {
+        id: "6740000002",
+        name: "Orbit Warn",
+        bundleId: "com.acme.orbitwarn",
+      },
       "com.acme.orbitcollab": {
         id: "6740000003",
         name: "Orbit Collab",
@@ -902,6 +1126,7 @@ describe("production invariants", () => {
 
     let failGithubPut = false;
     const putSecrets: Array<{ repo: string; name: string }> = [];
+    const deletedSecrets: Array<{ repo: string; name: string }> = [];
     const githubRequests: string[] = [];
 
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -972,11 +1197,13 @@ describe("production invariants", () => {
         const secretMatch = /^\/repos\/acme\/([^/]+)\/actions\/secrets\/([^/]+)$/.exec(
           url.pathname,
         );
-        if (secretMatch && method === "PUT") {
+        if (secretMatch && (method === "PUT" || method === "DELETE")) {
           if (failGithubPut) {
             return Response.json({ message: "GitHub actions unavailable" }, { status: 500 });
           }
-          putSecrets.push({ repo: secretMatch[1]!, name: secretMatch[2]! });
+          if (method === "PUT") putSecrets.push({ repo: secretMatch[1]!, name: secretMatch[2]! });
+          if (method === "DELETE")
+            deletedSecrets.push({ repo: secretMatch[1]!, name: secretMatch[2]! });
           return new Response(null, { status: 204 });
         }
       }
@@ -984,7 +1211,7 @@ describe("production invariants", () => {
       return Response.json({ message: `unexpected ${method} ${urlStr}` }, { status: 404 });
     }) as typeof fetch;
 
-    // 1. connectStoreNode auto-syncs all 5 Apple TestFlight secrets on connect
+    // 1. connectStoreNode auto-syncs all 6 Apple secrets (TestFlight + APPLE_APP_ID Smart App Banner) on connect
     const connectOk = await t.action(internal.publish.actions.connectStoreNode, {
       userId: ownerId,
       appId: appOkId,
@@ -996,13 +1223,20 @@ describe("production invariants", () => {
     expect(connectOk.externalId).toBe("6740000001");
     expect(connectOk.githubSyncWarning).toBeUndefined();
     expect(connectOk.githubSynced?.sort()).toEqual([
+      "APPLE_APP_ID",
       "APP_STORE_CONNECT_ISSUER_ID",
       "APP_STORE_CONNECT_KEY_ID",
       "APP_STORE_CONNECT_PRIVATE_KEY",
       "IOS_DISTRIBUTION_P12_BASE64",
       "IOS_DISTRIBUTION_P12_PASSWORD",
     ]);
-    expect(putSecrets.filter((p) => p.repo === "orbit-ok").map((p) => p.name).sort()).toEqual([
+    expect(
+      putSecrets
+        .filter((p) => p.repo === "orbit-ok")
+        .map((p) => p.name)
+        .sort(),
+    ).toEqual([
+      "APPLE_APP_ID",
       "APP_STORE_CONNECT_ISSUER_ID",
       "APP_STORE_CONNECT_KEY_ID",
       "APP_STORE_CONNECT_PRIVATE_KEY",
@@ -1068,5 +1302,193 @@ describe("production invariants", () => {
     expect(ownerSyncWarn.syncedStores).toEqual(["apple"]);
     expect(ownerSyncWarn.errors).toHaveLength(1);
     expect(ownerSyncWarn.errors[0]).toContain("apple:");
+
+    // 5. Stale unlink cleanup exits cleanly without pushing secrets if store was concurrently re-linked
+    failGithubPut = false;
+    putSecrets.length = 0;
+    deletedSecrets.length = 0;
+    githubRequests.length = 0;
+    const relinkGuard = await t.action(internal.connections.internal.syncStoreGithubSecrets, {
+      userId: ownerId,
+      appId: appOkId,
+      store: "apple",
+      clearUnlinkedAppleAppId: true,
+    });
+    expect(relinkGuard).toEqual({ synced: [], skippedReason: "store_relinked" });
+    expect(githubRequests).toEqual([]);
+
+    // 6. Losing a previously verified Apple app on refresh deletes stale APPLE_APP_ID on GitHub,
+    // even if "ios" was already dropped from platforms before unlink
+    await t.run(async (ctx) => {
+      await ctx.db.patch("apps", appOkId, { platforms: ["web"] });
+    });
+    putSecrets.length = 0;
+    deletedSecrets.length = 0;
+    delete appsByBundle["com.acme.orbitok"];
+    const unlinkedOwner = await t.action(internal.publish.actions.syncStoreNode, {
+      userId: ownerId,
+      appId: appOkId,
+      store: "apple",
+    });
+    expect(unlinkedOwner.ok).toBe(true);
+    expect(deletedSecrets).toEqual([{ repo: "orbit-ok", name: "APPLE_APP_ID" }]);
+
+    // Custom APPLE_APP_ID override is preserved when a previously verified Apple app unlinks
+    const customOverrideVal = await sealSecret(
+      ownerId,
+      SCOPES.appSecret(appOwnerSyncId, "APPLE_APP_ID"),
+      "8888888888",
+    );
+    await t.run(async (ctx) => {
+      await ctx.db.insert("appSecrets", {
+        appId: appOwnerSyncId,
+        name: "APPLE_APP_ID",
+        value: customOverrideVal,
+        target: "github",
+      });
+    });
+    deletedSecrets.length = 0;
+    delete appsByBundle["com.acme.orbitowner"];
+    const unlinkedCustom = await t.action(internal.publish.actions.syncStoreNode, {
+      userId: ownerId,
+      appId: appOwnerSyncId,
+      store: "apple",
+    });
+    expect(unlinkedCustom.ok).toBe(true);
+    expect(deletedSecrets).toEqual([]);
+
+    // Collaborator sync when verified Apple app disappears does NOT touch GitHub,
+    // and persists cleanup pending so the next owner sync reconciles stale APPLE_APP_ID
+    githubRequests.length = 0;
+    deletedSecrets.length = 0;
+    delete appsByBundle["com.acme.orbitcollab"];
+    const unlinkedCollab = await t.action(internal.publish.actions.syncStoreNode, {
+      userId: collabId,
+      appId: appCollabId,
+      store: "apple",
+    });
+    expect(unlinkedCollab.ok).toBe(true);
+    expect(githubRequests).toEqual([]);
+    expect(deletedSecrets).toEqual([]);
+
+    // Next owner syncStoreNode cleans up the pending APPLE_APP_ID and clears the flag
+    const ownerReconcile = await t.action(internal.publish.actions.syncStoreNode, {
+      userId: ownerId,
+      appId: appCollabId,
+      store: "apple",
+    });
+    expect(ownerReconcile.ok).toBe(true);
+    expect(deletedSecrets).toEqual([{ repo: "orbit-collab", name: "APPLE_APP_ID" }]);
+
+    // Subsequent owner syncStoreNode does NOT re-delete once cleanup flag is cleared
+    deletedSecrets.length = 0;
+    const ownerRepeat = await t.action(internal.publish.actions.syncStoreNode, {
+      userId: ownerId,
+      appId: appCollabId,
+      store: "apple",
+    });
+    expect(ownerRepeat.ok).toBe(true);
+    expect(deletedSecrets).toEqual([]);
+    // 7. Partial batch failure where APPLE_APP_ID PUT succeeds while another secret fails still records
+    // appleAppIdSynced so subsequent unlink cleans up the saved APPLE_APP_ID
+    const appPartialId = await seedReadyApp(t, ownerId, "orbit-partial", 905, ["web", "ios"]);
+    appsByBundle["com.acme.orbitpartial"] = {
+      id: "6740000005",
+      name: "Orbit Partial",
+      bundleId: "com.acme.orbitpartial",
+    };
+    appsById["6740000005"] = appsByBundle["com.acme.orbitpartial"]!;
+    const prevBatchFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const urlStr =
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const url = new URL(urlStr);
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      if (
+        url.hostname === "api.github.com" &&
+        url.pathname ===
+          "/repos/acme/orbit-partial/actions/secrets/APP_STORE_CONNECT_PRIVATE_KEY" &&
+        method === "PUT"
+      ) {
+        return Response.json({ message: "transient failure" }, { status: 500 });
+      }
+      return prevBatchFetch(input, init);
+    }) as typeof fetch;
+    const partialConnect = await t.action(internal.publish.actions.connectStoreNode, {
+      userId: ownerId,
+      appId: appPartialId,
+      store: "apple",
+      identifier: "com.acme.orbitpartial",
+    });
+    expect(partialConnect.ok).toBe(true);
+    expect(partialConnect.githubSyncWarning).toBeTruthy();
+    const partialConn = await t.run((ctx) =>
+      ctx.db
+        .query("appConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", appPartialId))
+        .unique(),
+    );
+    expect(partialConn?.appleStore?.appleAppIdSynced).toBe(true);
+
+    // Unlinking orbit-partial now cleans up the partially-synced APPLE_APP_ID
+    deletedSecrets.length = 0;
+    delete appsByBundle["com.acme.orbitpartial"];
+    const partialUnlink = await t.action(internal.publish.actions.syncStoreNode, {
+      userId: ownerId,
+      appId: appPartialId,
+      store: "apple",
+    });
+    expect(partialUnlink.ok).toBe(true);
+    expect(deletedSecrets).toEqual([{ repo: "orbit-partial", name: "APPLE_APP_ID" }]);
+
+    // 8. setSecret writing a GitHub APPLE_APP_ID override clears appleAppIdSynced so removing it locally
+    // (syncRemote: false) does not let a later unlink delete the user's GitHub-only secret
+    const appOverrideId = await seedReadyApp(t, ownerId, "orbit-override", 906, ["web", "ios"]);
+    await t.mutation(internal.publish.internal.upsertStoreStateInternal, {
+      appId: appOverrideId,
+      store: "apple",
+      identifier: "com.acme.orbitoverride",
+      status: "connected",
+      externalId: "6740000006",
+      snapshotJson: "{}",
+      appleStoreConn: {
+        bundleId: "com.acme.orbitoverride",
+        externalId: "6740000006",
+        emailToken: "tok_6",
+        appleAppIdSynced: true,
+      },
+      source: "api",
+    });
+    await t.action(internal.connections.internal.setSecret, {
+      userId: ownerId,
+      appId: appOverrideId,
+      name: "APPLE_APP_ID",
+      value: "7777777777",
+      target: "github",
+      sync: true,
+    });
+    const overrideConn = await t.run((ctx) =>
+      ctx.db
+        .query("appConnections")
+        .withIndex("by_appId", (q) => q.eq("appId", appOverrideId))
+        .unique(),
+    );
+    expect(overrideConn?.appleStore?.appleAppIdSynced).toBeUndefined();
+    await t.action(internal.connections.internal.removeSecret, {
+      userId: ownerId,
+      appId: appOverrideId,
+      name: "APPLE_APP_ID",
+      syncRemote: false,
+    });
+    deletedSecrets.length = 0;
+    const unlinkAfterOverride = await t.action(internal.publish.actions.syncStoreNode, {
+      userId: ownerId,
+      appId: appOverrideId,
+      store: "apple",
+    });
+    expect(unlinkAfterOverride.ok).toBe(true);
+    expect(deletedSecrets).toEqual([]);
   });
 });

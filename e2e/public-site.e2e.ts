@@ -194,18 +194,24 @@ describe('public site', () => {
     )
     expect(changelogHtml).toContain('application/ld+json')
     expect(changelogHtml).not.toContain('content="/app-icon.png"')
+    expect(changelogHtml.match(/name="apple-itunes-app"/g)?.length).toBe(1)
+    expect(changelogHtml).toContain('<meta name="apple-itunes-app" content="app-id=6805446871"')
 
     const homeHtml = await (await request.get('/')).text()
     expect(homeHtml.match(/property="og:title"/g)?.length).toBe(1)
     expect(homeHtml).toMatch(
       /property="og:image" content="https?:\/\/[^"]+\/og\/home\.png\?v=[0-9a-f]{8}"/,
     )
+    expect(homeHtml.match(/name="apple-itunes-app"/g)?.length).toBe(1)
+    expect(homeHtml).toContain('<meta name="apple-itunes-app" content="app-id=6805446871"')
 
     const pricingHtml = await (await request.get('/pricing')).text()
     expect(pricingHtml).toContain('property="og:title" content="Pricing · Disposabl"')
     expect(pricingHtml).toMatch(
       /property="og:image" content="https?:\/\/[^"]+\/og\/pricing\.png\?v=[0-9a-f]{8}"/,
     )
+    expect(pricingHtml.match(/name="apple-itunes-app"/g)?.length).toBe(1)
+    expect(pricingHtml).toContain('<meta name="apple-itunes-app" content="app-id=6805446871"')
     expect(pricingHtml).toContain('Free (Local development)')
     expect(pricingHtml).toContain('"price":"0"')
     expect(pricingHtml).toContain('Free local development with your own coding agent')

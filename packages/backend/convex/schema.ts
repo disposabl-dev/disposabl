@@ -109,6 +109,7 @@ export const appleStoreAppConnection = v.object({
   webhookSecret: v.optional(sealed),
   webhookWarning: v.optional(v.string()),
   emailToken: v.optional(v.string()),
+  appleAppIdSynced: v.optional(v.boolean()),
 });
 export const playStoreAppConnection = v.object({
   packageName: v.string(),

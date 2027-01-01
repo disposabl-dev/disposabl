@@ -414,12 +414,23 @@ async function unsealIosCertGithubSecrets(
   ];
 }
 
+const NUMERIC_APPLE_APP_ID_RE = /^[1-9]\d*$/;
+const normalizeNumericAppleAppId = (raw?: string | null): string | undefined => {
+  const trimmed = raw?.trim();
+  return trimmed && NUMERIC_APPLE_APP_ID_RE.test(trimmed) ? trimmed : undefined;
+};
+
 export async function collectAppleStoreGithubSecrets(
   userId: Id<"users">,
   app: Pick<AppleTargetApp, "platforms">,
   account: Doc<"connections"> | null,
+  appConn?: Pick<Doc<"appConnections">, "appleStore"> | null,
 ): Promise<Array<[string, string]>> {
-  if (!app.platforms.includes("ios") || !account?.apple) return [];
+  if (!app.platforms.includes("ios")) return [];
+  const gh: Array<[string, string]> = [];
+  const appleAppId = normalizeNumericAppleAppId(appConn?.appleStore?.externalId);
+  if (appleAppId) gh.push(["APPLE_APP_ID", appleAppId]);
+  if (!account?.apple) return gh;
   const a = account.apple;
   const apiKey = await unsealOrThrow(
     userId,
@@ -427,11 +438,11 @@ export async function collectAppleStoreGithubSecrets(
     a.apiKey,
     "Apple App Store Connect API key",
   );
-  const gh: Array<[string, string]> = [
+  gh.push(
     ["APP_STORE_CONNECT_ISSUER_ID", a.issuerId],
     ["APP_STORE_CONNECT_KEY_ID", a.keyId],
     ["APP_STORE_CONNECT_PRIVATE_KEY", apiKey],
-  ];
+  );
   if (a.iosCert) gh.push(...(await unsealIosCertGithubSecrets(userId, a.iosCert)));
   return gh;
 }
@@ -449,6 +460,12 @@ export async function collectAppleSecrets(
     hasMacos = app.platforms.includes("macos"),
     wantIosStore = hasIos && opts.appleStoreLinked,
     wantMacosNotarize = hasMacos && Boolean(account?.apple?.macosCert);
+  const appleAppId = normalizeNumericAppleAppId(appConn?.appleStore?.externalId);
+  if (wantIosStore) {
+    if (appleAppId) gh.push(["APPLE_APP_ID", appleAppId]);
+  } else if (appConn?.appleStore?.appleAppIdSynced) {
+    gh.push(["APPLE_APP_ID", null]);
+  }
   if (account?.apple && (wantIosStore || wantMacosNotarize || opts.iap)) {
     const a = account.apple,
       apiKey = await unsealOrThrow(

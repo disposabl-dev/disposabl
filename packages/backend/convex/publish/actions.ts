@@ -39,11 +39,7 @@ import { convexErrorMessage, sealSecret } from "../lib/core";
 import { SCOPES, unsealOrThrow } from "../lib/crypto";
 import { appGithub, readGithubDisposablManifest, resolveGithubInstallationId } from "../lib/github";
 import { parseDisposablManifest } from "../lib/pushProvisioning";
-import {
-  publishEventSource,
-  publishStoreKind,
-  type publishSubjectType,
-} from "../states";
+import { publishEventSource, publishStoreKind, type publishSubjectType } from "../states";
 import {
   connectResultView,
   dryRunResultView,
@@ -60,7 +56,8 @@ import {
   type SyncResult,
 } from "./shared";
 
-type SubmissionStatus = "submitted" | "reviewing" | "approved" | "rolling_out" | "live" | "rejected";
+type SubmissionStatus =
+  "submitted" | "reviewing" | "approved" | "rolling_out" | "live" | "rejected";
 
 function resolveVerifiedExternalId(
   store: "apple" | "play",
@@ -134,17 +131,20 @@ async function withPlayEditLock<T>(
     return true;
   };
 
-  const timer = setInterval(() => {
-    if (renewing || leaseLostReason) return;
-    renewing = true;
-    void renewOnce()
-      .catch(() => {
-        leaseLostReason = "Failed renewing Google Play edit lock; aborting before commit.";
-      })
-      .finally(() => {
-        renewing = false;
-      });
-  }, Math.min(35_000, Math.floor(ttlMs / 3)));
+  const timer = setInterval(
+    () => {
+      if (renewing || leaseLostReason) return;
+      renewing = true;
+      void renewOnce()
+        .catch(() => {
+          leaseLostReason = "Failed renewing Google Play edit lock; aborting before commit.";
+        })
+        .finally(() => {
+          renewing = false;
+        });
+    },
+    Math.min(35_000, Math.floor(ttlMs / 3)),
+  );
 
   const assertLeaseHeld = async () => {
     if (leaseLostReason) throw new ConvexError(leaseLostReason);
@@ -214,9 +214,16 @@ async function unsealPlaySa(
   account: Doc<"connections"> | null,
 ): Promise<string> {
   if (!account?.play) {
-    throw new ConvexError("Connect your Google Play Service Account in Disposabl Connections first.");
+    throw new ConvexError(
+      "Connect your Google Play Service Account in Disposabl Connections first.",
+    );
   }
-  return unsealOrThrow(userId, SCOPES.play, account.play.serviceAccount, "Google Play service account");
+  return unsealOrThrow(
+    userId,
+    SCOPES.play,
+    account.play.serviceAccount,
+    "Google Play service account",
+  );
 }
 
 function mapAppleLifecycleToSubmissionStatus(
@@ -236,9 +243,7 @@ function mapAppleLifecycleToSubmissionStatus(
   return null;
 }
 
-function observedStoreExternalId(
-  storeRow: Doc<"publishStores"> | null | undefined,
-): string | null {
+function observedStoreExternalId(storeRow: Doc<"publishStores"> | null | undefined): string | null {
   if (storeRow?.state.kind === "connected" || storeRow?.state.kind === "error") {
     return storeRow.state.externalId ?? null;
   }
@@ -271,10 +276,10 @@ function formatPlayTrackLabel(
   const primaryCode = versionCodes[0]?.trim();
   const nameHasCode = Boolean(
     trimmedName &&
-      primaryCode &&
-      new RegExp(
-        `(^|[^0-9])${primaryCode.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^0-9]|$)`,
-      ).test(trimmedName),
+    primaryCode &&
+    new RegExp(`(^|[^0-9])${primaryCode.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^0-9]|$)`).test(
+      trimmedName,
+    ),
   );
   const verLabel = trimmedName
     ? primaryCode && !nameHasCode
@@ -391,6 +396,7 @@ async function syncGithubAfterStoreConnect(
     app: Doc<"apps">;
     store: "apple" | "play";
     source: "api" | "apple_api" | "play_api";
+    clearUnlinkedAppleAppId?: boolean;
   },
 ): Promise<{ githubSynced?: string[]; githubSyncWarning?: string }> {
   try {
@@ -400,6 +406,7 @@ async function syncGithubAfterStoreConnect(
         userId: params.app.userId,
         appId: params.app._id,
         store: params.store,
+        ...(params.clearUnlinkedAppleAppId ? { clearUnlinkedAppleAppId: true } : {}),
       },
     );
     return res.synced.length > 0 ? { githubSynced: res.synced } : {};
@@ -407,7 +414,7 @@ async function syncGithubAfterStoreConnect(
     const msg = convexErrorMessage(err);
     if (msg === null) {
       console.error(
-        `[publish] GitHub Actions secret sync failed after linking ${params.store} for app ${params.app._id}:`,
+        `[publish] GitHub Actions secret sync failed after ${params.clearUnlinkedAppleAppId ? "unlinking" : "linking"} ${params.store} for app ${params.app._id}:`,
         err,
       );
     }
@@ -418,8 +425,10 @@ async function syncGithubAfterStoreConnect(
       appId: params.app._id,
       store: params.store,
       kind: "error",
-      status: "connected",
-      title: `GitHub Actions secret sync failed after linking ${params.store === "apple" ? "App Store Connect" : "Google Play"}`,
+      status: params.clearUnlinkedAppleAppId ? "unlinked" : "connected",
+      title: params.clearUnlinkedAppleAppId
+        ? "GitHub Actions secret cleanup failed after unlinking App Store Connect"
+        : `GitHub Actions secret sync failed after linking ${params.store === "apple" ? "App Store Connect" : "Google Play"}`,
       body: warning,
       source: params.source,
     });
@@ -451,8 +460,8 @@ async function runAppleSync(
   const expectedExternalId = observedStoreExternalId(params.storeRow);
   const isChangingLink = Boolean(
     existingVerifiedExternalId &&
-      params.appConn?.appleStore?.bundleId &&
-      params.appConn.appleStore.bundleId !== params.identifier,
+    params.appConn?.appleStore?.bundleId &&
+    params.appConn.appleStore.bundleId !== params.identifier,
   );
 
   const lookup = await findAppleAppByBundleId(creds, params.identifier);
@@ -512,7 +521,7 @@ async function runAppleSync(
         message: `No App Store Connect app found for bundle ID "${params.identifier}". Existing verified link was preserved.`,
       };
     }
-    await ctx.runMutation(internal.publish.internal.upsertStoreStateInternal, {
+    const persisted = await ctx.runMutation(internal.publish.internal.upsertStoreStateInternal, {
       appId: params.app._id,
       store: "apple",
       identifier: params.identifier,
@@ -527,14 +536,31 @@ async function runAppleSync(
       eventBody:
         "Stage your metadata & screenshots in Disposabl now, then create the app record once in App Store Connect (see /docs/publishing) and reconnect.",
     });
+    const ghResult =
+      persisted &&
+      params.syncGithub &&
+      (existingVerifiedExternalId || params.appConn?.appleStore?.appleAppIdSynced)
+        ? await syncGithubAfterStoreConnect(ctx, {
+            app: params.app,
+            store: "apple",
+            source: params.source,
+            clearUnlinkedAppleAppId: true,
+          })
+        : {};
+    const unlinkedMessage = [
+      `No App Store Connect app found for bundle ID "${params.identifier}". Create it once in App Store Connect (see /docs/publishing), then re-run connect.`,
+      ...(ghResult.githubSyncWarning ? [`Warning: ${ghResult.githubSyncWarning}`] : []),
+    ].join(" ");
     return {
       ok: true,
       store: "apple",
       status: "unlinked",
       identifier: params.identifier,
       ...(notificationEmail ? { notificationEmail } : {}),
+      ...(ghResult.githubSynced?.length ? { githubSynced: ghResult.githubSynced } : {}),
+      ...(ghResult.githubSyncWarning ? { githubSyncWarning: ghResult.githubSyncWarning } : {}),
       previewUrl: urls.appStore,
-      message: `No App Store Connect app found for bundle ID "${params.identifier}". Create it once in App Store Connect (see /docs/publishing), then re-run connect.`,
+      message: unlinkedMessage,
     };
   }
 
@@ -578,7 +604,11 @@ async function runAppleSync(
     appleStoreConn: {
       bundleId: params.identifier,
       externalId,
-      ...(wh.ok ? { webhookId: wh.webhookId } : params.appConn?.appleStore?.webhookId ? { webhookId: params.appConn.appleStore.webhookId } : {}),
+      ...(wh.ok
+        ? { webhookId: wh.webhookId }
+        : params.appConn?.appleStore?.webhookId
+          ? { webhookId: params.appConn.appleStore.webhookId }
+          : {}),
       webhookToken,
       webhookSecret: sealedWebhookSecret,
       ...(!wh.ok ? { webhookWarning: wh.warning } : {}),
@@ -660,7 +690,9 @@ async function runPlaySync(
     const notificationEmail = notificationEmailForToken(emailToken);
     const existingVerifiedPkg = resolveVerifiedExternalId("play", params.appConn, params.storeRow);
     const expectedExternalId = observedStoreExternalId(params.storeRow);
-    const isChangingLink = Boolean(existingVerifiedPkg && existingVerifiedPkg !== params.identifier);
+    const isChangingLink = Boolean(
+      existingVerifiedPkg && existingVerifiedPkg !== params.identifier,
+    );
 
     const check = await verifyPlayPackageAccess(sa, params.identifier);
     if (!check.ok) {
@@ -729,7 +761,7 @@ async function runPlaySync(
           previewUrl: urls.playStore,
           message: isNotCreated
             ? `Package "${params.identifier}" does not exist on Google Play yet. Create it once in Play Console (see /docs/publishing), then re-run connect.`
-            : check.errorMessage ?? "Google Play access failed.",
+            : (check.errorMessage ?? "Google Play access failed."),
         },
       };
     }
@@ -834,8 +866,8 @@ export const connectStoreNode = internalAction({
 
     const existingId =
       args.store === "apple"
-        ? data.appConn?.appleStore?.bundleId ?? data.appConn?.applePush?.bundleId
-        : data.appConn?.playStore?.packageName ?? data.appConn?.androidPush?.packageName;
+        ? (data.appConn?.appleStore?.bundleId ?? data.appConn?.applePush?.bundleId)
+        : (data.appConn?.playStore?.packageName ?? data.appConn?.androidPush?.packageName);
     const identifier =
       args.identifier?.trim() ||
       existingId ||
@@ -930,11 +962,13 @@ export const syncStoreNode = internalAction({
       const idFromRow = storeRow?.state.identifier;
       const idFromConn =
         store === "apple"
-          ? data.appConn?.appleStore?.bundleId ?? data.appConn?.applePush?.bundleId
-          : data.appConn?.playStore?.packageName ?? data.appConn?.androidPush?.packageName;
+          ? (data.appConn?.appleStore?.bundleId ?? data.appConn?.applePush?.bundleId)
+          : (data.appConn?.playStore?.packageName ?? data.appConn?.androidPush?.packageName);
       const identifier =
         data.accessRole === "owner"
-          ? idFromConn || idFromRow || (await resolveIdentifierFromRepo(data.app, data.account, store))
+          ? idFromConn ||
+            idFromRow ||
+            (await resolveIdentifierFromRepo(data.app, data.account, store))
           : approvedLinkedIdentifier;
       if (!identifier) {
         errors.push(`${store}: no bundleId/packageName configured.`);
@@ -1095,13 +1129,16 @@ export const dryRunNode = internalAction({
             };
           }),
         );
-        const res = await withPlayEditLock(ctx, playEditLockKey(sa, packageName), (assertLeaseHeld) =>
-          applyPlayChanges(sa, {
-            packageName,
-            dryRun: true,
-            items,
-            beforeCommit: assertLeaseHeld,
-          }),
+        const res = await withPlayEditLock(
+          ctx,
+          playEditLockKey(sa, packageName),
+          (assertLeaseHeld) =>
+            applyPlayChanges(sa, {
+              packageName,
+              dryRun: true,
+              items,
+              beforeCommit: assertLeaseHeld,
+            }),
         );
         remoteValidated = res.validated;
         for (const f of res.failedItems) {
@@ -1191,7 +1228,9 @@ export const pushDraft = internalAction({
           field.startsWith("appInfoLocalization.") ||
           field === "ageRating.declaration";
 
-        const allItems: Array<AppleChangePlanItem & { resolvedPlatform: ApplePlatform; isAppWide: boolean }> = [];
+        const allItems: Array<
+          AppleChangePlanItem & { resolvedPlatform: ApplePlatform; isAppWide: boolean }
+        > = [];
         const preflightFailedItems: Array<{ changeItemId: string; error: string }> = [];
 
         for (let idx = 0; idx < draft.changes.length; idx++) {
@@ -1270,10 +1309,9 @@ export const pushDraft = internalAction({
           if (bucket.length === 0) continue;
           const bucketHadReviewSubmit = bucket.some((it) => it.fieldKey === "review.submit");
           // Re-verify attempt & store link right before making remote Apple writes (fences relinks/deletes).
-          const liveCheck = await ctx.runQuery(
-            internal.publish.internal.getDraftForPushInternal,
-            { draftId },
-          );
+          const liveCheck = await ctx.runQuery(internal.publish.internal.getDraftForPushInternal, {
+            draftId,
+          });
           if (
             !liveCheck ||
             liveCheck.draft.state.kind !== "pushing" ||
@@ -1451,8 +1489,7 @@ export const pushDraft = internalAction({
             (s) => s.subjectType === "app_version",
           );
           const allLive =
-            platformSubmissions.length > 0 &&
-            platformSubmissions.every((s) => s.status === "live");
+            platformSubmissions.length > 0 && platformSubmissions.every((s) => s.status === "live");
           await ctx.runMutation(internal.publish.internal.recordPushOutcomeInternal, {
             draftId,
             attemptId,
@@ -1658,9 +1695,7 @@ export const pushDraft = internalAction({
         }
 
         const pushedTrackKeys = new Set(
-          playSubmissions
-            .filter((s) => s.subjectType === "track_rollout")
-            .map((s) => s.targetKey),
+          playSubmissions.filter((s) => s.subjectType === "track_rollout").map((s) => s.targetKey),
         );
         await runPlaySync(ctx, {
           app,
@@ -1740,7 +1775,10 @@ async function runSubmissionPoll(
         });
         return { ok: true, message: `Apple submission transitioned to ${mapped}.` };
       }
-      return { ok: true, message: `Apple submission remains ${submission.state.kind} (${raw ?? "pending"}).` };
+      return {
+        ok: true,
+        message: `Apple submission remains ${submission.state.kind} (${raw ?? "pending"}).`,
+      };
     }
 
     // Google Play poll: uses Reporting API only (never opens an Android Publisher Edit) so background
@@ -1794,7 +1832,12 @@ export const performStoreActionNode = internalAction({
   returns: v.object({ ok: v.boolean(), summary: v.string() }),
   handler: async (
     ctx,
-    { userId, appId, store, storeAction }: {
+    {
+      userId,
+      appId,
+      store,
+      storeAction,
+    }: {
       userId: Id<"users">;
       appId: Id<"apps">;
       store: "apple" | "play";
@@ -1845,7 +1888,9 @@ export const performStoreActionNode = internalAction({
     const playStoreRow = data.stores.find((s) => s.store === "play");
     const packageName = resolveVerifiedExternalId("play", data.appConn, playStoreRow);
     if (!packageName) {
-      throw new ConvexError("Verified Google Play packageName is not linked yet; run connect first.");
+      throw new ConvexError(
+        "Verified Google Play packageName is not linked yet; run connect first.",
+      );
     }
     const sa = await unsealPlaySa(data.app.userId, data.account);
     const runAction = () =>

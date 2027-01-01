@@ -800,6 +800,7 @@ export async function syncGithubSecrets(
   app: Doc<"apps">,
   account: Doc<"connections"> | null,
   changes: SecretChange[],
+  opts?: { onSettled?: (succeeded: ReadonlySet<string>) => Promise<void> },
 ): Promise<string[]> {
   if (!changes.length) return [];
   const ghInfo = appGithub(app);
@@ -810,20 +811,43 @@ export async function syncGithubSecrets(
   const puts = changes.flatMap((c) => (c.value === null ? [] : [{ name: c.name, value: c.value }])),
     dels = changes.flatMap((c) => (c.value === null ? [c.name] : [])).sort(),
     synced: string[] = [];
+  let firstError: Error | null = null;
+  const toError = (reason: unknown): Error =>
+    reason instanceof Error ? reason : new Error(String(reason));
   if (puts.length) {
     const pk = await gh.getRepoPublicKey(ghInfo.repoName);
     const sealed: Array<{ name: string; encryptedValue: string }> = await ctx.runAction(
       internal.lib.secretsNode.sealGithubSecrets,
       { publicKey: pk.key, entries: puts },
     );
-    await Promise.all(
+    const putResults = await Promise.allSettled(
       sealed.map((s) => gh.putRepoSecret(ghInfo.repoName, s.name, s.encryptedValue, pk.key_id)),
     );
-    synced.push(...sealed.map((s) => s.name));
+    for (let i = 0; i < putResults.length; i++) {
+      const r = putResults[i];
+      if (r.status === "fulfilled") synced.push(sealed[i].name);
+      else if (firstError === null) firstError = toError(r.reason);
+    }
   }
-  if (dels.length) {
-    await Promise.all(dels.map((name) => gh.deleteRepoSecret(ghInfo.repoName, name)));
-    synced.push(...dels);
+  if (firstError === null && dels.length) {
+    const delResults = await Promise.allSettled(
+      dels.map((name) => gh.deleteRepoSecret(ghInfo.repoName, name)),
+    );
+    for (let i = 0; i < delResults.length; i++) {
+      const r = delResults[i];
+      if (r.status === "fulfilled") synced.push(dels[i]);
+      else if (firstError === null) firstError = toError(r.reason);
+    }
   }
+  if (opts?.onSettled && synced.length) {
+    if (firstError !== null) {
+      await opts
+        .onSettled(new Set(synced))
+        .catch((err) => console.error("[github] onSettled failed after partial sync error:", err));
+    } else {
+      await opts.onSettled(new Set(synced));
+    }
+  }
+  if (firstError !== null) throw firstError;
   return synced;
 }
