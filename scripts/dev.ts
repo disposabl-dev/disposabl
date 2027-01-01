@@ -11,6 +11,8 @@ import {
 import net from "node:net";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+// @ts-expect-error `@disposabl/kit/canvas/store` ships as ESM `.mjs` without `.d.ts`.
+import { readInstance, resolveCanvasPaths } from "@disposabl/kit/canvas/store";
 import {
   mergeEnvWithFallback,
   seedWorktreeConvexEnv,
@@ -136,6 +138,52 @@ const spawnDev = () =>
 let dev = spawnDev();
 let devStopped = false;
 let shuttingDown = false;
+const shutdownAbort = new AbortController();
+
+// Capture Canvas paths once at startup so manifest edits (even renaming `name`)
+// still locate the running Canvas board's instance.json and auth token.
+let canvasPaths: { instancePath: string; tokenPath: string } | null = null;
+try {
+  canvasPaths = resolveCanvasPaths(undefined, process.cwd());
+} catch {
+  canvasPaths = null;
+}
+
+async function triggerCanvasResync(): Promise<void> {
+  if (shuttingDown || devStopped || noCanvas || !canvasPaths) return;
+  const inst = readInstance(canvasPaths) as {
+    url?: string;
+    devPort?: number | null;
+    devUrl?: string | null;
+    authToken?: string;
+  } | null;
+  if (!inst?.url) return;
+  if (inst.devUrl || (inst.devPort != null && inst.devPort !== devPort)) return;
+  let token = typeof inst.authToken === "string" ? inst.authToken.trim() : "";
+  if (!token && existsSync(canvasPaths.tokenPath)) {
+    try {
+      token = readFileSync(canvasPaths.tokenPath, "utf8").trim();
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    await fetch(`${inst.url.replace(/\/+$/, "")}/api/sync`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { "X-Canvas-Token": token } : {}),
+      },
+      body: JSON.stringify({ all: true, background: true }),
+      signal: AbortSignal.any([
+        AbortSignal.timeout(3000),
+        shutdownAbort.signal,
+      ]),
+    });
+  } catch {
+    /* best-effort: Canvas may not be up yet or shutting down */
+  }
+}
 
 const manifestPath = join(repoRoot, "disposabl.json");
 function readValidManifest(): string | null {
@@ -183,7 +231,10 @@ function restartDev(): Promise<void> {
     return restartPromise;
   }
   restartingDev = true;
-  const run = (async () => {
+  restartPromise = (async () => {
+    // Yield one microtask so `restartPromise` is always assigned before `finally` runs,
+    // even if an early return happens before any other `await`.
+    await Promise.resolve();
     try {
       do {
         restartPending = false;
@@ -202,7 +253,7 @@ function restartDev(): Promise<void> {
           await stopProcGracefully(nextDev, 1500);
           return;
         }
-        await waitForReady(
+        const ready = await waitForReady(
           `http://127.0.0.1:${devPort}`,
           () =>
             !shuttingDown &&
@@ -211,14 +262,16 @@ function restartDev(): Promise<void> {
             nextDev.exitCode === null,
           15_000,
         );
+        if (ready && !shuttingDown && !devStopped) {
+          await triggerCanvasResync();
+        }
       } while (restartPending && !shuttingDown && !devStopped);
     } finally {
       restartingDev = false;
-      if (restartPromise === run) restartPromise = null;
+      restartPromise = null;
     }
   })();
-  restartPromise = run;
-  return run;
+  return restartPromise;
 }
 
 function scheduleManifestRestart() {
@@ -307,6 +360,7 @@ let shutdownPromise: Promise<void> | null = null;
 function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shutdownPromise) return shutdownPromise;
   shuttingDown = true;
+  shutdownAbort.abort();
   if (manifestDebounce) {
     clearTimeout(manifestDebounce);
     manifestDebounce = null;
