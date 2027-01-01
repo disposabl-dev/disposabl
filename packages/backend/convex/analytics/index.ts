@@ -2,7 +2,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
-import { action, query } from "../_generated/server";
+import { action, mutation, query } from "../_generated/server";
 import {
   analyticsStatusView,
   posthogProjectsListView,
@@ -19,6 +19,40 @@ export const config = query({
   args: {},
   returns: analyticsPublicConfigValidator,
   handler: async (): Promise<AnalyticsPublicConfig> => resolveAnalyticsPublicConfig(),
+});
+
+export const preference = query({
+  args: {},
+  returns: v.union(v.null(), v.object({ optedOut: v.union(v.boolean(), v.null()) })),
+  handler: async (ctx): Promise<{ optedOut: boolean | null } | null> => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return null;
+    const row = await ctx.db
+      .query("connections")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    return {
+      optedOut: typeof row?.analyticsOptOut === "boolean" ? row.analyticsOptOut : null,
+    };
+  },
+});
+
+export const setPreference = mutation({
+  args: { optedOut: v.boolean() },
+  returns: v.object({ optedOut: v.boolean() }),
+  handler: async (ctx, { optedOut }): Promise<{ optedOut: boolean }> => {
+    const userId = await requireUserId(ctx);
+    const existing = await ctx.db
+      .query("connections")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    if (existing) {
+      await ctx.db.patch("connections", existing._id, { analyticsOptOut: optedOut });
+    } else {
+      await ctx.db.insert("connections", { userId, analyticsOptOut: optedOut });
+    }
+    return { optedOut };
+  },
 });
 
 export const status = query({

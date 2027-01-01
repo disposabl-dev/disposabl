@@ -1,8 +1,11 @@
+import { register as registerAiBudget } from "@convex-dev/ai-budget/test";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { afterEach, describe, expect, test } from "bun:test";
 import { convexTest } from "convex-test";
-import { defineSchema } from "convex/server";
+import { defineSchema, queryGeneric } from "convex/server";
+import { v } from "convex/values";
 import {
+  analytics,
   buildAiGenerationProperties,
   detectApiPlatform,
   detectMcpPlatform,
@@ -11,6 +14,7 @@ import {
   resolveAnalyticsPublicConfig,
 } from "../convex/analytics/runtime";
 import { api, internal } from "../convex/_generated/api";
+import { budget } from "../convex/billing";
 import { hashState, sealSecret } from "../convex/lib/core";
 import { SCOPES } from "../convex/lib/crypto";
 import {
@@ -2099,5 +2103,129 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
         }),
       ),
     ).toBe(true);
+  });
+
+  test("account analyticsOptOut preference persists across Convex and stops backend $ai_generation reporting", async () => {
+    const prevToken = process.env.POSTHOG_PROJECT_TOKEN;
+    process.env.POSTHOG_PROJECT_TOKEN = "phc_optout_test";
+    const captured: Array<{ distinctId?: string; traceId: string; model: string }> = [];
+    const origCaptureAi = analytics.captureAiGeneration.bind(analytics);
+    analytics.captureAiGeneration = (async (_ctx, event) => {
+      captured.push({ distinctId: event.distinctId, traceId: event.traceId, model: event.model });
+    }) as typeof analytics.captureAiGeneration;
+    try {
+      const t = convexTest(schema, modules);
+      registerAiBudget(t, "aiBudget");
+      registerStateMachines(t);
+      t.registerComponent("staticHosting", defineSchema({}), {
+        "./_generated/api.js": async () => ({}),
+      });
+      t.registerComponent("auth", defineSchema({}), {
+        "./_generated/api.js": async () => ({}),
+        "./public.ts": async () => ({
+          getSession: queryGeneric({
+            args: { sessionId: v.string() },
+            handler: async (_ctx, { sessionId }) => ({ userId: sessionId }),
+          }),
+        }),
+      });
+
+      const userId = await t.run((ctx) =>
+        ctx.db.insert("users", { verifiedEmail: "optout@example.com" }),
+      );
+      const authed = t.withIdentity({ subject: userId });
+
+      expect(await t.query(api.analytics.index.preference, {})).toBeNull();
+      expect(await authed.query(api.analytics.index.preference, {})).toEqual({ optedOut: null });
+
+      // Default (opted in): billing.settle emits $ai_generation
+      const req1 = await t.run((ctx) =>
+        budget.begin(ctx, {
+          userId: String(userId),
+          provider: "openrouter",
+          model: "anthropic/claude-sonnet-4",
+          idempotencyKey: "optin-req-1",
+          tags: [
+            { dimension: "thread", value: "thread_optin" },
+            { dimension: "purpose", value: "chat" },
+          ],
+        }),
+      );
+      await t.mutation(internal.billing.settle, {
+        userId,
+        requestId: req1.requestId,
+        latencyMs: 500,
+        costNanos: 0,
+        promptTokens: 100,
+        completionTokens: 50,
+      });
+      expect(captured).toHaveLength(1);
+      expect(captured[0]).toMatchObject({
+        distinctId: String(userId),
+        traceId: "thread_optin",
+        model: "anthropic/claude-sonnet-4",
+      });
+
+      // Opt out via account preference mutation -> billing.settle must NOT emit $ai_generation
+      expect(await authed.mutation(api.analytics.index.setPreference, { optedOut: true })).toEqual({
+        optedOut: true,
+      });
+      expect(await authed.query(api.analytics.index.preference, {})).toEqual({ optedOut: true });
+
+      const req2 = await t.run((ctx) =>
+        budget.begin(ctx, {
+          userId: String(userId),
+          provider: "openrouter",
+          model: "anthropic/claude-sonnet-4",
+          idempotencyKey: "optout-req-2",
+          tags: [
+            { dimension: "thread", value: "thread_optout" },
+            { dimension: "purpose", value: "chat" },
+          ],
+        }),
+      );
+      await t.mutation(internal.billing.settle, {
+        userId,
+        requestId: req2.requestId,
+        latencyMs: 400,
+        costNanos: 0,
+        promptTokens: 120,
+        completionTokens: 60,
+      });
+      expect(captured).toHaveLength(1);
+
+      // Re-enable -> billing.settle resumes emitting $ai_generation
+      expect(await authed.mutation(api.analytics.index.setPreference, { optedOut: false })).toEqual(
+        { optedOut: false },
+      );
+      expect(await authed.query(api.analytics.index.preference, {})).toEqual({ optedOut: false });
+
+      const req3 = await t.run((ctx) =>
+        budget.begin(ctx, {
+          userId: String(userId),
+          provider: "openrouter",
+          model: "openai/gpt-5",
+          idempotencyKey: "reoptin-req-3",
+          tags: [
+            { dimension: "thread", value: "thread_reoptin" },
+            { dimension: "purpose", value: "chat" },
+          ],
+        }),
+      );
+      await t.mutation(internal.billing.settle, {
+        userId,
+        requestId: req3.requestId,
+        latencyMs: 300,
+        costNanos: 0,
+        promptTokens: 80,
+        completionTokens: 40,
+      });
+      expect(captured).toHaveLength(2);
+      expect(captured[1]).toMatchObject({ traceId: "thread_reoptin", model: "openai/gpt-5" });
+    } finally {
+      analytics.captureAiGeneration = origCaptureAi;
+      if (prevToken === undefined) delete process.env.POSTHOG_PROJECT_TOKEN;
+      else process.env.POSTHOG_PROJECT_TOKEN = prevToken;
+    }
   });
 });
