@@ -14,9 +14,19 @@ const NOT_FOUND_ERROR_RE = /not[\s_-]*found|does\s+not\s+exist|already\s+deleted
 const REQUEST_TIMEOUT_MS = 30_000;
 const DELETE_CONCURRENCY = 4;
 const MAX_GITHUB_PR_PAGES = 50;
+const MAX_ACTIVE_RUN_PAGES = 10;
+const ACTIVE_RUN_STATUSES = ["in_progress", "queued", "waiting", "pending", "requested"];
 const DEFAULT_CANCEL_WAIT_TIMEOUT_MS = 90_000;
 const DEFAULT_CANCEL_POLL_INTERVAL_MS = 3_000;
 const PIPELINE_WORKFLOW_PATH = ".github/workflows/pipeline.yml";
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MIN_PLAUSIBLE_EPOCH_MS = Date.UTC(2000, 0, 1);
+const MAX_PLAUSIBLE_EPOCH_MS = Date.UTC(2200, 0, 1);
+const MIN_PLAUSIBLE_EPOCH_SEC = MIN_PLAUSIBLE_EPOCH_MS / 1000;
+const MAX_PLAUSIBLE_EPOCH_SEC = MAX_PLAUSIBLE_EPOCH_MS / 1000;
+const NON_NEGATIVE_DECIMAL_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const ISO_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/i;
 const str = (v) => (typeof v === "string" ? v.trim() : "");
 const positiveInt = (v) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
 const convexHeaders = (token, extra = {}) => ({
@@ -87,11 +97,110 @@ export const extractPrNumberFromPreviewName = (previewName) => {
   return m ? positiveInt(Number(m[1])) : null;
 };
 
+export function parseMaxAgeDays(value) {
+  if (value === undefined || value === null) return null;
+  let parsed;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (!NON_NEGATIVE_DECIMAL_RE.test(trimmed))
+      throw new Error(
+        `Invalid MAX_PREVIEW_AGE_DAYS value "${trimmed}": expected a non-negative number.`,
+      );
+    parsed = Number(trimmed);
+  } else if (typeof value === "number") {
+    parsed = value;
+  } else {
+    throw new Error("Invalid maxAgeDays value: expected a non-negative finite number.");
+  }
+  if (!Number.isFinite(parsed) || parsed < 0 || !Number.isFinite(parsed * MS_PER_DAY))
+    throw new Error(
+      `Invalid maxAgeDays value "${String(value)}": expected a non-negative finite number.`,
+    );
+  return parsed === 0 ? null : parsed;
+}
+
+function normalizeNumericTimestampMs(n) {
+  if (typeof n !== "number" || !Number.isFinite(n)) return null;
+  if (n >= MIN_PLAUSIBLE_EPOCH_SEC && n <= MAX_PLAUSIBLE_EPOCH_SEC) return Math.round(n * 1000);
+  if (n >= MIN_PLAUSIBLE_EPOCH_MS && n <= MAX_PLAUSIBLE_EPOCH_MS) return n;
+  return null;
+}
+
+function parseStrictIsoTimestampMs(trimmed) {
+  const m = ISO_TIMESTAMP_RE.exec(trimmed);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6]);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59)
+    return null;
+  if (m[7]) {
+    const tzHour = Number(m[8]);
+    const tzMin = Number(m[9]);
+    if (tzHour > 23 || tzMin > 59) return null;
+  }
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day
+  )
+    return null;
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) &&
+    parsed >= MIN_PLAUSIBLE_EPOCH_MS &&
+    parsed <= MAX_PLAUSIBLE_EPOCH_MS
+    ? parsed
+    : null;
+}
+
+export function extractDeploymentCreatedAtMs(deployment) {
+  if (!deployment || typeof deployment !== "object") return null;
+  const raw =
+    deployment.createTime !== undefined && deployment.createTime !== null
+      ? deployment.createTime
+      : deployment.createdAt;
+  if (typeof raw === "number") return normalizeNumericTimestampMs(raw);
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (NON_NEGATIVE_DECIMAL_RE.test(trimmed)) return normalizeNumericTimestampMs(Number(trimmed));
+    return parseStrictIsoTimestampMs(trimmed);
+  }
+  return null;
+}
+
+export function isPreviewProtectedByActiveRuns(identifier, activeRuns) {
+  if (!activeRuns || typeof activeRuns !== "object") return false;
+  if (activeRuns.hasUnidentifiedActiveRun) return true;
+  const trimmed = str(identifier);
+  if (!trimmed) return false;
+  const idLower = trimmed.toLowerCase();
+  const prNum = extractPrNumberFromPreviewName(trimmed);
+  if (prNum !== null && activeRuns.activePrNumbers?.has(prNum)) return true;
+  const baseBranch = prNum !== null ? idLower.slice(0, -(`-${prNum}`.length)) : idLower;
+  return Boolean(
+    activeRuns.activeBranchPrefixes?.has(idLower) ||
+      (baseBranch && activeRuns.activeBranchPrefixes?.has(baseBranch)),
+  );
+}
+
 export function findMatchingPreviewDeployments(
   deployments,
-  { previewName, openPrNumbers, projectId } = {},
+  { previewName, openPrNumbers, projectId, maxAgeDays, nowMs = Date.now(), activeRuns } = {},
 ) {
   if (!Array.isArray(deployments)) return [];
+  const parsedMaxAgeDays = parseMaxAgeDays(maxAgeDays);
+  const maxAgeMs = parsedMaxAgeDays !== null ? parsedMaxAgeDays * MS_PER_DAY : null;
+  if (
+    maxAgeMs !== null &&
+    (typeof nowMs !== "number" || !Number.isFinite(nowMs) || nowMs < MIN_PLAUSIBLE_EPOCH_MS)
+  )
+    throw new Error("Invalid current timestamp for maxAgeDays comparison.");
   const openSet =
     openPrNumbers instanceof Set
       ? openPrNumbers
@@ -99,7 +208,8 @@ export function findMatchingPreviewDeployments(
         ? new Set(openPrNumbers.map(Number).filter((n) => positiveInt(n) !== null))
         : null;
   const target = str(previewName).toLowerCase();
-  if (!openSet && !target) return [];
+  const isSweep = Boolean(openSet || maxAgeMs !== null);
+  if (!isSweep && !target) return [];
 
   const matched = [];
   for (const dep of deployments) {
@@ -110,9 +220,21 @@ export function findMatchingPreviewDeployments(
     const name = validateDeploymentName(dep.name);
     const identifier = name ? extractPreviewIdentifier(dep) : null;
     if (!name || !identifier) continue;
-    if (openSet) {
-      const prNum = extractPrNumberFromPreviewName(identifier);
-      if (prNum !== null && !openSet.has(prNum)) matched.push({ ...dep, name, identifier });
+    if (isSweep) {
+      const matchReasons = [];
+      if (openSet) {
+        const prNum = extractPrNumberFromPreviewName(identifier);
+        if (prNum !== null && !openSet.has(prNum)) matchReasons.push(`closed PR #${prNum}`);
+      }
+      if (maxAgeMs !== null) {
+        const createdAtMs = extractDeploymentCreatedAtMs(dep);
+        if (createdAtMs !== null && nowMs - createdAtMs > maxAgeMs) {
+          const ageDays = ((nowMs - createdAtMs) / MS_PER_DAY).toFixed(1);
+          matchReasons.push(`older than ${parsedMaxAgeDays}d (${ageDays}d)`);
+        }
+      }
+      if (matchReasons.length && !isPreviewProtectedByActiveRuns(identifier, activeRuns))
+        matched.push({ ...dep, name, identifier, matchReasons });
     } else if (identifier.toLowerCase() === target) {
       matched.push({ ...dep, name, identifier });
     }
@@ -245,16 +367,96 @@ async function fetchOpenPrNumbers({ githubToken, githubRepository, fetchImpl, se
   );
 }
 
-function matchesPipelineRunForPr(run, { prNum, headSha, workflowPath, currentRunId }) {
+function isPipelineWorkflowRun(run, { workflowPath = PIPELINE_WORKFLOW_PATH, currentRunId = null }) {
   if (!run || typeof run !== "object" || run.status === "completed") return false;
   const runId = positiveInt(run.id);
   if (runId === null || (currentRunId !== null && runId === currentRunId)) return false;
   const path = str(run.path);
-  if (!(path ? path === workflowPath : str(run.name).toLowerCase() === "pipeline")) return false;
+  return path ? path === workflowPath : str(run.name).toLowerCase() === "pipeline";
+}
+
+function matchesPipelineRunForPr(run, { prNum, headSha, workflowPath, currentRunId }) {
+  if (!isPipelineWorkflowRun(run, { workflowPath, currentRunId })) return false;
   const hasPrs = Array.isArray(run.pull_requests) && run.pull_requests.length > 0;
   return hasPrs
     ? run.pull_requests.some((pr) => positiveInt(Number(pr?.number)) === prNum)
     : Boolean(headSha) && str(run.head_sha).toLowerCase() === headSha;
+}
+
+export async function fetchActivePipelineRunTargets({
+  githubToken: rawGithubToken,
+  githubRepository,
+  currentRunId: rawCurrentRunId,
+  workflowPath = PIPELINE_WORKFLOW_PATH,
+  fetchImpl = globalThis.fetch,
+  secrets = [],
+} = {}) {
+  const repo = str(githubRepository);
+  if (!GITHUB_REPO_RE.test(repo))
+    throw new Error(
+      "GITHUB_REPOSITORY (owner/repo) is required to check active Pipeline runs before sweep deletion.",
+    );
+  const token = str(rawGithubToken);
+  if (!token)
+    throw new Error(
+      "GITHUB_TOKEN is required to check active Pipeline runs before sweep deletion.",
+    );
+  const allSecrets = secrets.includes(token) ? secrets : [...secrets, token];
+  const [owner, name] = repo.split("/");
+  const headers = githubHeaders(token);
+  const currentRunId = positiveInt(Number(rawCurrentRunId));
+  const activePrNumbers = new Set();
+  const activeBranchPrefixes = new Set();
+  let hasUnidentifiedActiveRun = false;
+
+  await Promise.all(
+    ACTIVE_RUN_STATUSES.map(async (status) => {
+      for (let page = 1; page <= MAX_ACTIVE_RUN_PAGES; page++) {
+        const qs = new URLSearchParams({
+          event: "pull_request",
+          status,
+          per_page: "100",
+          page: String(page),
+        });
+        const url = `${GITHUB_API_ORIGIN}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/actions/runs?${qs}`;
+        const res = await fetchJson(fetchImpl, url, { method: "GET", headers }, allSecrets);
+        if (!res.ok)
+          throw new Error(
+            `GitHub API failed listing active Pipeline runs (status=${status}, HTTP ${res.status}): ${res.error.message}`,
+          );
+        const runs = res.data?.workflow_runs;
+        if (!Array.isArray(runs))
+          throw new Error(
+            `GitHub API returned an unexpected payload while listing active Pipeline runs (status=${status}).`,
+          );
+        for (const run of runs) {
+          if (!isPipelineWorkflowRun(run, { workflowPath, currentRunId })) continue;
+          let identified = false;
+          if (Array.isArray(run.pull_requests)) {
+            for (const pr of run.pull_requests) {
+              const num = positiveInt(Number(pr?.number));
+              if (num !== null) {
+                activePrNumbers.add(num);
+                identified = true;
+              }
+            }
+          }
+          const headBranch = str(run.head_branch);
+          if (headBranch) {
+            activeBranchPrefixes.add(computePreviewName(headBranch).toLowerCase());
+            identified = true;
+          }
+          if (!identified) hasUnidentifiedActiveRun = true;
+        }
+        if (runs.length < 100) return;
+      }
+      throw new Error(
+        `Exceeded maximum GitHub active runs page cap for status=${status}; refusing to sweep without complete active Pipeline run list.`,
+      );
+    }),
+  );
+
+  return { activePrNumbers, activeBranchPrefixes, hasUnidentifiedActiveRun };
 }
 
 export async function cancelAndWaitForPrRuns({
@@ -414,6 +616,8 @@ export async function cleanupPreviewDeployment({
   prNumber,
   previewName: explicitPreviewName,
   pruneClosedPrs = false,
+  maxAgeDays,
+  isScheduled = false,
   githubToken: rawGithubToken,
   githubRepository,
   currentRunId,
@@ -425,6 +629,8 @@ export async function cleanupPreviewDeployment({
   log = console.log,
   notice = (msg) => console.log(`::notice::${msg}`),
 } = {}) {
+  const parsedMaxAgeDays = parseMaxAgeDays(maxAgeDays);
+  const isSweep = pruneClosedPrs || parsedMaxAgeDays !== null;
   const teamToken = str(rawTeamToken);
   const previewDeployKey = str(rawPreviewDeployKey);
   const githubToken = str(rawGithubToken);
@@ -452,7 +658,7 @@ export async function cleanupPreviewDeployment({
     str(explicitPreviewName) || (branch ? computePreviewName(branch, prNumber) : "");
 
   if (
-    !pruneClosedPrs &&
+    !isSweep &&
     githubToken &&
     githubRepository &&
     positiveInt(Number(prNumber)) !== null
@@ -476,7 +682,7 @@ export async function cleanupPreviewDeployment({
   }
 
   if (teamToken) {
-    if (!pruneClosedPrs && !targetPreviewName)
+    if (!isSweep && !targetPreviewName)
       throw new Error("Missing PREVIEW_NAME or PREVIEW_BRANCH for Convex preview cleanup.");
     const projectId = await resolveProjectId({ teamToken, projectSlug, fetchImpl, secrets });
     const headers = convexHeaders(teamToken);
@@ -495,15 +701,23 @@ export async function cleanupPreviewDeployment({
     const openPrNumbers = pruneClosedPrs
       ? await fetchOpenPrNumbers({ githubToken, githubRepository, fetchImpl, secrets })
       : undefined;
-    const matches = findMatchingPreviewDeployments(deployments, {
+    const nowMs = nowFn();
+    const candidates = findMatchingPreviewDeployments(deployments, {
       projectId,
-      ...(pruneClosedPrs ? { openPrNumbers } : { previewName: targetPreviewName }),
+      nowMs,
+      ...(isSweep
+        ? { openPrNumbers, maxAgeDays: parsedMaxAgeDays }
+        : { previewName: targetPreviewName }),
     });
-    if (!matches.length) {
+    if (!candidates.length) {
       log(
-        pruneClosedPrs
-          ? "No closed-PR Convex preview deployments found to delete."
-          : `No Convex preview deployment found for "${targetPreviewName}"; nothing to delete.`,
+        pruneClosedPrs && parsedMaxAgeDays !== null
+          ? `No closed-PR or expired (>${parsedMaxAgeDays}d) Convex preview deployments found to delete.`
+          : pruneClosedPrs
+            ? "No closed-PR Convex preview deployments found to delete."
+            : parsedMaxAgeDays !== null
+              ? `No Convex preview deployments older than ${parsedMaxAgeDays}d found to delete.`
+              : `No Convex preview deployment found for "${targetPreviewName}"; nothing to delete.`,
       );
       return {
         mode: "delete",
@@ -514,10 +728,46 @@ export async function cleanupPreviewDeployment({
         alreadyMissing: [],
       };
     }
+
+    let matches = candidates;
+    if (isSweep && (githubToken || str(githubRepository))) {
+      const activeRuns = await fetchActivePipelineRunTargets({
+        githubToken,
+        githubRepository,
+        currentRunId,
+        fetchImpl,
+        secrets,
+      });
+      const protectedDeps = [];
+      matches = [];
+      for (const dep of candidates) {
+        if (isPreviewProtectedByActiveRuns(dep.identifier, activeRuns)) protectedDeps.push(dep);
+        else matches.push(dep);
+      }
+      if (protectedDeps.length) {
+        const list = protectedDeps.map((d) => `${d.name} (${d.identifier})`).join(", ");
+        const detail = activeRuns.hasUnidentifiedActiveRun
+          ? "an active Pipeline run without PR/branch metadata is in progress"
+          : "active Pipeline run(s) are in progress";
+        notice(`Skipping Convex preview deletion for [${list}] because ${detail}.`);
+      }
+      if (!matches.length) {
+        return {
+          mode: "delete",
+          skipped: true,
+          reason: "active_runs",
+          deleted: [],
+          paused: [],
+          alreadyMissing: [],
+        };
+      }
+    }
     const deleted = [];
     const alreadyMissing = [];
     const failures = [];
     await mapWithConcurrency(matches, DELETE_CONCURRENCY, async (dep) => {
+      const reasonSuffix =
+        isSweep && dep.matchReasons?.length ? `; ${dep.matchReasons.join(", ")}` : "";
       const res = await fetchJson(
         fetchImpl,
         `${CONVEX_API_ORIGIN}/v1/deployments/${encodeURIComponent(dep.name)}/delete`,
@@ -526,10 +776,12 @@ export async function cleanupPreviewDeployment({
       );
       if (res.ok) {
         deleted.push(dep.name);
-        log(`Deleted Convex preview deployment ${dep.name} (${dep.identifier}).`);
+        log(`Deleted Convex preview deployment ${dep.name} (${dep.identifier}${reasonSuffix}).`);
       } else if (isNotFoundResponse(res.status, res.error)) {
         alreadyMissing.push(dep.name);
-        log(`Convex preview deployment ${dep.name} (${dep.identifier}) was already deleted.`);
+        log(
+          `Convex preview deployment ${dep.name} (${dep.identifier}${reasonSuffix}) was already deleted.`,
+        );
       } else failures.push(`${dep.name} (HTTP ${res.status}): ${res.error.message}`);
     });
     if (failures.length)
@@ -537,10 +789,29 @@ export async function cleanupPreviewDeployment({
     return { mode: "delete", skipped: false, deleted, paused: [], alreadyMissing };
   }
 
-  if (pruneClosedPrs)
+  if (isSweep) {
+    if (isScheduled) {
+      notice(
+        "Scheduled Convex preview cleanup requires CONVEX_TEAM_TOKEN (or CONVEX_MANAGEMENT_TOKEN) to list and permanently delete preview deployments; skipping scheduled sweep (PR-close pause fallback via CONVEX_DEPLOY_KEY_PREVIEW remains active).",
+      );
+      return {
+        mode: "skipped",
+        reason: "missing_team_token",
+        deleted: [],
+        paused: [],
+        alreadyMissing: [],
+      };
+    }
+    const modeLabel =
+      pruneClosedPrs && parsedMaxAgeDays !== null
+        ? "prune_closed_prs / max_age_days sweep"
+        : pruneClosedPrs
+          ? "prune_closed_prs"
+          : "max_age_days expiry sweep";
     throw new Error(
-      "prune_closed_prs requires CONVEX_TEAM_TOKEN (or CONVEX_MANAGEMENT_TOKEN) to list and permanently delete preview deployments.",
+      `${modeLabel} requires CONVEX_TEAM_TOKEN (or CONVEX_MANAGEMENT_TOKEN) to list and permanently delete preview deployments.`,
     );
+  }
   if (!targetPreviewName)
     throw new Error("Missing PREVIEW_NAME or PREVIEW_BRANCH for Convex preview cleanup.");
 
@@ -636,6 +907,9 @@ if (isEntrypoint) {
     prNumber: e.PR_NUMBER,
     previewName: e.PREVIEW_NAME,
     pruneClosedPrs: /^(1|true|yes)$/i.test(e.PRUNE_CLOSED_PRS ?? ""),
+    maxAgeDays: e.MAX_PREVIEW_AGE_DAYS,
+    isScheduled:
+      /^(1|true|yes)$/i.test(e.IS_SCHEDULED ?? "") || str(e.GITHUB_EVENT_NAME) === "schedule",
     githubToken: e.GITHUB_TOKEN,
     githubRepository: e.GITHUB_REPOSITORY,
     currentRunId: e.GITHUB_RUN_ID,

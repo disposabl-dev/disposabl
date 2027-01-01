@@ -3,12 +3,19 @@ name: Cleanup PR Preview
 on:
   pull_request:
     types: [closed]
+  schedule:
+    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       prune_closed_prs:
         description: 'Delete all preview deployments whose PR suffix is no longer open (requires CONVEX_TEAM_TOKEN or CONVEX_MANAGEMENT_TOKEN)'
         type: boolean
         default: false
+      max_age_days:
+        description: 'Delete any preview deployment older than this many days during sweep runs (0 disables; ignored when preview_name is set and prune_closed_prs is false)'
+        type: string
+        default: '7'
+        required: false
       preview_name:
         description: 'Optional specific Convex preview name to clean up when prune_closed_prs is false'
         type: string
@@ -20,13 +27,14 @@ permissions:
   actions: write
 
 concurrency:
-  group: cleanup-preview-${{ github.event.pull_request.number || 'dispatch' }}
+  group: cleanup-preview-${{ github.event.pull_request.number || 'sweep' }}
   cancel-in-progress: false
 
 jobs:
   cleanup-convex-preview:
     name: cleanup-convex-preview
     if: >-
+      github.event_name == 'schedule' ||
       github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -51,6 +59,8 @@ jobs:
           PREVIEW_BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PRUNE_CLOSED_PRS: ${{ github.event_name == 'workflow_dispatch' && inputs.prune_closed_prs == true && 'true' || 'false' }}
+          PRUNE_CLOSED_PRS: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.prune_closed_prs == true)) && 'true' || 'false' }}
+          MAX_PREVIEW_AGE_DAYS: ${{ github.event_name == 'schedule' && '7' || (github.event_name == 'workflow_dispatch' && (inputs.prune_closed_prs == true || inputs.preview_name == '') && inputs.max_age_days || '') }}
+          IS_SCHEDULED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
           PREVIEW_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_name || '' }}
         run: node .github/scripts/cleanup-convex-preview.mjs
