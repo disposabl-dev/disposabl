@@ -1922,12 +1922,68 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       expect(failedDisable.enabled).toBe(false);
       expect(failedDisable.error?.code).toBe("cleanup_failed");
       expect(failedDisable.error?.action).toBe("retry_cleanup");
+      expect(failedDisable.convexIntegrations.status).toBe("failed");
       expect(outageStreams.size).toBe(2);
       const afterFailedDisable = await t.run(async (ctx) =>
         ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", outageAppId)).unique(),
       );
       expect(afterFailedDisable?.posthogUncertainStreams?.logs).toBe(true);
       expect(afterFailedDisable?.posthogUncertainStreams?.errors).toBe(true);
+
+      // 12. Concurrent recordUncertainStreams with a newer logsRev is NOT wiped by an older
+      // mergeDisableCleanup carrying a stale clearUncertainLogsRev!
+      await t.mutation(internal.analytics.internal.recordUncertainStreams, {
+        userId,
+        appId: outageAppId,
+        expectedConfigSeq: 999,
+        logs: true,
+        projectToken: sealedTokB,
+      });
+      const currentOutageSeq = await t.run(
+        async (ctx) => (await ctx.db.get("apps", outageAppId))?.analyticsConfigSeq ?? 0,
+      );
+      const revBeforeConcurrent = await t.run(async (ctx) => {
+        const row = await ctx.db
+          .query("appConnections")
+          .withIndex("by_appId", (q) => q.eq("appId", outageAppId))
+          .unique();
+        return row?.posthogUncertainStreams?.logsRev;
+      });
+      expect(typeof revBeforeConcurrent).toBe("string");
+      await t.mutation(internal.analytics.internal.recordUncertainStreams, {
+        userId,
+        appId: outageAppId,
+        expectedConfigSeq: 999,
+        logs: true,
+        projectToken: sealedTokA,
+      });
+      await t.mutation(internal.analytics.internal.mergeDisableCleanup, {
+        userId,
+        appId: outageAppId,
+        expectedConfigSeq: currentOutageSeq,
+        clearUncertainLogsRev: revBeforeConcurrent,
+      });
+      const afterStaleClear = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", outageAppId)).unique(),
+      );
+      expect(afterStaleClear?.posthogUncertainStreams?.logs).toBe(true);
+      expect(afterStaleClear?.posthogUncertainStreams?.logsRev).not.toBe(revBeforeConcurrent);
+
+      // 13. Stale saved convexLogsIntegrationId coexisting with uncertain logs cleans the discovered
+      // stream AND clears the stale saved ID cleanly without false cleanup_failed!
+      await t.run(async (ctx) => {
+        const row = await ctx.db
+          .query("appConnections")
+          .withIndex("by_appId", (q) => q.eq("appId", outageAppId))
+          .unique();
+        await ctx.db.patch("appConnections", row!._id, {
+          posthog: {
+            ...row!.posthog!,
+            convexLogsIntegrationId: "stale_gone_logs_id",
+            convexErrorsIntegrationId: "stale_gone_errs_id",
+          },
+        });
+      });
 
       convexDown = false;
       const retryDisable = await t.action(internal.analytics.internal.disable, {
@@ -1936,11 +1992,14 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       });
       expect(retryDisable.enabled).toBe(false);
       expect(retryDisable.error).toBeUndefined();
+      expect(retryDisable.convexIntegrations.status).toBe("skipped");
       expect(outageStreams.size).toBe(0);
       const afterRetryDisable = await t.run(async (ctx) =>
         ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", outageAppId)).unique(),
       );
       expect(afterRetryDisable?.posthogUncertainStreams).toBeUndefined();
+      expect(afterRetryDisable?.posthog?.convexLogsIntegrationId).toBeUndefined();
+      expect(afterRetryDisable?.posthog?.convexErrorsIntegrationId).toBeUndefined();
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
