@@ -236,6 +236,8 @@ export default defineSchema({
       v.object({
         logs: v.optional(v.boolean()),
         errors: v.optional(v.boolean()),
+        logsTokens: v.optional(v.array(sealed)),
+        errorsTokens: v.optional(v.array(sealed)),
       }),
     ),
     notificationPlatforms: v.optional(v.array(platform)),

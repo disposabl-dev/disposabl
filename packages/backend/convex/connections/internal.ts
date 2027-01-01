@@ -115,6 +115,9 @@ const APP_SLOTS = [
   "posthogPending",
   "posthogError",
   "posthogCreatingLease",
+  "posthogProvisioning",
+  "posthogRemoteDirtyCount",
+  "posthogUncertainStreams",
   "notificationPlatforms",
 ] as const;
 
