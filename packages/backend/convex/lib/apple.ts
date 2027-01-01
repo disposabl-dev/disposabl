@@ -460,9 +460,11 @@ export async function collectAppleSecrets(
     hasMacos = app.platforms.includes("macos"),
     wantIosStore = hasIos && opts.appleStoreLinked,
     wantMacosNotarize = hasMacos && Boolean(account?.apple?.macosCert);
+  const appleAppId = normalizeNumericAppleAppId(appConn?.appleStore?.externalId);
   if (wantIosStore) {
-    const appleAppId = normalizeNumericAppleAppId(appConn?.appleStore?.externalId);
     if (appleAppId) gh.push(["APPLE_APP_ID", appleAppId]);
+  } else if (appleAppId || appConn?.appleStore?.appleAppIdCleanupPending) {
+    gh.push(["APPLE_APP_ID", null]);
   }
   if (account?.apple && (wantIosStore || wantMacosNotarize || opts.iap)) {
     const a = account.apple,

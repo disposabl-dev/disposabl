@@ -566,6 +566,9 @@ export async function runAppSync(
     Array.from(gh, ([name, value]) => ({ name, value })),
     Array.from(cx, ([name, value]) => ({ name, value })),
   );
+  if (appConn?.appleStore?.appleAppIdCleanupPending) {
+    await ctx.runMutation(internal.connections.internal.clearAppleAppIdCleanupPending, { appId });
+  }
   const synced = new Set([...githubSynced, ...convexSynced]);
   return {
     githubSynced,
@@ -580,6 +583,7 @@ export const syncStoreGithubSecrets = internalAction({
     userId: v.id("users"),
     appId: v.id("apps"),
     store: v.union(v.literal("apple"), v.literal("play")),
+    clearUnlinkedAppleAppId: v.optional(v.boolean()),
   },
   returns: v.object({
     synced: v.array(v.string()),
@@ -587,11 +591,13 @@ export const syncStoreGithubSecrets = internalAction({
   }),
   handler: async (
     ctx,
-    { userId, appId, store },
+    { userId, appId, store, clearUnlinkedAppleAppId },
   ): Promise<{ synced: string[]; skippedReason?: string }> => {
     const appCtx = await requireAppCtx(ctx, userId, appId),
       { app, account, appConn, secrets, linkedStores } = appCtx;
-    if (!linkedStores[store]) return { synced: [], skippedReason: "store_not_linked" };
+    if (!linkedStores[store] && !(store === "apple" && clearUnlinkedAppleAppId)) {
+      return { synced: [], skippedReason: "store_not_linked" };
+    }
     if (app.state.kind !== "ready") return { synced: [], skippedReason: "app_not_ready" };
     const ghInfo = appGithub(app);
     if (!ghInfo || !resolveGithubInstallationId(ghInfo, account)) {
@@ -600,6 +606,17 @@ export const syncStoreGithubSecrets = internalAction({
     const customGithubNames = new Set(
       secrets.filter((row) => row.target !== "convex").map((row) => row.name),
     );
+    if (!linkedStores[store]) {
+      const synced = customGithubNames.has("APPLE_APP_ID")
+        ? []
+        : await syncGithubSecrets(ctx, app, account, [{ name: "APPLE_APP_ID", value: null }]);
+      if (appConn?.appleStore?.appleAppIdCleanupPending) {
+        await ctx.runMutation(internal.connections.internal.clearAppleAppIdCleanupPending, {
+          appId,
+        });
+      }
+      return { synced };
+    }
     const derived =
       store === "apple"
         ? await collectAppleStoreGithubSecrets(userId, app, account, appConn)
@@ -609,6 +626,19 @@ export const syncStoreGithubSecrets = internalAction({
       .map(([name, value]) => ({ name, value }));
     if (!changes.length) return { synced: [] };
     return { synced: await syncGithubSecrets(ctx, app, account, changes) };
+  },
+});
+
+export const clearAppleAppIdCleanupPending = internalMutation({
+  args: { appId: v.id("apps") },
+  returns: v.null(),
+  handler: async (ctx, { appId }) => {
+    const existing = await readAppConn(ctx, appId);
+    if (!existing?.appleStore?.appleAppIdCleanupPending) return null;
+    const nextAppleStore = { ...existing.appleStore };
+    delete nextAppleStore.appleAppIdCleanupPending;
+    await ctx.db.patch("appConnections", existing._id, { appleStore: nextAppleStore });
+    return null;
   },
 });
 
