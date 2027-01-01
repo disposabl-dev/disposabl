@@ -129,12 +129,90 @@ describe('disposabl analytics CLI command', () => {
     ).rejects.toThrow(/Invalid --project-id/)
   })
 
-  test('classifyAppSecret categorizes managed PostHog secrets as analytics', () => {
-    expect(classifyAppSecret('POSTHOG_PROJECT_TOKEN')).toBe('analytics')
-    expect(classifyAppSecret('POSTHOG_HOST')).toBe('analytics')
-    expect(classifyAppSecret('POSTHOG_PERSONAL_API_KEY')).toBe('analytics')
-    expect(classifyAppSecret('ONE_PUBLIC_POSTHOG_KEY')).toBe('analytics')
-    expect(classifyAppSecret('ONE_PUBLIC_POSTHOG_HOST')).toBe('analytics')
+  test('enable treats result.error as failure even when status remains enabled, and disable surfaces cleanup_failed', async () => {
+    const origExit = process.exitCode
+    const errors: string[] = []
+    try {
+      process.exitCode = 0
+      await runAnalyticsCommand({
+        bin: 'disposabl',
+        tail: ['enable', '--app', 'habit-loop', '--personal-api-key', 'phx_new'],
+        showHelp: false,
+        callApi: async (path) => {
+          if (path === 'apps/list') return appsList
+          return {
+            appId: 'app_123',
+            status: 'enabled',
+            enabled: true,
+            error: {
+              code: 'posthog_auth_revoked',
+              title: 'PostHog connection expired',
+              message: 'Reconnect PostHog and retry.',
+              connectUrl: 'https://oauth.posthog.com/oauth/authorize/?state=xyz',
+            },
+          }
+        },
+        output: () => {},
+        logError: (m) => errors.push(m),
+      })
+      expect(process.exitCode).toBe(1)
+      expect(errors[0]).toContain('PostHog connection expired')
+      expect(errors[0]).toContain('https://oauth.posthog.com/oauth/authorize/?state=xyz')
+
+      process.exitCode = 0
+      errors.length = 0
+      await runAnalyticsCommand({
+        bin: 'disposabl',
+        tail: ['disable', '--app', 'habit-loop'],
+        showHelp: false,
+        callApi: async (path) => {
+          if (path === 'apps/list') return appsList
+          return {
+            appId: 'app_123',
+            status: 'disabled',
+            enabled: false,
+            error: {
+              code: 'cleanup_failed',
+              title: 'Analytics disabled, but remote cleanup needs retry',
+              message: 'Convex Pro stream removal failed.',
+            },
+          }
+        },
+        output: () => {},
+        logError: (m) => errors.push(m),
+      })
+      expect(process.exitCode).toBe(1)
+      expect(errors[0]).toContain('Analytics disabled, but remote cleanup needs retry')
+    } finally {
+      process.exitCode = origExit ?? 0
+    }
+  })
+
+  test('help output documents --clear-personal-api-key', async () => {
+    const logged: string[] = []
+    const origLog = console.log
+    console.log = (...args: unknown[]) => logged.push(args.join(' '))
+    try {
+      await runAnalyticsCommand({
+        bin: 'disposabl',
+        tail: [],
+        showHelp: true,
+        callApi: async () => null,
+        output: () => {},
+      })
+      expect(logged.join('\n')).toContain('--clear-personal-api-key')
+    } finally {
+      console.log = origLog
+    }
+  })
+
+  test('classifyAppSecret keeps manual PostHog secret overrides removable as custom secrets', () => {
+    expect(classifyAppSecret('POSTHOG_PROJECT_TOKEN')).toBe('custom')
+    expect(classifyAppSecret('POSTHOG_HOST')).toBe('custom')
+    expect(classifyAppSecret('POSTHOG_PERSONAL_API_KEY')).toBe('custom')
+    expect(classifyAppSecret('ONE_PUBLIC_POSTHOG_KEY')).toBe('custom')
+    expect(classifyAppSecret('ONE_PUBLIC_POSTHOG_HOST')).toBe('custom')
     expect(classifyAppSecret('OPENAI_API_KEY')).toBe('custom')
+    expect(classifyAppSecret('CONVEX_DEPLOY_KEY')).toBe('system')
   })
 })

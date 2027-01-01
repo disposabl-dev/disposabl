@@ -24,7 +24,7 @@ export async function runAnalyticsCommand({
         "",
         "Subcommands:",
         "  status            --app <slug|id>                                                Show PostHog analytics and Convex stream status",
-        "  enable            --app <slug|id> [--project-id <id>] [--personal-api-key <key>] Enable PostHog analytics on a new or live app",
+        "  enable            --app <slug|id> [--project-id <id>] [--personal-api-key <key> | --clear-personal-api-key] Enable PostHog analytics on a new or live app",
         "  disable           --app <slug|id>                                                Disable PostHog analytics on an app",
         "  sync              --app <slug|id>                                                Re-sync PostHog secrets & Convex Pro log/error streams",
         "  projects          --app <slug|id>                                                List existing PostHog projects in your connected org",
@@ -46,7 +46,12 @@ export async function runAnalyticsCommand({
 
   if (sub === "disable") {
     const app = await resolveApp(parseFlags(rest, ["--app"])["--app"], callApi);
-    return output(await callApi("analytics/disable", "POST", { appId: app.appId }));
+    const result = await callApi("analytics/disable", "POST", { appId: app.appId });
+    if (result?.error) {
+      process.exitCode = 1;
+      logError(`PostHog disable error: ${result.error.title} — ${result.error.message}`);
+    }
+    return output(result);
   }
 
   if (sub === "sync") {
@@ -88,7 +93,7 @@ export async function runAnalyticsCommand({
       ...(personalApiKey !== undefined ? { personalApiKey } : {}),
     });
 
-    if (result?.status !== "enabled") {
+    if (result?.error || result?.status !== "enabled") {
       process.exitCode = 1;
       const err = result?.error;
       const lines = ["Analytics could not be enabled — action required:"];

@@ -36,10 +36,7 @@ function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedde
       platforms: app.platforms as PlatformKey[],
       features: app.features.filter(
         (f): f is AppFeatureKey =>
-          f === 'authentication' ||
-          f === 'payments' ||
-          f === 'notifications' ||
-          f === 'analytics',
+          f === 'authentication' || f === 'payments' || f === 'notifications' || f === 'analytics',
       ),
       visibility: app.visibility,
       access: app.access,

@@ -24,12 +24,7 @@ import { useWorkspace } from '../shell/WorkspaceContext'
 import { ApnsCredentialsForm } from './ApnsCredentialsForm'
 
 export type SettingsFocusSection =
-  | 'overview'
-  | 'apple'
-  | 'google'
-  | 'googleCloud'
-  | 'apns'
-  | 'posthog'
+  'overview' | 'apple' | 'google' | 'googleCloud' | 'apns' | 'posthog'
 type Props = { initialSection?: SettingsFocusSection; embeddedPage?: boolean }
 type LiveProps = Props & {
   liveMode: boolean
@@ -280,9 +275,7 @@ function SettingsContent(p: LiveProps) {
           title={
             <span className="inline-flex flex-wrap items-center gap-2">
               <span>PostHog</span>
-              {ph ? (
-                <Badge variant="secondary">{`${ph.region.toUpperCase()} Cloud`}</Badge>
-              ) : null}
+              {ph ? <Badge variant="secondary">{`${ph.region.toUpperCase()} Cloud`}</Badge> : null}
             </span>
           }
           subtitle={
