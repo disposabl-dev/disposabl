@@ -1,10 +1,20 @@
-// Bun watches the manifest. One handles hot reload (including CHANGELOG.md via watchFile).
-import { existsSync, realpathSync } from "node:fs";
+// One handles hot reload (including CHANGELOG.md via watchFile).
+// Watch disposabl.json directly (instead of `bun --watch`) so manifest edits
+// restart only `one dev` on the same port while keeping Disposabl Canvas alive.
+import {
+  existsSync,
+  readFileSync,
+  realpathSync,
+  watch,
+  type FSWatcher,
+} from "node:fs";
 import net from "node:net";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mergeEnvWithFallback, seedWorktreeConvexEnv } from "@disposabl/kit/scripts/worktree-env";
-import "../disposabl.json";
+import {
+  mergeEnvWithFallback,
+  seedWorktreeConvexEnv,
+} from "@disposabl/kit/scripts/worktree-env";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const seededWorktreeEnv = seedWorktreeConvexEnv(repoRoot);
@@ -12,7 +22,11 @@ const seededWorktreeEnv = seedWorktreeConvexEnv(repoRoot);
 // Trigger a throttled (every 6h), non-blocking background One CLI upgrade check.
 try {
   const bg = Bun.spawn(
-    [`${import.meta.dir}/../node_modules/.bin/disposabl-kit`, "install-one", "--background"],
+    [
+      `${import.meta.dir}/../node_modules/.bin/disposabl-kit`,
+      "install-one",
+      "--background",
+    ],
     {
       stdio: ["ignore", "ignore", "ignore"],
       detached: true,
@@ -73,15 +87,22 @@ function openBrowserTab(url: string) {
         : process.platform === "win32"
           ? ["rundll32.exe", "url.dll,FileProtocolHandler", u.href]
           : ["xdg-open", u.href];
-    const c = Bun.spawn(cmd, { stdio: ["ignore", "ignore", "ignore"], detached: true });
+    const c = Bun.spawn(cmd, {
+      stdio: ["ignore", "ignore", "ignore"],
+      detached: true,
+    });
     c.unref();
   } catch {
     /* ignore headless */
   }
 }
 
-async function waitForReady(url: string, isAlive: () => boolean): Promise<boolean> {
-  const deadline = Date.now() + 90_000;
+async function waitForReady(
+  url: string,
+  isAlive: () => boolean,
+  timeoutMs = 90_000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && isAlive()) {
     try {
       await fetch(url, { signal: AbortSignal.timeout(1000) });
@@ -103,15 +124,129 @@ const oneArgs = [
   ...argv.filter((a) => a !== "--no-canvas" && a !== "--no-open"),
 ];
 
-const dev = Bun.spawn(oneArgs, {
-  stdio: ["inherit", "inherit", "inherit"],
-  env: { ...mergeEnvWithFallback(seededWorktreeEnv, process.env), BROWSER: "none" },
-});
-let devExited = false;
+const spawnDev = () =>
+  Bun.spawn(oneArgs, {
+    stdio: ["inherit", "inherit", "inherit"],
+    env: {
+      ...mergeEnvWithFallback(seededWorktreeEnv, process.env),
+      BROWSER: "none",
+    },
+  });
+
+let dev = spawnDev();
+let devStopped = false;
 let shuttingDown = false;
-void dev.exited.then(() => {
-  devExited = true;
-});
+
+const manifestPath = join(repoRoot, "disposabl.json");
+function readValidManifest(): string | null {
+  try {
+    const raw = readFileSync(manifestPath, "utf8");
+    JSON.parse(raw);
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+async function stopProcGracefully(
+  proc: ReturnType<typeof Bun.spawn>,
+  graceMs = 3500,
+): Promise<void> {
+  if (proc.exitCode !== null) return;
+  try {
+    proc.kill("SIGTERM");
+  } catch {
+    /* ignore */
+  }
+  await Promise.race([proc.exited, new Promise((r) => setTimeout(r, graceMs))]);
+  if (proc.exitCode === null) {
+    try {
+      proc.kill("SIGKILL");
+    } catch {
+      /* ignore */
+    }
+    await Promise.race([proc.exited, new Promise((r) => setTimeout(r, 1500))]);
+  }
+}
+
+let lastManifestRaw = readValidManifest();
+let manifestDebounce: ReturnType<typeof setTimeout> | null = null;
+let restartPromise: Promise<void> | null = null;
+let restartPending = false;
+let restartingDev = false;
+let manifestWatcher: FSWatcher | null = null;
+
+function restartDev(): Promise<void> {
+  if (shuttingDown || devStopped) return Promise.resolve();
+  if (restartPromise) {
+    restartPending = true;
+    return restartPromise;
+  }
+  restartingDev = true;
+  const run = (async () => {
+    try {
+      do {
+        restartPending = false;
+        if (shuttingDown || devStopped) return;
+        const nextRaw = readValidManifest();
+        if (nextRaw === null || nextRaw === lastManifestRaw) return;
+        lastManifestRaw = nextRaw;
+
+        const prevDev = dev;
+        await stopProcGracefully(prevDev);
+        if (shuttingDown || devStopped) return;
+
+        const nextDev = spawnDev();
+        dev = nextDev;
+        if (shuttingDown || devStopped) {
+          await stopProcGracefully(nextDev, 1500);
+          return;
+        }
+        await waitForReady(
+          `http://127.0.0.1:${devPort}`,
+          () =>
+            !shuttingDown &&
+            !devStopped &&
+            dev === nextDev &&
+            nextDev.exitCode === null,
+          15_000,
+        );
+      } while (restartPending && !shuttingDown && !devStopped);
+    } finally {
+      restartingDev = false;
+      if (restartPromise === run) restartPromise = null;
+    }
+  })();
+  restartPromise = run;
+  return run;
+}
+
+function scheduleManifestRestart() {
+  if (shuttingDown || devStopped) return;
+  if (manifestDebounce) clearTimeout(manifestDebounce);
+  manifestDebounce = setTimeout(() => {
+    manifestDebounce = null;
+    if (shuttingDown || devStopped) return;
+    const nextRaw = readValidManifest();
+    if (nextRaw === null || nextRaw === lastManifestRaw) return;
+    void restartDev();
+  }, 250);
+  manifestDebounce.unref?.();
+}
+
+try {
+  // Watch the parent directory non-recursively so atomic-rename saves never orphan the watcher.
+  manifestWatcher = watch(repoRoot, { recursive: false }, (_event, file) => {
+    if (shuttingDown) return;
+    if (file && basename(String(file)) !== "disposabl.json") return;
+    scheduleManifestRestart();
+  });
+  manifestWatcher.on("error", () => {
+    /* ignore watcher errors */
+  });
+} catch {
+  /* ignore unsupported fs.watch */
+}
 
 let canvasProc: ReturnType<typeof Bun.spawn> | null = null;
 const rawCanvasEntry = [
@@ -131,17 +266,17 @@ const canvasEntry = rawCanvasEntry
 // Wait for the website dev server, then open 2 tabs (Website + Disposabl Canvas)
 void (async () => {
   const webUrl = `http://127.0.0.1:${devPort}`;
-  if (!(await waitForReady(webUrl, () => !devExited && !shuttingDown))) {
-    if (!devExited && !shuttingDown && !noCanvas) {
+  if (!(await waitForReady(webUrl, () => !devStopped && !shuttingDown))) {
+    if (!devStopped && !shuttingDown && !noCanvas) {
       console.warn(
         `[dev] Timed out waiting for ${webUrl}; skipped Canvas launch — run \`disposabl canvas --dev-port ${devPort}\` once ready.`,
       );
     }
     return;
   }
-  if (shuttingDown || devExited) return;
+  if (shuttingDown || devStopped) return;
   if (!noOpen) openBrowserTab(webUrl);
-  if (noCanvas || !canvasEntry || devExited || shuttingDown) return;
+  if (noCanvas || !canvasEntry || devStopped || shuttingDown) return;
   const spawned = Bun.spawn(
     [
       process.execPath,
@@ -172,15 +307,28 @@ let shutdownPromise: Promise<void> | null = null;
 function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shutdownPromise) return shutdownPromise;
   shuttingDown = true;
+  if (manifestDebounce) {
+    clearTimeout(manifestDebounce);
+    manifestDebounce = null;
+  }
+  if (manifestWatcher) {
+    try {
+      manifestWatcher.close();
+    } catch {
+      /* ignore */
+    }
+    manifestWatcher = null;
+  }
   shutdownPromise = (async () => {
     const isSigint = signal === "SIGINT";
+    const initialDev = dev;
     // On terminal Ctrl+C / process-group SIGINT both `one dev` and Canvas already
     // receive SIGINT directly; re-sending SIGINT kills Canvas before `board.close()`
     // finishes. Let them handle SIGINT first, then escalate to SIGTERM/SIGKILL only
     // if still running after the grace window (e.g. direct `kill -INT <pid>`).
     if (!isSigint) {
       try {
-        dev.kill(signal);
+        initialDev.kill(signal);
       } catch {
         /* ignore */
       }
@@ -192,15 +340,32 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
         }
       }
     }
+    if (restartPromise) {
+      await restartPromise.catch(() => {});
+    }
     if (isSigint) {
       const waitGrace = (proc: ReturnType<typeof Bun.spawn>) =>
         proc.exitCode === null
           ? Promise.race([proc.exited, new Promise((r) => setTimeout(r, 3500))])
           : Promise.resolve();
-      await Promise.all([waitGrace(dev), canvasProc ? waitGrace(canvasProc) : Promise.resolve()]);
+      await Promise.all([
+        waitGrace(dev),
+        canvasProc ? waitGrace(canvasProc) : Promise.resolve(),
+      ]);
       if (dev.exitCode === null) {
         try {
           dev.kill("SIGTERM");
+        } catch {
+          /* ignore */
+        }
+        await Promise.race([
+          dev.exited,
+          new Promise((r) => setTimeout(r, 1500)),
+        ]);
+      }
+      if (dev.exitCode === null) {
+        try {
+          dev.kill("SIGKILL");
         } catch {
           /* ignore */
         }
@@ -211,10 +376,41 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
         } catch {
           /* ignore */
         }
-        await Promise.race([canvasProc.exited, new Promise((r) => setTimeout(r, 2000))]);
+        await Promise.race([
+          canvasProc.exited,
+          new Promise((r) => setTimeout(r, 2000)),
+        ]);
       }
-    } else if (canvasProc) {
-      await Promise.race([canvasProc.exited, new Promise((r) => setTimeout(r, 3500))]);
+    } else {
+      const waits: Promise<unknown>[] = [];
+      if (dev.exitCode === null) {
+        if (dev !== initialDev) {
+          try {
+            dev.kill(signal);
+          } catch {
+            /* ignore */
+          }
+        }
+        waits.push(
+          Promise.race([dev.exited, new Promise((r) => setTimeout(r, 3500))]),
+        );
+      }
+      if (canvasProc && canvasProc.exitCode === null) {
+        waits.push(
+          Promise.race([
+            canvasProc.exited,
+            new Promise((r) => setTimeout(r, 3500)),
+          ]),
+        );
+      }
+      if (waits.length) await Promise.all(waits);
+      if (dev.exitCode === null) {
+        try {
+          dev.kill("SIGKILL");
+        } catch {
+          /* ignore */
+        }
+      }
     }
     if (canvasProc && canvasProc.exitCode === null) {
       try {
@@ -230,6 +426,25 @@ function shutdown(signal: NodeJS.Signals): Promise<void> {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => void shutdown(signal));
 }
-const code = await dev.exited;
+
+let exitCode = 0;
+while (!shuttingDown) {
+  const currentDev = dev;
+  const code = await currentDev.exited;
+  if (shuttingDown) {
+    exitCode = code;
+    break;
+  }
+  if (restartingDev || restartPromise) {
+    if (restartPromise) await restartPromise;
+    if (shuttingDown) break;
+    if (dev !== currentDev) continue;
+  } else if (dev !== currentDev) {
+    continue;
+  }
+  exitCode = code;
+  break;
+}
+devStopped = true;
 await shutdown("SIGTERM");
-process.exit(code);
+process.exit(exitCode);

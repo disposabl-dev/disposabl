@@ -1,1 +1,3 @@
 native/*.d.kt.ts
+**/*.d.swift.ts
+**/.one-native-source.*
