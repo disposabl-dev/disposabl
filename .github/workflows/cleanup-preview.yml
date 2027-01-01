@@ -61,5 +61,6 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PRUNE_CLOSED_PRS: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.prune_closed_prs == true)) && 'true' || 'false' }}
           MAX_PREVIEW_AGE_DAYS: ${{ github.event_name == 'schedule' && '7' || (github.event_name == 'workflow_dispatch' && (inputs.prune_closed_prs == true || inputs.preview_name == '') && inputs.max_age_days || '') }}
+          IS_SCHEDULED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
           PREVIEW_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_name || '' }}
         run: node .github/scripts/cleanup-convex-preview.mjs

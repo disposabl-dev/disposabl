@@ -5,7 +5,9 @@ import {
   computePreviewName,
   CONVEX_API_ORIGIN,
   extractDeploymentCreatedAtMs,
+  fetchActivePipelineRunTargets,
   findMatchingPreviewDeployments,
+  isPreviewProtectedByActiveRuns,
   parseMaxAgeDays,
   parsePreviewDeployKey,
   validateConvexCloudOrigin,
@@ -152,8 +154,14 @@ describe("cleanup-convex-preview helpers", () => {
     expect(extractDeploymentCreatedAtMs({ createdAt: String(sec) })).toBe(ms);
     expect(extractDeploymentCreatedAtMs({ createdAt: "2026-12-20T00:00:00Z" })).toBe(ms);
     expect(extractDeploymentCreatedAtMs({ createdAt: "2026-12-20T02:00:00+02:00" })).toBe(ms);
+    expect(extractDeploymentCreatedAtMs({ createdAt: "2024-02-29T00:00:00Z" })).toBe(
+      Date.UTC(2024, 1, 29, 0, 0, 0),
+    );
+    expect(extractDeploymentCreatedAtMs({ createdAt: "2026-02-28T23:30:00-05:00" })).toBe(
+      Date.UTC(2026, 2, 1, 4, 30, 0),
+    );
 
-    // Fail-closed on missing, zero, negative, microsecond, non-ISO, or corrupt timestamps
+    // Fail-closed on missing, zero, negative, microsecond, impossible calendar dates, non-ISO, or corrupt timestamps
     for (const dep of [
       null,
       {},
@@ -168,6 +176,11 @@ describe("cleanup-convex-preview helpers", () => {
       { createTime: "not-a-date" },
       { createTime: "2026-12-20" },
       { createTime: "1" },
+      { createTime: "2026-02-30T00:00:00Z" },
+      { createTime: "2026-02-29T00:00:00Z" },
+      { createTime: "2026-04-31T00:00:00Z" },
+      { createTime: "2026-12-20T24:00:00Z" },
+      { createTime: "2026-12-20T00:00:00+25:00" },
       { createTime: "invalid", createdAt: ms },
       { createdAt: true },
     ]) {
@@ -241,6 +254,36 @@ describe("cleanup-convex-preview helpers", () => {
       "manual-stale-sec",
       "closed-stale",
     ]);
+
+    // Active Pipeline run protection skips matching PRs and normalized branches without false positives
+    expect(
+      isPreviewProtectedByActiveRuns("feat-open-11", {
+        activePrNumbers: new Set([11]),
+        activeBranchPrefixes: new Set(),
+        hasUnidentifiedActiveRun: false,
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewProtectedByActiveRuns("feat-open-11", {
+        activePrNumbers: new Set(),
+        activeBranchPrefixes: new Set(["feat-open"]),
+        hasUnidentifiedActiveRun: false,
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewProtectedByActiveRuns("feat-open-extra-11", {
+        activePrNumbers: new Set(),
+        activeBranchPrefixes: new Set(["feat-open"]),
+        hasUnidentifiedActiveRun: false,
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewProtectedByActiveRuns("manual-staging", {
+        activePrNumbers: new Set(),
+        activeBranchPrefixes: new Set(),
+        hasUnidentifiedActiveRun: true,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -377,6 +420,9 @@ describe("cleanupPreviewDeployment flows", () => {
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer ghs_test_token");
         return Response.json([{ number: 177 }, { number: 179 }]);
       }
+      if (url.startsWith("https://api.github.com/repos/disposabl-dev/disposabl/actions/runs?")) {
+        return Response.json({ workflow_runs: [] });
+      }
       const delMatch = /\/v1\/deployments\/([^/]+)\/delete$/.exec(url);
       if (delMatch) {
         deletedNames.push(delMatch[1]);
@@ -429,12 +475,15 @@ describe("cleanupPreviewDeployment flows", () => {
     ).rejects.toThrow(/GitHub API failed listing open PRs/);
   });
 
-  test("Path A (schedule / maxAgeDays sweep): deletes closed-PR previews and >7d previews while keeping fresh open previews and skipping prod/dev", async () => {
+  test("Path A (schedule / maxAgeDays sweep): deletes closed-PR previews and >7d previews, skips previews with active Pipeline runs, keeps fresh open previews, and skips prod/dev", async () => {
     const DAY_MS = 24 * 60 * 60 * 1000;
     const fixedNow = Date.UTC(2027, 0, 1, 4, 17, 0);
     const deletedNames: string[] = [];
-    const githubCalls: string[] = [];
+    const githubPullCalls: string[] = [];
+    const githubRunCalls: string[] = [];
     const logs: string[] = [];
+    const notices: string[] = [];
+    let activeRunsPayload: Array<Record<string, unknown>> = [];
 
     const sweepFetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -445,15 +494,23 @@ describe("cleanupPreviewDeployment flows", () => {
           { name: "prod-main", projectId: 900, deploymentType: "prod", previewIdentifier: "prod", createTime: fixedNow - 30 * DAY_MS },
           { name: "dev-main", projectId: 900, deploymentType: "dev", previewIdentifier: "dev", createTime: fixedNow - 30 * DAY_MS },
           { name: "open-expired-ms", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-long-177", createTime: fixedNow - 8 * DAY_MS },
+          { name: "open-building-ms", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-building-178", createTime: fixedNow - 8 * DAY_MS },
           { name: "manual-expired-sec", projectId: 900, deploymentType: "preview", previewIdentifier: "manual-demo", createdAt: Math.floor((fixedNow - 9 * DAY_MS) / 1000) },
           { name: "closed-fresh", projectId: 900, deploymentType: "preview", previewIdentifier: "fix-done-12", createTime: fixedNow - 2 * DAY_MS },
           { name: "open-fresh", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-active-179", createTime: fixedNow - 2 * DAY_MS },
           { name: "open-no-ts", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-no-ts-180" },
         ]);
       }
-      if (url.startsWith("https://api.github.com/")) {
-        githubCalls.push(url);
-        return Response.json([{ number: 177 }, { number: 179 }, { number: 180 }]);
+      if (url.startsWith("https://api.github.com/repos/disposabl-dev/disposabl/pulls?")) {
+        githubPullCalls.push(url);
+        return Response.json([{ number: 177 }, { number: 178 }, { number: 179 }, { number: 180 }]);
+      }
+      if (url.startsWith("https://api.github.com/repos/disposabl-dev/disposabl/actions/runs?")) {
+        githubRunCalls.push(url);
+        const status = new URL(url).searchParams.get("status");
+        return Response.json({
+          workflow_runs: status === "in_progress" ? activeRunsPayload : [],
+        });
       }
       const delMatch = /\/v1\/deployments\/([^/]+)\/delete$/.exec(url);
       if (delMatch) {
@@ -463,28 +520,50 @@ describe("cleanupPreviewDeployment flows", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof fetch;
 
+    // PR #178 has an active Pipeline run (matched via head_branch even when pull_requests is empty)
+    activeRunsPayload = [
+      {
+        id: 8001,
+        path: ".github/workflows/pipeline.yml",
+        status: "in_progress",
+        head_branch: "feat/building",
+        pull_requests: [],
+      },
+      {
+        id: 8002,
+        path: ".github/workflows/cleanup-preview.yml",
+        status: "in_progress",
+        head_branch: "feat/long",
+        pull_requests: [{ number: 177 }],
+      },
+    ];
+
     const combinedResult = await cleanupPreviewDeployment({
       teamToken: "team:disposabl-dev|tok",
       previewDeployKey: "preview:disposabl-dev:disposabl|key",
       pruneClosedPrs: true,
       maxAgeDays: "7",
+      isScheduled: true,
       githubToken: "ghs_test_token",
       githubRepository: "disposabl-dev/disposabl",
       nowFn: () => fixedNow,
       fetchImpl: sweepFetch,
       log: (m) => logs.push(m),
-      notice: () => {},
+      notice: (m) => notices.push(m),
     });
 
     expect(combinedResult.mode).toBe("delete");
     expect(combinedResult.deleted.sort()).toEqual(["closed-fresh", "manual-expired-sec", "open-expired-ms"]);
     expect(deletedNames.sort()).toEqual(["closed-fresh", "manual-expired-sec", "open-expired-ms"]);
-    expect(githubCalls).toHaveLength(1);
+    expect(githubPullCalls).toHaveLength(1);
+    expect(githubRunCalls).toHaveLength(5);
     expect(logs.some((l) => l.includes("older than 7d"))).toBe(true);
+    expect(notices.some((n) => n.includes("open-building-ms"))).toBe(true);
 
-    // Age-only sweep (pruneClosedPrs=false, maxAgeDays=7) does not call GitHub API
+    // Age-only sweep without GitHub context does not call GitHub API
     deletedNames.length = 0;
-    githubCalls.length = 0;
+    githubPullCalls.length = 0;
+    githubRunCalls.length = 0;
     const ageOnlyResult = await cleanupPreviewDeployment({
       teamToken: "team:disposabl-dev|tok",
       projectSlug: "disposabl",
@@ -495,19 +574,80 @@ describe("cleanupPreviewDeployment flows", () => {
       log: () => {},
       notice: () => {},
     });
-    expect(ageOnlyResult.deleted.sort()).toEqual(["manual-expired-sec", "open-expired-ms"]);
-    expect(githubCalls).toHaveLength(0);
+    expect(ageOnlyResult.deleted.sort()).toEqual(["manual-expired-sec", "open-building-ms", "open-expired-ms"]);
+    expect(githubPullCalls).toHaveLength(0);
+    expect(githubRunCalls).toHaveLength(0);
 
-    // Sweeps without CONVEX_TEAM_TOKEN fail with a clear error instead of trying Path B pause fallback
+    // Active run check fails closed when GitHub actions/runs API errors
+    const failingRunsFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/actions/runs?")) return Response.json({ message: "Server error" }, { status: 500 });
+      return sweepFetch(input);
+    }) as typeof fetch;
+    await expect(
+      cleanupPreviewDeployment({
+        teamToken: "team:disposabl-dev|tok",
+        projectSlug: "disposabl",
+        pruneClosedPrs: false,
+        maxAgeDays: 7,
+        githubToken: "ghs_test_token",
+        githubRepository: "disposabl-dev/disposabl",
+        nowFn: () => fixedNow,
+        fetchImpl: failingRunsFetch,
+        log: () => {},
+        notice: () => {},
+      }),
+    ).rejects.toThrow(/GitHub API failed listing active Pipeline runs/);
+
+    // Scheduled sweep skips cleanly with notice when only CONVEX_DEPLOY_KEY_PREVIEW is configured
+    const schedNotices: string[] = [];
+    expect(
+      await cleanupPreviewDeployment({
+        previewDeployKey: "preview:disposabl-dev:disposabl|key",
+        pruneClosedPrs: true,
+        maxAgeDays: "7",
+        isScheduled: true,
+        fetchImpl: sweepFetch,
+        log: () => {},
+        notice: (m) => schedNotices.push(m),
+      }),
+    ).toEqual({
+      mode: "skipped",
+      reason: "missing_team_token",
+      deleted: [],
+      paused: [],
+      alreadyMissing: [],
+    });
+    expect(schedNotices).toHaveLength(1);
+    expect(schedNotices[0]).toContain("CONVEX_TEAM_TOKEN");
+
+    // Manual workflow_dispatch sweep without CONVEX_TEAM_TOKEN still fails loudly
     await expect(
       cleanupPreviewDeployment({
         previewDeployKey: "preview:disposabl-dev:disposabl|key",
         maxAgeDays: "7",
+        isScheduled: false,
         fetchImpl: sweepFetch,
         log: () => {},
         notice: () => {},
       }),
     ).rejects.toThrow(/CONVEX_TEAM_TOKEN/);
+
+    // Direct helper check: unidentified active Pipeline run fails closed
+    const unidentifiedTargets = await fetchActivePipelineRunTargets({
+      githubToken: "ghs_test_token",
+      githubRepository: "disposabl-dev/disposabl",
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const status = new URL(String(input)).searchParams.get("status");
+        return Response.json({
+          workflow_runs:
+            status === "queued"
+              ? [{ id: 9001, path: ".github/workflows/pipeline.yml", status: "queued", pull_requests: [] }]
+              : [],
+        });
+      }) as typeof fetch,
+    });
+    expect(unidentifiedTargets.hasUnidentifiedActiveRun).toBe(true);
   });
 
   test("Path B: authorizes existing preview without creating one, pauses it, emits upgrade notice, and handles 404/invalid origins", async () => {
