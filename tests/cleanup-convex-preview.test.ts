@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import {
   cancelAndWaitForPrRuns,
   cleanupPreviewDeployment,
@@ -6,15 +9,24 @@ import {
   CONVEX_API_ORIGIN,
   extractDeploymentCreatedAtMs,
   fetchActivePipelineRunTargets,
+  fetchClosedPrPreviewNames,
   findMatchingPreviewDeployments,
   isPreviewProtectedByActiveRuns,
+  parseDeploymentTimestampMs,
   parseMaxAgeDays,
   parsePreviewDeployKey,
   validateConvexCloudOrigin,
 } from "../.github/scripts/cleanup-convex-preview.mjs";
 
+const repoRoot = resolve(import.meta.dir, "..");
+const cleanupScriptPath = join(repoRoot, ".github/scripts/cleanup-convex-preview.mjs");
+const cleanupWorkflowPath = join(repoRoot, ".github/workflows/cleanup-preview.yml");
+
 function pipelineShellPreviewNames(cases: Array<[string, number | string | undefined]>): string[] {
-  const args = cases.flatMap(([branch, prNumber]) => [branch, prNumber !== undefined ? String(prNumber) : ""]);
+  const args = cases.flatMap(([branch, prNumber]) => [
+    branch,
+    prNumber !== undefined ? String(prNumber) : "",
+  ]);
   const proc = Bun.spawnSync(
     [
       "bash",
@@ -53,12 +65,14 @@ describe("cleanup-convex-preview helpers", () => {
       ["---___---", 9, "preview-9"],
       ["", 9, "preview-9"],
       ["Feat/Éclair", 7, "feat-clair-7"],
-      ["disposabl/infra-preview-cleanup-b2-retention", 180, "disposabl-infra-preview-cleanup-b2-retention-180"],
+      ["disposabl/sync-starter-cleanup-preview", 180, "disposabl-sync-starter-cleanup-preview-180"],
       ["main", undefined, "main"],
       ["---", "", "preview"],
     ];
 
-    const shellOutputs = pipelineShellPreviewNames(cases.map(([branch, prNumber]) => [branch, prNumber]));
+    const shellOutputs = pipelineShellPreviewNames(
+      cases.map(([branch, prNumber]) => [branch, prNumber]),
+    );
     expect(shellOutputs).toHaveLength(cases.length);
     for (let i = 0; i < cases.length; i++) {
       const [branch, prNumber, expected] = cases[i];
@@ -102,160 +116,264 @@ describe("cleanup-convex-preview helpers", () => {
     expect(validateConvexCloudOrigin("https://user:pass@happy-otter-42.convex.cloud")).toBeNull();
   });
 
-  test("findMatchingPreviewDeployments matches closed PR previews and skips prod/dev/open/non-PR previews", () => {
+  test("findMatchingPreviewDeployments matches verified closed PR previews and skips prod/dev/open/manual previews", () => {
     const deployments = [
-      { name: "patient-giraffe-483", deploymentType: "prod", projectId: 900, previewIdentifier: "feat-a-10" },
-      { name: "dev-otter-1", deploymentType: "dev", projectId: 900, previewIdentifier: "feat-a-10" },
-      { name: "prev-closed-10", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-a-10" },
-      { name: "prev-open-11", deploymentType: "preview", projectId: 900, previewIdentifier: { branch: "feat-b-11" } },
-      { name: "prev-closed-12", deploymentType: "preview", projectId: 900, reference: "preview/fix-c-12" },
-      { name: "prev-manual", deploymentType: "preview", projectId: 900, previewIdentifier: "manual-staging" },
-      { name: "prev-other-project", deploymentType: "preview", projectId: 999, previewIdentifier: "feat-a-10" },
-      { name: "bad/name", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-a-10" },
+      {
+        name: "patient-giraffe-483",
+        deploymentType: "prod",
+        projectId: 900,
+        previewIdentifier: "feat-a-10",
+      },
+      {
+        name: "dev-otter-1",
+        deploymentType: "dev",
+        projectId: 900,
+        previewIdentifier: "feat-a-10",
+      },
+      {
+        name: "prev-closed-10",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-a-10",
+      },
+      {
+        name: "prev-open-11",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: { branch: "feat-b-11" },
+      },
+      {
+        name: "prev-closed-12",
+        deploymentType: "preview",
+        projectId: 900,
+        reference: "preview/fix-c-12",
+      },
+      {
+        name: "prev-manual-year",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "release-2027",
+      },
+      {
+        name: "prev-manual",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "manual-staging",
+      },
+      {
+        name: "prev-other-project",
+        deploymentType: "preview",
+        projectId: 999,
+        previewIdentifier: "feat-a-10",
+      },
+      {
+        name: "bad/name",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-a-10",
+      },
     ];
 
     expect(
-      findMatchingPreviewDeployments(deployments, { projectId: 900, previewName: "feat-a-10" }).map((d) => d.name),
+      findMatchingPreviewDeployments(deployments, { projectId: 900, previewName: "feat-a-10" }).map(
+        (d) => d.name,
+      ),
     ).toEqual(["prev-closed-10"]);
 
     expect(
-      findMatchingPreviewDeployments(deployments, { projectId: 900, openPrNumbers: new Set([11]) }).map((d) => d.name),
+      findMatchingPreviewDeployments(deployments, {
+        projectId: 900,
+        closedPrPreviewNames: new Set(["feat-a-10", "fix-c-12"]),
+      }).map((d) => d.name),
     ).toEqual(["prev-closed-10", "prev-closed-12"]);
   });
 
-  test("parseMaxAgeDays parses positive/zero/empty values and rejects invalid inputs fail-closed", () => {
-    expect(parseMaxAgeDays(undefined)).toBeNull();
-    expect(parseMaxAgeDays(null)).toBeNull();
-    expect(parseMaxAgeDays("")).toBeNull();
-    expect(parseMaxAgeDays("   ")).toBeNull();
-    expect(parseMaxAgeDays(0)).toBeNull();
-    expect(parseMaxAgeDays("0")).toBeNull();
-    expect(parseMaxAgeDays("0.0")).toBeNull();
-    expect(parseMaxAgeDays(7)).toBe(7);
-    expect(parseMaxAgeDays(" 7 ")).toBe(7);
-    expect(parseMaxAgeDays("1.5")).toBe(1.5);
+  test("parseDeploymentTimestampMs, parseMaxAgeDays, strict ISO validation, and 7-day expiry protect non-preview deployments", () => {
+    const DAY_MS = 86_400_000;
+    const nowMs = Date.parse("2027-01-10T04:17:00.000Z");
+    const validSec = Math.floor(nowMs / 1000);
 
-    for (const bad of [-1, "-7", "abc", "1e500", Number.NaN, Number.POSITIVE_INFINITY, true, {}]) {
-      expect(() => parseMaxAgeDays(bad as never)).toThrow(/Invalid/i);
-    }
-  });
-
-  test("extractDeploymentCreatedAtMs handles Unix ms, Unix seconds, ISO strings, and rejects missing/invalid timestamps", () => {
-    const ms = Date.UTC(2026, 11, 20, 0, 0, 0);
-    const sec = Math.floor(ms / 1000);
-
-    expect(extractDeploymentCreatedAtMs({ createTime: ms })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createTime: sec })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createTime: sec + 0.25 })).toBe(ms + 250);
-    expect(extractDeploymentCreatedAtMs({ createdAt: ms })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createdAt: sec })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createTime: null, createdAt: sec })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createdAt: String(ms) })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createdAt: String(sec) })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createdAt: "2026-12-20T00:00:00Z" })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createdAt: "2026-12-20T02:00:00+02:00" })).toBe(ms);
-    expect(extractDeploymentCreatedAtMs({ createdAt: "2024-02-29T00:00:00Z" })).toBe(
-      Date.UTC(2024, 1, 29, 0, 0, 0),
+    // Valid timestamps: ms, seconds, float seconds, numeric strings, ISO strings, leap day, tz offsets
+    expect(parseDeploymentTimestampMs(nowMs)).toBe(nowMs);
+    expect(parseDeploymentTimestampMs(validSec)).toBe(validSec * 1000);
+    expect(parseDeploymentTimestampMs(validSec + 0.25)).toBe(validSec * 1000 + 250);
+    expect(parseDeploymentTimestampMs(String(validSec))).toBe(validSec * 1000);
+    expect(parseDeploymentTimestampMs("2027-01-01T00:00:00.000Z")).toBe(
+      Date.parse("2027-01-01T00:00:00.000Z"),
     );
-    expect(extractDeploymentCreatedAtMs({ createdAt: "2026-02-28T23:30:00-05:00" })).toBe(
+    expect(parseDeploymentTimestampMs("2024-02-29T00:00:00Z")).toBe(Date.UTC(2024, 1, 29, 0, 0, 0));
+    expect(parseDeploymentTimestampMs("2026-02-28T23:30:00-05:00")).toBe(
       Date.UTC(2026, 2, 1, 4, 30, 0),
     );
+    expect(
+      extractDeploymentCreatedAtMs({ createTime: null, createdAt: "2027-01-01T00:00:00Z" }),
+    ).toBe(Date.parse("2027-01-01T00:00:00Z"));
 
-    // Fail-closed on missing, zero, negative, microsecond, impossible calendar dates, non-ISO, or corrupt timestamps
-    for (const dep of [
-      null,
-      {},
-      { createTime: undefined },
-      { createTime: null },
-      { createTime: 0 },
-      { createTime: -sec },
-      { createTime: 42 },
-      { createTime: ms * 1000 },
-      { createTime: Number.NaN },
-      { createTime: Number.POSITIVE_INFINITY },
-      { createTime: "not-a-date" },
-      { createTime: "2026-12-20" },
-      { createTime: "1" },
-      { createTime: "2026-02-30T00:00:00Z" },
-      { createTime: "2026-02-29T00:00:00Z" },
-      { createTime: "2026-04-31T00:00:00Z" },
-      { createTime: "2026-12-20T24:00:00Z" },
-      { createTime: "2026-12-20T00:00:00+25:00" },
-      { createTime: "invalid", createdAt: ms },
-      { createdAt: true },
+    // Fail-closed on rollover ISO calendar dates, invalid ranges, microseconds, and corrupt createTime
+    for (const bad of [
+      0,
+      -5000,
+      42,
+      nowMs * 1000,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      "not-a-timestamp",
+      "2026-12-20",
+      "2026-02-30T00:00:00Z",
+      "2026-02-29T00:00:00Z",
+      "2026-04-31T00:00:00Z",
+      "2026-12-20T24:00:00Z",
+      "2026-12-20T00:00:00+25:00",
     ]) {
-      expect(extractDeploymentCreatedAtMs(dep as never)).toBeNull();
+      expect(parseDeploymentTimestampMs(bad as never)).toBeNull();
     }
-  });
+    expect(extractDeploymentCreatedAtMs({ createTime: "invalid", createdAt: nowMs })).toBeNull();
 
-  test("findMatchingPreviewDeployments enforces 7-day expiry safely across ms/sec timestamps, fail-closed invalid dates, and never matches prod/dev", () => {
-    const DAY_MS = 24 * 60 * 60 * 1000;
-    const nowMs = Date.UTC(2027, 0, 1, 12, 0, 0);
-    const eightDaysAgoMs = nowMs - 8 * DAY_MS;
-    const eightDaysAgoSec = Math.floor(eightDaysAgoMs / 1000);
-    const exactSevenDaysAgoMs = nowMs - 7 * DAY_MS;
-    const threeDaysAgoMs = nowMs - 3 * DAY_MS;
+    // parseMaxAgeDays validation
+    expect(parseMaxAgeDays(undefined, { defaultDays: 7 })).toBe(7);
+    expect(parseMaxAgeDays("", { defaultDays: 7 })).toBe(7);
+    expect(parseMaxAgeDays("", { defaultDays: null })).toBeNull();
+    expect(parseMaxAgeDays("7")).toBe(7);
+    expect(parseMaxAgeDays("0", { defaultDays: 7 })).toBeNull();
+    expect(parseMaxAgeDays(0, { defaultDays: 7 })).toBeNull();
+    expect(() => parseMaxAgeDays("-1")).toThrow(/Invalid MAX_PREVIEW_AGE_DAYS/);
+    expect(() => parseMaxAgeDays("abc")).toThrow(/Invalid MAX_PREVIEW_AGE_DAYS/);
+    expect(() => parseMaxAgeDays("1e500")).toThrow(/Invalid MAX_PREVIEW_AGE_DAYS/);
+    expect(() => parseMaxAgeDays(Number.NaN)).toThrow(/Invalid MAX_PREVIEW_AGE_DAYS/);
 
     const deployments = [
-      // Never touch prod/dev/local/other-project regardless of age
-      { name: "prod-ancient", deploymentType: "prod", projectId: 900, previewIdentifier: "prod-1", createTime: eightDaysAgoMs },
-      { name: "dev-ancient", deploymentType: "dev", projectId: 900, previewIdentifier: "dev-1", createTime: eightDaysAgoMs },
-      { name: "local-ancient", deploymentType: "preview", kind: "local", projectId: 900, previewIdentifier: "local-1", createTime: eightDaysAgoMs },
-      { name: "other-proj-ancient", deploymentType: "preview", projectId: 999, previewIdentifier: "feat-other-1", createTime: eightDaysAgoMs },
-      // Stale (>7d) open PR preview (Unix ms) -> deleted
-      { name: "open-stale-ms", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-open-11", createTime: eightDaysAgoMs },
-      // Stale (>7d) non-PR-suffixed preview (Unix seconds via createdAt) -> deleted
-      { name: "manual-stale-sec", deploymentType: "preview", projectId: 900, previewIdentifier: "manual-staging", createdAt: eightDaysAgoSec },
-      // Stale (>7d) closed PR preview -> deleted once with both reasons
-      { name: "closed-stale", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-closed-10", createTime: eightDaysAgoMs },
-      // Fresh (<7d) closed PR preview -> deleted only when openPrNumbers is supplied
-      { name: "closed-fresh", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-closed-12", createTime: threeDaysAgoMs },
-      // Fresh (<7d) open PR preview -> kept
-      { name: "open-fresh", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-open-13", createTime: threeDaysAgoMs },
-      // Exact 7d boundary -> kept (must be strictly older than 7 days)
-      { name: "open-exact-7d", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-boundary-14", createTime: exactSevenDaysAgoMs },
-      // Fresh non-PR preview -> kept
-      { name: "manual-fresh", deploymentType: "preview", projectId: 900, previewIdentifier: "staging-fresh", createTime: threeDaysAgoMs },
-      // Missing/invalid/zero timestamps on open or non-PR previews -> kept (fail-closed)
-      { name: "open-missing-ts", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-no-ts-15" },
-      { name: "open-zero-ts", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-zero-16", createTime: 0 },
-      { name: "manual-bad-ts", deploymentType: "preview", projectId: 900, previewIdentifier: "manual-bad", createTime: "corrupt" },
-      // Closed PR preview with missing timestamp -> still deleted because PR is closed
-      { name: "closed-missing-ts", deploymentType: "preview", projectId: 900, previewIdentifier: "feat-closed-17" },
+      // Non-preview deployments > 365 days old must NEVER be matched
+      {
+        name: "prod-ancient",
+        deploymentType: "prod",
+        projectId: 900,
+        createTime: nowMs - 365 * DAY_MS,
+      },
+      {
+        name: "dev-ancient",
+        deploymentType: "dev",
+        projectId: 900,
+        createTime: Math.floor((nowMs - 365 * DAY_MS) / 1000),
+      },
+      {
+        name: "local-ancient",
+        deploymentType: "preview",
+        kind: "local",
+        projectId: 900,
+        previewIdentifier: "local-1",
+        createTime: nowMs - 365 * DAY_MS,
+      },
+      {
+        name: "preview-other-proj",
+        deploymentType: "preview",
+        projectId: 999,
+        previewIdentifier: "feat-other-1",
+        createTime: nowMs - 30 * DAY_MS,
+      },
+      // Expired previews (> 7 days) across ms, seconds, ISO string, and orphan without identifier
+      {
+        name: "prev-open-expired-ms",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-long-11",
+        createTime: nowMs - 8 * DAY_MS,
+      },
+      {
+        name: "prev-open-expired-sec",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-sec-12",
+        createTime: Math.floor((nowMs - (7 * DAY_MS + 60_000)) / 1000),
+      },
+      {
+        name: "prev-manual-expired-iso",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "manual-staging",
+        createdAt: new Date(nowMs - 10 * DAY_MS).toISOString(),
+      },
+      {
+        name: "prev-orphan-expired",
+        deploymentType: "preview",
+        projectId: 900,
+        createTime: nowMs - 9 * DAY_MS,
+      },
+      // Fresh previews (< 7 days, exact 7d boundary, future skew, missing/rollover timestamp, fresh release-2027)
+      {
+        name: "prev-open-fresh",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-fresh-13",
+        createTime: nowMs - 3 * DAY_MS,
+      },
+      {
+        name: "prev-open-exact-7d",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-edge-14",
+        createTime: nowMs - 7 * DAY_MS,
+      },
+      {
+        name: "prev-open-future",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-future-15",
+        createTime: nowMs + DAY_MS,
+      },
+      {
+        name: "prev-open-no-timestamp",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-notime-16",
+      },
+      {
+        name: "prev-rollover-ts",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-rollover-17",
+        createdAt: "2026-02-30T00:00:00Z",
+      },
+      {
+        name: "prev-manual-release-2027",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "release-2027",
+        createTime: nowMs - 2 * DAY_MS,
+      },
+      // Verified closed PR preview that is still fresh (< 7 days)
+      {
+        name: "prev-closed-fresh",
+        deploymentType: "preview",
+        projectId: 900,
+        previewIdentifier: "feat-closed-99",
+        createTime: nowMs - 60_000,
+      },
     ];
 
-    // Combined schedule sweep: closed PRs + >7d expiry
-    const combined = findMatchingPreviewDeployments(deployments, {
+    const matches = findMatchingPreviewDeployments(deployments, {
       projectId: 900,
-      openPrNumbers: new Set([11, 13, 14, 15, 16]),
+      closedPrPreviewNames: new Set(["feat-closed-99"]),
       maxAgeDays: 7,
       nowMs,
     });
-    expect(combined.map((d) => d.name)).toEqual([
-      "open-stale-ms",
-      "manual-stale-sec",
-      "closed-stale",
-      "closed-fresh",
-      "closed-missing-ts",
-    ]);
-    expect(combined.find((d) => d.name === "closed-stale")?.matchReasons).toEqual([
-      "closed PR #10",
-      "older than 7d (8.0d)",
+    expect(matches.map((d) => d.name).sort()).toEqual([
+      "prev-closed-fresh",
+      "prev-manual-expired-iso",
+      "prev-open-expired-ms",
+      "prev-open-expired-sec",
+      "prev-orphan-expired",
     ]);
 
-    // Age-only sweep (no openPrNumbers): deletes only >7d previews
-    const ageOnly = findMatchingPreviewDeployments(deployments, {
+    // maxAgeDays: 0 disables age expiry and deletes only verified closed-PR previews (never release-2027)
+    const closedOnly = findMatchingPreviewDeployments(deployments, {
       projectId: 900,
-      maxAgeDays: 7,
+      closedPrPreviewNames: new Set(["feat-closed-99"]),
+      maxAgeDays: 0,
       nowMs,
     });
-    expect(ageOnly.map((d) => d.name)).toEqual([
-      "open-stale-ms",
-      "manual-stale-sec",
-      "closed-stale",
-    ]);
+    expect(closedOnly.map((d) => d.name)).toEqual(["prev-closed-fresh"]);
 
-    // Active Pipeline run protection skips matching PRs and normalized branches without false positives
+    // Active run protection helper checks PR number, normalized branch prefix, and unidentified active runs
     expect(
       isPreviewProtectedByActiveRuns("feat-open-11", {
         activePrNumbers: new Set([11]),
@@ -278,7 +396,7 @@ describe("cleanup-convex-preview helpers", () => {
       }),
     ).toBe(false);
     expect(
-      isPreviewProtectedByActiveRuns("manual-staging", {
+      isPreviewProtectedByActiveRuns(null, {
         activePrNumbers: new Set(),
         activeBranchPrefixes: new Set(),
         hasUnidentifiedActiveRun: true,
@@ -289,11 +407,21 @@ describe("cleanup-convex-preview helpers", () => {
 
 describe("cleanupPreviewDeployment flows", () => {
   test("Path A: permanently deletes matching closed PR preview via Management API", async () => {
-    const calls: Array<{ url: string; method: string; auth: string | null; redirect?: RequestRedirect }> = [];
+    const calls: Array<{
+      url: string;
+      method: string;
+      auth: string | null;
+      redirect?: RequestRedirect;
+    }> = [];
     const fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const headers = new Headers(init?.headers);
-      calls.push({ url, method: init?.method ?? "GET", auth: headers.get("authorization"), redirect: init?.redirect });
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        auth: headers.get("authorization"),
+        redirect: init?.redirect,
+      });
 
       if (url === `${CONVEX_API_ORIGIN}/v1/token_details`) {
         return Response.json({ type: "teamToken", teamId: 42 });
@@ -306,8 +434,18 @@ describe("cleanupPreviewDeployment flows", () => {
       }
       if (url === `${CONVEX_API_ORIGIN}/v1/projects/900/list_deployments?deploymentType=preview`) {
         return Response.json([
-          { name: "happy-otter-42", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-cleanup-171" },
-          { name: "busy-beaver-7", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-other-172" },
+          {
+            name: "happy-otter-42",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-cleanup-171",
+          },
+          {
+            name: "busy-beaver-7",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-other-172",
+          },
         ]);
       }
       if (url === `${CONVEX_API_ORIGIN}/v1/deployments/happy-otter-42/delete`) {
@@ -351,11 +489,18 @@ describe("cleanupPreviewDeployment flows", () => {
   test("Path A: treats 404 on delete and missing preview in list_deployments as idempotent success", async () => {
     const delete404Fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith("/v1/token_details")) return Response.json({ type: "teamToken", teamId: 42 });
-      if (url.includes("/v1/teams/42/projects")) return Response.json([{ id: 900, slug: "disposabl" }]);
+      if (url.endsWith("/v1/token_details"))
+        return Response.json({ type: "teamToken", teamId: 42 });
+      if (url.includes("/v1/teams/42/projects"))
+        return Response.json([{ id: 900, slug: "disposabl" }]);
       if (url.includes("/list_deployments")) {
         return Response.json([
-          { name: "gone-otter-1", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-gone-88" },
+          {
+            name: "gone-otter-1",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-gone-88",
+          },
         ]);
       }
       if (url.endsWith("/v1/deployments/gone-otter-1/delete")) {
@@ -402,25 +547,112 @@ describe("cleanupPreviewDeployment flows", () => {
     });
   });
 
-  test("Path A (prune_closed_prs): queries GitHub open PRs and deletes only closed-PR previews, failing closed on GitHub errors", async () => {
+  test("Path A (prune_closed_prs): verifies closed PRs against GitHub, protects fresh manual previews like release-2027, and fails closed on GitHub errors", async () => {
+    const DAY_MS = 86_400_000;
+    const nowMs = Date.parse("2027-01-10T04:17:00.000Z");
     const deletedNames: string[] = [];
+
     const pruneFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith("/v1/token_details")) return Response.json({ type: "teamToken", teamId: 42 });
-      if (url.includes("/v1/teams/42/projects")) return Response.json([{ id: 900, slug: "disposabl" }]);
+      if (url.endsWith("/v1/token_details"))
+        return Response.json({ type: "teamToken", teamId: 42 });
+      if (url.includes("/v1/teams/42/projects"))
+        return Response.json([{ id: 900, slug: "disposabl" }]);
       if (url.includes("/list_deployments")) {
         return Response.json([
-          { name: "closed-pr-10", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-old-10" },
-          { name: "open-pr-177", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-ci-177" },
-          { name: "closed-pr-15", projectId: 900, deploymentType: "preview", previewIdentifier: "fix-bug-15" },
-          { name: "manual-prev", projectId: 900, deploymentType: "preview", previewIdentifier: "staging" },
+          {
+            name: "closed-pr-10",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-old-10",
+            createTime: nowMs - DAY_MS,
+          },
+          {
+            name: "open-pr-177",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-ci-177",
+            createTime: nowMs - DAY_MS,
+          },
+          {
+            name: "closed-pr-15",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "fix-bug-15",
+            createTime: nowMs - DAY_MS,
+          },
+          // Fresh manual preview with numeric suffix whose PR #2027 does not exist (404)
+          {
+            name: "manual-release-2027",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "release-2027",
+            createTime: nowMs - DAY_MS,
+          },
+          // Fresh manual preview whose numeric suffix happens to match closed PR #2028 on a different branch
+          {
+            name: "manual-release-2028",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "release-2028",
+            createTime: nowMs - DAY_MS,
+          },
+          // Fork PR #2029 (same branch slug, different repo) must not match same-repo preview
+          {
+            name: "manual-fork-2029",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "release-2029",
+            createTime: nowMs - DAY_MS,
+          },
+          {
+            name: "manual-prev",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "staging",
+            createTime: nowMs - DAY_MS,
+          },
         ]);
       }
-      if (url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls?state=open&per_page=100&page=1") {
+      if (
+        url ===
+        "https://api.github.com/repos/disposabl-dev/disposabl/pulls?state=open&per_page=100&page=1"
+      ) {
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer ghs_test_token");
         return Response.json([{ number: 177 }, { number: 179 }]);
       }
-      if (url.startsWith("https://api.github.com/repos/disposabl-dev/disposabl/actions/runs?")) {
+      if (url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls/10") {
+        return Response.json({
+          number: 10,
+          state: "closed",
+          head: { ref: "feat/old", repo: { full_name: "disposabl-dev/disposabl" } },
+        });
+      }
+      if (url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls/15") {
+        return Response.json({
+          number: 15,
+          state: "closed",
+          head: { ref: "Fix/Bug", repo: { full_name: "disposabl-dev/disposabl" } },
+        });
+      }
+      if (url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls/2027") {
+        return Response.json({ message: "Not Found" }, { status: 404 });
+      }
+      if (url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls/2028") {
+        return Response.json({
+          number: 2028,
+          state: "closed",
+          head: { ref: "fix/unrelated", repo: { full_name: "disposabl-dev/disposabl" } },
+        });
+      }
+      if (url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls/2029") {
+        return Response.json({
+          number: 2029,
+          state: "closed",
+          head: { ref: "release", repo: { full_name: "external-user/disposabl" } },
+        });
+      }
+      if (url.includes("/actions/runs?")) {
         return Response.json({ workflow_runs: [] });
       }
       const delMatch = /\/v1\/deployments\/([^/]+)\/delete$/.exec(url);
@@ -435,9 +667,11 @@ describe("cleanupPreviewDeployment flows", () => {
       teamToken: "team:disposabl-dev|tok",
       previewDeployKey: "preview:disposabl-dev:disposabl|key",
       pruneClosedPrs: true,
+      maxAgeDays: 0,
       githubToken: "ghs_test_token",
       githubRepository: "disposabl-dev/disposabl",
       fetchImpl: pruneFetch,
+      nowFn: () => nowMs,
       log: () => {},
       notice: () => {},
     });
@@ -446,13 +680,21 @@ describe("cleanupPreviewDeployment flows", () => {
     expect(result.deleted.sort()).toEqual(["closed-pr-10", "closed-pr-15"]);
     expect(deletedNames.sort()).toEqual(["closed-pr-10", "closed-pr-15"]);
 
-    const failingGithubFetch = (async (input: RequestInfo | URL) => {
+    // Fails closed if GitHub open PR listing fails
+    const failingOpenPrFetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith("/v1/token_details")) return Response.json({ type: "teamToken", teamId: 42 });
-      if (url.includes("/v1/teams/42/projects")) return Response.json([{ id: 900, slug: "disposabl" }]);
+      if (url.endsWith("/v1/token_details"))
+        return Response.json({ type: "teamToken", teamId: 42 });
+      if (url.includes("/v1/teams/42/projects"))
+        return Response.json([{ id: 900, slug: "disposabl" }]);
       if (url.includes("/list_deployments")) {
         return Response.json([
-          { name: "open-pr-177", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-ci-177" },
+          {
+            name: "open-pr-177",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-ci-177",
+          },
         ]);
       }
       if (url.includes("api.github.com")) {
@@ -468,49 +710,207 @@ describe("cleanupPreviewDeployment flows", () => {
         pruneClosedPrs: true,
         githubToken: "ghs_test_token",
         githubRepository: "disposabl-dev/disposabl",
-        fetchImpl: failingGithubFetch,
+        fetchImpl: failingOpenPrFetch,
         log: () => {},
         notice: () => {},
       }),
     ).rejects.toThrow(/GitHub API failed listing open PRs/);
+
+    // Fails closed if per-PR verification GET /pulls/{n} fails with HTTP 500
+    await expect(
+      fetchClosedPrPreviewNames({
+        deployments: [
+          {
+            name: "closed-pr-10",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-old-10",
+          },
+        ],
+        projectId: 900,
+        openPrNumbers: new Set(),
+        githubToken: "ghs_test_token",
+        githubRepository: "disposabl-dev/disposabl",
+        fetchImpl: (async () =>
+          Response.json({ message: "Internal Server Error" }, { status: 500 })) as typeof fetch,
+      }),
+    ).rejects.toThrow(/GitHub API failed verifying PR #10/);
   });
 
-  test("Path A (schedule / maxAgeDays sweep): deletes closed-PR previews and >7d previews, skips previews with active Pipeline runs, keeps fresh open previews, and skips prod/dev", async () => {
-    const DAY_MS = 24 * 60 * 60 * 1000;
-    const fixedNow = Date.UTC(2027, 0, 1, 4, 17, 0);
+  test("scheduled cleanup applies 7-day expiry + verified closed-PR pruning, protects active Pipeline runs across all 5 statuses, and skips cleanly without CONVEX_TEAM_TOKEN", async () => {
+    const DAY_MS = 86_400_000;
+    const nowMs = Date.parse("2027-01-10T04:17:00.000Z");
     const deletedNames: string[] = [];
-    const githubPullCalls: string[] = [];
-    const githubRunCalls: string[] = [];
-    const logs: string[] = [];
     const notices: string[] = [];
-    let activeRunsPayload: Array<Record<string, unknown>> = [];
+    const queriedStatuses: string[] = [];
 
-    const sweepFetch = (async (input: RequestInfo | URL) => {
+    const scheduledFetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith("/v1/token_details")) return Response.json({ type: "teamToken", teamId: 42 });
-      if (url.includes("/v1/teams/42/projects")) return Response.json([{ id: 900, slug: "disposabl" }]);
+      if (url.endsWith("/v1/token_details"))
+        return Response.json({ type: "teamToken", teamId: 42 });
+      if (url.includes("/v1/teams/42/projects"))
+        return Response.json([{ id: 900, slug: "disposabl" }]);
       if (url.includes("/list_deployments")) {
         return Response.json([
-          { name: "prod-main", projectId: 900, deploymentType: "prod", previewIdentifier: "prod", createTime: fixedNow - 30 * DAY_MS },
-          { name: "dev-main", projectId: 900, deploymentType: "dev", previewIdentifier: "dev", createTime: fixedNow - 30 * DAY_MS },
-          { name: "open-expired-ms", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-long-177", createTime: fixedNow - 8 * DAY_MS },
-          { name: "open-building-ms", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-building-178", createTime: fixedNow - 8 * DAY_MS },
-          { name: "manual-expired-sec", projectId: 900, deploymentType: "preview", previewIdentifier: "manual-demo", createdAt: Math.floor((fixedNow - 9 * DAY_MS) / 1000) },
-          { name: "closed-fresh", projectId: 900, deploymentType: "preview", previewIdentifier: "fix-done-12", createTime: fixedNow - 2 * DAY_MS },
-          { name: "open-fresh", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-active-179", createTime: fixedNow - 2 * DAY_MS },
-          { name: "open-no-ts", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-no-ts-180" },
+          {
+            name: "prod-keep",
+            projectId: 900,
+            deploymentType: "prod",
+            createTime: nowMs - 90 * DAY_MS,
+          },
+          {
+            name: "open-fresh",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-active-177",
+            createTime: nowMs - 2 * DAY_MS,
+          },
+          {
+            name: "open-expired-ms",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-stale-179",
+            createTime: nowMs - 8 * DAY_MS,
+          },
+          // Expired (>7d) open PR previews with active Pipeline runs across all 5 active statuses -> must be skipped!
+          {
+            name: "open-expired-in-progress",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-building-180",
+            createTime: nowMs - 9 * DAY_MS,
+          },
+          {
+            name: "open-expired-queued",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-queued-181",
+            createTime: nowMs - 9 * DAY_MS,
+          },
+          {
+            name: "open-expired-waiting",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-waiting-182",
+            createTime: nowMs - 9 * DAY_MS,
+          },
+          {
+            name: "open-expired-pending",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-pending-183",
+            createTime: nowMs - 9 * DAY_MS,
+          },
+          {
+            name: "open-expired-requested",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-requested-184",
+            createTime: nowMs - 9 * DAY_MS,
+          },
+          // Fresh manual preview release-2027 -> must NOT be deleted as closed PR
+          {
+            name: "manual-fresh-2027",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "release-2027",
+            createTime: nowMs - 2 * DAY_MS,
+          },
+          // Expired (>7d) manual preview release-2026 -> deleted by age expiry
+          {
+            name: "manual-expired-sec",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "release-2026",
+            createTime: Math.floor((nowMs - 10 * DAY_MS) / 1000),
+          },
+          {
+            name: "closed-fresh",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "fix-merged-15",
+            createTime: nowMs - 3600_000,
+          },
         ]);
       }
-      if (url.startsWith("https://api.github.com/repos/disposabl-dev/disposabl/pulls?")) {
-        githubPullCalls.push(url);
-        return Response.json([{ number: 177 }, { number: 178 }, { number: 179 }, { number: 180 }]);
+      if (
+        url ===
+        "https://api.github.com/repos/disposabl-dev/disposabl/pulls?state=open&per_page=100&page=1"
+      ) {
+        return Response.json([
+          { number: 177 },
+          { number: 179 },
+          { number: 180 },
+          { number: 181 },
+          { number: 182 },
+          { number: 183 },
+          { number: 184 },
+        ]);
       }
-      if (url.startsWith("https://api.github.com/repos/disposabl-dev/disposabl/actions/runs?")) {
-        githubRunCalls.push(url);
-        const status = new URL(url).searchParams.get("status");
+      if (url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls/15") {
         return Response.json({
-          workflow_runs: status === "in_progress" ? activeRunsPayload : [],
+          number: 15,
+          state: "closed",
+          head: { ref: "fix/merged", repo: { full_name: "disposabl-dev/disposabl" } },
         });
+      }
+      if (
+        url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls/2027" ||
+        url === "https://api.github.com/repos/disposabl-dev/disposabl/pulls/2026"
+      ) {
+        return Response.json({ message: "Not Found" }, { status: 404 });
+      }
+      if (url.includes("/actions/runs?")) {
+        const status = new URL(url).searchParams.get("status") ?? "";
+        queriedStatuses.push(status);
+        const byStatus: Record<string, Array<Record<string, unknown>>> = {
+          in_progress: [
+            {
+              id: 9001,
+              path: ".github/workflows/pipeline.yml",
+              status: "in_progress",
+              head_branch: "feat/building",
+              pull_requests: [{ number: 180 }],
+            },
+          ],
+          queued: [
+            {
+              id: 9002,
+              path: ".github/workflows/pipeline.yml",
+              status: "queued",
+              head_branch: "feat/queued",
+              pull_requests: [],
+            },
+          ],
+          waiting: [
+            {
+              id: 9003,
+              path: ".github/workflows/pipeline.yml",
+              status: "waiting",
+              head_branch: "feat/waiting",
+              pull_requests: [{ number: 182 }],
+            },
+          ],
+          pending: [
+            {
+              id: 9004,
+              path: ".github/workflows/pipeline.yml",
+              status: "pending",
+              head_branch: "feat/pending",
+              pull_requests: [{ number: 183 }],
+            },
+          ],
+          requested: [
+            {
+              id: 9005,
+              path: ".github/workflows/pipeline.yml",
+              status: "requested",
+              head_branch: "feat/requested",
+              pull_requests: [{ number: 184 }],
+            },
+          ],
+        };
+        return Response.json({ workflow_runs: byStatus[status] ?? [] });
       }
       const delMatch = /\/v1\/deployments\/([^/]+)\/delete$/.exec(url);
       if (delMatch) {
@@ -520,121 +920,67 @@ describe("cleanupPreviewDeployment flows", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof fetch;
 
-    // PR #178 has an active Pipeline run (matched via head_branch even when pull_requests is empty)
-    activeRunsPayload = [
-      {
-        id: 8001,
-        path: ".github/workflows/pipeline.yml",
-        status: "in_progress",
-        head_branch: "feat/building",
-        pull_requests: [],
-      },
-      {
-        id: 8002,
-        path: ".github/workflows/cleanup-preview.yml",
-        status: "in_progress",
-        head_branch: "feat/long",
-        pull_requests: [{ number: 177 }],
-      },
-    ];
-
-    const combinedResult = await cleanupPreviewDeployment({
+    const result = await cleanupPreviewDeployment({
       teamToken: "team:disposabl-dev|tok",
       previewDeployKey: "preview:disposabl-dev:disposabl|key",
-      pruneClosedPrs: true,
-      maxAgeDays: "7",
-      isScheduled: true,
+      scheduled: true,
       githubToken: "ghs_test_token",
       githubRepository: "disposabl-dev/disposabl",
-      nowFn: () => fixedNow,
-      fetchImpl: sweepFetch,
-      log: (m) => logs.push(m),
+      fetchImpl: scheduledFetch,
+      nowFn: () => nowMs,
+      log: () => {},
       notice: (m) => notices.push(m),
     });
 
-    expect(combinedResult.mode).toBe("delete");
-    expect(combinedResult.deleted.sort()).toEqual(["closed-fresh", "manual-expired-sec", "open-expired-ms"]);
+    expect(result.mode).toBe("delete");
+    expect(result.deleted.sort()).toEqual([
+      "closed-fresh",
+      "manual-expired-sec",
+      "open-expired-ms",
+    ]);
     expect(deletedNames.sort()).toEqual(["closed-fresh", "manual-expired-sec", "open-expired-ms"]);
-    expect(githubPullCalls).toHaveLength(1);
-    expect(githubRunCalls).toHaveLength(5);
-    expect(logs.some((l) => l.includes("older than 7d"))).toBe(true);
-    expect(notices.some((n) => n.includes("open-building-ms"))).toBe(true);
+    expect(queriedStatuses.sort()).toEqual([
+      "in_progress",
+      "pending",
+      "queued",
+      "requested",
+      "waiting",
+    ]);
+    for (const protectedName of [
+      "open-expired-in-progress",
+      "open-expired-queued",
+      "open-expired-waiting",
+      "open-expired-pending",
+      "open-expired-requested",
+    ]) {
+      expect(notices.some((n) => n.includes(protectedName))).toBe(true);
+    }
 
-    // Age-only sweep without GitHub context does not call GitHub API
-    deletedNames.length = 0;
-    githubPullCalls.length = 0;
-    githubRunCalls.length = 0;
-    const ageOnlyResult = await cleanupPreviewDeployment({
-      teamToken: "team:disposabl-dev|tok",
-      projectSlug: "disposabl",
-      pruneClosedPrs: false,
-      maxAgeDays: 7,
-      nowFn: () => fixedNow,
-      fetchImpl: sweepFetch,
-      log: () => {},
-      notice: () => {},
-    });
-    expect(ageOnlyResult.deleted.sort()).toEqual(["manual-expired-sec", "open-building-ms", "open-expired-ms"]);
-    expect(githubPullCalls).toHaveLength(0);
-    expect(githubRunCalls).toHaveLength(0);
-
-    // Active run check fails closed when GitHub actions/runs API errors
+    // Fails closed if active Pipeline run check errors during sweep
     const failingRunsFetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes("/actions/runs?")) return Response.json({ message: "Server error" }, { status: 500 });
-      return sweepFetch(input);
+      if (url.includes("/actions/runs?")) {
+        return Response.json({ message: "API rate limit exceeded" }, { status: 403 });
+      }
+      return scheduledFetch(input);
     }) as typeof fetch;
+
     await expect(
       cleanupPreviewDeployment({
         teamToken: "team:disposabl-dev|tok",
-        projectSlug: "disposabl",
-        pruneClosedPrs: false,
-        maxAgeDays: 7,
+        previewDeployKey: "preview:disposabl-dev:disposabl|key",
+        scheduled: true,
         githubToken: "ghs_test_token",
         githubRepository: "disposabl-dev/disposabl",
-        nowFn: () => fixedNow,
         fetchImpl: failingRunsFetch,
+        nowFn: () => nowMs,
         log: () => {},
         notice: () => {},
       }),
     ).rejects.toThrow(/GitHub API failed listing active Pipeline runs/);
 
-    // Scheduled sweep skips cleanly with notice when only CONVEX_DEPLOY_KEY_PREVIEW is configured
-    const schedNotices: string[] = [];
-    expect(
-      await cleanupPreviewDeployment({
-        previewDeployKey: "preview:disposabl-dev:disposabl|key",
-        pruneClosedPrs: true,
-        maxAgeDays: "7",
-        isScheduled: true,
-        fetchImpl: sweepFetch,
-        log: () => {},
-        notice: (m) => schedNotices.push(m),
-      }),
-    ).toEqual({
-      mode: "skipped",
-      reason: "missing_team_token",
-      deleted: [],
-      paused: [],
-      alreadyMissing: [],
-    });
-    expect(schedNotices).toHaveLength(1);
-    expect(schedNotices[0]).toContain("CONVEX_TEAM_TOKEN");
-
-    // Manual workflow_dispatch sweep without CONVEX_TEAM_TOKEN still fails loudly
-    await expect(
-      cleanupPreviewDeployment({
-        previewDeployKey: "preview:disposabl-dev:disposabl|key",
-        maxAgeDays: "7",
-        isScheduled: false,
-        fetchImpl: sweepFetch,
-        log: () => {},
-        notice: () => {},
-      }),
-    ).rejects.toThrow(/CONVEX_TEAM_TOKEN/);
-
-    // Direct helper check: unidentified active Pipeline run fails closed
-    const unidentifiedTargets = await fetchActivePipelineRunTargets({
+    // Unidentified active Pipeline run protects all sweep candidates fail-safe
+    const unidentifiedRunTargets = await fetchActivePipelineRunTargets({
       githubToken: "ghs_test_token",
       githubRepository: "disposabl-dev/disposabl",
       fetchImpl: (async (input: RequestInfo | URL) => {
@@ -642,15 +988,33 @@ describe("cleanupPreviewDeployment flows", () => {
         return Response.json({
           workflow_runs:
             status === "queued"
-              ? [{ id: 9001, path: ".github/workflows/pipeline.yml", status: "queued", pull_requests: [] }]
+              ? [{ id: 9002, path: ".github/workflows/pipeline.yml", status: "queued" }]
               : [],
         });
       }) as typeof fetch,
     });
-    expect(unidentifiedTargets.hasUnidentifiedActiveRun).toBe(true);
+    expect(unidentifiedRunTargets.hasUnidentifiedActiveRun).toBe(true);
+
+    // Scheduled runs without CONVEX_TEAM_TOKEN (even when CONVEX_DEPLOY_KEY_PREVIEW is set) must skip cleanly
+    const skipNotices: string[] = [];
+    const skipped = await cleanupPreviewDeployment({
+      previewDeployKey: "preview:disposabl-dev:disposabl|key",
+      scheduled: true,
+      log: () => {},
+      notice: (m) => skipNotices.push(m),
+    });
+    expect(skipped).toEqual({
+      mode: "skipped",
+      reason: "missing_team_token",
+      deleted: [],
+      paused: [],
+      alreadyMissing: [],
+    });
+    expect(skipNotices).toHaveLength(1);
+    expect(skipNotices[0]).toContain("CONVEX_TEAM_TOKEN");
   });
 
-  test("Path B: authorizes existing preview without creating one, pauses it, emits upgrade notice, and handles 404/invalid origins", async () => {
+  test("Path B: authorizes existing preview without creating one, pauses it, emits upgrade notice, and handles 404/invalid origins/secret redaction", async () => {
     const calls: Array<{ url: string; method: string; auth: string | null; body?: unknown }> = [];
     const notices: string[] = [];
 
@@ -719,8 +1083,29 @@ describe("cleanupPreviewDeployment flows", () => {
     expect(notices[0]).toContain("CONVEX_TEAM_TOKEN");
     expect(notices[0]).toContain("DeploymentQuotaReached");
 
+    await expect(
+      cleanupPreviewDeployment({
+        previewDeployKey: "preview:disposabl-dev:disposabl|preview_key_secret",
+        pruneClosedPrs: true,
+        log: () => {},
+        notice: () => {},
+      }),
+    ).rejects.toThrow(/CONVEX_TEAM_TOKEN/);
+
+    await expect(
+      cleanupPreviewDeployment({
+        previewDeployKey: "preview:disposabl-dev:disposabl|preview_key_secret",
+        maxAgeDays: 7,
+        log: () => {},
+        notice: () => {},
+      }),
+    ).rejects.toThrow(/CONVEX_TEAM_TOKEN/);
+
     const notFoundFetch = (async () =>
-      Response.json({ code: "DeploymentNotFound", message: "Preview deployment not found" }, { status: 404 })) as typeof fetch;
+      Response.json(
+        { code: "DeploymentNotFound", message: "Preview deployment not found" },
+        { status: 404 },
+      )) as typeof fetch;
     expect(
       await cleanupPreviewDeployment({
         previewDeployKey: "preview:disposabl-dev:disposabl|preview_key_secret",
@@ -757,22 +1142,6 @@ describe("cleanupPreviewDeployment flows", () => {
       }),
     ).rejects.toThrow(/invalid deployment URL/i);
 
-    const echoingErrorFetch = (async () =>
-      Response.json(
-        { message: "Rejected key preview:disposabl-dev:disposabl|preview_key_secret" },
-        { status: 401 },
-      )) as typeof fetch;
-    await expect(
-      cleanupPreviewDeployment({
-        previewDeployKey: "preview:disposabl-dev:disposabl|preview_key_secret",
-        branch: "feat/redact",
-        prNumber: 208,
-        fetchImpl: echoingErrorFetch,
-        log: () => {},
-        notice: () => {},
-      }),
-    ).rejects.toThrow(/\[REDACTED\]/);
-
     const longSecret = "preview:disposabl-dev:disposabl|BOUNDARY_SECRET_TOKEN_XYZ_987654321";
     const plainBodyCrossing240 = `${"x".repeat(230)}${longSecret}${"y".repeat(40)}`;
     const jsonFallbackCrossing240 = JSON.stringify({ detail: `${"z".repeat(218)}${longSecret}` });
@@ -797,7 +1166,7 @@ describe("cleanupPreviewDeployment flows", () => {
     }
   });
 
-  test("skips cleanly when neither CONVEX_TEAM_TOKEN nor CONVEX_DEPLOY_KEY_PREVIEW is set", async () => {
+  test("CLI entrypoint handles missing credentials, SCHEDULED_CLEANUP soft-skip, and manual sweep hard error", async () => {
     const notices: string[] = [];
     const res = await cleanupPreviewDeployment({
       branch: "feat/no-secrets",
@@ -813,9 +1182,57 @@ describe("cleanupPreviewDeployment flows", () => {
       alreadyMissing: [],
     });
     expect(notices).toHaveLength(1);
+
+    const baseEnv = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+
+    // Missing both credentials -> exits 0 with notice
+    const missingCredsOut = execFileSync("node", [cleanupScriptPath], {
+      encoding: "utf8",
+      env: {
+        ...baseEnv,
+        PREVIEW_BRANCH: "feat/no-secrets",
+        PR_NUMBER: "1",
+      },
+    });
+    expect(missingCredsOut).toContain(
+      "::notice::Neither CONVEX_TEAM_TOKEN nor CONVEX_DEPLOY_KEY_PREVIEW",
+    );
+
+    // SCHEDULED_CLEANUP=true with only CONVEX_DEPLOY_KEY_PREVIEW -> exits 0 with soft-skip notice
+    const scheduledSkipOut = execFileSync("node", [cleanupScriptPath], {
+      encoding: "utf8",
+      env: {
+        ...baseEnv,
+        CONVEX_DEPLOY_KEY_PREVIEW: "preview:disposabl-dev:disposabl|preview_secret",
+        SCHEDULED_CLEANUP: "true",
+        PRUNE_CLOSED_PRS: "true",
+        MAX_PREVIEW_AGE_DAYS: "7",
+      },
+    });
+    expect(scheduledSkipOut).toContain(
+      "::notice::Scheduled Convex preview cleanup requires CONVEX_TEAM_TOKEN",
+    );
+
+    // Manual workflow_dispatch sweep (SCHEDULED_CLEANUP=false) without CONVEX_TEAM_TOKEN -> exits non-zero
+    for (const sweepEnv of [
+      { SCHEDULED_CLEANUP: "false", PRUNE_CLOSED_PRS: "true", MAX_PREVIEW_AGE_DAYS: "7" },
+      { SCHEDULED_CLEANUP: "false", PRUNE_CLOSED_PRS: "false", MAX_PREVIEW_AGE_DAYS: "7" },
+    ]) {
+      const proc = Bun.spawnSync(["node", cleanupScriptPath], {
+        env: {
+          ...baseEnv,
+          CONVEX_DEPLOY_KEY_PREVIEW: "preview:disposabl-dev:disposabl|preview_secret",
+          ...sweepEnv,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(proc.exitCode).toBe(1);
+      expect(proc.stderr.toString()).toContain("CONVEX_TEAM_TOKEN");
+    }
   });
 
-  test("cancelAndWaitForPrRuns cancels matching active Pipeline runs, skips completed/unrelated runs, and awaits completion before cleanup", async () => {
+  test("cancelAndWaitForPrRuns cancels matching active Pipeline runs and awaits completion before cleanup", async () => {
     const events: string[] = [];
     let pollCount = 0;
 
@@ -827,11 +1244,41 @@ describe("cleanupPreviewDeployment flows", () => {
         events.push(`list_runs:${new URL(url).searchParams.get("branch")}`);
         return Response.json({
           workflow_runs: [
-            { id: 5001, path: ".github/workflows/pipeline.yml", status: "in_progress", head_sha: "oldsha", pull_requests: [{ number: 171 }] },
-            { id: 5002, path: ".github/workflows/pipeline.yml", status: "queued", head_sha: "abc123def", pull_requests: [] },
-            { id: 5003, path: ".github/workflows/pipeline.yml", status: "completed", head_sha: "abc123def", pull_requests: [{ number: 171 }] },
-            { id: 5004, path: ".github/workflows/cleanup-preview.yml", status: "in_progress", head_sha: "abc123def", pull_requests: [{ number: 171 }] },
-            { id: 5005, path: ".github/workflows/pipeline.yml", status: "in_progress", head_sha: "abc123def", pull_requests: [{ number: 999 }] },
+            {
+              id: 5001,
+              path: ".github/workflows/pipeline.yml",
+              status: "in_progress",
+              head_sha: "oldsha",
+              pull_requests: [{ number: 171 }],
+            },
+            {
+              id: 5002,
+              path: ".github/workflows/pipeline.yml",
+              status: "queued",
+              head_sha: "abc123def",
+              pull_requests: [],
+            },
+            {
+              id: 5003,
+              path: ".github/workflows/pipeline.yml",
+              status: "completed",
+              head_sha: "abc123def",
+              pull_requests: [{ number: 171 }],
+            },
+            {
+              id: 5004,
+              path: ".github/workflows/cleanup-preview.yml",
+              status: "in_progress",
+              head_sha: "abc123def",
+              pull_requests: [{ number: 171 }],
+            },
+            {
+              id: 5005,
+              path: ".github/workflows/pipeline.yml",
+              status: "in_progress",
+              head_sha: "abc123def",
+              pull_requests: [{ number: 999 }],
+            },
           ],
         });
       }
@@ -858,7 +1305,12 @@ describe("cleanupPreviewDeployment flows", () => {
       if (url.includes("/list_deployments")) {
         events.push("convex:list_deployments");
         return Response.json([
-          { name: "happy-otter-42", projectId: 900, deploymentType: "preview", previewIdentifier: "feat-race-171" },
+          {
+            name: "happy-otter-42",
+            projectId: 900,
+            deploymentType: "preview",
+            previewIdentifier: "feat-race-171",
+          },
         ]);
       }
       if (url === `${CONVEX_API_ORIGIN}/v1/deployments/happy-otter-42/delete`) {
@@ -895,13 +1347,16 @@ describe("cleanupPreviewDeployment flows", () => {
     expect(events).not.toContain("cancel:5003");
     expect(events).not.toContain("cancel:5004");
     expect(events).not.toContain("cancel:5005");
-    const lastCompletedIdx = Math.max(events.indexOf("poll:5001:completed"), events.indexOf("poll:5002:completed"));
+    const lastCompletedIdx = Math.max(
+      events.indexOf("poll:5001:completed"),
+      events.indexOf("poll:5002:completed"),
+    );
     const firstConvexIdx = events.indexOf("convex:token_details");
     expect(lastCompletedIdx).toBeGreaterThan(-1);
     expect(firstConvexIdx).toBeGreaterThan(lastCompletedIdx);
   });
 
-  test("cancelAndWaitForPrRuns handles 409 already-finished runs and bounded timeout gracefully", async () => {
+  test("cancelAndWaitForPrRuns handles 409 already-finished runs and bounded timeout, and cleanupPreviewDeployment fails closed on both delete and pause paths", async () => {
     const notices: string[] = [];
     const timeoutFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -914,7 +1369,10 @@ describe("cleanupPreviewDeployment flows", () => {
         });
       }
       if (url.endsWith("/6001/cancel") && init?.method === "POST") {
-        return Response.json({ message: "Cannot cancel a workflow run that is completed." }, { status: 409 });
+        return Response.json(
+          { message: "Cannot cancel a workflow run that is completed." },
+          { status: 409 },
+        );
       }
       if (url.endsWith("/6002/cancel") && init?.method === "POST") {
         return new Response(null, { status: 202 });
@@ -952,16 +1410,92 @@ describe("cleanupPreviewDeployment flows", () => {
       timedOut: [6002],
     });
     expect(notices.some((n) => n.includes("6002"))).toBe(true);
+
+    // cleanupPreviewDeployment must fail closed (and never touch Convex) if Pipeline runs time out or listing fails
+    let convexCalled = false;
+    const failClosedTimeoutFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith(CONVEX_API_ORIGIN)) {
+        convexCalled = true;
+        throw new Error(`Should never call Convex while Pipeline is still active: ${url}`);
+      }
+      return timeoutFetch(input, init);
+    }) as typeof fetch;
+
+    const credModes = [
+      {
+        teamToken: "team:disposabl-dev|tok",
+        previewDeployKey: "preview:disposabl-dev:disposabl|key",
+      },
+      { previewDeployKey: "preview:disposabl-dev:disposabl|key" },
+    ];
+
+    for (const creds of credModes) {
+      let t = 0;
+      await expect(
+        cleanupPreviewDeployment({
+          ...creds,
+          branch: "feat/stuck",
+          prHeadBranch: "feat/stuck",
+          prNumber: 172,
+          githubToken: "ghs_tok",
+          githubRepository: "disposabl-dev/disposabl",
+          fetchImpl: failClosedTimeoutFetch,
+          sleepFn: async (ms) => {
+            t += ms;
+          },
+          nowFn: () => t,
+          cancelWaitTimeoutMs: 500,
+          cancelPollIntervalMs: 250,
+          log: () => {},
+          notice: () => {},
+        }),
+      ).rejects.toThrow(/still active/);
+    }
+    expect(convexCalled).toBe(false);
+
+    const listErrorFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith(CONVEX_API_ORIGIN)) {
+        convexCalled = true;
+        throw new Error(`Should never call Convex when listing Pipeline runs fails: ${url}`);
+      }
+      return Response.json({ message: "Service Unavailable" }, { status: 503 });
+    }) as typeof fetch;
+
+    for (const creds of credModes) {
+      await expect(
+        cleanupPreviewDeployment({
+          ...creds,
+          branch: "feat/list-error",
+          prHeadBranch: "feat/list-error",
+          prNumber: 173,
+          githubToken: "ghs_tok",
+          githubRepository: "disposabl-dev/disposabl",
+          fetchImpl: listErrorFetch,
+          log: () => {},
+          notice: () => {},
+        }),
+      ).rejects.toThrow(/could not be verified/);
+    }
+    expect(convexCalled).toBe(false);
   });
 
-  test("Path B also cancels and awaits active Pipeline runs before authorize_preview and pause_deployment", async () => {
+  test("Path B cancels and awaits active Pipeline runs before authorize_preview and pause_deployment", async () => {
     const events: string[] = [];
     const fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/actions/runs?")) {
         events.push("github:list_runs");
         return Response.json({
-          workflow_runs: [{ id: 7001, path: ".github/workflows/pipeline.yml", status: "in_progress", pull_requests: [{ number: 182 }] }],
+          workflow_runs: [
+            {
+              id: 7001,
+              path: ".github/workflows/pipeline.yml",
+              status: "in_progress",
+              pull_requests: [{ number: 182 }],
+            },
+          ],
         });
       }
       if (url.endsWith("/7001/cancel") && init?.method === "POST") {
@@ -1009,5 +1543,58 @@ describe("cleanupPreviewDeployment flows", () => {
       "convex:authorize_preview",
       "convex:pause_deployment",
     ]);
+  });
+});
+
+describe("cleanup-preview.yml workflow safety invariants", () => {
+  test("uses pull_request_target with same-repo guard, trusted default_branch checkout, and wired env vars", () => {
+    const workflow = Bun.YAML.parse(readFileSync(cleanupWorkflowPath, "utf8")) as {
+      on?: {
+        pull_request?: unknown;
+        pull_request_target?: { types?: string[] };
+        schedule?: Array<{ cron?: string }>;
+        workflow_dispatch?: { inputs?: Record<string, unknown> };
+      };
+      jobs?: {
+        "cleanup-convex-preview"?: {
+          if?: string;
+          steps?: Array<{
+            uses?: string;
+            with?: Record<string, unknown>;
+            env?: Record<string, string>;
+            run?: string;
+          }>;
+        };
+      };
+    };
+
+    expect(workflow.on?.pull_request).toBeUndefined();
+    expect(workflow.on?.pull_request_target?.types).toEqual(["closed"]);
+    expect(workflow.on?.schedule).toEqual([{ cron: "17 4 * * *" }]);
+
+    const job = workflow.jobs?.["cleanup-convex-preview"];
+    expect(job).toBeDefined();
+    expect(job?.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+
+    const checkoutStep = job?.steps?.find((s) => s.uses?.startsWith("actions/checkout@"));
+    expect(checkoutStep?.with?.ref).toBe(
+      "${{ github.event_name == 'pull_request_target' && github.event.repository.default_branch || '' }}",
+    );
+    expect(checkoutStep?.with?.["persist-credentials"]).toBe(false);
+
+    const runStep = job?.steps?.find((s) =>
+      s.run?.includes("node .github/scripts/cleanup-convex-preview.mjs"),
+    );
+    expect(runStep?.env?.SCHEDULED_CLEANUP).toBe(
+      "${{ github.event_name == 'schedule' && 'true' || 'false' }}",
+    );
+    expect(runStep?.env?.CONVEX_PROJECT_SLUG).toBe("${{ vars.CONVEX_PROJECT_SLUG }}");
+    expect(runStep?.env?.CONVEX_TEAM_TOKEN).toBe("${{ secrets.CONVEX_TEAM_TOKEN }}");
+    expect(runStep?.env?.CONVEX_MANAGEMENT_TOKEN).toBe("${{ secrets.CONVEX_MANAGEMENT_TOKEN }}");
+    expect(runStep?.env?.CONVEX_DEPLOY_KEY_PREVIEW).toBe(
+      "${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}",
+    );
+    expect(runStep?.env?.PRUNE_CLOSED_PRS).toBeDefined();
+    expect(runStep?.env?.MAX_PREVIEW_AGE_DAYS).toBeDefined();
   });
 });

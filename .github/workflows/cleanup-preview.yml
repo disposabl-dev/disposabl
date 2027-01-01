@@ -1,24 +1,24 @@
 name: Cleanup PR Preview
 
 on:
-  pull_request:
+  pull_request_target:
     types: [closed]
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       prune_closed_prs:
-        description: 'Delete all preview deployments whose PR suffix is no longer open (requires CONVEX_TEAM_TOKEN or CONVEX_MANAGEMENT_TOKEN)'
+        description: 'Delete preview deployments for closed PRs and previews older than max_age_days (requires CONVEX_TEAM_TOKEN or CONVEX_MANAGEMENT_TOKEN)'
         type: boolean
         default: false
-      max_age_days:
-        description: 'Delete any preview deployment older than this many days during sweep runs (0 disables; ignored when preview_name is set and prune_closed_prs is false)'
-        type: string
-        default: '7'
-        required: false
       preview_name:
         description: 'Optional specific Convex preview name to clean up when prune_closed_prs is false'
         type: string
+        required: false
+      max_age_days:
+        description: 'Delete preview deployments older than this many days on scheduled or sweep runs (set 0 to disable age expiry; ignored when preview_name is set and prune_closed_prs is false)'
+        type: string
+        default: '7'
         required: false
 
 permissions:
@@ -27,7 +27,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: cleanup-preview-${{ github.event.pull_request.number || 'sweep' }}
+  group: cleanup-preview-${{ github.event.pull_request.number || 'prune' }}
   cancel-in-progress: false
 
 jobs:
@@ -42,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.repository.default_branch || '' }}
           persist-credentials: false
           fetch-depth: 1
       - uses: actions/setup-node@v6
@@ -53,14 +54,15 @@ jobs:
           CONVEX_DEPLOY_KEY_PREVIEW: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
           CONVEX_TEAM_TOKEN: ${{ secrets.CONVEX_TEAM_TOKEN }}
           CONVEX_MANAGEMENT_TOKEN: ${{ secrets.CONVEX_MANAGEMENT_TOKEN }}
+          CONVEX_PROJECT_SLUG: ${{ vars.CONVEX_PROJECT_SLUG }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PREVIEW_BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SCHEDULED_CLEANUP: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
           PRUNE_CLOSED_PRS: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.prune_closed_prs == true)) && 'true' || 'false' }}
-          MAX_PREVIEW_AGE_DAYS: ${{ github.event_name == 'schedule' && '7' || (github.event_name == 'workflow_dispatch' && (inputs.prune_closed_prs == true || inputs.preview_name == '') && inputs.max_age_days || '') }}
-          IS_SCHEDULED: ${{ github.event_name == 'schedule' && 'true' || 'false' }}
           PREVIEW_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_name || '' }}
+          MAX_PREVIEW_AGE_DAYS: ${{ github.event_name == 'schedule' && '7' || (github.event_name == 'workflow_dispatch' && (inputs.prune_closed_prs == true || inputs.preview_name == '') && inputs.max_age_days || '') }}
         run: node .github/scripts/cleanup-convex-preview.mjs
