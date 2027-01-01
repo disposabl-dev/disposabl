@@ -2,6 +2,15 @@
 
 ## 2027-01-02
 
+### One-click CLI login approval and sign-in status check
+Platforms: Web, CLI
+
+Signing in from the terminal now uses a one-click browser approval link with no manual code typing, and the CLI adds a direct sign-in status check alongside faster multi-platform Canvas previews.
+
+- Approving a terminal or desktop sign-in link in your browser now confirms the session in one click and preserves your request smoothly across Google and Apple sign-in redirects.
+- Adds a CLI sign-in status check and split start-and-wait login flow so coding agents and scripts can verify authentication or hand off approval links cleanly.
+- Speeds up local Canvas previews with direct browser capture, parallel initial loading, and automatic macOS and mobile signed-in preview support.
+
 ### Faster sign-in to Studio, instant checkout balance sync, and guided account setup
 Platforms: Web, iOS, Android, Mac
 

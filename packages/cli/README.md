@@ -24,6 +24,7 @@ Sign in via your browser (works with Google, Apple, and email/password accounts)
 
 ```sh
 disposabl login
+disposabl login status
 disposabl login --email you@example.com
 disposabl whoami
 disposabl logout

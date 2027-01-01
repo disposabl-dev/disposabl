@@ -79,6 +79,11 @@ describe("Canvas auth hydration & synthetic session helpers", () => {
     );
 
     const plan = buildSyncPlan(root);
+    expect(
+      (plan.jobs as Array<{ route: string }>).some(
+        (j) => j.route === "/docs/agent" || j.route.startsWith("/docs/agent/"),
+      ),
+    ).toBe(false);
     const nativeTargets = new Set(["macos", "ios", "ios-duo", "android"]);
     const nativeRoutes = new Set(
       (plan.jobs as Array<{ target: string; route: string }>)

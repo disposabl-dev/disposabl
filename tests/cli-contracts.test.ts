@@ -102,6 +102,71 @@ describe('CLI whoami and API key contracts', () => {
       rmSync(xdgDir, { recursive: true, force: true })
     }
   })
+
+  test('login status --json reports signed-out and signed-in states with proper exit codes', async () => {
+    const xdgDir = mkdtempSync(join(tmpdir(), 'dsp-cli-login-status-'))
+    const profile = { userId: 'u_123', username: 'alice', label: 'alice' }
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url)
+        if (url.pathname === '/api/users/profile' && req.headers.get('authorization') === 'Bearer dsp_ok') {
+          return Response.json(profile)
+        }
+        return Response.json({ error: 'Unauthorized' }, { status: 401 })
+      },
+    })
+    const origExitCode = process.exitCode
+    const origLog = console.log
+    const logs: string[] = []
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(' '))
+    try {
+      const origin = `http://127.0.0.1:${server.port}`
+      const manifest = makeManifest('disposabl', 'users/profile')
+
+      // Signed out -> exits 1 with machine-readable JSON
+      process.exitCode = 0
+      logs.length = 0
+      await runCli({
+        manifest,
+        pkg: { version: '6.0.0' },
+        pkgDir: '/tmp',
+        entryPath: '/tmp/index.mjs',
+        argv: ['login', 'status', '--json', '--origin', origin, '--no-update'],
+        env: { XDG_CONFIG_HOME: xdgDir },
+      })
+      expect(process.exitCode).toBe(1)
+      expect(JSON.parse(logs.at(-1) ?? '{}')).toMatchObject({
+        signedIn: false,
+        origin,
+        reason: 'not_signed_in',
+      })
+
+      // Signed in via API key -> exits 0 with account payload
+      process.exitCode = 0
+      logs.length = 0
+      await runCli({
+        manifest,
+        pkg: { version: '6.0.0' },
+        pkgDir: '/tmp',
+        entryPath: '/tmp/index.mjs',
+        argv: ['login', 'status', '--json', '--origin', origin, '--no-update'],
+        env: { XDG_CONFIG_HOME: xdgDir, DISPOSABL_API_KEY: 'dsp_ok' },
+      })
+      expect(process.exitCode).toBe(0)
+      expect(JSON.parse(logs.at(-1) ?? '{}')).toMatchObject({
+        signedIn: true,
+        origin,
+        authMethod: 'apiKey',
+        account: profile,
+      })
+    } finally {
+      process.exitCode = origExitCode ?? 0
+      console.log = origLog
+      server.stop(true)
+      rmSync(xdgDir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
@@ -340,6 +405,23 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
       expect(localCalls.at(-1)).toEqual({
         entry: kitEntry,
         args: ['open', '-d', '--no-open'],
+        cwd: nested,
+      })
+
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['--auto-mobile', '--rebuild', '--no-open'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['open', '--auto-mobile', '--rebuild', '--no-open'],
         cwd: nested,
       })
 
