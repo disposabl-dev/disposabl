@@ -142,7 +142,8 @@ export function syncRouteUrl(tab: TabId, appSlug: string | null, section: AppSec
   if (typeof window === 'undefined') return
   try {
     const url = new URL(window.location.href)
-    const preserveDemo = url.searchParams.get('demo') === '1'
+    const preserveDemo =
+      url.searchParams.get('demo') === '1' || url.searchParams.get('demo') === 'true'
     if (tab === 'apps' && appSlug) {
       const suffix =
         section === 'settings'

@@ -3,7 +3,8 @@ import { cn } from '@disposabl/kit/client/ui/utils'
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isSubscription, plans, topups, type Product } from '../../../../payments'
-import { hapticImpact, openExternalUrl } from '../../lib/native'
+import { parseChatGate, type ChatGateKind } from '../../lib/chatGate'
+import { hapticImpact, navigateCheckoutUrl, openExternalUrl } from '../../lib/native'
 import { DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import {
@@ -17,7 +18,7 @@ const BTN =
   'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 font-sans select-none transition-colors duration-[140ms] ease-ds motion-reduce:transition-none active:opacity-80 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 const PLAN_BTN = cn(
   BTN,
-  'w-full justify-between gap-3 rounded-xl border bg-ds-surface p-3 text-start hover:bg-ds-hover',
+  'min-h-11 w-full flex-wrap justify-between gap-3 rounded-xl border bg-ds-surface p-3 text-start hover:bg-ds-hover sm:flex-nowrap',
 )
 const PILL =
   'inline-flex min-h-9 shrink-0 items-center justify-center rounded-[10px] px-3.5 text-xs font-medium'
@@ -35,34 +36,7 @@ const CONN_COPY = {
   ],
 } as const
 
-export type ChatGateKind = 'billing' | 'connections' | null
-
-export function parseChatGate(text: string): {
-  kind: ChatGateKind
-  checkoutUrls: Partial<Record<string, string>>
-} {
-  if (text.includes('[[disposabl:billing]]') || /out of credits/i.test(text)) {
-    const checkoutUrls: Partial<Record<string, string>> = {}
-    for (const m of text.matchAll(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)\s*<!--\s*product:([^\s]+)\s*-->/g,
-    )) {
-      if (m[2] && m[3]) checkoutUrls[m[3]] = m[2]
-    }
-    if (!Object.keys(checkoutUrls).length) {
-      const all: readonly Product[] = [...plans, ...topups]
-      for (const m of text.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)) {
-        const found =
-          m[2] && all.find((p) => (m[1] ?? '').toLowerCase().includes(p.name.toLowerCase()))
-        if (found) checkoutUrls[found.id] = m[2]
-      }
-    }
-    return { kind: 'billing', checkoutUrls }
-  }
-  return {
-    kind: text.includes('[[disposabl:connections]]') ? 'connections' : null,
-    checkoutUrls: {},
-  }
-}
+export { parseChatGate, type ChatGateKind }
 
 const GateDone = ({ text }: { text: string }) => (
   <div className="flex w-full max-w-[440px] items-center justify-between gap-2.5 rounded-[14px] border border-ds-border bg-ds-surface px-[13px] py-2.5 box-border">
@@ -321,8 +295,12 @@ export function ChatBillingCard({
       } else {
         const url = checkoutUrls[product.id] ?? (await openCheckout(product.id))
         if (!url) return showToast('Could not open checkout', 'error')
-        setAwaitingWebCheckout(true)
-        await openExternalUrl(url)
+        if (platform === 'web') {
+          await navigateCheckoutUrl(url)
+        } else {
+          setAwaitingWebCheckout(true)
+          await openExternalUrl(url)
+        }
       }
     } catch {
       if (!IS_MOBILE) showToast('Could not open checkout', 'error')

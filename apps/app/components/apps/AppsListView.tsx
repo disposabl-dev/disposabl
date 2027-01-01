@@ -55,7 +55,7 @@ type Detail = { app: AppsListViewItem; deployments: AppsListDeploymentSummary[];
 const ROW =
   'relative box-border flex min-h-14 w-full flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-ds-border text-start transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none @[520px]:flex-nowrap'
 const PLAT_BTN =
-  'pointer-events-auto inline-flex h-10 w-10 min-h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent bg-transparent text-ds-ink-secondary transition-colors hover:border-ds-border hover:bg-ds-hover hover:text-ds-ink active:opacity-80 sm:h-8 sm:w-8 sm:min-h-8 sm:min-w-8'
+  'pointer-events-auto inline-flex h-11 w-11 min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent bg-transparent text-ds-ink-secondary transition-colors hover:border-ds-border hover:bg-ds-hover hover:text-ds-ink active:opacity-80 sm:h-8 sm:w-8 sm:min-h-8 sm:min-w-8'
 const ROW_HIT =
   'absolute inset-0 h-full w-full cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
 const KBD =
@@ -273,8 +273,8 @@ export function AppsListView<T extends AppsListViewItem>(p: AppsListViewProps<T>
           placeholder="Search apps"
           ariaLabel="Search apps"
           iconSize={16}
-          className="min-h-9 min-w-[140px] flex-[1_1_160px] border-ds-border-strong bg-ds-surface"
-          inputCls="text-[13px] text-ds-ink caret-ds-ink"
+          className="min-h-11 min-w-[140px] flex-[1_1_160px] border-ds-border-strong bg-ds-surface sm:min-h-9"
+          inputCls="text-base text-ds-ink caret-ds-ink sm:text-[13px]"
           renderInput={p.renderSearchInput}
           trailing={
             currentPlatform === 'macos' || currentPlatform === 'web' ? (
@@ -297,7 +297,7 @@ export function AppsListView<T extends AppsListViewItem>(p: AppsListViewProps<T>
             variant="default"
             icon="plus"
             iconSize={16}
-            className="px-3"
+            className="min-w-11 px-3 sm:min-w-0"
             aria-label="Create new app"
             onClick={p.onCreateApp}
           />

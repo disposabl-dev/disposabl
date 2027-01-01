@@ -56,11 +56,11 @@ const SEND_BTN = cn(
 )
 const MINI_BTN = cn(
   BTN,
-  'h-9 w-9 min-h-9 min-w-9 rounded-full border-0 bg-transparent p-0 text-ds-ink-muted hover:bg-ds-hover hover:text-ds-ink',
+  'h-11 w-11 min-h-11 min-w-11 sm:h-9 sm:w-9 sm:min-h-9 sm:min-w-9 rounded-full border-0 bg-transparent p-0 text-ds-ink-muted hover:bg-ds-hover hover:text-ds-ink',
 )
 const MENU_ITEM =
   'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2 text-start text-[13px] font-medium text-ds-ink box-border hover:bg-ds-hover data-[highlighted]:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
-const MSG_WRAP = 'mx-auto flex w-full flex-col pb-[18px] box-border'
+const MSG_WRAP = 'mx-auto flex w-full min-w-0 flex-col pb-[18px] box-border'
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -113,7 +113,7 @@ function ToolStepsDisclosure({ steps }: { steps: ChatMessageItem['toolSteps'] })
         type="button"
         className={cn(
           BTN,
-          '-ms-1.5 min-h-9 gap-1.5 rounded-lg border-0 bg-transparent px-1.5 text-[13px] font-medium tabular-nums text-ds-ink-muted hover:bg-ds-hover hover:text-ds-ink',
+          '-ms-1.5 min-h-11 sm:min-h-9 gap-1.5 rounded-lg border-0 bg-transparent px-1.5 text-[13px] font-medium tabular-nums text-ds-ink-muted hover:bg-ds-hover hover:text-ds-ink',
         )}
         aria-label={`Toggle ${label}`}
         aria-expanded={open}
@@ -166,8 +166,8 @@ function UserMessageRow({ msg, compact }: { msg: ChatMessageItem; compact: boole
   return (
     <article
       className={cn(
-        'flex flex-col items-end gap-[5px] self-end',
-        compact ? 'max-w-[88%]' : 'max-w-[80%]',
+        'flex min-w-0 flex-col items-end gap-[5px] self-end',
+        compact ? 'max-w-[88%]' : 'max-w-[85%] sm:max-w-[80%]',
       )}
     >
       {imageAtts.length > 0 && (
@@ -214,7 +214,7 @@ function UserMessageRow({ msg, compact }: { msg: ChatMessageItem; compact: boole
       )}
       <div
         className={cn(
-          'rounded-2xl rounded-ee-[6px] px-4 py-3 text-sm leading-normal whitespace-pre-wrap wrap-anywhere text-ds-bubble-user-ink',
+          'max-w-full rounded-2xl rounded-ee-[6px] px-4 py-3 text-[15px] leading-normal whitespace-pre-wrap wrap-anywhere text-ds-bubble-user-ink sm:text-sm',
           platform === 'android' ? 'bg-ds-bubble-m3' : 'bg-ds-bubble-user',
         )}
       >
@@ -255,13 +255,20 @@ function ChatComposer(p: {
   const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
   const [sending, setSending] = useState(false)
   const [focused, setFocused] = useState(false)
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const filesRef = useRef(pendingFiles)
   filesRef.current = pendingFiles
   const voice = useDictation(setChatDraft)
   const { height: keyboardHeight } = useKeyboardValues()
   const duoRightPad = useDuoRightPad(p.compact)
 
-  useEffect(() => () => filesRef.current.forEach((a) => revokePreviewUri(a.uri)), [])
+  useEffect(
+    () => () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+      filesRef.current.forEach((a) => revokePreviewUri(a.uri))
+    },
+    [],
+  )
   useEffect(() => {
     if (voice.error) {
       showToast(voice.error, 'error')
@@ -427,20 +434,30 @@ function ChatComposer(p: {
             handleAddFiles(added)
           }}
           onFocus={() => {
+            if (blurTimerRef.current) {
+              clearTimeout(blurTimerRef.current)
+              blurTimerRef.current = null
+            }
             setFocused(true)
             p.onFocusInput?.()
           }}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+            blurTimerRef.current = setTimeout(() => {
+              blurTimerRef.current = null
+              setFocused(false)
+            }, 160)
+          }}
           className={cn(
-            'min-w-0 resize-none border-0 bg-transparent font-sans text-[15.5px] text-ds-ink caret-ds-ink box-border focus:outline-none',
+            'min-w-0 resize-none border-0 bg-transparent font-sans text-base text-ds-ink caret-ds-ink box-border focus:outline-none sm:text-[15.5px]',
             expanded
               ? 'order-1 h-auto max-h-[150px] min-h-[52px] w-full shrink-0 grow-0 basis-full px-1.5 pt-1 pb-0.5 leading-[1.45]'
-              : 'order-2 h-[34px] max-h-[34px] min-h-[34px] flex-1 px-0.5 py-[7px] leading-5',
+              : 'order-2 h-11 max-h-11 min-h-11 flex-1 px-1 py-[10px] leading-6 sm:h-[34px] sm:max-h-[34px] sm:min-h-[34px] sm:px-0.5 sm:py-[7px] sm:leading-5',
           )}
         />
         <div
           className={cn(
-            'order-3 flex shrink-0 flex-row items-center gap-1.5',
+            'order-3 flex min-w-0 shrink-0 flex-row flex-wrap items-center justify-end gap-1 sm:gap-1.5',
             expanded && 'ms-auto',
           )}
         >
@@ -529,7 +546,7 @@ function ChatComposer(p: {
           ? 'max-w-full px-3 pt-2 pb-4'
           : platform === 'ios'
             ? 'max-w-[752px] px-4 pt-2 pb-[calc(76px+env(safe-area-inset-bottom,0px))]'
-            : 'max-w-[752px] px-4 pt-2 pb-3.5 md:px-5 md:pb-4',
+            : 'max-w-[752px] px-3 pt-1.5 pb-2.5 sm:px-4 sm:pt-2 sm:pb-3.5 md:px-5 md:pb-4',
       )}
       style={duoRightPad ? { paddingRight: duoRightPad } : undefined}
       motion={composerMotion}
@@ -544,7 +561,7 @@ function ChatComposer(p: {
               type="button"
               className={cn(
                 BTN,
-                'pointer-events-auto h-10 w-10 rounded-full border-0 bg-transparent p-0 text-ds-ink shadow-none',
+                'pointer-events-auto h-11 w-11 rounded-full border-0 bg-transparent p-0 text-ds-ink shadow-none sm:h-10 sm:w-10',
               )}
               aria-label="Scroll to bottom"
               onClick={() => {
@@ -745,7 +762,7 @@ export function ChatScreen({
       if (gate.kind) {
         return (
           <div className={wrapClass}>
-            <article className="flex flex-col gap-2 self-stretch">
+            <article className="flex min-w-0 flex-col gap-2 self-stretch">
               {gate.kind === 'billing' ? (
                 <ChatBillingCard
                   checkoutUrls={gate.checkoutUrls}
@@ -775,7 +792,7 @@ export function ChatScreen({
       const isReported = reportedId === msg.id
 
       const articleNode = (
-        <article className="flex flex-col gap-2 self-stretch">
+        <article className="flex min-w-0 flex-col gap-2 self-stretch">
           {msg.working ? (
             <ActiveBuildDivider startedAt={startedAtById.get(msg.id) ?? msg.createdAt} />
           ) : workedSec ? (
@@ -784,7 +801,7 @@ export function ChatScreen({
             </StatusDivider>
           ) : null}
           <ToolStepsDisclosure steps={msg.toolSteps} />
-          <div className="wrap-anywhere text-sm leading-[1.6] text-ds-ink">
+          <div className="min-w-0 max-w-full wrap-anywhere text-[15px] leading-[1.6] text-ds-ink sm:text-sm">
             <MessageMarkdown text={msg.text} streaming={msg.working} />
           </div>
           {mentionedApp && (
@@ -888,7 +905,7 @@ export function ChatScreen({
         </div>
       ) : isFirstScreen ? (
         <div
-          className="flex min-h-0 w-full flex-1 flex-col items-center justify-center px-5 pt-7 pb-5 box-border"
+          className="flex min-h-0 w-full flex-1 flex-col items-center justify-center overflow-y-auto px-5 pt-7 pb-5 box-border"
           style={duoRightPad ? { paddingRight: duoRightPad } : undefined}
         >
           <div className="flex w-full max-w-[520px] flex-col items-center gap-5">
@@ -933,7 +950,7 @@ export function ChatScreen({
                       type="button"
                       className={cn(
                         BTN,
-                        'min-h-[38px] gap-[7px] rounded-full border-0 bg-transparent px-3.5 text-[13px] font-semibold tabular-nums text-ds-ink',
+                        'min-h-11 gap-[7px] rounded-full border-0 bg-transparent px-3.5 text-[13px] font-semibold tabular-nums text-ds-ink sm:min-h-[38px]',
                       )}
                       aria-label="Load earlier messages"
                       disabled={loadingEarlier}

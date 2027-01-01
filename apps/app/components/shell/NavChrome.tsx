@@ -619,19 +619,21 @@ export function TopChromeBar(p: {
   canToggleDuo: boolean
   onToggleDuo: () => void
   showBack?: boolean
+  backLabel?: string
   onBack?: () => void
   showRailControls?: boolean
   noSafeTop?: boolean
   topPad?: number
 }) {
-  const { activeTab, actions, onOpenSettings } = useWorkspaceUI()
+  const { activeTab, actions, onOpenSettings, settingsPageOpen } = useWorkspaceUI()
   const { apps, sandboxCanvas } = useWorkspaceApps()
   const { credits, isAuthenticated, userLabel } = useWorkspaceBilling()
-  const { setActiveTab, openPlans, setPreviewSheetOpen } = useWorkspaceActions()
+  const { setActiveTab, setPreviewSheetOpen, setSettingsPageOpen } = useWorkspaceActions()
+  const pathname = usePathname()
+  const isSettings = settingsPageOpen || pathname === '/settings'
   const initials = getUserInitials(userLabel)
   const insets = useSafeAreaInsets()
   const isRegularWidth = useWidthAtLeast(768)
-  const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const showRail = p.showRailControls ?? true
   const isIpadTopTabs = platform === 'ios' && !p.duoActive && isRegularWidth
   const duoRight =
@@ -640,9 +642,11 @@ export function TopChromeBar(p: {
     sandboxCanvas.running && !p.canToggleDuo && !p.duoActive && activeTab === 'chat'
   const showPreview =
     !p.appContext &&
+    !isSettings &&
     !mobileChatOverlayActive &&
     (sandboxCanvas.running || apps.length > 0) &&
     (p.canToggleDuo || (!p.duoActive && showRail && activeTab === 'chat'))
+  const showWebSettingsBtn = showRail && !p.appContext && !onOpenSettings && !isSettings
   const lowCredits = credits !== null && credits <= 50
   const titleCls = cn(
     'm-0 truncate font-display leading-tight text-ds-ink',
@@ -669,7 +673,7 @@ export function TopChromeBar(p: {
       )}
       style={style}
     >
-      <div className="flex min-w-0 flex-row items-center gap-2">
+      <div className="flex min-w-0 flex-1 flex-row items-center gap-2">
         {p.showBack && p.onBack ? (
           <button
             type="button"
@@ -678,7 +682,7 @@ export function TopChromeBar(p: {
               'min-w-0 gap-1.5 rounded-full border-0 bg-transparent ps-0.5 pe-2 text-ds-ink hover:bg-ds-hover',
               platform === 'android' ? 'min-h-12' : platform === 'macos' ? 'min-h-9' : 'min-h-11',
             )}
-            aria-label={`Back to ${p.title}`}
+            aria-label={p.backLabel ?? `Back to ${p.title}`}
             onClick={p.onBack}
           >
             <Glyph name="back" size={16} />
@@ -697,7 +701,7 @@ export function TopChromeBar(p: {
         )}
       </div>
 
-      <div className="flex min-w-0 flex-row items-center gap-2">
+      <div className="flex shrink-0 flex-row items-center gap-1.5 sm:gap-2">
         {p.appContext && (
           <button
             type="button"
@@ -746,28 +750,19 @@ export function TopChromeBar(p: {
             </span>
           </TopIconBtn>
         )}
-        {showRail && !p.appContext && !onOpenSettings && canToggleScheme && (
-          <TopIconBtn
-            label={scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            onClick={() => {
-              hapticSelection()
-              setScheme(scheme === 'dark' ? 'light' : 'dark')
-            }}
-          >
-            <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={16} />
-          </TopIconBtn>
-        )}
-        {showRail && !p.appContext && !onOpenSettings && (
+        {showWebSettingsBtn && (
           <TopIconBtn
             cls={lowCredits ? 'border-ds-coral bg-ds-coral-soft text-ds-coral' : undefined}
-            label="Plans and credits"
-            onClick={openPlans}
+            label="Settings and connections"
+            onClick={() => {
+              hapticSelection()
+              setSettingsPageOpen(true)
+            }}
           >
-            <Glyph
-              name="credit"
-              size={16}
-              color={lowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)'}
-            />
+            <span className={BADGE_HOST}>
+              <Glyph name="settings" size={16} color={lowCredits ? 'var(--ds-coral)' : undefined} />
+              {lowCredits && <span className={DOT} />}
+            </span>
           </TopIconBtn>
         )}
         {!p.appContext && actions}

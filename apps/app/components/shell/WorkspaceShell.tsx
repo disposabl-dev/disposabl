@@ -28,8 +28,9 @@ import {
 } from 'react'
 import { uploadPendingAttachments } from '../../lib/attachments'
 import type { AppItem, TabId } from '../../lib/types'
-import { extractAppIdFromPath } from '../../lib/urlSync'
+import { extractAppIdFromPath, readInitialRoute, saveDraftPrompt } from '../../lib/urlSync'
 import { useAndroidBack } from '../../lib/useAndroidBack'
+import { useMobileVisualViewport } from '../../lib/useMobileVisualViewport'
 import { useAppScheme } from '../../lib/useScheme'
 import { hasStoredConvexSession, useCanUseLiveConvex } from '../../lib/workspaceData'
 import { DisposablLoader } from '../design/Brand'
@@ -306,7 +307,7 @@ function SharedOverlays() {
             <Sheet.Backdrop className="fixed inset-0 z-0 bg-[light-dark(rgba(0,0,0,0.32),rgba(0,0,0,0.72))]" />
             <Sheet.Popup
               aria-label={sandboxCanvas.running ? 'Disposabl Canvas preview' : 'Live app preview'}
-              className="relative z-[1] mx-auto flex h-full w-full max-w-[min(760px,100vw)] flex-1 flex-col overflow-hidden rounded-t-[22px] bg-ds-bg font-sans text-ds-ink shadow-ds-lg box-border"
+              className="relative z-[1] mx-auto flex h-full w-full max-w-[min(760px,100vw)] flex-1 flex-col overflow-hidden rounded-t-[22px] bg-ds-bg font-sans text-ds-ink shadow-ds-lg outline-none box-border"
             >
               <SafeArea.View
                 edges={['left', 'right', 'bottom']}
@@ -424,7 +425,7 @@ function NativeTabsBody({ onKeepDemoChat }: { onKeepDemoChat?: () => void }) {
 }
 
 function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }) {
-  const { setActiveTab, startNewApp, focusAppsSearch } = useWorkspaceActions()
+  const { setActiveTab, startNewApp, focusAppsSearch, setSettingsPageOpen } = useWorkspaceActions()
   const { onOpenSettings } = useWorkspaceUI()
   useCommand('app.new', startNewApp)
   useCommand('view.split', onToggleSplit)
@@ -432,7 +433,7 @@ function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }
   useCommand('nav.apps', () => setActiveTab('apps'))
   useCommand('nav.guides', () => setActiveTab('guides'))
   useCommand('apps.search', focusAppsSearch)
-  useCommand('nav.settings', () => onOpenSettings?.(), { enabled: Boolean(onOpenSettings) })
+  useCommand('nav.settings', () => (onOpenSettings ? onOpenSettings() : setSettingsPageOpen(true)))
   return null
 }
 
@@ -459,6 +460,8 @@ function MobileHeaderChrome(p: {
   title: string
   duo: DuoLayoutState
   showDetailBack: boolean
+  showSettingsBack?: boolean
+  onSettingsBack?: () => void
   selectedApp: AppItem | null
   openAppsOnBack: boolean
   noSafeTop?: boolean
@@ -466,6 +469,7 @@ function MobileHeaderChrome(p: {
 }) {
   const { appSection } = useWorkspaceApps()
   const { selectApp, openAppSection } = useWorkspaceActions()
+  const showBack = p.showDetailBack || Boolean(p.showSettingsBack)
   return (
     <>
       <TopChromeBar
@@ -474,8 +478,13 @@ function MobileHeaderChrome(p: {
         duoActive={p.duo.isSplit}
         canToggleDuo={p.duo.canToggleSplit}
         onToggleDuo={p.duo.toggleSplit}
-        showBack={p.showDetailBack}
-        onBack={() => selectApp(null, p.openAppsOnBack)}
+        showBack={showBack}
+        backLabel={p.showSettingsBack ? 'Back' : undefined}
+        onBack={
+          p.showSettingsBack && p.onSettingsBack
+            ? p.onSettingsBack
+            : () => selectApp(null, p.openAppsOnBack)
+        }
         noSafeTop={p.noSafeTop}
         topPad={p.topPad}
         showRailControls
@@ -510,6 +519,7 @@ function DesktopSidebarBody() {
     selectApp,
     setWebLandingOpen,
     setActiveTab,
+    setSettingsPageOpen,
     sendChatMessage,
     generateUploadUrl,
     setChatDraft,
@@ -535,6 +545,13 @@ function DesktopSidebarBody() {
     !waitingForAuth &&
     ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)
   const isSettingsActive = settingsPageOpen || pathname === '/settings'
+  const mobileViewport = useMobileVisualViewport(
+    platform === 'web' &&
+      !useSidebar &&
+      !showingLanding &&
+      !waitingForAuth &&
+      !(routeAppId && !isAuthenticated && !demoWorkspaceOpen && !webLandingOpen),
+  )
 
   useAutoOpenSandboxSplit(duo, {
     enabled: !showingLanding && !waitingForAuth && !isSettingsActive && useSidebar,
@@ -596,6 +613,7 @@ function DesktopSidebarBody() {
           onSignIn={goLogin}
           onSubmitPrompt={(prompt, files = []) => {
             if (!isAuthenticated) {
+              saveDraftPrompt(prompt)
               setChatDraft(prompt)
               goLogin()
               return
@@ -696,11 +714,19 @@ function DesktopSidebarBody() {
 
   return (
     <>
-      <div className="fixed inset-0 flex h-dvh min-h-0 w-full flex-1 flex-col overflow-hidden bg-ds-bg font-sans text-ds-ink box-border">
+      <div
+        className="fixed inset-0 flex h-dvh min-h-0 w-full flex-1 flex-col overflow-hidden bg-ds-bg font-sans text-ds-ink box-border"
+        style={mobileViewport.viewportStyle}
+      >
         <MobileHeaderChrome
           title={topTitle}
           duo={duo}
           showDetailBack={showDetailBack}
+          showSettingsBack={isSettingsActive && !showDetailBack}
+          onSettingsBack={() => {
+            if (settingsPageOpen) setSettingsPageOpen(false)
+            else setActiveTab('chat')
+          }}
           selectedApp={selectedApp}
           openAppsOnBack
         />
@@ -718,7 +744,7 @@ function DesktopSidebarBody() {
             <Slot />
           )}
         </div>
-        <WebFlushTabBar />
+        {!mobileViewport.keyboardOpen && <WebFlushTabBar />}
       </div>
       <SharedOverlays />
     </>
@@ -748,16 +774,19 @@ function RoutedWorkspaceHost({
   const router = useRouter()
   const handleNavigateTab = useCallback(
     (tab: TabId) => {
+      const keepDemo = Boolean(props.demoMode) || readInitialRoute().demoRequested
       if (tab === 'apps' && (pathname === '/apps' || pathname.startsWith('/apps/'))) return
       if (tab === 'chat') {
-        if (props.demoMode) onKeepDemoChat?.()
+        if (keepDemo) onKeepDemoChat?.()
         if (pathname !== '/') {
-          router.replace(props.demoMode ? { pathname: '/', params: { demo: '1' } } : '/')
+          router.replace(keepDemo ? { pathname: '/', params: { demo: '1' } } : '/')
         }
         return
       }
       const target = `/${tab}` as '/apps' | '/guides'
-      if (target !== pathname) router.replace(target)
+      if (target !== pathname) {
+        router.replace(keepDemo ? { pathname: target, params: { demo: '1' } } : target)
+      }
     },
     [onKeepDemoChat, pathname, props.demoMode, router],
   )

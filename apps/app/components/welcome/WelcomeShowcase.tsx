@@ -13,13 +13,13 @@ export const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
   {
     id: 'snowglobe-3d',
     name: 'SnowGlobe 3D',
-    prompt: '3D Christmas snow globe · Astra 6.3',
+    prompt: '3D Christmas snow globe',
     platforms: 'Web · iOS · Android',
   },
   {
     id: 'neon-drift',
     name: 'Neon Drift',
-    prompt: '3D Tokyo drift racer · Opus 5.6',
+    prompt: '3D Tokyo drift racer',
     platforms: 'Web · iOS · Android',
   },
   {
@@ -31,7 +31,7 @@ export const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
 ]
 
 const SNOW = [
-  ['Glass dome refraction', 'WebGPU · Astra 6.3', false],
+  ['Glass dome refraction', 'WebGPU', false],
   ['Swirling snow shaders', '60 fps · Shake', false],
   ['Gift reveal card', 'Ready', true],
 ] as const
