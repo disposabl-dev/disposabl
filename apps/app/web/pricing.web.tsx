@@ -126,7 +126,7 @@ export default function PricingPage() {
                 {LOCAL_DEV_PROMPT}
               </div>
               {copyState === 'failed' ? (
-                <p role="status" className="m-0 text-xs leading-snug text-ds-error">
+                <p className="m-0 text-xs leading-snug text-ds-error">
                   Couldn’t copy automatically. Select the prompt above to copy.
                 </p>
               ) : null}
@@ -196,7 +196,10 @@ export default function PricingPage() {
                   {plan.credits.toLocaleString()} credits every month for building, previewing, and
                   shipping apps
                 </p>
-                <a href="/login" className={isPro ? PUB_ACCENT_CTA_CLASS : PUB_SECONDARY_CTA_CLASS}>
+                <a
+                  href="/login?billing=1"
+                  className={isPro ? PUB_ACCENT_CTA_CLASS : PUB_SECONDARY_CTA_CLASS}
+                >
                   Choose {plan.name}
                 </a>
               </div>
@@ -214,7 +217,7 @@ export default function PricingPage() {
                 Add {topup.credits.toLocaleString()} non-expiring credits once for ${topup.dollars}
               </span>
             </div>
-            <a href="/login" className={PUB_SECONDARY_CTA_CLASS}>
+            <a href="/login?billing=1" className={PUB_SECONDARY_CTA_CLASS}>
               Buy {topup.credits.toLocaleString()} credits
             </a>
           </section>

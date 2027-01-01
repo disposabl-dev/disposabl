@@ -104,10 +104,65 @@ describe('public site', () => {
     await expect(screen.getByText('Follow https://disposabl.dev/start')).toBeVisible()
     await expect(screen.getByRole('heading', { name: /^Lite$/i })).toBeVisible()
     await expect(screen.getByRole('heading', { name: /^Factory$/i })).toBeVisible()
+    await expect(screen.getByRole('link', { name: /^Choose Lite$/i })).toHaveAttribute(
+      'href',
+      '/login?billing=1',
+    )
+    await expect(screen.getByRole('link', { name: /^Choose Factory$/i })).toHaveAttribute(
+      'href',
+      '/login?billing=1',
+    )
+    await expect(screen.getByRole('link', { name: /^Buy 500 credits$/i })).toHaveAttribute(
+      'href',
+      '/login?billing=1',
+    )
 
+    // Controlled clipboard success path
+    await screen.evaluate(() => {
+      ;(window as unknown as { __copiedPrompt?: string }).__copiedPrompt = undefined
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            ;(window as unknown as { __copiedPrompt?: string }).__copiedPrompt = text
+          },
+        },
+      })
+    })
     const copyBtn = screen.getByRole('button', { name: /Copy local development prompt/i })
     await expect(copyBtn).toBeVisible()
     await copyBtn.tap()
+    await expect(
+      screen.getByRole('button', { name: /Copied local development prompt/i }),
+    ).toBeVisible()
+    const copiedPrompt = await screen.evaluate(
+      () => (window as unknown as { __copiedPrompt?: string }).__copiedPrompt,
+    )
+    expect(copiedPrompt).toBe('Follow https://disposabl.dev/start')
+
+    // Controlled clipboard failure path
+    await screen.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async () => {
+            throw new Error('Clipboard permission denied')
+          },
+        },
+      })
+    })
+    await screen.getByRole('button', { name: /Copied local development prompt/i }).tap()
+    await expect(
+      screen.getByRole('button', { name: /Copy failed — select prompt manually/i }),
+    ).toBeVisible()
+    await expect(
+      screen.getByText(/Couldn’t copy automatically\. Select the prompt above to copy\./i),
+    ).toBeVisible()
+
+    const hasHorizontalOverflow = await screen.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    )
+    expect(hasHorizontalOverflow).toBe(false)
 
     const guideLink = screen.getByRole('link', { name: /^Setup guide$/i })
     await expect(guideLink).toBeVisible()

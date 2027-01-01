@@ -13,23 +13,31 @@ export type CopyPromptState = 'idle' | 'copied' | 'failed'
 
 export function useCopyLocalPrompt() {
   const [copyState, setCopyState] = useState<CopyPromptState>('idle')
+  const mountedRef = useRef(true)
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
       if (timerRef.current !== undefined) clearTimeout(timerRef.current)
-    },
-    [],
-  )
+    }
+  }, [])
 
   const copyPrompt = useCallback(() => {
     void copyText(LOCAL_DEV_PROMPT)
       .catch(() => false)
       .then((ok) => {
+        if (!mountedRef.current) return
         if (ok) hapticSelection()
         setCopyState(ok ? 'copied' : 'failed')
         if (timerRef.current !== undefined) clearTimeout(timerRef.current)
-        timerRef.current = setTimeout(() => setCopyState('idle'), ok ? 1800 : 2800)
+        timerRef.current = setTimeout(
+          () => {
+            if (mountedRef.current) setCopyState('idle')
+          },
+          ok ? 1800 : 2800,
+        )
       })
   }, [])
 
@@ -77,7 +85,10 @@ export function LocalFreeCallout({
       </div>
 
       {copyState === 'failed' ? (
-        <p role="status" className="m-0 text-xs leading-snug text-destructive">
+        <p
+          role={platform === 'web' ? undefined : 'status'}
+          className="m-0 text-xs leading-snug text-destructive"
+        >
           Couldn’t copy automatically. Select the prompt above to copy.
         </p>
       ) : null}

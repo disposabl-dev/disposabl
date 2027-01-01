@@ -22,7 +22,7 @@ export function PlansModal() {
       <Dialog.Viewport>
         <Dialog.Backdrop className="fixed inset-0 bg-[light-dark(rgba(16,26,50,0.34),rgba(0,0,0,0.72))]" />
         <Dialog.Popup
-          className="relative z-[62] flex max-h-[86dvh] w-[min(520px,calc(100%-32px))] flex-col gap-4 overflow-y-auto rounded-2xl border border-ds-border-strong bg-ds-surface p-5 text-ds-ink shadow-ds-lg box-border data-[presentation=sheet]:max-h-none data-[presentation=sheet]:w-full data-[presentation=sheet]:max-w-[560px] data-[presentation=sheet]:overflow-visible data-[presentation=sheet]:rounded-t-3xl data-[presentation=sheet]:rounded-b-none data-[presentation=sheet]:border-x-0 data-[presentation=sheet]:border-b-0 data-[presentation=sheet]:pb-[calc(24px+env(safe-area-inset-bottom,0px))]"
+          className="relative z-[62] flex max-h-[86dvh] w-[min(520px,calc(100%-32px))] flex-col gap-4 overflow-y-auto rounded-2xl border border-ds-border-strong bg-ds-surface p-5 text-ds-ink shadow-ds-lg box-border data-[presentation=sheet]:max-h-[88dvh] data-[presentation=sheet]:w-full data-[presentation=sheet]:max-w-[560px] data-[presentation=sheet]:overflow-y-auto data-[presentation=sheet]:rounded-t-3xl data-[presentation=sheet]:rounded-b-none data-[presentation=sheet]:border-x-0 data-[presentation=sheet]:border-b-0 data-[presentation=sheet]:pb-[calc(24px+env(safe-area-inset-bottom,0px))]"
           aria-label="Plans and credits"
         >
           <div className="flex items-center justify-between gap-2.5">
