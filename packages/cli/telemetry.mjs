@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 const DEFAULT_HOST = "https://us.i.posthog.com";
 const REMOTE_CONFIG_TTL_MS = 15 * 60_000;
 const REMOTE_CONFIG_TIMEOUT_MS = 1_500;
+const DEFAULT_DEPLOYMENT_KEY = "__default__";
 
 const SILENT_INTERNAL_LOGGER = {
   critical: () => {},
@@ -47,6 +48,11 @@ function unrefDelay(ms) {
   });
 }
 
+function deploymentKeyFor(cloudOrigin) {
+  const clean = String(cloudOrigin ?? "").trim().replace(/\/+$/, "");
+  return clean || DEFAULT_DEPLOYMENT_KEY;
+}
+
 export function getCliAnalyticsStatePath(scheme = "disposabl", env = process.env) {
   const base = env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
   const safe = String(scheme || "disposabl").replace(/[^a-z0-9._-]/gi, "-");
@@ -72,6 +78,28 @@ function writeStateFile(path, state) {
   }
 }
 
+function getDeploymentBucket(state, depKey) {
+  const deployments =
+    state.deployments && typeof state.deployments === "object" ? state.deployments : {};
+  const bucket = deployments[depKey];
+  return bucket && typeof bucket === "object" ? bucket : {};
+}
+
+function mergeDeploymentBucket(statePath, depKey, updater) {
+  // Always re-read latest state from disk before writing so concurrent or user
+  // `telemetry off` mutations are never clobbered by background refreshes.
+  const latest = readStateFile(statePath);
+  if (!latest.deployments || typeof latest.deployments !== "object") {
+    latest.deployments = {};
+  }
+  const current = getDeploymentBucket(latest, depKey);
+  const next = updater({ ...current }, latest);
+  if (next === null) return latest;
+  latest.deployments[depKey] = next;
+  writeStateFile(statePath, latest);
+  return latest;
+}
+
 export function isCliTelemetryOptedOut(env = process.env, configState = null, scheme = "disposabl") {
   if (isTruthyFlag(env.DO_NOT_TRACK)) return true;
   if (isTruthyFlag(env.DISPOSABL_TELEMETRY_DISABLED)) return true;
@@ -95,9 +123,11 @@ export function getCliTelemetryStatus({
   bin = "disposabl",
   projectToken,
   host,
+  cloudOrigin,
   env = process.env,
 } = {}) {
-  const statePath = getCliAnalyticsStatePath(scheme, env);
+  const resolvedScheme = scheme || bin || "disposabl";
+  const statePath = getCliAnalyticsStatePath(resolvedScheme, env);
   const state = readStateFile(statePath);
   const envOptOut =
     isTruthyFlag(env.DO_NOT_TRACK) ||
@@ -105,8 +135,19 @@ export function getCliTelemetryStatus({
     isTruthyFlag(env.ONE_PUBLIC_POSTHOG_DISABLED);
   const fileOptOut = state.telemetryDisabled === true;
   const optedOut = envOptOut || fileOptOut;
+
+  const depKey = deploymentKeyFor(cloudOrigin);
+  const bucket = getDeploymentBucket(state, depKey);
   const cached =
-    state.remoteConfig && typeof state.remoteConfig === "object" ? state.remoteConfig : null;
+    bucket.remoteConfig && typeof bucket.remoteConfig === "object"
+      ? bucket.remoteConfig
+      : !cloudOrigin && state.deployments && typeof state.deployments === "object"
+        ? Object.values(state.deployments).find(
+            (b) =>
+              b && typeof b === "object" && b.remoteConfig?.enabled && b.remoteConfig?.projectToken,
+          )?.remoteConfig ?? null
+        : null;
+
   const configuredToken = (
     projectToken ??
     env.POSTHOG_PROJECT_TOKEN ??
@@ -147,17 +188,22 @@ export function readSavedSessionUserId(origin, scheme = "disposabl", env = proce
   }
 }
 
-export async function fetchRemoteAnalyticsConfig(cloudOrigin, fetchImpl = fetch) {
+export async function fetchRemoteAnalyticsConfig(cloudOrigin, fetchImpl = fetch, signal) {
   const clean = String(cloudOrigin ?? "")
     .trim()
     .replace(/\/+$/, "");
   if (!clean) return null;
   try {
+    const timeoutSignal = AbortSignal.timeout(REMOTE_CONFIG_TIMEOUT_MS);
+    const combinedSignal =
+      signal && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([signal, timeoutSignal])
+        : signal ?? timeoutSignal;
     const res = await fetchImpl(`${clean}/api/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: "analytics/index:config", args: {} }),
-      signal: AbortSignal.timeout(REMOTE_CONFIG_TIMEOUT_MS),
+      signal: combinedSignal,
     });
     if (!res.ok) return null;
     const json = await res.json();
@@ -182,7 +228,7 @@ export async function fetchRemoteAnalyticsConfig(cloudOrigin, fetchImpl = fetch)
 }
 
 class DisposablCliPostHog extends PostHogCore {
-  constructor(projectToken, host, statePath, state, meta) {
+  constructor(projectToken, host, statePath, depKey, initialSdkState, meta, isOptedOutFn) {
     super(projectToken, {
       host,
       flushAt: 10,
@@ -190,8 +236,11 @@ class DisposablCliPostHog extends PostHogCore {
       sendFeatureFlagEvent: true,
     });
     this._statePath = statePath;
-    this._state = state;
+    this._depKey = depKey;
+    this._sdkState = { ...(initialSdkState || {}) };
     this._meta = meta;
+    this._isOptedOutFn = isOptedOutFn;
+    this._detached = false;
     this._errorBuilder = new ErrorTracking.ErrorPropertiesBuilder(
       [
         new ErrorTracking.ErrorCoercer(),
@@ -213,53 +262,41 @@ class DisposablCliPostHog extends PostHogCore {
       "process.runtime.version": process.version,
     };
 
-    const logQueue = [];
+    const logsConfig = {
+      serviceName,
+      environment: meta.isCi ? "ci" : "production",
+      serviceVersion,
+      resourceAttributes,
+      maxBufferSize: 50,
+      maxQueueSize: 100,
+      flushIntervalMs: 5_000,
+      maxBatchRecordsPerPost: 50,
+      maxLogsPerInterval: 500,
+      rateCapWindowMs: 60_000,
+      backgroundFlushBudgetMs: 1_000,
+      terminationFlushBudgetMs: 800,
+      beforeSend: [],
+    };
     this._logs = new PostHogLogs(
       this,
-      {
-        enabled: true,
-        serviceName,
-        serviceVersion,
-        resourceAttributes,
-        flushAt: 10,
-        flushIntervalMs: 5_000,
-        maxBatchSize: 50,
-        maxQueueSize: 100,
-        maxRetries: 1,
-        minSeverity: "info",
-        captureConsole: false,
-        captureUnhandledErrors: false,
-        dropOnRateLimit: true,
-      },
+      logsConfig,
       SILENT_INTERNAL_LOGGER,
-      {
-        enqueue: (record) => logQueue.push(record),
-        dequeue: (count) => logQueue.splice(0, count),
-        peek: (count) => logQueue.slice(0, count),
-        get size() {
-          return logQueue.length;
-        },
-        clear: () => {
-          logQueue.length = 0;
-        },
-      },
       () => ({ distinctId: this.getDistinctId(), sessionId: undefined }),
+      (fn) => fn(),
+      undefined,
+      "disposabl-cli",
+      () => this._detached || this._isOptedOutFn(),
     );
 
     this._metrics = new PostHogMetrics(
       this,
-      resolveMetricsConfig({ enabled: true, serviceName, serviceVersion, resourceAttributes }),
+      resolveMetricsConfig({ serviceName, serviceVersion, resourceAttributes }),
       SILENT_INTERNAL_LOGGER,
-      () => ({ distinctId: this.getDistinctId(), sessionId: undefined }),
     );
 
     this._traces = new PostHogTraces(
       this,
-      resolveTracesConfig(
-        { enabled: true, serviceName, serviceVersion, resourceAttributes },
-        undefined,
-        SILENT_INTERNAL_LOGGER,
-      ),
+      resolveTracesConfig({ serviceName, serviceVersion }, resourceAttributes, SILENT_INTERNAL_LOGGER),
       SILENT_INTERNAL_LOGGER,
       () => ({ distinctId: this.getDistinctId(), sessionId: undefined }),
       new SyncSpanContextManager(),
@@ -267,6 +304,14 @@ class DisposablCliPostHog extends PostHogCore {
   }
 
   async fetch(url, options) {
+    if (this._detached || this._isOptedOutFn()) {
+      return {
+        status: 204,
+        text: async () => "",
+        json: async () => ({}),
+        headers: { get: () => null },
+      };
+    }
     const res = await fetch(url, {
       method: options.method,
       headers: options.headers,
@@ -294,13 +339,39 @@ class DisposablCliPostHog extends PostHogCore {
   }
 
   getPersistedProperty(key) {
-    return this._state[String(key)];
+    return this._sdkState[String(key)];
   }
 
   setPersistedProperty(key, value) {
-    if (value === null || value === undefined) delete this._state[String(key)];
-    else this._state[String(key)] = value;
-    writeStateFile(this._statePath, this._state);
+    if (this._detached) return;
+    if (value === null || value === undefined) delete this._sdkState[String(key)];
+    else this._sdkState[String(key)] = value;
+    mergeDeploymentBucket(this._statePath, this._depKey, (bucket) => ({
+      ...bucket,
+      sdkState: { ...this._sdkState },
+    }));
+  }
+
+  detach() {
+    if (this._detached) return;
+    this._detached = true;
+    try {
+      this._logs?.clearQueue?.();
+      this._logs?.reset?.();
+    } catch {}
+    try {
+      this._metrics?.reset?.();
+    } catch {}
+    try {
+      this._traces?.reset?.();
+    } catch {}
+    try {
+      if (this._flushTimer) {
+        clearTimeout(this._flushTimer);
+        this._flushTimer = undefined;
+      }
+    } catch {}
+    void this._shutdown?.(0)?.catch?.(() => {});
   }
 
   getCommonEventProperties() {
@@ -336,19 +407,23 @@ class DisposablCliPostHog extends PostHogCore {
 
   log(level, message, attributes) {
     try {
-      this._logs?.emit(level, message, attributes);
+      this._logs?.captureLog({
+        body: message,
+        level,
+        ...(attributes ? { attributes } : {}),
+      });
     } catch {}
   }
 
   count(name, value = 1, attributes) {
     try {
-      this._metrics?.count(name, value, attributes);
+      this._metrics?.count(name, value, attributes ? { attributes } : undefined);
     } catch {}
   }
 
   histogram(name, value, attributes) {
     try {
-      this._metrics?.histogram(name, value, attributes);
+      this._metrics?.histogram(name, value, attributes ? { attributes } : undefined);
     } catch {}
   }
 
@@ -361,6 +436,12 @@ class DisposablCliPostHog extends PostHogCore {
   }
 
   async flushAll(timeoutMs = 800) {
+    if (this._detached || this._isOptedOutFn()) {
+      this._logs?.clearQueue?.();
+      this._metrics?.reset?.();
+      this._traces?.reset?.();
+      return;
+    }
     await Promise.race([
       Promise.allSettled([
         this._logs?.flush?.(),
@@ -380,10 +461,13 @@ export function createCliTelemetry({
   projectToken,
   host,
   cloudOrigin,
+  skipRemoteDiscovery = false,
   env = process.env,
   fetchImpl = fetch,
 } = {}) {
-  const statePath = getCliAnalyticsStatePath(scheme, env);
+  const resolvedScheme = scheme || bin || "disposabl";
+  const statePath = getCliAnalyticsStatePath(resolvedScheme, env);
+  const depKey = deploymentKeyFor(cloudOrigin);
   const state = readStateFile(statePath);
   const optedOut = isCliTelemetryOptedOut(env, state);
 
@@ -395,8 +479,11 @@ export function createCliTelemetry({
   ).trim();
   const explicitHost = (host ?? env.POSTHOG_HOST ?? env.ONE_PUBLIC_POSTHOG_HOST ?? "").trim();
 
+  const depBucket = getDeploymentBucket(state, depKey);
   const cached =
-    state.remoteConfig && typeof state.remoteConfig === "object" ? state.remoteConfig : null;
+    depBucket.remoteConfig && typeof depBucket.remoteConfig === "object"
+      ? depBucket.remoteConfig
+      : null;
   const cachedToken =
     !explicitToken && cached?.enabled && typeof cached.projectToken === "string"
       ? cached.projectToken.trim()
@@ -408,13 +495,30 @@ export function createCliTelemetry({
   const initialHost =
     (explicitHost || cachedHost || DEFAULT_HOST).replace(/\/+$/, "") || DEFAULT_HOST;
 
+  const isCurrentlyOptedOut = () =>
+    optedOut || isCliTelemetryOptedOut(env, readStateFile(statePath));
+
+  let activeToken = !optedOut && initialToken ? initialToken : null;
+  let activeHost = !optedOut && initialToken ? initialHost : null;
+  let closed = false;
+  let discoveryController = null;
+  let lastIdentify = null;
+
   let client =
     !optedOut && initialToken
-      ? new DisposablCliPostHog(initialToken, initialHost, statePath, state, {
-          bin,
-          version,
-          isCi: isTruthyFlag(env.CI),
-        })
+      ? new DisposablCliPostHog(
+          initialToken,
+          initialHost,
+          statePath,
+          depKey,
+          depBucket.sdkState,
+          {
+            bin,
+            version,
+            isCi: isTruthyFlag(env.CI),
+          },
+          isCurrentlyOptedOut,
+        )
       : null;
 
   const pendingOps = [];
@@ -422,6 +526,7 @@ export function createCliTelemetry({
 
   const shouldRefreshRemote =
     !optedOut &&
+    !skipRemoteDiscovery &&
     !explicitToken &&
     Boolean(cloudOrigin) &&
     isHttpsOrigin(cloudOrigin) &&
@@ -430,22 +535,59 @@ export function createCliTelemetry({
       Date.now() - cached.fetchedAt > REMOTE_CONFIG_TTL_MS);
 
   if (shouldRefreshRemote) {
-    remoteRefreshPromise = fetchRemoteAnalyticsConfig(cloudOrigin, fetchImpl)
+    discoveryController = new AbortController();
+    remoteRefreshPromise = fetchRemoteAnalyticsConfig(
+      cloudOrigin,
+      fetchImpl,
+      discoveryController.signal,
+    )
       .then((remote) => {
-        if (!remote) return;
-        state.remoteConfig = remote;
-        writeStateFile(statePath, state);
-        if (!remote.enabled || !remote.projectToken) {
+        if (closed || !remote) return;
+        const latest = mergeDeploymentBucket(statePath, depKey, (bucket) => ({
+          ...bucket,
+          remoteConfig: remote,
+        }));
+        if (
+          closed ||
+          isCliTelemetryOptedOut(env, latest) ||
+          !remote.enabled ||
+          !remote.projectToken
+        ) {
+          client?.detach();
           client = null;
+          activeToken = null;
+          activeHost = null;
           pendingOps.length = 0;
           return;
         }
-        if (!client) {
-          client = new DisposablCliPostHog(remote.projectToken, remote.host, statePath, state, {
-            bin,
-            version,
-            isCi: isTruthyFlag(env.CI),
-          });
+        const configChanged =
+          !client || activeToken !== remote.projectToken || activeHost !== remote.host;
+        if (configChanged) {
+          const previousClient = client;
+          const freshBucket = getDeploymentBucket(latest, depKey);
+          activeToken = remote.projectToken;
+          activeHost = remote.host;
+          client = new DisposablCliPostHog(
+            remote.projectToken,
+            remote.host,
+            statePath,
+            depKey,
+            freshBucket.sdkState,
+            {
+              bin,
+              version,
+              isCi: isTruthyFlag(env.CI),
+            },
+            isCurrentlyOptedOut,
+          );
+          // Detach the replaced client locally without calling optOut() so we never persist
+          // opted_out: true into the shared deployment sdkState bucket on disk.
+          previousClient?.detach();
+          if (lastIdentify) {
+            try {
+              client.identify(lastIdentify.distinctId, lastIdentify.properties);
+            } catch {}
+          }
           for (const op of pendingOps.splice(0, pendingOps.length)) {
             try {
               op(client);
@@ -453,11 +595,14 @@ export function createCliTelemetry({
           }
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        remoteRefreshPromise = null;
+      });
   }
 
   const runOrQueue = (fn) => {
-    if (optedOut) return;
+    if (optedOut || closed) return;
     if (client) {
       try {
         fn(client);
@@ -471,6 +616,9 @@ export function createCliTelemetry({
     get enabled() {
       return !optedOut && (Boolean(client) || Boolean(remoteRefreshPromise));
     },
+    get configured() {
+      return !optedOut && Boolean(client);
+    },
     optedOut,
     capture: (event, properties) => runOrQueue((c) => c.capture(event, properties)),
     captureException: (err, properties) =>
@@ -481,7 +629,9 @@ export function createCliTelemetry({
         });
       }),
     identify: (distinctId, properties) => {
-      if (distinctId) runOrQueue((c) => c.identify(distinctId, properties));
+      if (!distinctId) return;
+      lastIdentify = { distinctId, properties };
+      runOrQueue((c) => c.identify(distinctId, properties));
     },
     log: (level, message, attributes) => runOrQueue((c) => c.log(level, message, attributes)),
     count: (name, value = 1, attributes) => runOrQueue((c) => c.count(name, value, attributes)),
@@ -489,12 +639,18 @@ export function createCliTelemetry({
       runOrQueue((c) => c.histogram(name, value, attributes)),
     startSpan: (name, options) => (!optedOut && client ? client.startSpan(name, options) : null),
     async shutdown(timeoutMs = 800) {
-      if (optedOut) return;
+      if (optedOut || closed) return;
       const deadline = Date.now() + timeoutMs;
       if (remoteRefreshPromise) {
-        const remaining = Math.max(50, Math.min(250, deadline - Date.now()));
-        await Promise.race([remoteRefreshPromise, unrefDelay(remaining)]);
+        const remainingBudget = deadline - Date.now();
+        const discoveryWait = client
+          ? Math.max(50, Math.min(200, remainingBudget))
+          : Math.max(50, remainingBudget - 250);
+        await Promise.race([remoteRefreshPromise, unrefDelay(discoveryWait)]);
       }
+      closed = true;
+      discoveryController?.abort();
+      pendingOps.length = 0;
       if (!client) return;
       const remaining = Math.max(50, deadline - Date.now());
       try {
@@ -511,6 +667,9 @@ export async function runTelemetryCommand({
   showHelp = false,
   output = (v) => console.log(JSON.stringify(v, null, 2)),
   env = process.env,
+  projectToken,
+  host,
+  cloudOrigin,
 }) {
   if (showHelp) {
     return console.log(
@@ -529,14 +688,23 @@ export async function runTelemetryCommand({
   }
   const sub = tail[0] ?? "status";
   if (tail.length > 1) throw new Error(`Unexpected argument "${tail[1]}".`);
-  if (sub === "status") return output(getCliTelemetryStatus({ scheme, bin, env }));
+  const resolvedScheme = scheme || bin || "disposabl";
+  if (sub === "status") {
+    return output(
+      getCliTelemetryStatus({ scheme: resolvedScheme, bin, projectToken, host, cloudOrigin, env }),
+    );
+  }
   if (sub === "off" || sub === "disable") {
-    setCliTelemetryOptOut(scheme, true, env);
-    return output(getCliTelemetryStatus({ scheme, bin, env }));
+    setCliTelemetryOptOut(resolvedScheme, true, env);
+    return output(
+      getCliTelemetryStatus({ scheme: resolvedScheme, bin, projectToken, host, cloudOrigin, env }),
+    );
   }
   if (sub === "on" || sub === "enable") {
-    setCliTelemetryOptOut(scheme, false, env);
-    return output(getCliTelemetryStatus({ scheme, bin, env }));
+    setCliTelemetryOptOut(resolvedScheme, false, env);
+    return output(
+      getCliTelemetryStatus({ scheme: resolvedScheme, bin, projectToken, host, cloudOrigin, env }),
+    );
   }
   throw new Error(`Unknown telemetry subcommand "${sub}". Choose status, on or off.`);
 }

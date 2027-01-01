@@ -165,6 +165,7 @@ function UserMessageRow({ msg, compact }: { msg: ChatMessageItem; compact: boole
   const fileAtts = msg.attachments.filter((a) => a.kind !== 'image' || !a.url)
   return (
     <article
+      data-ph-mask
       className={cn(
         'flex min-w-0 flex-col items-end gap-[5px] self-end',
         compact ? 'max-w-[88%]' : 'max-w-[85%] sm:max-w-[80%]',
@@ -187,6 +188,7 @@ function UserMessageRow({ msg, compact }: { msg: ChatMessageItem; compact: boole
                 aria-label={`View ${att.filename}`}
               >
                 <img
+                  data-ph-block
                   src={att.url}
                   alt={att.filename}
                   className={cn(
@@ -793,7 +795,7 @@ export function ChatScreen({
       const isReported = reportedId === msg.id
 
       const articleNode = (
-        <article className="flex min-w-0 flex-col gap-2 self-stretch">
+        <article data-ph-mask className="flex min-w-0 flex-col gap-2 self-stretch">
           {msg.working ? (
             <ActiveBuildDivider startedAt={startedAtById.get(msg.id) ?? msg.createdAt} />
           ) : workedSec ? (
