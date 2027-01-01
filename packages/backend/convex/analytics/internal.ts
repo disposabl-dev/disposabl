@@ -416,6 +416,46 @@ export const claimStaleReconcileOrDefer = internalMutation({
   },
 });
 
+type UncertainStreamsState = NonNullable<Doc<"appConnections">["posthogUncertainStreams"]>;
+
+function mergeSealedTokens(existing?: string[], added?: string): string[] | undefined {
+  const list = [...(existing ?? [])];
+  if (added && !list.includes(added)) {
+    list.push(added);
+  }
+  if (!list.length) return undefined;
+  return list.slice(-8);
+}
+
+function applyUncertainStreamClears(
+  prev: UncertainStreamsState | undefined,
+  clearLogs?: boolean,
+  clearErrors?: boolean,
+): UncertainStreamsState | undefined {
+  if (!prev) return undefined;
+  const keepLogs = Boolean(prev.logs && !clearLogs);
+  const keepErrors = Boolean(prev.errors && !clearErrors);
+  if (!keepLogs && !keepErrors) return undefined;
+  return {
+    ...(keepLogs ? { logs: true } : {}),
+    ...(keepLogs && prev.logsTokens?.length ? { logsTokens: prev.logsTokens } : {}),
+    ...(keepErrors ? { errors: true } : {}),
+    ...(keepErrors && prev.errorsTokens?.length ? { errorsTokens: prev.errorsTokens } : {}),
+  };
+}
+
+async function unsealTokenList(
+  userId: Id<"users">,
+  appId: Id<"apps">,
+  sealedTokens?: string[],
+): Promise<string[]> {
+  if (!sealedTokens?.length) return [];
+  const raw = await Promise.all(
+    sealedTokens.map((t) => unsealSecret(userId, SCOPES.appPostHogToken(appId), t)),
+  );
+  return raw.filter((t): t is string => Boolean(t));
+}
+
 export const recordUncertainStreams = internalMutation({
   args: {
     userId: v.id("users"),
@@ -423,25 +463,45 @@ export const recordUncertainStreams = internalMutation({
     expectedConfigSeq: v.number(),
     logs: v.optional(v.boolean()),
     errors: v.optional(v.boolean()),
+    projectToken: v.optional(v.string()),
   },
   returns: v.null(),
-  handler: async (ctx, { userId, appId, expectedConfigSeq, logs, errors }) => {
+  handler: async (ctx, { userId, appId, expectedConfigSeq, logs, errors, projectToken }) => {
     const app = await getOwnedApp(ctx, userId, appId);
-    if (!app || app.state.kind === "deleting" || (app.analyticsConfigSeq ?? 0) !== expectedConfigSeq) {
+    if (!app || app.state.kind === "deleting") {
       return null;
     }
     const existing = await readAppConn(ctx, appId);
     const prev = existing?.posthogUncertainStreams;
-    const nextLogs = logs ?? prev?.logs;
-    const nextErrors = errors ?? prev?.errors;
-    const next =
+    const nextLogs = Boolean(logs || prev?.logs);
+    const nextErrors = Boolean(errors || prev?.errors);
+    const nextLogsTokens = nextLogs
+      ? mergeSealedTokens(prev?.logsTokens, logs ? projectToken : undefined)
+      : undefined;
+    const nextErrorsTokens = nextErrors
+      ? mergeSealedTokens(prev?.errorsTokens, errors ? projectToken : undefined)
+      : undefined;
+    const next: UncertainStreamsState | undefined =
       nextLogs || nextErrors
-        ? { ...(nextLogs ? { logs: true } : {}), ...(nextErrors ? { errors: true } : {}) }
+        ? {
+            ...(nextLogs ? { logs: true } : {}),
+            ...(nextLogsTokens ? { logsTokens: nextLogsTokens } : {}),
+            ...(nextErrors ? { errors: true } : {}),
+            ...(nextErrorsTokens ? { errorsTokens: nextErrorsTokens } : {}),
+          }
         : undefined;
+    const staleWhileEnabled =
+      (app.analyticsConfigSeq ?? 0) !== expectedConfigSeq && app.features.includes("analytics");
+    const dirtyBump = staleWhileEnabled
+      ? { posthogRemoteDirtyCount: (existing?.posthogRemoteDirtyCount ?? 0) + 1 }
+      : {};
     if (existing) {
-      await ctx.db.patch("appConnections", existing._id, { posthogUncertainStreams: next });
+      await ctx.db.patch("appConnections", existing._id, {
+        posthogUncertainStreams: next,
+        ...dirtyBump,
+      });
     } else if (next) {
-      await upsertAppConn(ctx, appId, { posthogUncertainStreams: next }, existing);
+      await upsertAppConn(ctx, appId, { posthogUncertainStreams: next, ...dirtyBump }, existing);
     }
     return null;
   },
@@ -617,18 +677,29 @@ export const checkpointPostHogProject = internalMutation({
     const waitingSeq = ownsLease ? existing?.posthogCreatingLease?.waitingConfigSeq : undefined;
 
     // Persist the checkpoint when still current, OR immediately after creating a brand-new PostHog
-    // project ONLY if it belongs to the user's CURRENT connected PostHog org/region and no active
-    // project is already committed for that org/region (so a stale org-A create never clobbers a
-    // newer committed org-B project, while an active org-A -> org-B switch persists org-B's project).
+    // project ONLY if it belongs to the user's CURRENT connected PostHog org/region, no active
+    // project is already committed for that org/region, and we never overwrite an active cross-org
+    // project unless a waiting worker on the current configSeq explicitly backed off on our lease.
+    const currentSeq = app.analyticsConfigSeq ?? 0;
+    const hasWaitingCurrentSeq = Boolean(
+      ownsLease &&
+        app.features.includes("analytics") &&
+        waitingSeq !== undefined &&
+        waitingSeq === currentSeq,
+    );
     const matchesCurrentAccount = Boolean(
-      !account?.posthog ||
-        (account.posthog.organizationId === organizationId && account.posthog.region === region),
+      account?.posthog &&
+        account.posthog.organizationId === organizationId &&
+        account.posthog.region === region,
     );
     const prevAlreadyActiveInTargetOrg = Boolean(
       prevPh?.active && prevPh.organizationId === organizationId && prevPh.region === region,
     );
     const canPersistNewProject =
-      createdNewProject && matchesCurrentAccount && !prevAlreadyActiveInTargetOrg;
+      createdNewProject &&
+      matchesCurrentAccount &&
+      !prevAlreadyActiveInTargetOrg &&
+      (!prevPh?.active || hasWaitingCurrentSeq);
     let nextPh = prevPh;
     if (stillCurrent || canPersistNewProject) {
       const sameProject =
@@ -675,7 +746,6 @@ export const checkpointPostHogProject = internalMutation({
 
     // Wake a newer configSeq ONLY if it actually backed off waiting on our lease and the app is not
     // already cleanly active in the current PostHog org/region.
-    const currentSeq = app.analyticsConfigSeq ?? 0;
     const activeMatchesAccount = Boolean(
       nextPh?.active &&
         !existing?.posthogPending &&
@@ -683,14 +753,7 @@ export const checkpointPostHogProject = internalMutation({
           (nextPh.organizationId === account.posthog.organizationId &&
             nextPh.region === account.posthog.region)),
     );
-    if (
-      !stillCurrent &&
-      ownsLease &&
-      app.features.includes("analytics") &&
-      waitingSeq !== undefined &&
-      waitingSeq === currentSeq &&
-      !activeMatchesAccount
-    ) {
+    if (!stillCurrent && hasWaitingCurrentSeq && !activeMatchesAccount) {
       await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
         userId,
         appId,
@@ -755,13 +818,26 @@ export const recordReconciledStreams = internalMutation({
     status: posthogIntegrationsStatus,
     logsIntegrationId: v.optional(v.string()),
     errorsIntegrationId: v.optional(v.string()),
+    clearUncertainLogs: v.optional(v.boolean()),
+    clearUncertainErrors: v.optional(v.boolean()),
     note: v.optional(v.string()),
     error: v.optional(analyticsErrorView),
   },
   returns: v.boolean(),
   handler: async (
     ctx,
-    { userId, appId, expectedConfigSeq, status, logsIntegrationId, errorsIntegrationId, note, error },
+    {
+      userId,
+      appId,
+      expectedConfigSeq,
+      status,
+      logsIntegrationId,
+      errorsIntegrationId,
+      clearUncertainLogs,
+      clearUncertainErrors,
+      note,
+      error,
+    },
   ) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (
@@ -777,6 +853,14 @@ export const recordReconciledStreams = internalMutation({
     if (!existing || !ph || !ph.active) return false;
     const nextLogsId = logsIntegrationId ?? ph.convexLogsIntegrationId;
     const nextErrorsId = errorsIntegrationId ?? ph.convexErrorsIntegrationId;
+    const nextUncertain =
+      clearUncertainLogs || clearUncertainErrors
+        ? applyUncertainStreamClears(
+            existing.posthogUncertainStreams,
+            clearUncertainLogs,
+            clearUncertainErrors,
+          )
+        : existing.posthogUncertainStreams;
     await ctx.db.patch("appConnections", existing._id, {
       posthog: {
         active: true,
@@ -795,8 +879,8 @@ export const recordReconciledStreams = internalMutation({
         provisionedAt: ph.provisionedAt,
       },
       ...(error ? { posthogError: stripEphemeralErrorFields(error) } : {}),
-      ...(status === "active" || status === "pro_plan_required"
-        ? { posthogUncertainStreams: undefined }
+      ...(clearUncertainLogs || clearUncertainErrors
+        ? { posthogUncertainStreams: nextUncertain }
         : {}),
     });
     return true;
@@ -809,12 +893,22 @@ export const commitPostHogProvision = internalMutation({
     appId: v.id("apps"),
     expectedConfigSeq: v.number(),
     expectedDirtyCount: v.optional(v.number()),
+    clearUncertainLogs: v.optional(v.boolean()),
+    clearUncertainErrors: v.optional(v.boolean()),
     posthog: posthogAppConnection,
   },
   returns: v.union(v.literal("committed"), v.literal("dirty_retry"), v.literal("stale")),
   handler: async (
     ctx,
-    { userId, appId, expectedConfigSeq, expectedDirtyCount, posthog },
+    {
+      userId,
+      appId,
+      expectedConfigSeq,
+      expectedDirtyCount,
+      clearUncertainLogs,
+      clearUncertainErrors,
+      posthog,
+    },
   ) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (
@@ -853,14 +947,21 @@ export const commitPostHogProvision = internalMutation({
     }
     const nextPostHog = { ...posthog, active: true };
     if (existing) {
+      const nextUncertain =
+        clearUncertainLogs || clearUncertainErrors
+          ? applyUncertainStreamClears(
+              existing.posthogUncertainStreams,
+              clearUncertainLogs,
+              clearUncertainErrors,
+            )
+          : existing.posthogUncertainStreams;
       await ctx.db.patch("appConnections", existing._id, {
         posthog: nextPostHog,
         posthogPending: undefined,
         posthogError: undefined,
         posthogProvisioning: undefined,
-        ...(posthog.convexIntegrationsStatus === "active" ||
-        posthog.convexIntegrationsStatus === "pro_plan_required"
-          ? { posthogUncertainStreams: undefined }
+        ...(clearUncertainLogs || clearUncertainErrors
+          ? { posthogUncertainStreams: nextUncertain }
           : {}),
       });
     } else {
@@ -913,6 +1014,8 @@ export const mergeDisableCleanup = internalMutation({
     deletedErrorsId: v.optional(v.string()),
     failedLogsId: v.optional(v.string()),
     failedErrorsId: v.optional(v.string()),
+    clearUncertainLogs: v.optional(v.boolean()),
+    clearUncertainErrors: v.optional(v.boolean()),
     cleanupNote: v.optional(v.string()),
     cleanupError: v.optional(analyticsErrorView),
   },
@@ -927,6 +1030,8 @@ export const mergeDisableCleanup = internalMutation({
       deletedErrorsId,
       failedLogsId,
       failedErrorsId,
+      clearUncertainLogs,
+      clearUncertainErrors,
       cleanupNote,
       cleanupError,
     },
@@ -952,7 +1057,14 @@ export const mergeDisableCleanup = internalMutation({
       (deletedErrorsId && ph?.convexErrorsIntegrationId === deletedErrorsId
         ? undefined
         : ph?.convexErrorsIntegrationId);
-    const hasStrandedStreams = Boolean(nextLogsId || nextErrorsId);
+    const nextUncertain = applyUncertainStreamClears(
+      existing?.posthogUncertainStreams,
+      clearUncertainLogs,
+      clearUncertainErrors,
+    );
+    const hasStrandedStreams = Boolean(
+      nextLogsId || nextErrorsId || nextUncertain?.logs || nextUncertain?.errors,
+    );
 
     const nextError: AnalyticsError | undefined = cleanupError
       ? stripEphemeralErrorFields(cleanupError)
@@ -967,12 +1079,13 @@ export const mergeDisableCleanup = internalMutation({
               cliCommand: `disposabl analytics disable --app ${app.state.slug}`,
             }
           : undefined));
-    const nextNote = cleanupNote ?? (hasStrandedStreams || nextError ? ph?.convexIntegrationsNote : undefined);
+    const nextNote =
+      cleanupNote ?? (hasStrandedStreams || nextError ? ph?.convexIntegrationsNote : undefined);
 
     const patch: Partial<Doc<"appConnections">> = {
       posthogPending: undefined,
       posthogError: nextError,
-      ...(!hasStrandedStreams && !nextError ? { posthogUncertainStreams: undefined } : {}),
+      posthogUncertainStreams: nextUncertain,
     };
     if (ph) {
       patch.posthog = {
@@ -1212,6 +1325,7 @@ async function reconcileRemoteAfterStaleWrite(
     wroteClear?: boolean;
     deletedStreams?: { logsIntegrationId?: string; errorsIntegrationId?: string };
     touchedStreams?: { logsIntegrationId?: string; errorsIntegrationId?: string };
+    touchedUncertainStreams?: boolean;
   },
 ): Promise<AnalyticsBundle | null> {
   const { userId, appId, pushedRemoteSecrets } = opts;
@@ -1222,7 +1336,11 @@ async function reconcileRemoteAfterStaleWrite(
   // Never clear touchedAnyStream once a stream mutation/deletion ran in this reconciliation, so if
   // re-enable wins during an in-flight rollback DELETE, the next pass always re-syncs Pro streams.
   let touchedAnyStream = Boolean(
-    extraLogsId || extraErrorsId || deletedLogsRecord || deletedErrorsRecord,
+    extraLogsId ||
+      extraErrorsId ||
+      deletedLogsRecord ||
+      deletedErrorsRecord ||
+      opts.touchedUncertainStreams,
   );
 
   // Bounded convergence loop so if desired state flips again while reconciling (e.g. enable ->
@@ -1261,13 +1379,26 @@ async function reconcileRemoteAfterStaleWrite(
 
       const targetLogsId = extraLogsId ?? fresh.appConn?.posthog?.convexLogsIntegrationId;
       const targetErrorsId = extraErrorsId ?? fresh.appConn?.posthog?.convexErrorsIntegrationId;
+      const uncertain = fresh.appConn?.posthogUncertainStreams;
+      const needStreamCleanup = Boolean(
+        targetLogsId || targetErrorsId || uncertain?.logs || uncertain?.errors,
+      );
       let deletedLogsId: string | undefined;
       let deletedErrorsId: string | undefined;
       let failedLogsId: string | undefined;
       let failedErrorsId: string | undefined;
+      let clearUncertainLogs = false;
+      let clearUncertainErrors = false;
 
-      if ((targetLogsId || targetErrorsId) && (await stillDisabled())) {
+      if (needStreamCleanup && (await stillDisabled())) {
         touchedAnyStream = true;
+        const [uncertainLogsTokens, uncertainErrorsTokens, currentProjectToken] = await Promise.all([
+          unsealTokenList(userId, appId, uncertain?.logsTokens),
+          unsealTokenList(userId, appId, uncertain?.errorsTokens),
+          fresh.appConn?.posthog?.projectToken
+            ? unsealSecret(userId, SCOPES.appPostHogToken(appId), fresh.appConn.posthog.projectToken)
+            : Promise.resolve(null),
+        ]);
         const cleaned = await runWithConvexDeploymentAuth(
           userId,
           fresh,
@@ -1275,6 +1406,11 @@ async function reconcileRemoteAfterStaleWrite(
             removeConvexPostHogIntegrations(tok, depName, {
               logsIntegrationId: targetLogsId,
               errorsIntegrationId: targetErrorsId,
+              uncertainLogs: Boolean(uncertain?.logs),
+              uncertainErrors: Boolean(uncertain?.errors),
+              uncertainLogsTokens,
+              uncertainErrorsTokens,
+              ...(currentProjectToken ? { projectToken: currentProjectToken } : {}),
             }),
           stillDisabled,
         ).catch(() => ({ skipped: true as const, aborted: false }));
@@ -1289,23 +1425,33 @@ async function reconcileRemoteAfterStaleWrite(
             "Convex Pro stream cleanup skipped because no valid Convex token or deploy key was available.",
           );
         } else if (cleaned.result.ok) {
-          deletedLogsId = targetLogsId;
-          deletedErrorsId = targetErrorsId;
-          if (targetLogsId) deletedLogsRecord = targetLogsId;
-          if (targetErrorsId) deletedErrorsRecord = targetErrorsId;
+          deletedLogsId = cleaned.result.deletedLogsId ?? targetLogsId;
+          deletedErrorsId = cleaned.result.deletedErrorsId ?? targetErrorsId;
+          clearUncertainLogs = Boolean(uncertain?.logs);
+          clearUncertainErrors = Boolean(uncertain?.errors);
+          if (deletedLogsId) deletedLogsRecord = deletedLogsId;
+          if (deletedErrorsId) deletedErrorsRecord = deletedErrorsId;
           extraLogsId = undefined;
           extraErrorsId = undefined;
         } else {
-          if (targetLogsId && !cleaned.result.remainingLogsId) {
+          if (cleaned.result.deletedLogsId) {
+            deletedLogsId = cleaned.result.deletedLogsId;
+            deletedLogsRecord = cleaned.result.deletedLogsId;
+          } else if (targetLogsId && !cleaned.result.remainingLogsId) {
             deletedLogsId = targetLogsId;
             deletedLogsRecord = targetLogsId;
           }
-          if (targetErrorsId && !cleaned.result.remainingErrorsId) {
+          if (cleaned.result.deletedErrorsId) {
+            deletedErrorsId = cleaned.result.deletedErrorsId;
+            deletedErrorsRecord = cleaned.result.deletedErrorsId;
+          } else if (targetErrorsId && !cleaned.result.remainingErrorsId) {
             deletedErrorsId = targetErrorsId;
             deletedErrorsRecord = targetErrorsId;
           }
           failedLogsId = cleaned.result.remainingLogsId;
           failedErrorsId = cleaned.result.remainingErrorsId;
+          clearUncertainLogs = Boolean(cleaned.result.resolvedUncertainLogs);
+          clearUncertainErrors = Boolean(cleaned.result.resolvedUncertainErrors);
           extraLogsId = failedLogsId;
           extraErrorsId = failedErrorsId;
           problems.push(
@@ -1333,6 +1479,8 @@ async function reconcileRemoteAfterStaleWrite(
         ...(deletedErrorsId ? { deletedErrorsId } : {}),
         ...(failedLogsId ? { failedLogsId } : {}),
         ...(failedErrorsId ? { failedErrorsId } : {}),
+        ...(clearUncertainLogs ? { clearUncertainLogs: true } : {}),
+        ...(clearUncertainErrors ? { clearUncertainErrors: true } : {}),
         ...(cleanupNote ? { cleanupNote } : {}),
         ...(cleanupError ? { cleanupError } : {}),
       });
@@ -1392,6 +1540,13 @@ async function reconcileRemoteAfterStaleWrite(
         personalApiKey: winPersonal,
       });
       if (touchedAnyStream && (await stillWinning())) {
+        const uncertain = latestFresh.appConn?.posthogUncertainStreams;
+        const hadUncertainLogs = Boolean(uncertain?.logs);
+        const hadUncertainErrors = Boolean(uncertain?.errors);
+        const [adoptUncertainLogsTokens, adoptUncertainErrorsTokens] = await Promise.all([
+          unsealTokenList(userId, appId, uncertain?.logsTokens),
+          unsealTokenList(userId, appId, uncertain?.errorsTokens),
+        ]);
         const streamRes = await runWithConvexDeploymentAuth(
           userId,
           latestFresh,
@@ -1402,8 +1557,10 @@ async function reconcileRemoteAfterStaleWrite(
               serviceName: latestFresh.app.state.slug,
               existingLogsId: winPh.convexLogsIntegrationId ?? extraLogsId,
               existingErrorsId: winPh.convexErrorsIntegrationId ?? extraErrorsId,
-              adoptUncertainLogs: Boolean(latestFresh.appConn?.posthogUncertainStreams?.logs),
-              adoptUncertainErrors: Boolean(latestFresh.appConn?.posthogUncertainStreams?.errors),
+              adoptUncertainLogs: hadUncertainLogs,
+              adoptUncertainErrors: hadUncertainErrors,
+              adoptUncertainLogsTokens,
+              adoptUncertainErrorsTokens,
             }),
           stillWinning,
         );
@@ -1426,9 +1583,16 @@ async function reconcileRemoteAfterStaleWrite(
               expectedConfigSeq: winningSeq,
               ...(streamRes.result.uncertainLogsCreate ? { logs: true } : {}),
               ...(streamRes.result.uncertainErrorsCreate ? { errors: true } : {}),
+              projectToken: winPh.projectToken,
             });
           }
         }
+        const clearUncertainLogs = Boolean(
+          !streamRes.skipped && hadUncertainLogs && streamRes.result.resolvedUncertainLogs,
+        );
+        const clearUncertainErrors = Boolean(
+          !streamRes.skipped && hadUncertainErrors && streamRes.result.resolvedUncertainErrors,
+        );
         if (streamRes.skipped || streamRes.result.status === "failed") {
           const reason = streamRes.skipped
             ? "No valid Convex token or deploy key was available to reconcile Pro streams."
@@ -1446,6 +1610,8 @@ async function reconcileRemoteAfterStaleWrite(
               ...(!streamRes.skipped && streamRes.result.errorsIntegrationId
                 ? { errorsIntegrationId: streamRes.result.errorsIntegrationId }
                 : {}),
+              ...(clearUncertainLogs ? { clearUncertainLogs: true } : {}),
+              ...(clearUncertainErrors ? { clearUncertainErrors: true } : {}),
               note: reason,
               error: {
                 code: "posthog_error",
@@ -1469,6 +1635,8 @@ async function reconcileRemoteAfterStaleWrite(
           ...(streamRes.result.errorsIntegrationId
             ? { errorsIntegrationId: streamRes.result.errorsIntegrationId }
             : {}),
+          ...(clearUncertainLogs ? { clearUncertainLogs: true } : {}),
+          ...(clearUncertainErrors ? { clearUncertainErrors: true } : {}),
           ...(streamRes.result.note !== undefined ? { note: streamRes.result.note } : {}),
         });
         if (!saved) continue;
@@ -1672,6 +1840,7 @@ async function provisionAnalyticsForApp(
   let existingAppUrls: string[] | undefined;
   let pushedRemoteSecrets = false;
   let keepProvisioningMarker = false;
+  let touchedUncertainStreams = false;
   let touchedStreams: { logsIntegrationId?: string; errorsIntegrationId?: string } = {};
 
   const rollbackSupersededSetup = () =>
@@ -1681,6 +1850,7 @@ async function provisionAnalyticsForApp(
       pushedRemoteSecrets,
       ...(targetProject ? { pushedProjectId: targetProject.id } : {}),
       touchedStreams,
+      ...(touchedUncertainStreams ? { touchedUncertainStreams: true } : {}),
     });
 
   const runWithRefresh = async <T extends { ok: boolean; status?: number; errorCode?: string }>(
@@ -1990,6 +2160,14 @@ async function provisionAnalyticsForApp(
         ...(latestErrorsId ? { errorsIntegrationId: latestErrorsId } : {}),
       };
 
+      const uncertain = preSyncBundle.appConn?.posthogUncertainStreams;
+      const hadUncertainLogs = Boolean(uncertain?.logs);
+      const hadUncertainErrors = Boolean(uncertain?.errors);
+      const [adoptUncertainLogsTokens, adoptUncertainErrorsTokens] = await Promise.all([
+        unsealTokenList(userId, appId, uncertain?.logsTokens),
+        unsealTokenList(userId, appId, uncertain?.errorsTokens),
+      ]);
+
       const syncedStreams = await runWithConvexDeploymentAuth(
         userId,
         preSyncBundle,
@@ -2000,8 +2178,10 @@ async function provisionAnalyticsForApp(
             serviceName: preSyncBundle.app.state.slug,
             existingLogsId: latestLogsId,
             existingErrorsId: latestErrorsId,
-            adoptUncertainLogs: Boolean(preSyncBundle.appConn?.posthogUncertainStreams?.logs),
-            adoptUncertainErrors: Boolean(preSyncBundle.appConn?.posthogUncertainStreams?.errors),
+            adoptUncertainLogs: hadUncertainLogs,
+            adoptUncertainErrors: hadUncertainErrors,
+            adoptUncertainLogsTokens,
+            adoptUncertainErrorsTokens,
           }),
         isStillCurrent,
       );
@@ -2011,12 +2191,14 @@ async function provisionAnalyticsForApp(
       }
       if (!syncedStreams.skipped) {
         if (syncedStreams.result.uncertainLogsCreate || syncedStreams.result.uncertainErrorsCreate) {
+          touchedUncertainStreams = true;
           await ctx.runMutation(internal.analytics.internal.recordUncertainStreams, {
             userId,
             appId,
             expectedConfigSeq: configSeq,
             ...(syncedStreams.result.uncertainLogsCreate ? { logs: true } : {}),
             ...(syncedStreams.result.uncertainErrorsCreate ? { errors: true } : {}),
+            projectToken: sealedToken,
           });
         }
         convexIntegrations = {
@@ -2034,6 +2216,15 @@ async function provisionAnalyticsForApp(
           errorsIntegrationId: convexIntegrations.errorsIntegrationId,
         };
       }
+
+      const clearUncertainLogs = Boolean(
+        !syncedStreams.skipped && hadUncertainLogs && syncedStreams.result.resolvedUncertainLogs,
+      );
+      const clearUncertainErrors = Boolean(
+        !syncedStreams.skipped &&
+          hadUncertainErrors &&
+          syncedStreams.result.resolvedUncertainErrors,
+      );
 
       const savedPostHog: NonNullable<Doc<"appConnections">["posthog"]> = {
         active: true,
@@ -2061,6 +2252,8 @@ async function provisionAnalyticsForApp(
         appId,
         expectedConfigSeq: configSeq,
         expectedDirtyCount: dirtyBeforePush,
+        ...(clearUncertainLogs ? { clearUncertainLogs: true } : {}),
+        ...(clearUncertainErrors ? { clearUncertainErrors: true } : {}),
         posthog: savedPostHog,
       });
 
@@ -2147,7 +2340,10 @@ async function disableAnalyticsForApp(
   let deletedErrorsId: string | undefined;
   let failedLogsId: string | undefined;
   let failedErrorsId: string | undefined;
+  let clearUncertainLogs = false;
+  let clearUncertainErrors = false;
   let touchedRemoteSecrets = false;
+  let touchedUncertainCleanup = false;
   let touchedRemoteStreams: { logsIntegrationId?: string; errorsIntegrationId?: string } = {};
   const cleanupProblems: string[] = [];
 
@@ -2165,22 +2361,34 @@ async function disableAnalyticsForApp(
       );
     }
 
-    // Re-read fresh appConn.posthog right before stream removal so any stream IDs written by a
-    // concurrent rollback are also discovered and never silently lost.
+    // Re-read fresh appConn right before stream removal so any stream IDs or uncertain outage
+    // markers written by a concurrent worker are also discovered and never silently lost.
     const latestBundle: AnalyticsBundle | null = await ctx.runQuery(
       internal.analytics.internal.getBundle,
       { userId, appId },
     );
     const latestPh = latestBundle?.appConn?.posthog ?? bundle.appConn?.posthog ?? null;
+    const uncertain = latestBundle?.appConn?.posthogUncertainStreams;
     const targetLogsId = latestPh?.convexLogsIntegrationId;
     const targetErrorsId = latestPh?.convexErrorsIntegrationId;
+    const needStreamCleanup = Boolean(
+      targetLogsId || targetErrorsId || uncertain?.logs || uncertain?.errors,
+    );
 
-    if ((targetLogsId || targetErrorsId) && (await isStillCurrent())) {
+    if (needStreamCleanup && (await isStillCurrent())) {
+      touchedUncertainCleanup = Boolean(uncertain?.logs || uncertain?.errors);
       touchedRemoteStreams = {
         ...(targetLogsId ? { logsIntegrationId: targetLogsId } : {}),
         ...(targetErrorsId ? { errorsIntegrationId: targetErrorsId } : {}),
       };
       try {
+        const [uncertainLogsTokens, uncertainErrorsTokens, currentProjectToken] = await Promise.all([
+          unsealTokenList(userId, appId, uncertain?.logsTokens),
+          unsealTokenList(userId, appId, uncertain?.errorsTokens),
+          latestPh?.projectToken
+            ? unsealSecret(userId, SCOPES.appPostHogToken(appId), latestPh.projectToken)
+            : Promise.resolve(null),
+        ]);
         const removed = await runWithConvexDeploymentAuth(
           userId,
           latestBundle ?? bundle,
@@ -2188,6 +2396,11 @@ async function disableAnalyticsForApp(
             removeConvexPostHogIntegrations(tok, depName, {
               logsIntegrationId: targetLogsId,
               errorsIntegrationId: targetErrorsId,
+              uncertainLogs: Boolean(uncertain?.logs),
+              uncertainErrors: Boolean(uncertain?.errors),
+              uncertainLogsTokens,
+              uncertainErrorsTokens,
+              ...(currentProjectToken ? { projectToken: currentProjectToken } : {}),
             }),
           isStillCurrent,
         );
@@ -2200,13 +2413,25 @@ async function disableAnalyticsForApp(
             );
           }
         } else if (removed.result.ok) {
-          deletedLogsId = targetLogsId;
-          deletedErrorsId = targetErrorsId;
+          deletedLogsId = removed.result.deletedLogsId ?? targetLogsId;
+          deletedErrorsId = removed.result.deletedErrorsId ?? targetErrorsId;
+          clearUncertainLogs = Boolean(uncertain?.logs);
+          clearUncertainErrors = Boolean(uncertain?.errors);
         } else {
-          if (targetLogsId && !removed.result.remainingLogsId) deletedLogsId = targetLogsId;
-          if (targetErrorsId && !removed.result.remainingErrorsId) deletedErrorsId = targetErrorsId;
+          if (removed.result.deletedLogsId) {
+            deletedLogsId = removed.result.deletedLogsId;
+          } else if (targetLogsId && !removed.result.remainingLogsId) {
+            deletedLogsId = targetLogsId;
+          }
+          if (removed.result.deletedErrorsId) {
+            deletedErrorsId = removed.result.deletedErrorsId;
+          } else if (targetErrorsId && !removed.result.remainingErrorsId) {
+            deletedErrorsId = targetErrorsId;
+          }
           failedLogsId = removed.result.remainingLogsId;
           failedErrorsId = removed.result.remainingErrorsId;
+          clearUncertainLogs = Boolean(removed.result.resolvedUncertainLogs);
+          clearUncertainErrors = Boolean(removed.result.resolvedUncertainErrors);
           cleanupProblems.push(
             `Convex Pro stream removal failed: ${removed.result.error ?? "unknown error"}`,
           );
@@ -2240,13 +2465,21 @@ async function disableAnalyticsForApp(
     ...(deletedErrorsId ? { deletedErrorsId } : {}),
     ...(failedLogsId ? { failedLogsId } : {}),
     ...(failedErrorsId ? { failedErrorsId } : {}),
+    ...(clearUncertainLogs ? { clearUncertainLogs: true } : {}),
+    ...(clearUncertainErrors ? { clearUncertainErrors: true } : {}),
     ...(cleanupNote ? { cleanupNote } : {}),
     ...(cleanupError ? { cleanupError } : {}),
   });
 
   // If a newer enable won while this disable was clearing remote secrets or deleting streams,
   // immediately reconcile the winning active project's credentials & Pro streams back onto Convex/GitHub.
-  if (!merged && (touchedRemoteSecrets || touchedRemoteStreams.logsIntegrationId || touchedRemoteStreams.errorsIntegrationId)) {
+  if (
+    !merged &&
+    (touchedRemoteSecrets ||
+      touchedUncertainCleanup ||
+      touchedRemoteStreams.logsIntegrationId ||
+      touchedRemoteStreams.errorsIntegrationId)
+  ) {
     const reconciled = await reconcileRemoteAfterStaleWrite(ctx, {
       userId,
       appId,
@@ -2257,6 +2490,7 @@ async function disableAnalyticsForApp(
         ...(deletedErrorsId ? { errorsIntegrationId: deletedErrorsId } : {}),
       },
       touchedStreams: touchedRemoteStreams,
+      ...(touchedUncertainCleanup ? { touchedUncertainStreams: true } : {}),
     });
     return buildAnalyticsStatus(reconciled ?? bundle);
   }

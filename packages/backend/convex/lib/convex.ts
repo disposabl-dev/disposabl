@@ -670,14 +670,20 @@ export type ConvexPostHogSyncResult = {
   errorsIntegrationId?: string;
   uncertainLogsCreate?: boolean;
   uncertainErrorsCreate?: boolean;
+  resolvedUncertainLogs?: boolean;
+  resolvedUncertainErrors?: boolean;
   authRevoked?: boolean;
   note?: string;
 };
 
 export type ConvexPostHogRemoveResult = {
   ok: boolean;
+  deletedLogsId?: string;
+  deletedErrorsId?: string;
   remainingLogsId?: string;
   remainingErrorsId?: string;
+  resolvedUncertainLogs?: boolean;
+  resolvedUncertainErrors?: boolean;
   authRevoked?: boolean;
   error?: string;
 };
@@ -868,6 +874,8 @@ export async function syncConvexPostHogIntegrations(
     existingErrorsId?: string;
     adoptUncertainLogs?: boolean;
     adoptUncertainErrors?: boolean;
+    adoptUncertainLogsTokens?: string[];
+    adoptUncertainErrorsTokens?: string[];
   },
 ): Promise<ConvexPostHogSyncResult> {
   const existing = await listConvexIntegrations(token, deploymentName);
@@ -875,6 +883,8 @@ export async function syncConvexPostHogIntegrations(
     if (existing.proPlanRequired) {
       return {
         status: "pro_plan_required",
+        ...(opts.adoptUncertainLogs ? { resolvedUncertainLogs: true } : {}),
+        ...(opts.adoptUncertainErrors ? { resolvedUncertainErrors: true } : {}),
         note: "Convex Log Streams and PostHog Error Tracking require a Convex Pro plan. Client, CLI, and @posthog/convex analytics remain active.",
       };
     }
@@ -890,6 +900,8 @@ export async function syncConvexPostHogIntegrations(
   const beforeIds = new Set(existing.data.map((i) => i.id));
   const normalizeHostUrl = (raw?: string) => raw?.trim().replace(/\/+$/, "");
   const expectedHost = normalizeHostUrl(opts.host);
+  const uncertainLogTokens = new Set(opts.adoptUncertainLogsTokens ?? []);
+  const uncertainErrorTokens = new Set(opts.adoptUncertainErrorsTokens ?? []);
 
   const matchesOwnLogs = (i: ConvexIntegrationSummary) =>
     i.logStreamType === "postHogLogs" &&
@@ -910,7 +922,10 @@ export async function syncConvexPostHogIntegrations(
     (opts.adoptUncertainLogs
       ? existing.data.find(
           (i) =>
-            i.logStreamType === "postHogLogs" && (!i.apiKey || i.apiKey === opts.projectToken),
+            i.logStreamType === "postHogLogs" &&
+            (!i.apiKey ||
+              i.apiKey === opts.projectToken ||
+              uncertainLogTokens.has(i.apiKey)),
         )
       : undefined);
   const managedErrors =
@@ -923,7 +938,9 @@ export async function syncConvexPostHogIntegrations(
       ? existing.data.find(
           (i) =>
             i.logStreamType === "postHogErrorTracking" &&
-            (!i.apiKey || i.apiKey === opts.projectToken),
+            (!i.apiKey ||
+              i.apiKey === opts.projectToken ||
+              uncertainErrorTokens.has(i.apiKey)),
         )
       : undefined);
   const unmanagedLogs = !managedLogs
@@ -1015,10 +1032,14 @@ export async function syncConvexPostHogIntegrations(
     unmanagedLogs || unmanagedErrors
       ? "Existing manually configured Convex PostHog integration(s) were left untouched so Disposabl won't overwrite or delete them."
       : undefined;
+  const resolvedUncertainLogs = Boolean(opts.adoptUncertainLogs && !uncertainLogsCreate);
+  const resolvedUncertainErrors = Boolean(opts.adoptUncertainErrors && !uncertainErrorsCreate);
 
   if (!logsRes && !errorsRes) {
     return {
       status: "skipped",
+      ...(resolvedUncertainLogs ? { resolvedUncertainLogs: true } : {}),
+      ...(resolvedUncertainErrors ? { resolvedUncertainErrors: true } : {}),
       note: preservedNote,
     };
   }
@@ -1031,6 +1052,8 @@ export async function syncConvexPostHogIntegrations(
       status: "active",
       ...(logsId ? { logsIntegrationId: logsId } : {}),
       ...(errorsId ? { errorsIntegrationId: errorsId } : {}),
+      ...(resolvedUncertainLogs ? { resolvedUncertainLogs: true } : {}),
+      ...(resolvedUncertainErrors ? { resolvedUncertainErrors: true } : {}),
       ...(preservedNote ? { note: preservedNote } : {}),
     };
   }
@@ -1042,6 +1065,8 @@ export async function syncConvexPostHogIntegrations(
       status: "pro_plan_required",
       ...(logsId ? { logsIntegrationId: logsId } : {}),
       ...(errorsId ? { errorsIntegrationId: errorsId } : {}),
+      ...(resolvedUncertainLogs ? { resolvedUncertainLogs: true } : {}),
+      ...(resolvedUncertainErrors ? { resolvedUncertainErrors: true } : {}),
       note: "Convex Log Streams and PostHog Error Tracking require a Convex Pro plan. Client, CLI, and @posthog/convex analytics remain active.",
     };
   }
@@ -1060,6 +1085,8 @@ export async function syncConvexPostHogIntegrations(
     ...(errorsId ? { errorsIntegrationId: errorsId } : {}),
     ...(uncertainLogsCreate ? { uncertainLogsCreate: true } : {}),
     ...(uncertainErrorsCreate ? { uncertainErrorsCreate: true } : {}),
+    ...(resolvedUncertainLogs ? { resolvedUncertainLogs: true } : {}),
+    ...(resolvedUncertainErrors ? { resolvedUncertainErrors: true } : {}),
     note: reasons.join(" "),
   };
 }
@@ -1067,33 +1094,120 @@ export async function syncConvexPostHogIntegrations(
 export async function removeConvexPostHogIntegrations(
   token: string,
   deploymentName: string,
-  ids: { logsIntegrationId?: string; errorsIntegrationId?: string },
+  ids: {
+    logsIntegrationId?: string;
+    errorsIntegrationId?: string;
+    uncertainLogs?: boolean;
+    uncertainErrors?: boolean;
+    uncertainLogsTokens?: string[];
+    uncertainErrorsTokens?: string[];
+    projectToken?: string;
+  },
 ): Promise<ConvexPostHogRemoveResult> {
-  const logsId = ids.logsIntegrationId?.trim() || undefined;
-  const errorsId = ids.errorsIntegrationId?.trim() || undefined;
-  if (!logsId && !errorsId) return { ok: true };
+  let logsId = ids.logsIntegrationId?.trim() || undefined;
+  let errorsId = ids.errorsIntegrationId?.trim() || undefined;
+  const needResolveLogs = Boolean(ids.uncertainLogs);
+  const needResolveErrors = Boolean(ids.uncertainErrors);
+  if (!logsId && !errorsId && !needResolveLogs && !needResolveErrors) return { ok: true };
+
+  let listError: string | undefined;
+  let listAuthRevoked = false;
+  let listedOk = false;
+  let listedProPlanRequired = false;
+
+  if (needResolveLogs || needResolveErrors) {
+    const listed = await listConvexIntegrations(token, deploymentName);
+    if (listed.ok) {
+      listedOk = true;
+      const logTokens = new Set([
+        ...(ids.uncertainLogsTokens ?? []),
+        ...(ids.projectToken ? [ids.projectToken] : []),
+      ]);
+      const errTokens = new Set([
+        ...(ids.uncertainErrorsTokens ?? []),
+        ...(ids.projectToken ? [ids.projectToken] : []),
+      ]);
+      if (needResolveLogs) {
+        const stillPresent = logsId
+          ? listed.data.find((i) => i.id === logsId && i.logStreamType === "postHogLogs")
+          : undefined;
+        if (!stillPresent) {
+          const found = listed.data.find(
+            (i) => i.logStreamType === "postHogLogs" && (!i.apiKey || logTokens.has(i.apiKey)),
+          );
+          logsId = found?.id;
+        }
+      }
+      if (needResolveErrors) {
+        const stillPresent = errorsId
+          ? listed.data.find(
+              (i) => i.id === errorsId && i.logStreamType === "postHogErrorTracking",
+            )
+          : undefined;
+        if (!stillPresent) {
+          const found = listed.data.find(
+            (i) =>
+              i.logStreamType === "postHogErrorTracking" && (!i.apiKey || errTokens.has(i.apiKey)),
+          );
+          errorsId = found?.id;
+        }
+      }
+    } else if (listed.proPlanRequired) {
+      listedProPlanRequired = true;
+    } else {
+      listError = `List: ${listed.reason}`;
+      listAuthRevoked = Boolean(listed.authRevoked);
+    }
+  }
 
   const [logsRes, errorsRes] = await Promise.all([
     logsId ? deleteConvexIntegration(token, deploymentName, logsId) : Promise.resolve(null),
     errorsId ? deleteConvexIntegration(token, deploymentName, errorsId) : Promise.resolve(null),
   ]);
 
+  const deletedLogsId = logsRes && logsRes.ok ? logsId : undefined;
+  const deletedErrorsId = errorsRes && errorsRes.ok ? errorsId : undefined;
   const remainingLogsId = logsRes && !logsRes.ok ? logsId : undefined;
   const remainingErrorsId = errorsRes && !errorsRes.ok ? errorsId : undefined;
+
+  const resolvedUncertainLogs = needResolveLogs
+    ? listedProPlanRequired || (listedOk && (!logsId || Boolean(deletedLogsId)))
+    : Boolean(ids.uncertainLogs && Boolean(deletedLogsId));
+  const resolvedUncertainErrors = needResolveErrors
+    ? listedProPlanRequired || (listedOk && (!errorsId || Boolean(deletedErrorsId)))
+    : Boolean(ids.uncertainErrors && Boolean(deletedErrorsId));
+
+  const unresolvedLogs = Boolean(ids.uncertainLogs && !resolvedUncertainLogs);
+  const unresolvedErrors = Boolean(ids.uncertainErrors && !resolvedUncertainErrors);
+
   const errors = [
+    ...(listError ? [listError] : []),
     ...(logsRes && !logsRes.ok ? [`Logs: ${logsRes.reason}`] : []),
     ...(errorsRes && !errorsRes.ok ? [`Error Tracking: ${errorsRes.reason}`] : []),
   ];
 
-  if (!remainingLogsId && !remainingErrorsId) return { ok: true };
+  if (!remainingLogsId && !remainingErrorsId && !unresolvedLogs && !unresolvedErrors) {
+    return {
+      ok: true,
+      ...(deletedLogsId ? { deletedLogsId } : {}),
+      ...(deletedErrorsId ? { deletedErrorsId } : {}),
+      ...(resolvedUncertainLogs ? { resolvedUncertainLogs: true } : {}),
+      ...(resolvedUncertainErrors ? { resolvedUncertainErrors: true } : {}),
+    };
+  }
   return {
     ok: false,
+    ...(deletedLogsId ? { deletedLogsId } : {}),
+    ...(deletedErrorsId ? { deletedErrorsId } : {}),
     ...(remainingLogsId ? { remainingLogsId } : {}),
     ...(remainingErrorsId ? { remainingErrorsId } : {}),
+    ...(resolvedUncertainLogs ? { resolvedUncertainLogs: true } : {}),
+    ...(resolvedUncertainErrors ? { resolvedUncertainErrors: true } : {}),
     authRevoked: Boolean(
-      (logsRes && !logsRes.ok && logsRes.authRevoked) ||
+      listAuthRevoked ||
+        (logsRes && !logsRes.ok && logsRes.authRevoked) ||
         (errorsRes && !errorsRes.ok && errorsRes.authRevoked),
     ),
-    error: errors.join(" "),
+    error: errors.join(" ") || "Convex Pro stream removal failed.",
   };
 }

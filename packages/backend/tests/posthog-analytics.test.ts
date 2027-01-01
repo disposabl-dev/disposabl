@@ -1636,6 +1636,311 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       );
       expect(afterDirty?.posthog?.convexLogsIntegrationId).toBe("fresh_dirty_logs");
       expect(afterDirty?.posthog?.convexErrorsIntegrationId).toBe("fresh_dirty_errs");
+
+      // 9. Stale org-A checkpoint NEVER clobbers active org-B/777 after disconnecting PostHog OR
+      // reconnecting back to org-A without a waiting worker on the lease.
+      await t.run(async (ctx) => {
+        const conn = await ctx.db
+          .query("connections")
+          .withIndex("by_userId", (q) => q.eq("userId", userId))
+          .unique();
+        await ctx.db.patch("connections", conn!._id, { posthog: undefined });
+      });
+      await t.mutation(internal.analytics.internal.checkpointPostHogProject, {
+        userId,
+        appId,
+        expectedConfigSeq: 68,
+        createdNewProject: true,
+        projectId: 111,
+        projectName: "Stale Disconnected Org A",
+        organizationId: "org-r4-old",
+        region: "us",
+        apiHost: "https://us.posthog.com",
+        ingestHost: "https://us.i.posthog.com",
+        projectToken: sealed55Tok,
+        provisionedAt: Date.now(),
+      });
+      const afterDisconnectCp = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+      );
+      expect(afterDisconnectCp?.posthog?.active).toBe(true);
+      expect(afterDisconnectCp?.posthog?.projectId).toBe(777);
+      expect(afterDisconnectCp?.posthog?.organizationId).toBe("org-r4-new");
+
+      await t.run(async (ctx) => {
+        const conn = await ctx.db
+          .query("connections")
+          .withIndex("by_userId", (q) => q.eq("userId", userId))
+          .unique();
+        await ctx.db.patch("connections", conn!._id, {
+          posthog: {
+            region: "us",
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            organizationId: "org-r4-old",
+            organizationName: "Org Old",
+            accessToken: await sealSecret(userId, "posthog:us:org-r4-old", "pha_old_back"),
+            expiresAt: Date.now() + 3600_000,
+            scopes: [...POSTHOG_OAUTH_SCOPES],
+            connectedAt: Date.now(),
+          },
+        });
+      });
+      await t.mutation(internal.analytics.internal.checkpointPostHogProject, {
+        userId,
+        appId,
+        expectedConfigSeq: 68,
+        createdNewProject: true,
+        projectId: 111,
+        projectName: "Stale Reconnected Org A",
+        organizationId: "org-r4-old",
+        region: "us",
+        apiHost: "https://us.posthog.com",
+        ingestHost: "https://us.i.posthog.com",
+        projectToken: sealed55Tok,
+        provisionedAt: Date.now(),
+      });
+      const afterReconnectCp = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+      );
+      expect(afterReconnectCp?.posthog?.active).toBe(true);
+      expect(afterReconnectCp?.posthog?.projectId).toBe(777);
+      expect(afterReconnectCp?.posthog?.organizationId).toBe("org-r4-new");
+
+      // 10. patchApp preserves appConnections rows that hold posthogProvisioning / dirty / uncertain markers.
+      const markerAppId = await t.run(async (ctx) => {
+        const id = await ctx.db.insert("apps", {
+          userId,
+          idempotencyKey: "k-marker-slot",
+          name: "Marker Slot App",
+          platforms: ["web"],
+          features: ["analytics"],
+          visibility: "private",
+          analyticsConfigSeq: 1,
+          state: {
+            kind: "ready",
+            slug: "marker-slot",
+            github: { owner: "acme", installationId: "", repoName: "marker-slot", repositoryId: 501 },
+            convex: {
+              teamId: 1,
+              projectId: 2,
+              deploymentName: "marker-slot-123",
+              siteUrl: "https://marker-slot-123.convex.site",
+            },
+            readyAt: Date.now(),
+          },
+        });
+        await ctx.db.insert("appConnections", {
+          appId: id,
+          appleAuthDisabled: true,
+          posthogProvisioning: { configSeq: 1, expiresAt: Date.now() + 60_000 },
+          posthogRemoteDirtyCount: 1,
+          posthogUncertainStreams: { logs: true },
+        });
+        return id;
+      });
+      await t.mutation(internal.connections.internal.patchApp, {
+        userId,
+        appId: markerAppId,
+        appleAuthDisabled: null,
+      });
+      const afterClearNonAnalytics = await t.run(async (ctx) =>
+        ctx.db
+          .query("appConnections")
+          .withIndex("by_appId", (q) => q.eq("appId", markerAppId))
+          .unique(),
+      );
+      expect(afterClearNonAnalytics?.posthogProvisioning?.configSeq).toBe(1);
+      expect(afterClearNonAnalytics?.posthogRemoteDirtyCount).toBe(1);
+      expect(afterClearNonAnalytics?.posthogUncertainStreams?.logs).toBe(true);
+
+      // 11. Full-outage uncertain streams: project-switch A -> B adopts project A's stream via sealed
+      // token, and Disable lists & deletes uncertain streams (keeping cleanup_failed if Convex stays down).
+      const outageAppId = await t.run(async (ctx) => {
+        const id = await ctx.db.insert("apps", {
+          userId,
+          idempotencyKey: "k-outage",
+          name: "Outage App",
+          platforms: ["web"],
+          features: ["analytics"],
+          visibility: "private",
+          analyticsConfigSeq: 1,
+          state: {
+            kind: "ready",
+            slug: "outage-app",
+            github: { owner: "acme", installationId: "", repoName: "outage-app", repositoryId: 502 },
+            convex: {
+              teamId: 1,
+              projectId: 2,
+              deploymentName: "outage-app-123",
+              siteUrl: "https://outage-app-123.convex.site",
+            },
+            readyAt: Date.now(),
+          },
+        });
+        await ctx.db.insert("appSecrets", {
+          appId: id,
+          name: "CONVEX_DEPLOY_KEY",
+          value: await sealSecret(
+            userId,
+            SCOPES.appSecret(id, "CONVEX_DEPLOY_KEY"),
+            "prod:outage-app-123|deploy_outage",
+          ),
+          target: "github",
+        });
+        return id;
+      });
+
+      const sealedTokA = await sealSecret(userId, SCOPES.appPostHogToken(outageAppId), "phc_outage_A");
+      // Even with a stale configSeq, recordUncertainStreams persists uncertain flags + sealed token!
+      await t.mutation(internal.analytics.internal.recordUncertainStreams, {
+        userId,
+        appId: outageAppId,
+        expectedConfigSeq: 999,
+        logs: true,
+        errors: true,
+        projectToken: sealedTokA,
+      });
+      const outageStreams = new Map<
+        string,
+        { id: string; logStreamType: string; apiKey: string; host: string }
+      >([
+        [
+          "outage_logs_A",
+          {
+            id: "outage_logs_A",
+            logStreamType: "postHogLogs",
+            apiKey: "phc_outage_A",
+            host: "https://us.i.posthog.com",
+          },
+        ],
+        [
+          "outage_errs_A",
+          {
+            id: "outage_errs_A",
+            logStreamType: "postHogErrorTracking",
+            apiKey: "phc_outage_A",
+            host: "https://us.i.posthog.com",
+          },
+        ],
+      ]);
+      const patchedIds: string[] = [];
+      let convexDown = false;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "https://us.posthog.com/api/organizations/org-r4-old/projects/902/") {
+          if (method === "GET") {
+            return new Response(
+              JSON.stringify({
+                id: 902,
+                name: "Project B",
+                api_token: "phc_outage_B",
+                is_demo: false,
+                app_urls: [],
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ id: 902 }), { status: 200 });
+        }
+        if (url.endsWith("/api/v1/update_environment_variables")) {
+          return new Response(null, { status: 200 });
+        }
+        if (url.includes("/api/v1/integrations")) {
+          if (convexDown) return new Response("Convex down", { status: 503 });
+          const suffix = url.split("/api/v1/integrations")[1] ?? "";
+          if (method === "GET" && !suffix) {
+            return new Response(JSON.stringify([...outageStreams.values()]), { status: 200 });
+          }
+          if (method === "PATCH" && suffix.startsWith("/")) {
+            const id = decodeURIComponent(suffix.slice(1));
+            const body = JSON.parse(String(init?.body ?? "{}")) as {
+              logStreamType: string;
+              apiKey: string;
+              host: string;
+            };
+            patchedIds.push(id);
+            outageStreams.set(id, { id, ...body });
+            return new Response(JSON.stringify({ id, ...body }), { status: 200 });
+          }
+          if (method === "DELETE" && suffix.startsWith("/")) {
+            const id = decodeURIComponent(suffix.slice(1));
+            outageStreams.delete(id);
+            return new Response(null, { status: 204 });
+          }
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      // Switch directly to Project B -> adopts outage_logs_A and outage_errs_A via sealedTokA and PATCHes them!
+      const switchedToB = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId: outageAppId,
+        projectId: 902,
+      });
+      expect(switchedToB.enabled).toBe(true);
+      expect(switchedToB.convexIntegrations.status).toBe("active");
+      expect(switchedToB.convexIntegrations.logsActive).toBe(true);
+      expect(switchedToB.convexIntegrations.errorTrackingActive).toBe(true);
+      expect(patchedIds.sort()).toEqual(["outage_errs_A", "outage_logs_A"]);
+      expect(outageStreams.get("outage_logs_A")?.apiKey).toBe("phc_outage_B");
+      const afterAdoptRow = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", outageAppId)).unique(),
+      );
+      expect(afterAdoptRow?.posthogUncertainStreams).toBeUndefined();
+
+      // Now simulate another outage state with no saved stream IDs + uncertain markers and run Disable:
+      // first while Convex is down (must preserve uncertain markers + cleanup_failed/retry_cleanup),
+      // then retry once Convex recovers (must list, delete both outage streams, and clear markers!).
+      const sealedTokB = await sealSecret(userId, SCOPES.appPostHogToken(outageAppId), "phc_outage_B");
+      await t.run(async (ctx) => {
+        const row = await ctx.db
+          .query("appConnections")
+          .withIndex("by_appId", (q) => q.eq("appId", outageAppId))
+          .unique();
+        await ctx.db.patch("appConnections", row!._id, {
+          posthog: {
+            ...row!.posthog!,
+            convexLogsIntegrationId: undefined,
+            convexErrorsIntegrationId: undefined,
+          },
+          posthogUncertainStreams: {
+            logs: true,
+            errors: true,
+            logsTokens: [sealedTokB],
+            errorsTokens: [sealedTokB],
+          },
+        });
+      });
+
+      convexDown = true;
+      const failedDisable = await t.action(internal.analytics.internal.disable, {
+        userId,
+        appId: outageAppId,
+      });
+      expect(failedDisable.enabled).toBe(false);
+      expect(failedDisable.error?.code).toBe("cleanup_failed");
+      expect(failedDisable.error?.action).toBe("retry_cleanup");
+      expect(outageStreams.size).toBe(2);
+      const afterFailedDisable = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", outageAppId)).unique(),
+      );
+      expect(afterFailedDisable?.posthogUncertainStreams?.logs).toBe(true);
+      expect(afterFailedDisable?.posthogUncertainStreams?.errors).toBe(true);
+
+      convexDown = false;
+      const retryDisable = await t.action(internal.analytics.internal.disable, {
+        userId,
+        appId: outageAppId,
+      });
+      expect(retryDisable.enabled).toBe(false);
+      expect(retryDisable.error).toBeUndefined();
+      expect(outageStreams.size).toBe(0);
+      const afterRetryDisable = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", outageAppId)).unique(),
+      );
+      expect(afterRetryDisable?.posthogUncertainStreams).toBeUndefined();
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
