@@ -67,6 +67,7 @@ export default [
       ...webRoutes(blogPaths, './web/blog.web.tsx'),
       { kind: 'route' as const, path: 'pricing', file: './web/pricing.web.tsx' },
       { kind: 'route' as const, path: 'downloads', file: './web/downloads.web.tsx' },
+      { kind: 'route' as const, path: 'start', file: './web/start.web.tsx' },
     ],
   },
 ] satisfies RouteConfig

@@ -13,6 +13,7 @@ import { relay } from "./notifications/relay";
 import { appleWebhook, publishMailWebhook } from "./publish/webhooks";
 import { relayFeedback } from "./feedbackRelay";
 import { callbackPath } from "./lib/core";
+import { resolveStartRouteTarget } from "./lib/startRoute";
 import { registerRoutes } from "./platformKeys";
 
 const http = createHttpRouter(
@@ -40,6 +41,52 @@ const http = createHttpRouter(
   ],
   { features, cliConfig: platforms.cli },
 );
+
+const etagMatches = (ifNoneMatch: string | null, etag?: string) => {
+  if (!ifNoneMatch || !etag) return false;
+  const target = etag.trim().replace(/^W\//, "");
+  return ifNoneMatch.split(",").some((part) => {
+    const candidate = part.trim().replace(/^W\//, "");
+    return candidate === "*" || candidate === target;
+  });
+};
+
+const serveStartRoute = httpAction(async (ctx, request) => {
+  const target = resolveStartRouteTarget(
+    new URL(request.url).pathname,
+    request.headers.get("Accept"),
+  );
+  const resolved = await ctx.runQuery(components.staticHosting.lib.resolveAssetForHttp, {
+    path: target.assetPath,
+    spaFallback: false,
+  });
+  if (!resolved?.storageUrl) return new Response("Not Found", { status: 404 });
+
+  const isHtml = target.contentType.startsWith("text/html");
+  const headers: Record<string, string> = {
+    "Content-Type": target.contentType,
+    ...(isHtml
+      ? { "Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer" }
+      : {}),
+    ...(target.cors ? { "Access-Control-Allow-Origin": "*" } : {}),
+    "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
+    "X-Content-Type-Options": "nosniff",
+    ...(target.varyAccept ? { Vary: "Accept" } : {}),
+    ...(resolved.etag ? { ETag: resolved.etag } : {}),
+  };
+
+  if (etagMatches(request.headers.get("If-None-Match"), resolved.etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+
+  const res = await fetch(resolved.storageUrl);
+  if (!res.ok) return new Response("Page unavailable", { status: 503 });
+  return new Response(await res.text(), { status: 200, headers });
+});
+
+for (const path of ["/start", "/start.md", "/start.html"] as const) {
+  http.route({ path, method: "GET", handler: serveStartRoute });
+}
 
 // Serve the SPA shell for deep-linked /apps/:slugOrId and /apps/:slugOrId/settings routes on web refresh.
 http.route({

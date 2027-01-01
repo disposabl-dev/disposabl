@@ -4,12 +4,76 @@ import type config from '../e2e.config.ts'
 const test = base.extend<{}, {}, typeof config>()
 
 describe('public site', () => {
-  test('landing page renders primary hero heading', async ({ app, screen }) => {
+  test('landing page renders primary hero heading and agent start strip', async ({
+    app,
+    screen,
+  }) => {
     await app.open('/')
 
     await expect(
       screen.getByRole('heading', { name: /Build native apps from one prompt/i }),
     ).toBeVisible()
+    await expect(screen.getByText('Follow https://disposabl.dev/start')).toBeVisible()
+    await expect(screen.getByRole('link', { name: /^Guide$/i })).toBeVisible()
+  })
+
+  test('start page updates prompt live and exposes raw start.md', async ({ app, screen }) => {
+    await app.open('/start')
+
+    await expect(
+      screen.getByRole('heading', { name: /Start with your coding agent/i }),
+    ).toBeVisible()
+    const copyCard = screen.getByRole('region', { name: /Copy agent prompt/i })
+    await expect(copyCard.getByText(/^Follow https:\/\/disposabl\.dev\/start$/)).toBeVisible()
+    await expect(screen.getByRole('link', { name: /View raw \/start\.md/i })).toBeVisible()
+
+    const ideaInput = screen.getByLabel(/What are you building/i)
+    await ideaInput.fill('a habit tracker')
+    await expect(
+      copyCard.getByText(/^Follow https:\/\/disposabl\.dev\/start and build me a habit tracker$/),
+    ).toBeVisible()
+    await expect(screen.getByRole('heading', { name: /1\. Disambiguation/i })).toBeVisible()
+  })
+
+  test('start routes negotiate HTML vs raw Markdown and preserve /docs landing order', async ({
+    request,
+  }) => {
+    const startMd = await request.get('/start.md')
+    expect(startMd.status).toBe(200)
+    expect(startMd.headers['content-type']).toContain('text/markdown')
+    expect(startMd.headers['access-control-allow-origin']).toBe('*')
+    const startMdText = await startMd.text()
+    expect(startMdText).toContain('create-disposabl-app@latest')
+    expect(startMdText).toContain('npx --yes create-disposabl-app@latest')
+    expect(startMdText).toContain('disposabl whoami --no-update')
+
+    const startHtml = await request.get('/start', {
+      headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
+    })
+    expect(startHtml.status).toBe(200)
+    expect(startHtml.headers['content-type']).toContain('text/html')
+    expect(startHtml.headers['vary']).toBe('Accept')
+    const startHtmlText = await startHtml.text()
+    expect(startHtmlText).toContain('rel="alternate"')
+    expect(startHtmlText).toContain('type="text/markdown"')
+    expect(startHtmlText).toContain('href="/start.md"')
+
+    for (const accept of ['*/*', 'text/markdown', 'text/plain']) {
+      const startAgent = await request.get('/start', { headers: { Accept: accept } })
+      expect(startAgent.status).toBe(200)
+      expect(startAgent.headers['content-type']).toContain('text/markdown')
+      expect(startAgent.headers['vary']).toBe('Accept')
+      expect(startAgent.headers['access-control-allow-origin']).toBe('*')
+      expect(await startAgent.text()).toContain('# Build an App with Disposabl')
+    }
+
+    const docsMd = await (await request.get('/docs.md')).text()
+    expect(docsMd).toContain('# Disposabl Documentation')
+
+    const llmsTxt = await (await request.get('/llms.txt')).text()
+    expect(llmsTxt).toContain('## Start Here')
+    expect(llmsTxt).toContain('/start.md')
+    expect(llmsTxt.indexOf('## Start Here')).toBeLessThan(llmsTxt.indexOf('## Site'))
   })
 
   test('docs page navigates to agent docs index', async ({ app, screen }) => {
