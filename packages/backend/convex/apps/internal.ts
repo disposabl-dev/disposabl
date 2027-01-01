@@ -49,6 +49,7 @@ import {
   publishStoreMachine,
   publishSubmissionMachine,
 } from "../machines";
+import { bumpAnalyticsConfigSeq, markAnalyticsInactive } from "../analytics/internal";
 import { bumpNotificationConfigSeq } from "../notifications/internal";
 import { closedPreviewBranches } from "../previews/internal";
 import schema, { androidKeystore, secretTarget } from "../schema";
@@ -820,16 +821,24 @@ export const applyUpdate = internalMutation({
     if (patch.features) {
       const analyticsOn = patch.features.includes("analytics");
       const wasAnalyticsOn = app.features.includes("analytics");
-      if (analyticsOn && !wasAnalyticsOn && app.state.kind === "ready") {
-        await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
-          userId,
-          appId,
-        });
-      } else if (!analyticsOn && wasAnalyticsOn && app.state.kind === "ready") {
-        await ctx.scheduler.runAfter(0, internal.analytics.internal.disable, {
-          userId,
-          appId,
-        });
+      if (analyticsOn !== wasAnalyticsOn) {
+        const configSeq = await bumpAnalyticsConfigSeq(ctx, appId);
+        if (analyticsOn && app.state.kind === "ready") {
+          await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
+            userId,
+            appId,
+            configSeq,
+          });
+        } else if (!analyticsOn) {
+          await markAnalyticsInactive(ctx, appId);
+          if (app.state.kind === "ready") {
+            await ctx.scheduler.runAfter(0, internal.analytics.internal.disableScheduled, {
+              userId,
+              appId,
+              expectedConfigSeq: configSeq,
+            });
+          }
+        }
       }
     }
     if (

@@ -4,6 +4,7 @@ import { result as pushResult } from "@disposabl/kit/server/notifications/schema
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  analyticsErrorView,
   appFeature,
   appMemberRole,
   appState,
@@ -99,6 +100,7 @@ export const posthogConnection = v.object({
   connectedAt: v.number(),
 });
 export const posthogAppConnection = v.object({
+  active: v.boolean(),
   projectId: v.number(),
   projectName: v.string(),
   organizationId: v.string(),
@@ -112,6 +114,11 @@ export const posthogAppConnection = v.object({
   convexIntegrationsStatus: v.optional(posthogIntegrationsStatus),
   convexIntegrationsNote: v.optional(v.string()),
   provisionedAt: v.number(),
+});
+export const posthogPendingConfig = v.object({
+  projectId: v.optional(v.number()),
+  personalApiKey: v.optional(v.union(sealed, v.null())),
+  requestedAt: v.number(),
 });
 export const apnsKey = v.object({ keyId: v.string(), privateKey: sealed });
 export const apnsConnection = v.object({
@@ -162,6 +169,8 @@ export default defineSchema({
     visibility: appVisibility,
     // eslint-disable-next-line machines/no-optional-on-machine-tables -- monotonic notification config sequence is optional in every app state
     notificationConfigSeq: v.optional(v.number()),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- monotonic analytics config sequence is optional in every app state
+    analyticsConfigSeq: v.optional(v.number()),
     state: appState,
   })
     .index("by_userId_and_state", ["userId", "state.kind"])
@@ -209,6 +218,8 @@ export default defineSchema({
     appleStore: v.optional(appleStoreAppConnection),
     playStore: v.optional(playStoreAppConnection),
     posthog: v.optional(posthogAppConnection),
+    posthogPending: v.optional(posthogPendingConfig),
+    posthogError: v.optional(analyticsErrorView),
     notificationPlatforms: v.optional(v.array(platform)),
   })
     .index("by_appId", ["appId"])
