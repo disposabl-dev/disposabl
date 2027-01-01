@@ -290,6 +290,86 @@ export const checkCurrentSeq = internalQuery({
   },
 });
 
+export const acquireProjectCreateLease = internalMutation({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    expectedConfigSeq: v.number(),
+    organizationId: v.string(),
+    region: posthogRegion,
+    ttlMs: v.number(),
+  },
+  returns: v.union(
+    v.literal("acquired"),
+    v.literal("busy"),
+    v.literal("stale"),
+    v.literal("already_exists"),
+  ),
+  handler: async (ctx, { userId, appId, expectedConfigSeq, organizationId, region, ttlMs }) => {
+    const app = await getOwnedApp(ctx, userId, appId);
+    if (
+      !app ||
+      app.state.kind === "deleting" ||
+      !app.features.includes("analytics") ||
+      (app.analyticsConfigSeq ?? 0) !== expectedConfigSeq
+    ) {
+      return "stale";
+    }
+    const existing = await readAppConn(ctx, appId);
+    if (
+      existing?.posthog &&
+      existing.posthog.organizationId === organizationId &&
+      existing.posthog.region === region
+    ) {
+      return "already_exists";
+    }
+    const now = Date.now();
+    if (
+      existing?.posthogCreatingLease &&
+      existing.posthogCreatingLease.expiresAt > now &&
+      existing.posthogCreatingLease.configSeq !== expectedConfigSeq
+    ) {
+      return "busy";
+    }
+    await upsertAppConn(
+      ctx,
+      appId,
+      { posthogCreatingLease: { configSeq: expectedConfigSeq, expiresAt: now + ttlMs } },
+      existing,
+    );
+    return "acquired";
+  },
+});
+
+export const releaseProjectCreateLease = internalMutation({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    expectedConfigSeq: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, appId, expectedConfigSeq }) => {
+    const app = await getOwnedApp(ctx, userId, appId);
+    const existing = await readAppConn(ctx, appId);
+    if (existing?.posthogCreatingLease?.configSeq === expectedConfigSeq) {
+      await ctx.db.patch("appConnections", existing._id, { posthogCreatingLease: undefined });
+      if (
+        app &&
+        app.state.kind !== "deleting" &&
+        app.features.includes("analytics") &&
+        (app.analyticsConfigSeq ?? 0) !== expectedConfigSeq
+      ) {
+        await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
+          userId,
+          appId,
+          configSeq: app.analyticsConfigSeq ?? 0,
+        });
+      }
+    }
+    return null;
+  },
+});
+
 export const checkpointPostHogProject = internalMutation({
   args: {
     userId: v.id("users"),
@@ -330,6 +410,7 @@ export const checkpointPostHogProject = internalMutation({
       app.features.includes("analytics") && (app.analyticsConfigSeq ?? 0) === expectedConfigSeq;
     const existing = await readAppConn(ctx, appId);
     const prevPh = existing?.posthog;
+    const ownsLease = existing?.posthogCreatingLease?.configSeq === expectedConfigSeq;
 
     // Persist the checkpoint when still current, OR immediately after creating a brand-new PostHog
     // project when no project is saved yet so a retry never orphans the project or hits plan limits.
@@ -363,7 +444,26 @@ export const checkpointPostHogProject = internalMutation({
           : {}),
         provisionedAt,
       };
-      await upsertAppConn(ctx, appId, { posthog: checkpoint }, existing);
+      if (existing) {
+        await ctx.db.patch("appConnections", existing._id, {
+          posthog: checkpoint,
+          ...(ownsLease ? { posthogCreatingLease: undefined } : {}),
+        });
+      } else {
+        await upsertAppConn(ctx, appId, { posthog: checkpoint }, existing);
+      }
+    } else if (ownsLease && existing) {
+      await ctx.db.patch("appConnections", existing._id, { posthogCreatingLease: undefined });
+    }
+
+    // If a newer enabled configSeq backed off while we held the project-create lease, wake it now
+    // so it finishes provisioning using the newly checkpointed project without duplicating it.
+    if (!stillCurrent && ownsLease && app.features.includes("analytics")) {
+      await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
+        userId,
+        appId,
+        configSeq: app.analyticsConfigSeq ?? 0,
+      });
     }
 
     return { stillCurrent };
@@ -457,13 +557,15 @@ export const beginDisable = internalMutation({
   },
 });
 
-export const finalizeDisable = internalMutation({
+export const mergeDisableCleanup = internalMutation({
   args: {
     userId: v.id("users"),
     appId: v.id("apps"),
     expectedConfigSeq: v.number(),
-    remainingLogsId: v.optional(v.string()),
-    remainingErrorsId: v.optional(v.string()),
+    deletedLogsId: v.optional(v.string()),
+    deletedErrorsId: v.optional(v.string()),
+    failedLogsId: v.optional(v.string()),
+    failedErrorsId: v.optional(v.string()),
     cleanupNote: v.optional(v.string()),
     cleanupError: v.optional(analyticsErrorView),
   },
@@ -474,8 +576,10 @@ export const finalizeDisable = internalMutation({
       userId,
       appId,
       expectedConfigSeq,
-      remainingLogsId,
-      remainingErrorsId,
+      deletedLogsId,
+      deletedErrorsId,
+      failedLogsId,
+      failedErrorsId,
       cleanupNote,
       cleanupError,
     },
@@ -490,12 +594,39 @@ export const finalizeDisable = internalMutation({
       return false;
     }
     const existing = await readAppConn(ctx, appId);
+    const ph = existing?.posthog;
+    const nextLogsId =
+      failedLogsId ??
+      (deletedLogsId && ph?.convexLogsIntegrationId === deletedLogsId
+        ? undefined
+        : ph?.convexLogsIntegrationId);
+    const nextErrorsId =
+      failedErrorsId ??
+      (deletedErrorsId && ph?.convexErrorsIntegrationId === deletedErrorsId
+        ? undefined
+        : ph?.convexErrorsIntegrationId);
+    const hasStrandedStreams = Boolean(nextLogsId || nextErrorsId);
+
+    const nextError: AnalyticsError | undefined = cleanupError
+      ? stripEphemeralErrorFields(cleanupError)
+      : (existing?.posthogError ??
+        (hasStrandedStreams
+          ? {
+              code: "cleanup_failed",
+              title: "Analytics disabled, but remote cleanup needs retry",
+              message:
+                "Some Convex Pro streams could not be removed after disable. Run Disable again to retry.",
+              action: "retry_cleanup",
+              cliCommand: `disposabl analytics disable --app ${app.state.slug}`,
+            }
+          : undefined));
+    const nextNote = cleanupNote ?? (hasStrandedStreams || nextError ? ph?.convexIntegrationsNote : undefined);
+
     const patch: Partial<Doc<"appConnections">> = {
       posthogPending: undefined,
-      posthogError: cleanupError ? stripEphemeralErrorFields(cleanupError) : undefined,
+      posthogError: nextError,
     };
-    if (existing?.posthog) {
-      const ph = existing.posthog;
+    if (ph) {
       patch.posthog = {
         active: false,
         projectId: ph.projectId,
@@ -506,22 +637,17 @@ export const finalizeDisable = internalMutation({
         ingestHost: ph.ingestHost,
         projectToken: ph.projectToken,
         ...(ph.personalApiKey ? { personalApiKey: ph.personalApiKey } : {}),
-        ...(remainingLogsId ? { convexLogsIntegrationId: remainingLogsId } : {}),
-        ...(remainingErrorsId ? { convexErrorsIntegrationId: remainingErrorsId } : {}),
-        convexIntegrationsStatus: remainingLogsId || remainingErrorsId ? "failed" : "skipped",
-        ...(cleanupNote ? { convexIntegrationsNote: cleanupNote } : {}),
+        ...(nextLogsId ? { convexLogsIntegrationId: nextLogsId } : {}),
+        ...(nextErrorsId ? { convexErrorsIntegrationId: nextErrorsId } : {}),
+        convexIntegrationsStatus: hasStrandedStreams ? "failed" : "skipped",
+        ...(nextNote ? { convexIntegrationsNote: nextNote } : {}),
         provisionedAt: ph.provisionedAt,
       };
     }
     if (existing) {
       await ctx.db.patch("appConnections", existing._id, patch);
-    } else if (cleanupError) {
-      await upsertAppConn(
-        ctx,
-        appId,
-        { posthogError: stripEphemeralErrorFields(cleanupError) },
-        existing,
-      );
+    } else if (nextError) {
+      await upsertAppConn(ctx, appId, { posthogError: nextError }, existing);
     }
     return true;
   },
@@ -637,7 +763,8 @@ async function runWithConvexDeploymentAuth<T extends { authRevoked?: boolean }>(
   userId: Id<"users">,
   bundle: AnalyticsBundle,
   fn: (token: string, deploymentName: string) => Promise<T>,
-): Promise<{ skipped: true } | { skipped: false; result: T }> {
+  assertAllowed?: () => Promise<boolean>,
+): Promise<{ skipped: true; aborted?: boolean } | { skipped: false; result: T }> {
   const cx = appConvex(bundle.app);
   if (!cx) return { skipped: true };
 
@@ -649,6 +776,7 @@ async function runWithConvexDeploymentAuth<T extends { authRevoked?: boolean }>(
 
   let oauthResult: T | null = null;
   if (oauthToken) {
+    if (assertAllowed && !(await assertAllowed())) return { skipped: true, aborted: true };
     oauthResult = await fn(oauthToken, cx.deploymentName);
     if (!oauthResult.authRevoked) {
       return { skipped: false, result: oauthResult };
@@ -657,6 +785,7 @@ async function runWithConvexDeploymentAuth<T extends { authRevoked?: boolean }>(
 
   try {
     const deployKey = await resolveDeployKey(userId, bundle.app, bundle.account, bundle.secrets);
+    if (assertAllowed && !(await assertAllowed())) return { skipped: true, aborted: true };
     const keyResult = await fn(deployKey, cx.deploymentName);
     return { skipped: false, result: keyResult };
   } catch {
@@ -713,6 +842,201 @@ async function pushPostHogSecretsToApp(
     tasks.push(syncGithubSecrets(ctx, bundle.app, bundle.account, ghChanges));
   }
   await Promise.all(tasks);
+}
+
+async function reconcileRemoteAfterStaleWrite(
+  ctx: ActionCtx,
+  opts: {
+    userId: Id<"users">;
+    appId: Id<"apps">;
+    pushedRemoteSecrets: boolean;
+    pushedProjectId?: number;
+    touchedStreams?: { logsIntegrationId?: string; errorsIntegrationId?: string };
+  },
+): Promise<AnalyticsBundle | null> {
+  const { userId, appId, pushedRemoteSecrets, pushedProjectId } = opts;
+  let extraLogsId = opts.touchedStreams?.logsIntegrationId;
+  let extraErrorsId = opts.touchedStreams?.errorsIntegrationId;
+
+  // Bounded convergence loop so if desired state flips again while reconciling (e.g. enable ->
+  // disable -> re-enable), we converge cleanly without infinite loops.
+  for (let pass = 0; pass < 3; pass++) {
+    const fresh: AnalyticsBundle | null = await ctx.runQuery(
+      internal.analytics.internal.getBundle,
+      { userId, appId },
+    );
+    if (!fresh || fresh.app.state.kind !== "ready") return fresh;
+
+    if (!fresh.app.features.includes("analytics")) {
+      const disabledSeq = fresh.app.analyticsConfigSeq ?? 0;
+      const stillDisabled = () =>
+        ctx.runQuery(internal.analytics.internal.checkCurrentSeq, {
+          userId,
+          appId,
+          expectedConfigSeq: disabledSeq,
+          requireEnabled: false,
+        });
+
+      const problems: string[] = [];
+      if (pushedRemoteSecrets && (await stillDisabled())) {
+        try {
+          await pushPostHogSecretsToApp(ctx, userId, fresh, {
+            projectToken: null,
+            ingestHost: null,
+            personalApiKey: null,
+          });
+        } catch (err) {
+          problems.push(
+            `Secrets cleanup failed: ${errorMessage(err, "could not clear remote PostHog variables")}`,
+          );
+        }
+      }
+
+      const targetLogsId = extraLogsId ?? fresh.appConn?.posthog?.convexLogsIntegrationId;
+      const targetErrorsId = extraErrorsId ?? fresh.appConn?.posthog?.convexErrorsIntegrationId;
+      let deletedLogsId: string | undefined;
+      let deletedErrorsId: string | undefined;
+      let failedLogsId: string | undefined;
+      let failedErrorsId: string | undefined;
+
+      if ((targetLogsId || targetErrorsId) && (await stillDisabled())) {
+        const cleaned = await runWithConvexDeploymentAuth(
+          userId,
+          fresh,
+          (tok, depName) =>
+            removeConvexPostHogIntegrations(tok, depName, {
+              logsIntegrationId: targetLogsId,
+              errorsIntegrationId: targetErrorsId,
+            }),
+          stillDisabled,
+        ).catch(() => ({ skipped: true as const, aborted: false }));
+
+        if (cleaned.skipped) {
+          if (cleaned.aborted) {
+            // Re-enabled while verifying Convex auth — re-loop to check winning enabled state.
+            continue;
+          }
+          failedLogsId = targetLogsId;
+          failedErrorsId = targetErrorsId;
+          problems.push(
+            "Convex Pro stream cleanup skipped because no valid Convex token or deploy key was available.",
+          );
+        } else if (cleaned.result.ok) {
+          deletedLogsId = targetLogsId;
+          deletedErrorsId = targetErrorsId;
+          extraLogsId = undefined;
+          extraErrorsId = undefined;
+        } else {
+          if (targetLogsId && !cleaned.result.remainingLogsId) deletedLogsId = targetLogsId;
+          if (targetErrorsId && !cleaned.result.remainingErrorsId) deletedErrorsId = targetErrorsId;
+          failedLogsId = cleaned.result.remainingLogsId;
+          failedErrorsId = cleaned.result.remainingErrorsId;
+          extraLogsId = failedLogsId;
+          extraErrorsId = failedErrorsId;
+          problems.push(
+            `Convex Pro stream removal failed: ${cleaned.result.error ?? "unknown error"}`,
+          );
+        }
+      }
+
+      const cleanupNote = problems.length ? problems.join(" ") : undefined;
+      const cleanupError: AnalyticsError | undefined = cleanupNote
+        ? {
+            code: "cleanup_failed",
+            title: "Analytics disabled, but remote cleanup needs retry",
+            message: `${cleanupNote} Run Disable again to retry removing the remaining remote secrets or Convex Pro streams.`,
+            action: "retry_cleanup",
+            cliCommand: `disposabl analytics disable --app ${fresh.app.state.slug}`,
+          }
+        : undefined;
+
+      const merged = await ctx.runMutation(internal.analytics.internal.mergeDisableCleanup, {
+        userId,
+        appId,
+        expectedConfigSeq: disabledSeq,
+        ...(deletedLogsId ? { deletedLogsId } : {}),
+        ...(deletedErrorsId ? { deletedErrorsId } : {}),
+        ...(failedLogsId ? { failedLogsId } : {}),
+        ...(failedErrorsId ? { failedErrorsId } : {}),
+        ...(cleanupNote ? { cleanupNote } : {}),
+        ...(cleanupError ? { cleanupError } : {}),
+      });
+      if (!merged) continue;
+      return ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
+    }
+
+    // Analytics is enabled on a newer seq — if the winning project committed active: true OR
+    // already checkpointed a different projectId (e.g. while finishing Pro stream sync), re-push
+    // the winning project's credentials so our late write cannot leave stale credentials live.
+    const winPh = fresh.appConn?.posthog;
+    if (
+      !pushedRemoteSecrets ||
+      !winPh ||
+      (!winPh.active && (pushedProjectId === undefined || winPh.projectId === pushedProjectId))
+    ) {
+      return fresh;
+    }
+
+    const winningSeq = fresh.app.analyticsConfigSeq ?? 0;
+    const stillWinning = () =>
+      ctx.runQuery(internal.analytics.internal.checkCurrentSeq, {
+        userId,
+        appId,
+        expectedConfigSeq: winningSeq,
+        requireEnabled: true,
+      });
+
+    const winToken = await unsealSecret(userId, SCOPES.appPostHogToken(appId), winPh.projectToken);
+    if (!winToken) return fresh;
+    const winPersonal = winPh.personalApiKey
+      ? ((await unsealSecret(userId, SCOPES.appPostHogPersonalKey(appId), winPh.personalApiKey)) ??
+        undefined)
+      : null;
+
+    if (!(await stillWinning())) continue;
+    try {
+      await pushPostHogSecretsToApp(ctx, userId, fresh, {
+        projectToken: winToken,
+        ingestHost: winPh.ingestHost,
+        personalApiKey: winPersonal,
+      });
+      if ((extraLogsId || extraErrorsId) && (await stillWinning())) {
+        await runWithConvexDeploymentAuth(
+          userId,
+          fresh,
+          (tok, depName) =>
+            syncConvexPostHogIntegrations(tok, depName, {
+              projectToken: winToken,
+              host: winPh.ingestHost,
+              serviceName: fresh.app.state.slug,
+              existingLogsId: winPh.convexLogsIntegrationId,
+              existingErrorsId: winPh.convexErrorsIntegrationId,
+            }),
+          stillWinning,
+        );
+      }
+    } catch (err) {
+      await ctx.runMutation(internal.analytics.internal.recordAnalyticsError, {
+        userId,
+        appId,
+        expectedConfigSeq: winningSeq,
+        requireEnabled: true,
+        error: {
+          code: "posthog_error",
+          title: "Analytics credentials need resync",
+          message: `Could not reconcile PostHog credentials after a concurrent update (${errorMessage(err, "sync failed")}). Run Sync to ensure the active project is configured.`,
+          action: "retry",
+        },
+      });
+      return ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
+    }
+
+    if (await stillWinning()) {
+      return ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
+    }
+  }
+
+  return ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
 }
 
 async function provisionAnalyticsForApp(
@@ -882,91 +1206,14 @@ async function provisionAnalyticsForApp(
   let pushedRemoteSecrets = false;
   let touchedStreams: { logsIntegrationId?: string; errorsIntegrationId?: string } = {};
 
-  const rollbackSupersededSetup = async (): Promise<AnalyticsBundle | null> => {
-    const fresh: AnalyticsBundle | null = await ctx.runQuery(
-      internal.analytics.internal.getBundle,
-      { userId, appId },
-    );
-    if (!fresh || fresh.app.features.includes("analytics")) {
-      return fresh;
-    }
-
-    const disabledSeq = fresh.app.analyticsConfigSeq ?? 0;
-    const stillDisabled = () =>
-      ctx.runQuery(internal.analytics.internal.checkCurrentSeq, {
-        userId,
-        appId,
-        expectedConfigSeq: disabledSeq,
-        requireEnabled: false,
-      });
-
-    const rollbackProblems: string[] = [];
-    let remLogs = touchedStreams.logsIntegrationId ?? fresh.appConn?.posthog?.convexLogsIntegrationId;
-    let remErrs =
-      touchedStreams.errorsIntegrationId ?? fresh.appConn?.posthog?.convexErrorsIntegrationId;
-
-    if (pushedRemoteSecrets && (await stillDisabled())) {
-      try {
-        await pushPostHogSecretsToApp(ctx, userId, fresh, {
-          projectToken: null,
-          ingestHost: null,
-          personalApiKey: null,
-        });
-      } catch (err) {
-        rollbackProblems.push(
-          `Secrets cleanup failed: ${errorMessage(err, "could not clear remote PostHog variables")}`,
-        );
-      }
-    }
-
-    // Re-check stillDisabled() right before touching Convex Pro streams so a subsequent re-enable
-    // that PATCHed the singleton streams cannot have its live streams deleted.
-    if ((remLogs || remErrs) && (await stillDisabled())) {
-      const cleaned = await runWithConvexDeploymentAuth(userId, fresh, (tok, depName) =>
-        removeConvexPostHogIntegrations(tok, depName, {
-          logsIntegrationId: remLogs,
-          errorsIntegrationId: remErrs,
-        }),
-      ).catch(() => ({ skipped: true as const }));
-      if (cleaned.skipped) {
-        rollbackProblems.push(
-          "Convex Pro stream cleanup skipped because no valid Convex token or deploy key was available.",
-        );
-      } else if (cleaned.result.ok) {
-        remLogs = undefined;
-        remErrs = undefined;
-      } else {
-        remLogs = cleaned.result.remainingLogsId;
-        remErrs = cleaned.result.remainingErrorsId;
-        rollbackProblems.push(
-          `Convex Pro stream removal failed: ${cleaned.result.error ?? "unknown error"}`,
-        );
-      }
-    }
-
-    if (rollbackProblems.length || remLogs || remErrs) {
-      const cleanupNote =
-        rollbackProblems.join(" ") ||
-        "Some remote analytics resources could not be cleaned up after disable.";
-      await ctx.runMutation(internal.analytics.internal.finalizeDisable, {
-        userId,
-        appId,
-        expectedConfigSeq: disabledSeq,
-        ...(remLogs ? { remainingLogsId: remLogs } : {}),
-        ...(remErrs ? { remainingErrorsId: remErrs } : {}),
-        cleanupNote,
-        cleanupError: {
-          code: "cleanup_failed",
-          title: "Analytics disabled, but remote cleanup needs retry",
-          message: `${cleanupNote} Run Disable again to retry removing the remaining remote secrets or Convex Pro streams.`,
-          action: "retry_cleanup",
-          cliCommand: `disposabl analytics disable --app ${fresh.app.state.slug}`,
-        },
-      });
-    }
-
-    return ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
-  };
+  const rollbackSupersededSetup = () =>
+    reconcileRemoteAfterStaleWrite(ctx, {
+      userId,
+      appId,
+      pushedRemoteSecrets,
+      ...(targetProject ? { pushedProjectId: targetProject.id } : {}),
+      touchedStreams,
+    });
 
   const runWithRefresh = async <T extends { ok: boolean; status?: number; errorCode?: string }>(
     fn: (tok: string) => Promise<T>,
@@ -1034,67 +1281,115 @@ async function provisionAnalyticsForApp(
     }
 
     if (!targetProject) {
-      if (!(await isStillCurrent())) {
+      const lease = await ctx.runMutation(internal.analytics.internal.acquireProjectCreateLease, {
+        userId,
+        appId,
+        expectedConfigSeq: configSeq,
+        organizationId: phConnRef.current.organizationId,
+        region: phConnRef.current.region,
+        ttlMs: 30_000,
+      });
+      if (lease === "stale" || lease === "busy") {
         const fresh = await ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
         return buildAnalyticsStatus(fresh ?? bundle);
       }
-
-      const created = await runWithRefresh((tok) =>
-        createPostHogProject(
-          phConnRef.current.apiHost,
-          tok,
-          phConnRef.current.organizationId,
-          bundle.app.name,
-          bundle.appUrls,
-        ),
-      );
-      if (!created.ok) {
-        if (created.errorCode === "posthog_auth_revoked") {
-          const link = automatic ? {} : await startPostHogConnectLink(ctx, userId);
-          return failWith({
-            code: "posthog_auth_revoked",
-            title: "PostHog connection expired",
-            message: created.message,
-            action: "connect_posthog",
-            ...link,
-            cliCommand: "disposabl analytics connect-posthog",
-          });
+      if (lease === "already_exists") {
+        const fresh = await ctx.runQuery(internal.analytics.internal.getBundle, { userId, appId });
+        const savedPh = fresh?.appConn?.posthog;
+        if (
+          savedPh &&
+          savedPh.organizationId === phConnRef.current.organizationId &&
+          savedPh.region === phConnRef.current.region
+        ) {
+          const unsealed = await unsealSecret(
+            userId,
+            SCOPES.appPostHogToken(appId),
+            savedPh.projectToken,
+          );
+          if (unsealed) {
+            targetProject = {
+              id: savedPh.projectId,
+              name: savedPh.projectName,
+              apiToken: unsealed,
+              isDemo: false,
+            };
+          }
         }
-        if (created.errorCode === "posthog_project_limit") {
-          const tierLabel =
-            created.limitTier === "free"
-              ? "PostHog Free plan limit (1 project)"
-              : created.limitTier === "pay_as_you_go"
-                ? "PostHog Pay-as-you-go limit (6 projects)"
-                : "PostHog project limit reached";
-          return failWith({
-            code: "posthog_project_limit",
-            title: tierLabel,
-            message: created.message,
-            action: "upgrade_or_link_project",
-            ...(created.billingUrl ? { billingUrl: created.billingUrl } : {}),
-            ...(created.limitTier ? { limitTier: created.limitTier } : {}),
-            ...(created.projectLimit !== undefined ? { projectLimit: created.projectLimit } : {}),
-            ...(created.existingProjects?.length
-              ? {
-                  existingProjects: created.existingProjects.map((p) => ({
-                    id: p.id,
-                    name: p.name,
-                  })),
-                }
-              : {}),
-            cliCommand: `disposabl analytics enable --app ${bundle.app.state.slug} --project-id <id>`,
-          });
-        }
-        return failWith({
-          code: created.errorCode,
-          title: "PostHog provisioning failed",
-          message: created.message,
-          action: "retry",
-        });
       }
-      targetProject = created.project;
-      createdNewProject = true;
+
+      if (!targetProject) {
+        let created;
+        try {
+          created = await runWithRefresh((tok) =>
+            createPostHogProject(
+              phConnRef.current.apiHost,
+              tok,
+              phConnRef.current.organizationId,
+              bundle.app.name,
+              bundle.appUrls,
+            ),
+          );
+        } catch (err) {
+          await ctx.runMutation(internal.analytics.internal.releaseProjectCreateLease, {
+            userId,
+            appId,
+            expectedConfigSeq: configSeq,
+          });
+          throw err;
+        }
+        if (!created.ok) {
+          await ctx.runMutation(internal.analytics.internal.releaseProjectCreateLease, {
+            userId,
+            appId,
+            expectedConfigSeq: configSeq,
+          });
+          if (created.errorCode === "posthog_auth_revoked") {
+            const link = automatic ? {} : await startPostHogConnectLink(ctx, userId);
+            return failWith({
+              code: "posthog_auth_revoked",
+              title: "PostHog connection expired",
+              message: created.message,
+              action: "connect_posthog",
+              ...link,
+              cliCommand: "disposabl analytics connect-posthog",
+            });
+          }
+          if (created.errorCode === "posthog_project_limit") {
+            const tierLabel =
+              created.limitTier === "free"
+                ? "PostHog Free plan limit (1 project)"
+                : created.limitTier === "pay_as_you_go"
+                  ? "PostHog Pay-as-you-go limit (6 projects)"
+                  : "PostHog project limit reached";
+            return failWith({
+              code: "posthog_project_limit",
+              title: tierLabel,
+              message: created.message,
+              action: "upgrade_or_link_project",
+              ...(created.billingUrl ? { billingUrl: created.billingUrl } : {}),
+              ...(created.limitTier ? { limitTier: created.limitTier } : {}),
+              ...(created.projectLimit !== undefined ? { projectLimit: created.projectLimit } : {}),
+              ...(created.existingProjects?.length
+                ? {
+                    existingProjects: created.existingProjects.map((p) => ({
+                      id: p.id,
+                      name: p.name,
+                    })),
+                  }
+                : {}),
+              cliCommand: `disposabl analytics enable --app ${bundle.app.state.slug} --project-id <id>`,
+            });
+          }
+          return failWith({
+            code: created.errorCode,
+            title: "PostHog provisioning failed",
+            message: created.message,
+            action: "retry",
+          });
+        }
+        targetProject = created.project;
+        createdNewProject = true;
+      }
     }
 
     const phConn = phConnRef.current;
@@ -1211,15 +1506,23 @@ async function provisionAnalyticsForApp(
         : {}),
     };
 
-    const syncedStreams = await runWithConvexDeploymentAuth(userId, bundle, (tok, depName) =>
-      syncConvexPostHogIntegrations(tok, depName, {
-        projectToken: targetProject!.apiToken,
-        host: phConn.ingestHost,
-        serviceName: bundle.app.state.slug,
-        existingLogsId: existingAppPh?.convexLogsIntegrationId,
-        existingErrorsId: existingAppPh?.convexErrorsIntegrationId,
-      }),
+    const syncedStreams = await runWithConvexDeploymentAuth(
+      userId,
+      bundle,
+      (tok, depName) =>
+        syncConvexPostHogIntegrations(tok, depName, {
+          projectToken: targetProject!.apiToken,
+          host: phConn.ingestHost,
+          serviceName: bundle.app.state.slug,
+          existingLogsId: existingAppPh?.convexLogsIntegrationId,
+          existingErrorsId: existingAppPh?.convexErrorsIntegrationId,
+        }),
+      isStillCurrent,
     );
+    if (syncedStreams.skipped && syncedStreams.aborted) {
+      const fresh = await rollbackSupersededSetup();
+      return buildAnalyticsStatus(fresh ?? bundle);
+    }
     if (!syncedStreams.skipped) {
       convexIntegrations = {
         status: syncedStreams.result.status,
@@ -1318,9 +1621,10 @@ async function disableAnalyticsForApp(
       requireEnabled: false,
     });
 
-  const phApp = bundle.appConn?.posthog ?? null;
-  let remainingLogsId = phApp?.convexLogsIntegrationId;
-  let remainingErrorsId = phApp?.convexErrorsIntegrationId;
+  let deletedLogsId: string | undefined;
+  let deletedErrorsId: string | undefined;
+  let failedLogsId: string | undefined;
+  let failedErrorsId: string | undefined;
   const cleanupProblems: string[] = [];
 
   if (bundle.app.state.kind === "ready" && (await isStillCurrent())) {
@@ -1336,26 +1640,43 @@ async function disableAnalyticsForApp(
       );
     }
 
-    if (
-      (remainingLogsId || remainingErrorsId) &&
-      (await isStillCurrent())
-    ) {
-      const removed = await runWithConvexDeploymentAuth(userId, bundle, (tok, depName) =>
-        removeConvexPostHogIntegrations(tok, depName, {
-          logsIntegrationId: remainingLogsId,
-          errorsIntegrationId: remainingErrorsId,
-        }),
+    // Re-read fresh appConn.posthog right before stream removal so any stream IDs written by a
+    // concurrent rollback are also discovered and never silently lost.
+    const latestBundle: AnalyticsBundle | null = await ctx.runQuery(
+      internal.analytics.internal.getBundle,
+      { userId, appId },
+    );
+    const latestPh = latestBundle?.appConn?.posthog ?? bundle.appConn?.posthog ?? null;
+    const targetLogsId = latestPh?.convexLogsIntegrationId;
+    const targetErrorsId = latestPh?.convexErrorsIntegrationId;
+
+    if ((targetLogsId || targetErrorsId) && (await isStillCurrent())) {
+      const removed = await runWithConvexDeploymentAuth(
+        userId,
+        latestBundle ?? bundle,
+        (tok, depName) =>
+          removeConvexPostHogIntegrations(tok, depName, {
+            logsIntegrationId: targetLogsId,
+            errorsIntegrationId: targetErrorsId,
+          }),
+        isStillCurrent,
       );
       if (removed.skipped) {
-        cleanupProblems.push(
-          "Convex Pro stream cleanup skipped because no valid Convex token or deploy key was available.",
-        );
+        if (!removed.aborted) {
+          failedLogsId = targetLogsId;
+          failedErrorsId = targetErrorsId;
+          cleanupProblems.push(
+            "Convex Pro stream cleanup skipped because no valid Convex token or deploy key was available.",
+          );
+        }
       } else if (removed.result.ok) {
-        remainingLogsId = undefined;
-        remainingErrorsId = undefined;
+        deletedLogsId = targetLogsId;
+        deletedErrorsId = targetErrorsId;
       } else {
-        remainingLogsId = removed.result.remainingLogsId;
-        remainingErrorsId = removed.result.remainingErrorsId;
+        if (targetLogsId && !removed.result.remainingLogsId) deletedLogsId = targetLogsId;
+        if (targetErrorsId && !removed.result.remainingErrorsId) deletedErrorsId = targetErrorsId;
+        failedLogsId = removed.result.remainingLogsId;
+        failedErrorsId = removed.result.remainingErrorsId;
         cleanupProblems.push(
           `Convex Pro stream removal failed: ${removed.result.error ?? "unknown error"}`,
         );
@@ -1374,12 +1695,14 @@ async function disableAnalyticsForApp(
       }
     : undefined;
 
-  const finalized = await ctx.runMutation(internal.analytics.internal.finalizeDisable, {
+  await ctx.runMutation(internal.analytics.internal.mergeDisableCleanup, {
     userId,
     appId,
     expectedConfigSeq: configSeq,
-    ...(remainingLogsId ? { remainingLogsId } : {}),
-    ...(remainingErrorsId ? { remainingErrorsId } : {}),
+    ...(deletedLogsId ? { deletedLogsId } : {}),
+    ...(deletedErrorsId ? { deletedErrorsId } : {}),
+    ...(failedLogsId ? { failedLogsId } : {}),
+    ...(failedErrorsId ? { failedErrorsId } : {}),
     ...(cleanupNote ? { cleanupNote } : {}),
     ...(cleanupError ? { cleanupError } : {}),
   });
@@ -1388,8 +1711,35 @@ async function disableAnalyticsForApp(
     internal.analytics.internal.getBundle,
     { userId, appId },
   );
-  return buildAnalyticsStatus(refreshed ?? bundle, finalized ? cleanupError : undefined);
+  return buildAnalyticsStatus(refreshed ?? bundle);
 }
+
+export const reconcileAfterAppSync = internalAction({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    expectedConfigSeq: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, appId, expectedConfigSeq }) => {
+    const fresh: AnalyticsBundle | null = await ctx.runQuery(
+      internal.analytics.internal.getBundle,
+      { userId, appId },
+    );
+    if (!fresh) return null;
+    const stillUnchanged =
+      fresh.app.features.includes("analytics") &&
+      Boolean(fresh.appConn?.posthog?.active) &&
+      (fresh.app.analyticsConfigSeq ?? 0) === expectedConfigSeq;
+    if (stillUnchanged) return null;
+    await reconcileRemoteAfterStaleWrite(ctx, {
+      userId,
+      appId,
+      pushedRemoteSecrets: true,
+    });
+    return null;
+  },
+});
 
 export const status = platform.internalQuery({
   platforms: true,

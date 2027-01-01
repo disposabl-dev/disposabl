@@ -861,4 +861,255 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       else process.env.CONVEX_SITE_URL = prevSite;
     }
   });
+
+  test("serializes project creation, reconciles older enable(55) vs newer enable(88), preserves rollback stream IDs across overlapping disable, and reconciles stale runAppSync", async () => {
+    const prevKey = process.env.CONNECTIONS_ENCRYPTION_KEY;
+    const prevSite = process.env.CONVEX_SITE_URL;
+    process.env.CONNECTIONS_ENCRYPTION_KEY = btoa("0123456789abcdef0123456789abcdef");
+    process.env.CONVEX_SITE_URL = "https://some.convex.site";
+    try {
+      const t = convexTest(schema, modules);
+      registerStateMachines(t);
+      t.registerComponent("staticHosting", defineSchema({}), { "./_generated/api.js": async () => ({}) });
+
+      const { userId, appId, createRaceAppId } = await t.run(async (ctx) => {
+        const uid = await ctx.db.insert("users", {
+          provider: "google",
+          verifiedEmail: "race@example.com",
+        });
+        await ctx.db.insert("connections", {
+          userId: uid,
+          posthog: {
+            region: "us",
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            organizationId: "org-1",
+            organizationName: "Acme",
+            accessToken: await sealSecret(uid, "posthog:us:org-1", "pha_valid"),
+            expiresAt: Date.now() + 3600_000,
+            scopes: [...POSTHOG_OAUTH_SCOPES],
+            connectedAt: Date.now(),
+          },
+        });
+        const makeApp = async (slug: string, features: ("analytics")[]) => {
+          const id = await ctx.db.insert("apps", {
+            userId: uid,
+            idempotencyKey: `k-${slug}`,
+            name: slug,
+            platforms: ["web"],
+            features,
+            visibility: "private",
+            analyticsConfigSeq: 1,
+            state: {
+              kind: "ready",
+              slug,
+              github: { owner: "acme", installationId: "", repoName: slug, repositoryId: 100 },
+              convex: {
+                teamId: 1,
+                projectId: 2,
+                deploymentName: `${slug}-123`,
+                siteUrl: `https://${slug}-123.convex.site`,
+              },
+              readyAt: Date.now(),
+            },
+          });
+          await ctx.db.insert("appSecrets", {
+            appId: id,
+            name: "CONVEX_DEPLOY_KEY",
+            value: await sealSecret(
+              uid,
+              SCOPES.appSecret(id, "CONVEX_DEPLOY_KEY"),
+              `prod:${slug}-123|deploy_tok`,
+            ),
+            target: "github",
+          });
+          return id;
+        };
+        return {
+          userId: uid,
+          appId: await makeApp("race-app", []),
+          createRaceAppId: await makeApp("create-race", ["analytics"]),
+        };
+      });
+
+      // A. Overlapping configureGeneratedApp + resumePendingApps creates at most ONE PostHog project.
+      let createCount = 0;
+      let releaseCreate!: () => void;
+      const createGate = new Promise<void>((r) => {
+        releaseCreate = r;
+      });
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "POST" && url === "https://us.posthog.com/api/organizations/org-1/projects/") {
+          createCount++;
+          await createGate;
+          return new Response(
+            JSON.stringify({ id: 201, name: "create-race", api_token: "phc_201", is_demo: false }),
+            { status: 201, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://us.posthog.com/api/organizations/org-1/projects/201/") {
+          if (method === "GET") {
+            return new Response(
+              JSON.stringify({ id: 201, name: "create-race", api_token: "phc_201", is_demo: false, app_urls: [] }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(JSON.stringify({ id: 201 }), { status: 200 });
+        }
+        if (url.endsWith("/api/v1/update_environment_variables")) {
+          return new Response(null, { status: 200 });
+        }
+        if (url.endsWith("/api/v1/integrations")) {
+          return new Response(JSON.stringify({ code: "ProPlanRequired", message: "Pro plan required" }), {
+            status: 402,
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      const pConfig = t.action(internal.analytics.internal.configureGeneratedApp, {
+        userId,
+        appId: createRaceAppId,
+        configSeq: 1,
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const pResume = t.action(internal.analytics.internal.resumePendingApps, { userId });
+      await pResume;
+      releaseCreate();
+      await pConfig;
+      expect(createCount).toBe(1);
+
+      // B. Older enable(55) paused on Convex write while newer enable(88) finishes -> Convex ends with 88's token!
+      let lastConvexToken: string | null = null;
+      let release55!: () => void;
+      let paused55 = false;
+      const gate55 = new Promise<void>((r) => {
+        release55 = r;
+      });
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "https://us.posthog.com/api/organizations/org-1/projects/55/") {
+          if (method === "GET") {
+            return new Response(
+              JSON.stringify({ id: 55, name: "P55", api_token: "phc_55", is_demo: false, app_urls: [] }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ id: 55 }), { status: 200 });
+        }
+        if (url === "https://us.posthog.com/api/organizations/org-1/projects/88/") {
+          if (method === "GET") {
+            return new Response(
+              JSON.stringify({ id: 88, name: "P88", api_token: "phc_88", is_demo: false, app_urls: [] }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ id: 88 }), { status: 200 });
+        }
+        if (url.endsWith("/api/v1/update_environment_variables")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            changes?: Array<{ name: string; value: string | null }>;
+          };
+          const tokChange = body.changes?.find((c) => c.name === "POSTHOG_PROJECT_TOKEN");
+          if (tokChange?.value === "phc_55" && !paused55) {
+            paused55 = true;
+            await gate55;
+          }
+          if (tokChange) lastConvexToken = tokChange.value;
+          return new Response(null, { status: 200 });
+        }
+        if (url.endsWith("/api/v1/integrations")) {
+          return new Response(JSON.stringify({ code: "ProPlanRequired", message: "Pro plan required" }), {
+            status: 402,
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      const p55 = t.action(internal.analytics.internal.enable, { userId, appId, projectId: 55 });
+      await new Promise((r) => setTimeout(r, 25));
+      const res88 = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId,
+        projectId: 88,
+      });
+      expect(res88.enabled).toBe(true);
+      expect(res88.project?.projectId).toBe(88);
+      release55();
+      await p55;
+      expect(lastConvexToken).toBe("phc_88");
+
+      // C. Stale runAppSync completing after disable reconciles and clears the leaked Convex token.
+      let releaseSync!: () => void;
+      let pausedSync = false;
+      const syncGate = new Promise<void>((r) => {
+        releaseSync = r;
+      });
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/update_environment_variables")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            changes?: Array<{ name: string; value: string | null }>;
+          };
+          const tokChange = body.changes?.find((c) => c.name === "POSTHOG_PROJECT_TOKEN");
+          if (tokChange?.value === "phc_88" && !pausedSync) {
+            pausedSync = true;
+            await syncGate;
+          }
+          if (tokChange) lastConvexToken = tokChange.value;
+          return new Response(null, { status: 200 });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      const pSync = t.action(internal.connections.internal.syncApp, { userId, appId });
+      await new Promise((r) => setTimeout(r, 25));
+      const disabledRes = await t.action(internal.analytics.internal.disable, { userId, appId });
+      expect(disabledRes.enabled).toBe(false);
+      releaseSync();
+      // Partial failure (GitHub leg fails while Convex leg succeeds) still reconciles & clears Convex!
+      await pSync.catch(() => {});
+      expect(lastConvexToken).toBeNull();
+
+      // D. Overlapping disable never erases a failed rollback's stream IDs or retry_cleanup action.
+      const seqAfterDisable = await t.run(
+        async (ctx) => (await ctx.db.get("apps", appId))?.analyticsConfigSeq ?? 0,
+      );
+      await t.mutation(internal.analytics.internal.mergeDisableCleanup, {
+        userId,
+        appId,
+        expectedConfigSeq: seqAfterDisable,
+        failedLogsId: "stranded_logs_1",
+        failedErrorsId: "stranded_errs_1",
+        cleanupNote: "Convex Pro stream removal failed: outage",
+        cleanupError: {
+          code: "cleanup_failed",
+          title: "Analytics disabled, but remote cleanup needs retry",
+          message: "Convex Pro stream removal failed: outage",
+          action: "retry_cleanup",
+        },
+      });
+      // A concurrent disable worker finishing on the same seq without deleting those streams keeps both IDs & error.
+      await t.mutation(internal.analytics.internal.mergeDisableCleanup, {
+        userId,
+        appId,
+        expectedConfigSeq: seqAfterDisable,
+      });
+      const preservedConn = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+      );
+      expect(preservedConn?.posthog?.convexLogsIntegrationId).toBe("stranded_logs_1");
+      expect(preservedConn?.posthog?.convexErrorsIntegrationId).toBe("stranded_errs_1");
+      expect(preservedConn?.posthogError?.code).toBe("cleanup_failed");
+      expect(preservedConn?.posthogError?.action).toBe("retry_cleanup");
+    } finally {
+      if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
+      else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
+      if (prevSite === undefined) delete process.env.CONVEX_SITE_URL;
+      else process.env.CONVEX_SITE_URL = prevSite;
+    }
+  });
 });

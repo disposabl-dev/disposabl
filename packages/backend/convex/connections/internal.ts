@@ -114,6 +114,7 @@ const APP_SLOTS = [
   "posthog",
   "posthogPending",
   "posthogError",
+  "posthogCreatingLease",
   "notificationPlatforms",
 ] as const;
 
@@ -645,7 +646,9 @@ export async function runAppSync(
     cx.set(k, val);
     derived.add(k);
   }
-  if (app.features.includes("analytics") && appConn?.posthog?.active) {
+  const pushedAnalytics = Boolean(app.features.includes("analytics") && appConn?.posthog?.active);
+  const analyticsSeqBefore = app.analyticsConfigSeq ?? 0;
+  if (pushedAnalytics && appConn?.posthog) {
     const phToken = await unsealOrThrow(
       userId,
       SCOPES.appPostHogToken(appId),
@@ -686,36 +689,52 @@ export async function runAppSync(
     ({ row }) => row.name === "APPLE_APP_ID" && row.target !== "convex",
   );
   const derivedAppleAppIdVal = customGithubAppleAppId ? undefined : gh.get("APPLE_APP_ID");
-  const { githubSynced, convexSynced } = await pushIndependent(
-    ctx,
-    userId,
-    appCtx,
-    Array.from(gh, ([name, value]) => ({ name, value })),
-    Array.from(cx, ([name, value]) => ({ name, value })),
-    derivedAppleAppIdVal !== undefined ||
-      (customGithubAppleAppId && appConn?.appleStore?.appleAppIdSynced)
-      ? async (succeeded) => {
-          if (!succeeded.has("APPLE_APP_ID")) return;
-          if (typeof derivedAppleAppIdVal === "string") {
-            await ctx.runMutation(internal.connections.internal.setAppleAppIdSynced, {
-              appId,
-              synced: true,
-            });
-          } else if (derivedAppleAppIdVal === null) {
-            await ctx.runMutation(internal.connections.internal.setAppleAppIdSynced, {
-              appId,
-              synced: false,
-              requireNotManaging: true,
-            });
-          } else if (customGithubAppleAppId && appConn?.appleStore?.appleAppIdSynced) {
-            await ctx.runMutation(internal.connections.internal.setAppleAppIdSynced, {
-              appId,
-              synced: false,
-            });
+  let githubSynced: string[];
+  let convexSynced: string[];
+  try {
+    const pushed = await pushIndependent(
+      ctx,
+      userId,
+      appCtx,
+      Array.from(gh, ([name, value]) => ({ name, value })),
+      Array.from(cx, ([name, value]) => ({ name, value })),
+      derivedAppleAppIdVal !== undefined ||
+        (customGithubAppleAppId && appConn?.appleStore?.appleAppIdSynced)
+        ? async (succeeded) => {
+            if (!succeeded.has("APPLE_APP_ID")) return;
+            if (typeof derivedAppleAppIdVal === "string") {
+              await ctx.runMutation(internal.connections.internal.setAppleAppIdSynced, {
+                appId,
+                synced: true,
+              });
+            } else if (derivedAppleAppIdVal === null) {
+              await ctx.runMutation(internal.connections.internal.setAppleAppIdSynced, {
+                appId,
+                synced: false,
+                requireNotManaging: true,
+              });
+            } else if (customGithubAppleAppId && appConn?.appleStore?.appleAppIdSynced) {
+              await ctx.runMutation(internal.connections.internal.setAppleAppIdSynced, {
+                appId,
+                synced: false,
+              });
+            }
           }
-        }
-      : undefined,
-  );
+        : undefined,
+    );
+    githubSynced = pushed.githubSynced;
+    convexSynced = pushed.convexSynced;
+  } finally {
+    if (pushedAnalytics) {
+      await ctx
+        .runAction(internal.analytics.internal.reconcileAfterAppSync, {
+          userId,
+          appId,
+          expectedConfigSeq: analyticsSeqBefore,
+        })
+        .catch(() => {});
+    }
+  }
   const synced = new Set([...githubSynced, ...convexSynced]);
   return {
     githubSynced,
