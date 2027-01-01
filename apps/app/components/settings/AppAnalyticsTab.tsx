@@ -1,6 +1,6 @@
 import { useAction, useQuery } from 'convex/react'
 import { Button, Input } from 'one/ui'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@disposabl/kit/client/ui'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
@@ -39,7 +39,8 @@ const CONVEX_STREAM_BADGE = {
 function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
   const { connectProvider, showToast } = useWorkspaceActions()
   const copy = useCopyToast()
-  const { isBusy, errs, run } = useBusyTask<'req' | 'key'>()
+  const { isBusy, anyBusy: writeBusy, errs, run } = useBusyTask<'req' | 'key'>()
+  const { isBusy: isAuxBusy, errs: auxErrs, run: runAux } = useBusyTask<'req'>()
   const appId = app._id as Id<'apps'>
 
   const status = useQuery(api.analytics.index.status, { appId })
@@ -55,6 +56,33 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
   )
   const [showPersonalKey, setShowPersonalKey] = useState(false)
   const [personalKeyDraft, setPersonalKeyDraft] = useState('')
+  const prevConnectedRef = useRef<boolean | undefined>(undefined)
+  const prevEnabledRef = useRef<boolean | undefined>(undefined)
+
+  useEffect(() => {
+    if (!status) return
+    const connected = status.account.posthogConnected
+    const enabled = status.enabled
+    if (connected) {
+      if (prevConnectedRef.current === false) {
+        setOauth(null)
+        setActionError((prev) =>
+          prev && (prev.code === 'posthog_not_connected' || prev.code === 'posthog_auth_revoked')
+            ? null
+            : prev,
+        )
+      } else {
+        setActionError((prev) => (prev?.code === 'posthog_not_connected' ? null : prev))
+      }
+    }
+    if (prevEnabledRef.current === false && enabled && !status.error) {
+      setActionError(null)
+      setOauth(null)
+      setProjectPicker(null)
+    }
+    prevConnectedRef.current = connected
+    prevEnabledRef.current = enabled
+  }, [status])
 
   if (!status) {
     return (
@@ -67,7 +95,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
   const openPostHogOAuth = (existingUrl?: string) => {
     hapticSelection()
     if (existingUrl) return void openExternalUrl(existingUrl)
-    void run('ph:oauth', async () => {
+    void runAux('ph:oauth', async () => {
       try {
         const flow = await connectProvider('posthog')
         if (flow?.url) {
@@ -89,7 +117,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
           ...(opts?.projectId !== undefined ? { projectId: opts.projectId } : {}),
           ...(opts?.personalApiKey !== undefined ? { personalApiKey: opts.personalApiKey } : {}),
         })
-        if (res.enabled) {
+        if (res.enabled && !res.error) {
           setActionError(null)
           setOauth(null)
           setProjectPicker(null)
@@ -110,30 +138,40 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
           )
         } else {
           setActionError(res.error ?? null)
-          if (res.error?.code === 'posthog_not_connected' || res.error?.code === 'posthog_auth_revoked') {
+          if (
+            res.error?.code === 'posthog_not_connected' ||
+            res.error?.code === 'posthog_auth_revoked'
+          ) {
             setOauth({
               connectUrl: res.error.connectUrl,
               connectUrlError: res.error.connectUrlError,
             })
+          } else {
+            setOauth(null)
           }
           hapticNotification('error')
         }
       },
-      { slot: opts?.personalApiKey !== undefined ? 'key' : 'req' },
+      { slot: opts?.personalApiKey !== undefined ? 'key' : 'req', exclusive: true },
     )
 
   const runDisable = () =>
     void run(
       'toggle',
       async () => {
-        await disableAction({ appId })
-        setActionError(null)
+        const res = await disableAction({ appId })
         setOauth(null)
         setProjectPicker(null)
-        hapticSelection()
-        showToast('Analytics disabled', 'neutral')
+        if (res.error) {
+          setActionError(res.error)
+          hapticNotification('error')
+        } else {
+          setActionError(null)
+          hapticSelection()
+          showToast('Analytics disabled', 'neutral')
+        }
       },
-      { slot: 'req' },
+      { slot: 'req', exclusive: true },
     )
 
   const runSync = () =>
@@ -143,9 +181,19 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
         const res = await syncAction({ appId })
         if (res.error) {
           setActionError(res.error)
+          if (
+            res.error.code === 'posthog_not_connected' ||
+            res.error.code === 'posthog_auth_revoked'
+          ) {
+            setOauth({
+              connectUrl: res.error.connectUrl,
+              connectUrlError: res.error.connectUrlError,
+            })
+          }
           hapticNotification('error')
         } else {
           setActionError(null)
+          setOauth(null)
           hapticNotification('success')
           showToast(
             res.convexIntegrations.status === 'active'
@@ -155,11 +203,11 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
           )
         }
       },
-      { slot: 'req' },
+      { slot: 'req', exclusive: true },
     )
 
   const loadProjects = () =>
-    void run(
+    void runAux(
       'projects',
       async () => {
         const res = await listProjectsAction({ appId })
@@ -168,17 +216,15 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
       { slot: 'req' },
     )
 
-  const busy = isBusy('toggle') || isBusy('sync')
-  const oauthBusy = isBusy('ph:oauth')
+  const busy = writeBusy
+  const oauthBusy = isAuxBusy('ph:oauth')
   const keyBusy = isBusy('key')
-  const projectsBusy = isBusy('projects')
+  const projectsBusy = isAuxBusy('projects')
 
   const [statusLabel, statusVariant] = STATUS_BADGE[status.status]
   const [streamLabel, streamVariant] = CONVEX_STREAM_BADGE[status.convexIntegrations.status]
 
-  const baseError: AnalyticsError | null = status.enabled
-    ? null
-    : (actionError ?? status.error ?? null)
+  const baseError: AnalyticsError | null = actionError ?? status.error ?? null
   const resolvedError: AnalyticsError | null =
     baseError &&
     (baseError.code === 'posthog_not_connected' || baseError.code === 'posthog_auth_revoked') &&
@@ -276,12 +322,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Badge variant={streamVariant}>{streamLabel}</Badge>
-                    <ActionBtn
-                      compact
-                      icon="refresh"
-                      disabled={busy}
-                      onClick={runSync}
-                    >
+                    <ActionBtn compact icon="refresh" disabled={busy} onClick={runSync}>
                       {isBusy('sync') ? 'Syncing…' : 'Sync'}
                     </ActionBtn>
                   </div>
@@ -337,7 +378,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
                     />
                     <ActionBtn
                       variant="default"
-                      disabled={keyBusy || !personalKeyDraft.trim()}
+                      disabled={busy || !personalKeyDraft.trim()}
                       onClick={() =>
                         runEnable({
                           projectId: status.project?.projectId,
@@ -350,7 +391,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
                     {status.project?.hasPersonalApiKey ? (
                       <ActionBtn
                         danger
-                        disabled={keyBusy}
+                        disabled={busy}
                         onClick={() =>
                           runEnable({
                             projectId: status.project?.projectId,
@@ -374,7 +415,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
         </SettingRow>
       </SettingGroup>
 
-      {errs.req ? <AlertBox>{errs.req}</AlertBox> : null}
+      {errs.req || auxErrs.req ? <AlertBox>{errs.req ?? auxErrs.req}</AlertBox> : null}
 
       {resolvedError ? (
         <AlertBox className="border-transparent bg-ds-error-soft p-3 text-foreground">
@@ -438,8 +479,22 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
               ) : null}
 
               {resolvedError.action === 'retry' ? (
-                <ActionBtn variant="default" disabled={busy} onClick={() => runEnable()}>
-                  Retry
+                <ActionBtn
+                  variant="default"
+                  disabled={busy}
+                  onClick={() =>
+                    resolvedError.code === 'cleanup_failed'
+                      ? runDisable()
+                      : status.enabled
+                        ? runSync()
+                        : runEnable()
+                  }
+                >
+                  {resolvedError.code === 'cleanup_failed'
+                    ? 'Retry cleanup'
+                    : status.enabled
+                      ? 'Retry sync'
+                      : 'Retry'}
                 </ActionBtn>
               ) : null}
 

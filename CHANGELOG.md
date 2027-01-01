@@ -2,6 +2,16 @@
 
 ## 2027-01-02
 
+### PostHog analytics connections, app controls, and CLI commands
+Platforms: Web, Mac, iOS, Android, CLI
+
+Connect PostHog with one-click OAuth and enable full-stack analytics on new or already-live apps, with automatic Convex Pro log and error stream setup and guided recovery if your PostHog plan reaches its project limit.
+
+- Added PostHog OAuth to Account Connections supporting both US and EU Cloud with automatic setup when connecting an account.
+- Added an opt-in Analytics toggle to the New App sheet and a dedicated Analytics tab in App Settings so you can enable, disable, sync, or configure optional local flag keys anytime after launch.
+- Shows PostHog Free and Pay-as-you-go project limit guidance with a direct billing link and existing project picker only when PostHog rejects creating a new project.
+- Added analytics commands to the CLI for checking status, connecting PostHog, enabling or disabling analytics, listing projects, and syncing Convex streams.
+
 ### iOS Smart App Banner on Disposabl and generated apps
 Platforms: Web, iOS
 

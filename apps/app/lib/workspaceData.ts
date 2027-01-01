@@ -889,10 +889,7 @@ export function useLiveWorkspaceData(
       platforms: e.app.platforms as PlatformKey[],
       features: e.app.features.filter(
         (f): f is AppFeatureKey =>
-          f === 'authentication' ||
-          f === 'payments' ||
-          f === 'notifications' ||
-          f === 'analytics',
+          f === 'authentication' || f === 'payments' || f === 'notifications' || f === 'analytics',
       ),
       ...(e.app.github && {
         githubOwner: e.app.github.owner,
