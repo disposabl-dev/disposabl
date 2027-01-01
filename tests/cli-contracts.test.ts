@@ -425,6 +425,23 @@ describe('Retained cloud simulator and Canvas sandbox CLI contracts', () => {
         cwd: nested,
       })
 
+      await runCanvasCommand({
+        bin: 'disposabl',
+        tail: ['--connect', '--no-open'],
+        showHelp: false,
+        cwd: nested,
+        callCanvasApi: async () => ({ ok: true }),
+        runLocalCanvas: async (entry, args, cwd) => {
+          localCalls.push({ entry, args, cwd })
+          return 0
+        },
+      })
+      expect(localCalls.at(-1)).toEqual({
+        entry: kitEntry,
+        args: ['open', '--connect', '--no-open'],
+        cwd: nested,
+      })
+
       // Older @disposabl/kit without --detach fails fast instead of hanging silently in foreground
       const legacyDir = mkdtempSync(join(tmpdir(), 'dsp-cli-legacy-canvas-'))
       try {

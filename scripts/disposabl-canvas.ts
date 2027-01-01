@@ -1215,6 +1215,7 @@ export function applySimCacheUpdates(
     currentRoute: string | null;
     currentTheme: "light" | "dark" | null;
     currentPosture: string | null;
+    currentSessionId?: "signed-in" | "signed-out" | null;
     currentSessionTag?: string | null;
   },
   args: readonly string[],
@@ -1228,8 +1229,9 @@ export function applySimCacheUpdates(
   } else if (hasThemeFlag(args)) {
     state.currentTheme = parseThemeArg(args);
   }
-  if (verb && SESSION_INVALIDATING_VERBS.has(verb) && "currentSessionTag" in state) {
-    state.currentSessionTag = null;
+  if (verb && SESSION_INVALIDATING_VERBS.has(verb)) {
+    if ("currentSessionId" in state) state.currentSessionId = null;
+    if ("currentSessionTag" in state) state.currentSessionTag = null;
   }
   if (verb === "device" && args[1] === "posture" && args[2]) {
     state.currentPosture = args[2];
@@ -1270,7 +1272,10 @@ export function pushMjpegChunk(
   return { sent, dropped, removed };
 }
 
+export type CanvasSessionId = "signed-in" | "signed-out";
+
 export type CanvasAuthPayload = {
+  sessionId?: CanvasSessionId;
   sessionTag: string;
   accessToken?: string;
   refreshToken?: string;
@@ -1364,7 +1369,7 @@ function redactSecrets(message: string, secrets: Array<string | undefined>): str
 export function buildCanvasAuthStartExpr(handoffUrl: string, resultKey: string): string {
   const urlJson = JSON.stringify(handoffUrl);
   const keyJson = JSON.stringify(resultKey);
-  return `(() => { const b = globalThis.__disposablCanvasBridge; if (!b || typeof b.applyHandoff !== "function") return { supported: false }; const k = ${keyJson}; globalThis[k] = { done: false, ok: false, error: null }; Promise.resolve().then(() => fetch(${urlJson}, { cache: "no-store" })).then((r) => { if (!r.ok) throw new Error("handoff HTTP " + r.status); return r.json(); }).then((p) => b.applyHandoff(p)).then((out) => { globalThis[k] = { done: true, ok: out === undefined ? true : Boolean(out && typeof out === "object" ? out.ok !== false : out), error: out && typeof out === "object" && typeof out.error === "string" ? out.error : null }; }).catch((e) => { globalThis[k] = { done: true, ok: false, error: e instanceof Error ? e.message : String(e) }; }); return { supported: true, started: true }; })()`;
+  return `(() => { const b = globalThis.__disposablCanvasBridge; if (!b || (typeof b.setSession !== "function" && typeof b.clearSession !== "function" && typeof b.applyHandoff !== "function")) return { supported: false }; const k = ${keyJson}; globalThis[k] = { done: false, ok: false, error: null }; Promise.resolve().then(() => fetch(${urlJson}, { cache: "no-store" })).then((r) => { if (!r.ok) throw new Error("handoff HTTP " + r.status); return r.json(); }).then((p) => { const wantSignedOut = Boolean(p && (p.sessionId === "signed-out" || p.sessionTag === "signed-out")); const hasTokens = Boolean(p && typeof p.accessToken === "string" && p.accessToken.length > 0 && typeof p.refreshToken === "string" && p.refreshToken.length > 0); let call; if (wantSignedOut) { if (typeof b.clearSession === "function") call = b.clearSession(); else if (typeof b.setSession === "function") call = b.setSession(null); else if (typeof b.applyHandoff === "function") call = b.applyHandoff(p); else throw new Error("Canvas bridge does not support signed-out handoff"); } else if (typeof b.setSession === "function") { if (!hasTokens) throw new Error("Signed-in session requires both accessToken and refreshToken"); call = b.setSession({ accessToken: p.accessToken, refreshToken: p.refreshToken }); } else if (typeof b.applyHandoff === "function") { call = b.applyHandoff(p); } else { throw new Error("Canvas bridge does not support signed-in handoff"); } return Promise.resolve(call).then((out) => ({ out, wantSignedOut })); }).then(({ out, wantSignedOut }) => { let ok = true; let error = null; if (out && typeof out === "object") { if (out.ok === false) { ok = false; error = typeof out.error === "string" ? out.error : "Auth handoff rejected"; } else if (typeof out.isAuthenticated === "boolean") { const expected = !wantSignedOut; if (out.isAuthenticated !== expected) { ok = false; error = expected ? "App bridge did not become authenticated" : "App bridge remained authenticated after sign-out"; } } } else if (out !== undefined) { ok = Boolean(out); } globalThis[k] = { done: true, ok, error }; }).catch((e) => { globalThis[k] = { done: true, ok: false, error: e instanceof Error ? e.message : String(e) }; }); return { supported: true, started: true }; })()`;
 }
 
 export function buildCanvasAuthPollExpr(resultKey: string): string {
@@ -1381,6 +1386,7 @@ export type CanvasAuthResult = {
   ok: boolean;
   id: string;
   simId: string | null;
+  sessionId: CanvasSessionId | null;
   sessionTag: string | null;
   supported: boolean;
   applied: boolean;
@@ -1392,9 +1398,11 @@ export async function applyCanvasAuthHandoff(opts: {
   state: {
     slotId: string;
     simId: string;
+    currentSessionId?: CanvasSessionId | null;
     currentSessionTag: string | null;
     currentRoute: string | null;
   };
+  requestedSessionId?: CanvasSessionId;
   requestedSessionTag: string;
   accessToken?: string;
   refreshToken?: string;
@@ -1406,11 +1414,26 @@ export async function applyCanvasAuthHandoff(opts: {
   maxPolls?: number;
 }): Promise<CanvasAuthResult> {
   const { state, requestedSessionTag } = opts;
-  if (!opts.force && state.currentSessionTag === requestedSessionTag) {
+  const effectiveSessionId: CanvasSessionId =
+    opts.requestedSessionId ?? (requestedSessionTag === "signed-out" ? "signed-out" : "signed-in");
+  const currentSessionId: CanvasSessionId | null =
+    state.currentSessionId !== undefined
+      ? state.currentSessionId
+      : state.currentSessionTag === null
+        ? null
+        : state.currentSessionTag === "signed-out"
+          ? "signed-out"
+          : "signed-in";
+  if (
+    !opts.force &&
+    state.currentSessionTag === requestedSessionTag &&
+    currentSessionId === effectiveSessionId
+  ) {
     return {
       ok: true,
       id: state.slotId,
       simId: state.simId,
+      sessionId: currentSessionId,
       sessionTag: state.currentSessionTag,
       supported: true,
       applied: false,
@@ -1419,9 +1442,10 @@ export async function applyCanvasAuthHandoff(opts: {
   }
 
   const payload: CanvasAuthPayload =
-    requestedSessionTag === "signed-out"
-      ? { sessionTag: "signed-out" }
+    effectiveSessionId === "signed-out"
+      ? { sessionId: "signed-out", sessionTag: "signed-out" }
       : {
+          sessionId: "signed-in",
           sessionTag: requestedSessionTag,
           ...(opts.accessToken ? { accessToken: opts.accessToken } : {}),
           ...(opts.refreshToken ? { refreshToken: opts.refreshToken } : {}),
@@ -1439,6 +1463,7 @@ export async function applyCanvasAuthHandoff(opts: {
         ok: false,
         id: state.slotId,
         simId: state.simId,
+        sessionId: currentSessionId,
         sessionTag: state.currentSessionTag,
         supported: false,
         applied: false,
@@ -1451,6 +1476,7 @@ export async function applyCanvasAuthHandoff(opts: {
         ok: true,
         id: state.slotId,
         simId: state.simId,
+        sessionId: currentSessionId,
         sessionTag: state.currentSessionTag,
         supported: false,
         applied: false,
@@ -1467,7 +1493,8 @@ export async function applyCanvasAuthHandoff(opts: {
     for (let attempt = 0; attempt < maxPolls; attempt++) {
       const polled = await opts.evalTenantJs(pollExpr, 5_000);
       if (!polled.ok) {
-        // Once startVal.supported was true, applyHandoff may have mutated/cleared the prior session.
+        // Once startVal.supported was true, the bridge may have mutated/cleared the prior session.
+        if ("currentSessionId" in state) state.currentSessionId = null;
         state.currentSessionTag = null;
         state.currentRoute = null;
         await cleanupResultKey();
@@ -1475,6 +1502,7 @@ export async function applyCanvasAuthHandoff(opts: {
           ok: false,
           id: state.slotId,
           simId: state.simId,
+          sessionId: null,
           sessionTag: state.currentSessionTag,
           supported: true,
           applied: false,
@@ -1484,23 +1512,27 @@ export async function applyCanvasAuthHandoff(opts: {
       const res = polled.value as { done?: boolean; ok?: boolean; error?: string | null } | undefined;
       if (res && typeof res === "object" && res.done) {
         if (res.ok) {
+          if ("currentSessionId" in state) state.currentSessionId = effectiveSessionId;
           state.currentSessionTag = requestedSessionTag;
           state.currentRoute = null;
           return {
             ok: true,
             id: state.slotId,
             simId: state.simId,
+            sessionId: effectiveSessionId,
             sessionTag: state.currentSessionTag,
             supported: true,
             applied: true,
           };
         }
+        if ("currentSessionId" in state) state.currentSessionId = null;
         state.currentSessionTag = null;
         state.currentRoute = null;
         return {
           ok: false,
           id: state.slotId,
           simId: state.simId,
+          sessionId: null,
           sessionTag: state.currentSessionTag,
           supported: true,
           applied: false,
@@ -1510,6 +1542,7 @@ export async function applyCanvasAuthHandoff(opts: {
       if (attempt + 1 < maxPolls) await Bun.sleep(pollIntervalMs);
     }
 
+    if ("currentSessionId" in state) state.currentSessionId = null;
     state.currentSessionTag = null;
     state.currentRoute = null;
     await cleanupResultKey();
@@ -1517,6 +1550,7 @@ export async function applyCanvasAuthHandoff(opts: {
       ok: false,
       id: state.slotId,
       simId: state.simId,
+      sessionId: null,
       sessionTag: state.currentSessionTag,
       supported: true,
       applied: false,
@@ -1847,6 +1881,7 @@ function startCanvasServer(rawArgv: string[]) {
     currentRoute: string | null;
     currentTheme: "light" | "dark" | null;
     currentPosture: string | null;
+    currentSessionId: CanvasSessionId | null;
     currentSessionTag: string | null;
     posture?: Posture;
     ptW: number;
@@ -1910,6 +1945,7 @@ function startCanvasServer(rawArgv: string[]) {
         currentRoute: null,
         currentTheme: null,
         currentPosture: slot.posture ?? null,
+        currentSessionId: null,
         currentSessionTag: null,
         posture: slot.posture,
         ptW: slot.ptW,
@@ -1990,6 +2026,7 @@ function startCanvasServer(rawArgv: string[]) {
     currentRoute: st.currentRoute,
     currentTheme: st.currentTheme,
     currentPosture: st.currentPosture,
+    currentSessionId: st.currentSessionId,
     currentSessionTag: st.currentSessionTag,
     posture: st.posture ?? null,
     ptW: st.ptW,
@@ -2448,6 +2485,7 @@ function startCanvasServer(rawArgv: string[]) {
             st.currentRoute = null;
             st.currentTheme = null;
             st.currentPosture = null;
+            st.currentSessionId = null;
             st.currentSessionTag = null;
             st.lastJpeg = undefined;
             st.lastJpegAt = 0;
@@ -2529,6 +2567,7 @@ function startCanvasServer(rawArgv: string[]) {
     st.currentRoute = null;
     st.currentTheme = null;
     st.currentPosture = null;
+    st.currentSessionId = null;
     st.currentSessionTag = null;
     pushSlot(st, false);
     try {
@@ -2559,6 +2598,7 @@ function startCanvasServer(rawArgv: string[]) {
               v.currentRoute = null;
               v.currentTheme = null;
               v.currentPosture = null;
+              v.currentSessionId = null;
               v.currentSessionTag = null;
               v.lastJpeg = undefined;
               v.lastJpegAt = 0;
@@ -2629,6 +2669,7 @@ function startCanvasServer(rawArgv: string[]) {
       st.currentRoute = null;
       st.currentTheme = null;
       st.currentPosture = null;
+      st.currentSessionId = null;
       st.currentSessionTag = null;
       st.status = "error";
       st.error = err instanceof Error ? err.message.slice(0, 140) : String(err);
@@ -3123,7 +3164,9 @@ function startCanvasServer(rawArgv: string[]) {
           slotId?: string;
           slot?: string;
           id?: string;
+          sessionId?: unknown;
           sessionTag?: unknown;
+          tokens?: unknown;
           accessToken?: unknown;
           refreshToken?: unknown;
           force?: boolean;
@@ -3132,34 +3175,97 @@ function startCanvasServer(rawArgv: string[]) {
         const target = slotStates.get(slotId);
         if (!target) return errRes(`slot '${slotId}' not found`, 404);
         if (
+          body.sessionId !== undefined &&
+          body.sessionId !== null &&
+          body.sessionId !== "signed-in" &&
+          body.sessionId !== "signed-out"
+        ) {
+          return errRes('sessionId must be "signed-in" or "signed-out" when provided.');
+        }
+        const explicitSessionId: CanvasSessionId | undefined =
+          body.sessionId === "signed-in" || body.sessionId === "signed-out"
+            ? body.sessionId
+            : undefined;
+        let requestedSessionTag: string;
+        if (body.sessionTag === undefined && explicitSessionId) {
+          requestedSessionTag = explicitSessionId;
+        } else if (
           typeof body.sessionTag !== "string" ||
           body.sessionTag.trim().length === 0 ||
           body.sessionTag.length > 256
         ) {
           return errRes("Non-empty sessionTag string is required.");
+        } else {
+          requestedSessionTag = body.sessionTag.trim();
         }
-        if (body.accessToken !== undefined && body.accessToken !== null && typeof body.accessToken !== "string") {
+        const effectiveSessionId: CanvasSessionId =
+          explicitSessionId ??
+          (requestedSessionTag === "signed-out" ? "signed-out" : "signed-in");
+        if (
+          (effectiveSessionId === "signed-in" && requestedSessionTag === "signed-out") ||
+          (effectiveSessionId === "signed-out" && requestedSessionTag !== "signed-out")
+        ) {
+          return errRes(
+            `sessionId "${effectiveSessionId}" conflicts with sessionTag "${requestedSessionTag}".`,
+          );
+        }
+        let tokensObj: { accessToken?: unknown; refreshToken?: unknown } | null = null;
+        if (body.tokens !== undefined && body.tokens !== null) {
+          if (typeof body.tokens !== "object" || Array.isArray(body.tokens)) {
+            return errRes("tokens must be an object when provided.");
+          }
+          tokensObj = body.tokens as { accessToken?: unknown; refreshToken?: unknown };
+          if (
+            tokensObj.accessToken !== undefined &&
+            tokensObj.accessToken !== null &&
+            typeof tokensObj.accessToken !== "string"
+          ) {
+            return errRes("tokens.accessToken must be a string when provided.");
+          }
+          if (
+            tokensObj.refreshToken !== undefined &&
+            tokensObj.refreshToken !== null &&
+            typeof tokensObj.refreshToken !== "string"
+          ) {
+            return errRes("tokens.refreshToken must be a string when provided.");
+          }
+        }
+        if (
+          body.accessToken !== undefined &&
+          body.accessToken !== null &&
+          typeof body.accessToken !== "string"
+        ) {
           return errRes("accessToken must be a string when provided.");
         }
-        if (body.refreshToken !== undefined && body.refreshToken !== null && typeof body.refreshToken !== "string") {
+        if (
+          body.refreshToken !== undefined &&
+          body.refreshToken !== null &&
+          typeof body.refreshToken !== "string"
+        ) {
           return errRes("refreshToken must be a string when provided.");
         }
-        const requestedSessionTag = body.sessionTag.trim();
+        const hasTokensField = body.tokens !== undefined;
+        const rawAccessToken = hasTokensField ? tokensObj?.accessToken : body.accessToken;
+        const rawRefreshToken = hasTokensField ? tokensObj?.refreshToken : body.refreshToken;
         const accessToken =
-          requestedSessionTag === "signed-out"
+          effectiveSessionId === "signed-out"
             ? undefined
-            : typeof body.accessToken === "string" && body.accessToken.length > 0
-              ? body.accessToken
+            : typeof rawAccessToken === "string" && rawAccessToken.length > 0
+              ? rawAccessToken
               : undefined;
         const refreshToken =
-          requestedSessionTag === "signed-out"
+          effectiveSessionId === "signed-out"
             ? undefined
-            : typeof body.refreshToken === "string" && body.refreshToken.length > 0
-              ? body.refreshToken
+            : typeof rawRefreshToken === "string" && rawRefreshToken.length > 0
+              ? rawRefreshToken
               : undefined;
+        if (effectiveSessionId === "signed-in" && (!accessToken || !refreshToken)) {
+          return errRes("Both accessToken and refreshToken are required for signed-in session.");
+        }
         const result = await enqueueSlot(target.slot.id, async (s): Promise<CanvasAuthResult> => {
           if (
             !body.force &&
+            s.currentSessionId === effectiveSessionId &&
             s.currentSessionTag === requestedSessionTag &&
             s.context &&
             s.simId &&
@@ -3170,6 +3276,7 @@ function startCanvasServer(rawArgv: string[]) {
               ok: true,
               id: s.slot.id,
               simId: s.simId,
+              sessionId: s.currentSessionId,
               sessionTag: s.currentSessionTag,
               supported: true,
               applied: false,
@@ -3181,6 +3288,7 @@ function startCanvasServer(rawArgv: string[]) {
               ok: false,
               id: s.slot.id,
               simId: null,
+              sessionId: s.currentSessionId,
               sessionTag: s.currentSessionTag,
               supported: false,
               applied: false,
@@ -3190,11 +3298,13 @@ function startCanvasServer(rawArgv: string[]) {
           const stateRef = {
             slotId: s.slot.id,
             simId: s.simId,
+            currentSessionId: s.currentSessionId,
             currentSessionTag: s.currentSessionTag,
             currentRoute: s.currentRoute,
           };
           const out = await applyCanvasAuthHandoff({
             state: stateRef,
+            requestedSessionId: effectiveSessionId,
             requestedSessionTag,
             accessToken,
             refreshToken,
@@ -3203,6 +3313,7 @@ function startCanvasServer(rawArgv: string[]) {
             canvasPort: server?.port ?? canvasPort,
             evalTenantJs: (expr, timeoutMs) => evalTenantJs(s.simId!, expr, timeoutMs),
           });
+          s.currentSessionId = stateRef.currentSessionId;
           s.currentSessionTag = stateRef.currentSessionTag;
           s.currentRoute = stateRef.currentRoute;
           s.lastUsedAt = Date.now();

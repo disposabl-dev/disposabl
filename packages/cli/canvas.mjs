@@ -12,6 +12,7 @@ const LOCAL_ONLY_FLAGS = new Set([
   "--fresh",
   "--rebuild",
   "--auto-mobile",
+  "--connect",
   "--no-open",
   "--detach",
   "-d",

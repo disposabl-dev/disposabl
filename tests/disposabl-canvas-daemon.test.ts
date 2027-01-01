@@ -479,6 +479,7 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
         ok: true,
         id: 'ios-17-pro',
         simId: 'sim-1',
+        sessionId: null,
         sessionTag: null,
         supported: false,
         applied: false,
@@ -524,6 +525,7 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
         ok: true,
         id: 'ios-17-pro',
         simId: 'sim-1',
+        sessionId: 'signed-in',
         sessionTag: 'user-abc',
         supported: true,
         applied: true,
@@ -532,6 +534,7 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
       expect(state.currentRoute).toBeNull()
       expect(receivedPayloads).toEqual([
         {
+          sessionId: 'signed-in',
           sessionTag: 'user-abc',
           accessToken: secretAccess,
           refreshToken: secretRefresh,
@@ -564,6 +567,7 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
         ok: true,
         id: 'ios-17-pro',
         simId: 'sim-1',
+        sessionId: 'signed-in',
         sessionTag: 'user-abc',
         supported: true,
         applied: false,
@@ -583,8 +587,142 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
         pollIntervalMs: 5,
       })
       expect(signedOut.ok).toBe(true)
+      expect(signedOut.sessionId).toBe('signed-out')
       expect(state.currentSessionTag).toBe('signed-out')
-      expect(receivedPayloads.at(-1)).toEqual({ sessionTag: 'signed-out' })
+      expect(receivedPayloads.at(-1)).toEqual({ sessionId: 'signed-out', sessionTag: 'signed-out' })
+
+      // 4b. @disposabl/kit@1.37.0 NativeCanvasControlBridgeImpl shape (setSession/clearSession + URL-only applyHandoff)
+      const kitBridgeCalls: Array<{ fn: string; arg: unknown }> = []
+      let kitAuthMode: 'normal' | 'no-auth' | 'stuck-auth' = 'normal'
+      const kitGlobal: Record<string, unknown> = {
+        __disposablCanvasBridge: {
+          async applyHandoff(rawUrl: unknown) {
+            kitBridgeCalls.push({ fn: 'applyHandoff', arg: rawUrl })
+            // Real kit@1.37.0 applyHandoff rejects non-string inputs and returns current state without calling setSession
+            return { isAuthenticated: false, isLoading: false, pathname: '/', theme: 'dark' }
+          },
+          async setSession(tokens: { accessToken: string; refreshToken: string } | null) {
+            kitBridgeCalls.push({ fn: 'setSession', arg: tokens })
+            if (kitAuthMode === 'no-auth') {
+              return { isAuthenticated: false, isLoading: false, pathname: '/', theme: 'dark' }
+            }
+            return {
+              isAuthenticated: Boolean(tokens?.accessToken && tokens?.refreshToken),
+              isLoading: false,
+              pathname: '/',
+              theme: 'dark',
+            }
+          },
+          async clearSession() {
+            kitBridgeCalls.push({ fn: 'clearSession', arg: null })
+            return {
+              isAuthenticated: kitAuthMode === 'stuck-auth',
+              isLoading: false,
+              pathname: '/',
+              theme: 'dark',
+            }
+          },
+        },
+      }
+      const runInKitTenant = async (expr: string) => {
+        const fn = new Function('globalThis', 'fetch', `return (${expr})`)
+        return { ok: true, value: fn(kitGlobal, fetch) }
+      }
+      const kitState = {
+        slotId: 'ios-17-pro',
+        simId: 'sim-1',
+        currentSessionId: null as 'signed-in' | 'signed-out' | null,
+        currentSessionTag: null as string | null,
+        currentRoute: '/apps' as string | null,
+      }
+      const kitSignedIn = await applyCanvasAuthHandoff({
+        state: kitState,
+        requestedSessionId: 'signed-in',
+        requestedSessionTag: 'signed-in:abc',
+        accessToken: secretAccess,
+        refreshToken: secretRefresh,
+        handoffStore: store,
+        canvasPort: handoffServer.port!,
+        evalTenantJs: runInKitTenant,
+        pollIntervalMs: 5,
+      })
+      expect(kitSignedIn).toEqual({
+        ok: true,
+        id: 'ios-17-pro',
+        simId: 'sim-1',
+        sessionId: 'signed-in',
+        sessionTag: 'signed-in:abc',
+        supported: true,
+        applied: true,
+      })
+      expect(kitState.currentSessionId).toBe('signed-in')
+      expect(kitState.currentSessionTag).toBe('signed-in:abc')
+      expect(kitBridgeCalls).toEqual([
+        { fn: 'setSession', arg: { accessToken: secretAccess, refreshToken: secretRefresh } },
+      ])
+
+      // Signed-out calls clearSession() and verifies isAuthenticated === false
+      const kitSignedOut = await applyCanvasAuthHandoff({
+        state: kitState,
+        requestedSessionId: 'signed-out',
+        requestedSessionTag: 'signed-out',
+        handoffStore: store,
+        canvasPort: handoffServer.port!,
+        evalTenantJs: runInKitTenant,
+        pollIntervalMs: 5,
+      })
+      expect(kitSignedOut.ok).toBe(true)
+      expect(kitState.currentSessionId).toBe('signed-out')
+      expect(kitState.currentSessionTag).toBe('signed-out')
+      expect(kitBridgeCalls.at(-1)).toEqual({ fn: 'clearSession', arg: null })
+
+      // Fails closed when bridge returns isAuthenticated: false on signed-in (e.g. NativeCanvasNoAuthBridge)
+      kitAuthMode = 'no-auth'
+      const kitNoAuth = await applyCanvasAuthHandoff({
+        state: kitState,
+        requestedSessionId: 'signed-in',
+        requestedSessionTag: 'signed-in:noauth',
+        accessToken: secretAccess,
+        refreshToken: secretRefresh,
+        handoffStore: store,
+        canvasPort: handoffServer.port!,
+        evalTenantJs: runInKitTenant,
+        pollIntervalMs: 5,
+      })
+      expect(kitNoAuth.ok).toBe(false)
+      expect(kitNoAuth.error).toContain('did not become authenticated')
+      expect(kitState.currentSessionId).toBeNull()
+      expect(kitState.currentSessionTag).toBeNull()
+
+      // Fails closed when signed-in is attempted without refreshToken
+      kitAuthMode = 'normal'
+      const kitMissingRefresh = await applyCanvasAuthHandoff({
+        state: kitState,
+        requestedSessionId: 'signed-in',
+        requestedSessionTag: 'signed-in:missing-refresh',
+        accessToken: secretAccess,
+        handoffStore: store,
+        canvasPort: handoffServer.port!,
+        evalTenantJs: runInKitTenant,
+        pollIntervalMs: 5,
+      })
+      expect(kitMissingRefresh.ok).toBe(false)
+      expect(kitMissingRefresh.error).toContain('accessToken and refreshToken')
+
+      // Fails closed when clearSession leaves isAuthenticated: true
+      kitAuthMode = 'stuck-auth'
+      const kitStuckAuth = await applyCanvasAuthHandoff({
+        state: kitState,
+        requestedSessionId: 'signed-out',
+        requestedSessionTag: 'signed-out',
+        handoffStore: store,
+        canvasPort: handoffServer.port!,
+        evalTenantJs: runInKitTenant,
+        pollIntervalMs: 5,
+      })
+      expect(kitStuckAuth.ok).toBe(false)
+      expect(kitStuckAuth.error).toContain('remained authenticated')
+      kitAuthMode = 'normal'
 
       // 5. Secrets are redacted even if an app bridge error echoes them
       const errState = {
@@ -754,20 +892,25 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
     expect(asyncOk).toEqual({ supported: true, skipped: false })
   })
 
-  test('applySimCacheUpdates clears currentSessionTag on reset/defaults/storage and preserves it on do/settings', () => {
+  test('applySimCacheUpdates clears currentSessionId and currentSessionTag on reset/defaults/storage and preserves them on do/settings', () => {
     const state = {
       currentRoute: '/apps' as string | null,
       currentTheme: 'dark' as 'light' | 'dark' | null,
       currentPosture: 'closed' as string | null,
+      currentSessionId: 'signed-in' as 'signed-in' | 'signed-out' | null,
       currentSessionTag: 'user-1' as string | null,
     }
     applySimCacheUpdates(state, ['do', 'tap', 'Open'])
+    expect(state.currentSessionId).toBe('signed-in')
     expect(state.currentSessionTag).toBe('user-1')
     applySimCacheUpdates(state, ['settings', '--theme', 'light'])
+    expect(state.currentSessionId).toBe('signed-in')
     expect(state.currentSessionTag).toBe('user-1')
     for (const verb of ['reset', 'defaults', 'storage']) {
+      state.currentSessionId = 'signed-in'
       state.currentSessionTag = 'user-1'
       applySimCacheUpdates(state, [verb])
+      expect(state.currentSessionId).toBeNull()
       expect(state.currentSessionTag).toBeNull()
     }
     expect(isLoopbackAddress('127.0.0.1')).toBe(true)
@@ -811,6 +954,7 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
       const items = health?.items as Array<Record<string, unknown>>
       expect(items).toHaveLength(SLOTS.length)
       for (const item of items) {
+        expect(item).toHaveProperty('currentSessionId', null)
         expect(item).toHaveProperty('currentSessionTag', null)
       }
 
@@ -867,6 +1011,39 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
         body: JSON.stringify({ slotId: 'ios-17-pro', sessionTag: 'u1', accessToken: 12345 }),
       })
       expect(badTokenAuth.status).toBe(400)
+
+      const badNestedTokens = await fetch(`${base}/api/canvas-auth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'ios-17-pro', sessionId: 'signed-in', sessionTag: 'u1', tokens: ['nope'] }),
+      })
+      expect(badNestedTokens.status).toBe(400)
+
+      const badSessionId = await fetch(`${base}/api/canvas-auth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'ios-17-pro', sessionId: 'guest', sessionTag: 'u1' }),
+      })
+      expect(badSessionId.status).toBe(400)
+
+      const conflictingSession = await fetch(`${base}/api/canvas-auth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'ios-17-pro',
+          sessionId: 'signed-in',
+          sessionTag: 'signed-out',
+          tokens: { accessToken: 'a', refreshToken: 'r' },
+        }),
+      })
+      expect(conflictingSession.status).toBe(400)
+
+      const missingSignedInTokens = await fetch(`${base}/api/canvas-auth`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: 'ios-17-pro', sessionId: 'signed-in', sessionTag: 'u1', tokens: null }),
+      })
+      expect(missingSignedInTokens.status).toBe(400)
 
       // Unknown handoff nonce returns 404 with Cache-Control: no-store
       const missingHandoff = await fetch(`${base}/__canvas_handoff/${'a'.repeat(48)}`)
