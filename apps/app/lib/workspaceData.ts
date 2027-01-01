@@ -27,6 +27,29 @@ export const BILLING_RETURN_RETRY_DELAYS_MS = [1_500, 3_000, 6_000] as const
 
 export type BalanceSnapshot = { credits: number; plan: string | null }
 
+export type PendingBillingReturnState = {
+  baseline: BalanceSnapshot | null
+  attempts: number
+  maxAttempts: number
+  delaysMs: readonly number[]
+}
+
+export function createPendingBillingReturnState(
+  baseline: BalanceSnapshot | null,
+  delaysMs: readonly number[] = BILLING_RETURN_RETRY_DELAYS_MS,
+): PendingBillingReturnState {
+  return {
+    baseline,
+    attempts: 0,
+    maxAttempts: 1 + delaysMs.length,
+    delaysMs,
+  }
+}
+
+export function shouldClearPendingBillingReturn(authReady: boolean, authLoading: boolean): boolean {
+  return !authReady && !authLoading
+}
+
 export function extractBillingSuccessStripTarget(href: string): string | null {
   try {
     const url = new URL(href)
@@ -50,65 +73,87 @@ export function hasBalanceImproved(
 }
 
 export async function runBillingReturnSync(opts: {
-  initialBalance: BalanceSnapshot | null
+  initialBalance?: BalanceSnapshot | null
+  state?: PendingBillingReturnState
   fetchStatus: () => Promise<BalanceSnapshot | null>
   isCancelled: () => boolean
   delaysMs?: readonly number[]
   wait?: (ms: number) => Promise<boolean>
-}): Promise<{ attempts: number; updated: boolean; latest: BalanceSnapshot | null }> {
-  const delays = opts.delaysMs ?? BILLING_RETURN_RETRY_DELAYS_MS
+}): Promise<{
+  attempts: number
+  updated: boolean
+  latest: BalanceSnapshot | null
+  exhausted: boolean
+}> {
+  const state =
+    opts.state ??
+    createPendingBillingReturnState(
+      opts.initialBalance ?? null,
+      opts.delaysMs ?? BILLING_RETURN_RETRY_DELAYS_MS,
+    )
   const wait =
     opts.wait ??
     ((ms: number) =>
       new Promise<boolean>((resolve) => {
         setTimeout(() => resolve(!opts.isCancelled()), ms)
       }))
-  let baseline = opts.initialBalance
   let latest: BalanceSnapshot | null = null
-  let attempts = 0
 
-  const pollOnce = async (): Promise<boolean> => {
-    attempts += 1
+  const pollOnce = async (): Promise<'improved' | 'cancelled' | 'continue'> => {
+    if (opts.isCancelled()) return 'cancelled'
+    if (state.attempts >= state.maxAttempts) return 'continue'
     let next: BalanceSnapshot | null = null
     try {
       next = await opts.fetchStatus()
     } catch {
       next = null
     }
-    if (opts.isCancelled()) return true
+    if (opts.isCancelled()) return 'cancelled'
+    state.attempts += 1
     if (next) {
       latest = next
-      if (baseline !== null) {
-        if (hasBalanceImproved(baseline, next)) return true
+      if (state.baseline !== null) {
+        if (hasBalanceImproved(state.baseline, next)) return 'improved'
       } else {
-        baseline = next
+        state.baseline = next
       }
     }
-    return false
+    return 'continue'
   }
 
-  if (await pollOnce()) {
-    return {
-      attempts,
-      updated: !opts.isCancelled() && latest !== null && hasBalanceImproved(baseline, latest),
-      latest,
+  if (state.attempts < state.maxAttempts) {
+    const first = await pollOnce()
+    if (first === 'improved') {
+      return { attempts: state.attempts, updated: true, latest, exhausted: true }
+    }
+    if (first === 'cancelled') {
+      return { attempts: state.attempts, updated: false, latest, exhausted: false }
     }
   }
 
-  for (const delay of delays) {
-    if (opts.isCancelled()) break
+  while (state.attempts < state.maxAttempts && !opts.isCancelled()) {
+    const delayIndex = Math.min(Math.max(0, state.attempts - 1), state.delaysMs.length - 1)
+    const delay = state.delaysMs[delayIndex]
+    if (delay === undefined) break
     const ok = await wait(delay)
-    if (!ok || opts.isCancelled()) break
-    if (await pollOnce()) {
-      return {
-        attempts,
-        updated: !opts.isCancelled() && latest !== null && hasBalanceImproved(baseline, latest),
-        latest,
-      }
+    if (!ok || opts.isCancelled()) {
+      return { attempts: state.attempts, updated: false, latest, exhausted: false }
+    }
+    const next = await pollOnce()
+    if (next === 'improved') {
+      return { attempts: state.attempts, updated: true, latest, exhausted: true }
+    }
+    if (next === 'cancelled') {
+      return { attempts: state.attempts, updated: false, latest, exhausted: false }
     }
   }
 
-  return { attempts, updated: false, latest }
+  return {
+    attempts: state.attempts,
+    updated: false,
+    latest,
+    exhausted: !opts.isCancelled() && state.attempts >= state.maxAttempts,
+  }
 }
 
 const dep = (
@@ -1003,12 +1048,13 @@ export function useLiveWorkspaceData(
     [activeStudioAppSlug, activeStudioRepoName, authReady, fetchStudioSession],
   )
 
+  const { isLoading: authLoading } = useConvexAuth()
   const lastRefreshRef = useRef(0)
   const balanceRef = useRef<BalanceSnapshot | null>(null)
   balanceRef.current = balance
   const balanceSeqRef = useRef(0)
   const balanceInFlightRef = useRef<Promise<BalanceSnapshot | null> | null>(null)
-  const pendingBillingReturnRef = useRef(false)
+  const pendingBillingReturnRef = useRef<PendingBillingReturnState | null>(null)
 
   const fetchBalance = useCallback(async (): Promise<BalanceSnapshot | null> => {
     if (!authReady) return null
@@ -1049,12 +1095,14 @@ export function useLiveWorkspaceData(
       balanceSeqRef.current++
       balanceInFlightRef.current = null
       balanceRef.current = null
-      pendingBillingReturnRef.current = false
+      if (shouldClearPendingBillingReturn(authReady, authLoading)) {
+        pendingBillingReturnRef.current = null
+      }
       setBalance(null)
       return
     }
     void refreshBalance()
-  }, [authReady, liveAccount?.label, refreshBalance])
+  }, [authLoading, authReady, liveAccount?.label, refreshBalance])
   useEffect(() => {
     if (process.env.ONE_PLATFORM === 'web') {
       if (!authReady) return
@@ -1066,13 +1114,14 @@ export function useLiveWorkspaceData(
       if (typeof href === 'string') {
         const stripTarget = extractBillingSuccessStripTarget(href)
         if (stripTarget !== null) {
-          pendingBillingReturnRef.current = true
+          pendingBillingReturnRef.current = createPendingBillingReturnState(balanceRef.current)
           try {
             win.history?.replaceState?.(win.history.state, '', stripTarget)
           } catch {}
         }
       }
-      if (!pendingBillingReturnRef.current) return
+      const pendingState = pendingBillingReturnRef.current
+      if (!pendingState) return
       let cancelled = false
       let activeTimer: ReturnType<typeof setTimeout> | null = null
       let resolveActiveWait: ((ok: boolean) => void) | null = null
@@ -1087,12 +1136,18 @@ export function useLiveWorkspaceData(
           }, ms)
         })
       void runBillingReturnSync({
-        initialBalance: balanceRef.current,
+        state: pendingState,
         fetchStatus: fetchBalance,
         isCancelled: () => cancelled,
         wait,
-      }).then(() => {
-        if (!cancelled) pendingBillingReturnRef.current = false
+      }).then((result) => {
+        if (
+          !cancelled &&
+          (result.updated || result.exhausted) &&
+          pendingBillingReturnRef.current === pendingState
+        ) {
+          pendingBillingReturnRef.current = null
+        }
       })
       return () => {
         cancelled = true

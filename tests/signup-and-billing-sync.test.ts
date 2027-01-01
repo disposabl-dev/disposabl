@@ -55,9 +55,11 @@ const { AUTH_RETURN_TO_STORAGE_KEY, resolveAuthPageIntent, sanitizeReturnTo } =
   await import("../apps/app/components/auth/AuthPage.web");
 const {
   BILLING_RETURN_RETRY_DELAYS_MS,
+  createPendingBillingReturnState,
   extractBillingSuccessStripTarget,
   hasBalanceImproved,
   runBillingReturnSync,
+  shouldClearPendingBillingReturn,
 } = await import("../apps/app/lib/workspaceData");
 const { parseChatGate } =
   await import("../apps/app/components/chat/ChatOnboardingCards");
@@ -326,6 +328,7 @@ describe("Stripe checkout return (?billing=success) sync", () => {
       attempts: 3,
       updated: true,
       latest: { credits: 750, plan: "disposabl_starter" },
+      exhausted: true,
     });
     expect(delaysSeen).toEqual([1_500, 3_000]);
   });
@@ -345,6 +348,7 @@ describe("Stripe checkout return (?billing=success) sync", () => {
       attempts: 1,
       updated: true,
       latest: { credits: 10_000, plan: "disposabl_factory" },
+      exhausted: true,
     });
     expect(delaysSeen).toEqual([]);
     expect(
@@ -353,6 +357,66 @@ describe("Stripe checkout return (?billing=success) sync", () => {
         { credits: 500, plan: "disposabl_factory" },
       ),
     ).toBe(true);
+  });
+
+  test("preserves pending checkout retry state across temporary authLoading and resumes retries when auth returns", async () => {
+    // Temporary session refresh (authReady=false, authLoading=true) keeps pending checkout state;
+    // explicit sign-out (authReady=false, authLoading=false) clears it.
+    expect(shouldClearPendingBillingReturn(false, true)).toBe(false);
+    expect(shouldClearPendingBillingReturn(true, false)).toBe(false);
+    expect(shouldClearPendingBillingReturn(false, false)).toBe(true);
+
+    const state = createPendingBillingReturnState(
+      null,
+      BILLING_RETURN_RETRY_DELAYS_MS,
+    );
+    let cancelledRun1 = false;
+    const delaysRun1: number[] = [];
+
+    // Run 1: initial fetch sees 0 credits, then temporary auth refresh cancels mid-wait.
+    const run1 = await runBillingReturnSync({
+      state,
+      fetchStatus: async () => ({ credits: 0, plan: null }),
+      isCancelled: () => cancelledRun1,
+      wait: async (ms) => {
+        delaysRun1.push(ms);
+        cancelledRun1 = true;
+        return false;
+      },
+    });
+    expect(run1).toEqual({
+      attempts: 1,
+      updated: false,
+      latest: { credits: 0, plan: null },
+      exhausted: false,
+    });
+    expect(delaysRun1).toEqual([1_500]);
+    expect(state.baseline).toEqual({ credits: 0, plan: null });
+    expect(state.attempts).toBe(1);
+
+    // Run 2: auth returns after session refresh, resumes with preserved state and detects delayed credits.
+    const responses = [
+      { credits: 0, plan: null },
+      { credits: 750, plan: "disposabl_starter" },
+    ];
+    let idx = 0;
+    const delaysRun2: number[] = [];
+    const run2 = await runBillingReturnSync({
+      state,
+      fetchStatus: async () => responses[idx++] ?? null,
+      isCancelled: () => false,
+      wait: async (ms) => {
+        delaysRun2.push(ms);
+        return true;
+      },
+    });
+    expect(run2).toEqual({
+      attempts: 3,
+      updated: true,
+      latest: { credits: 750, plan: "disposabl_starter" },
+      exhausted: true,
+    });
+    expect(delaysRun2).toEqual([3_000]);
   });
 
   test("runBillingReturnSync bounds retries, swallows fetch errors, and respects cancellation", async () => {
@@ -369,6 +433,7 @@ describe("Stripe checkout return (?billing=success) sync", () => {
     });
     expect(bounded.attempts).toBe(4);
     expect(bounded.updated).toBe(false);
+    expect(bounded.exhausted).toBe(true);
 
     let cancelled = false;
     let cancelCalls = 0;
@@ -386,6 +451,7 @@ describe("Stripe checkout return (?billing=success) sync", () => {
     });
     expect(cancelCalls).toBe(1);
     expect(aborted.updated).toBe(false);
+    expect(aborted.exhausted).toBe(false);
   });
 });
 
