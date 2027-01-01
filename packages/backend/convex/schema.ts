@@ -125,6 +125,10 @@ export const posthogCreatingLease = v.object({
   expiresAt: v.number(),
   waitingConfigSeq: v.optional(v.number()),
 });
+export const posthogProvisioningMarker = v.object({
+  configSeq: v.number(),
+  expiresAt: v.number(),
+});
 export const apnsKey = v.object({ keyId: v.string(), privateKey: sealed });
 export const apnsConnection = v.object({
   teamId: v.string(),
@@ -226,7 +230,8 @@ export default defineSchema({
     posthogPending: v.optional(posthogPendingConfig),
     posthogError: v.optional(analyticsErrorView),
     posthogCreatingLease: v.optional(posthogCreatingLease),
-    posthogReconciledSeq: v.optional(v.number()),
+    posthogProvisioning: v.optional(posthogProvisioningMarker),
+    posthogRemoteDirtyCount: v.optional(v.number()),
     notificationPlatforms: v.optional(v.array(platform)),
   })
     .index("by_appId", ["appId"])

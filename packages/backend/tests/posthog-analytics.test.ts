@@ -324,6 +324,44 @@ describe("Convex Deployment API PostHog integrations automation", () => {
     expect(removed.remainingLogsId).toBeUndefined();
     expect(removed.remainingErrorsId).toBe("new_err_1");
     expect(removed.error).toContain("Temporary Convex outage");
+
+    // Timed-out fresh POST create that succeeded server-side is immediately adopted via re-list!
+    let listCount = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (method === "GET" && url.endsWith("/api/v1/integrations")) {
+        listCount += 1;
+        return Response.json({
+          integrations:
+            listCount === 1
+              ? []
+              : [
+                  { id: "timed_out_logs_99", logStreamType: "postHogLogs" },
+                  { id: "ok_err_100", logStreamType: "postHogErrorTracking" },
+                ],
+        });
+      }
+      if (method === "POST" && url.endsWith("/api/v1/integrations")) {
+        const kind = (body as { logStreamType?: string })?.logStreamType;
+        if (kind === "postHogLogs") {
+          throw new Error("socket timeout after commit");
+        }
+        return Response.json({ id: "ok_err_100", logStreamType: kind });
+      }
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    const recoveredSync = await syncConvexPostHogIntegrations("team:slug|tok", "happy-otter-123", {
+      projectToken: "phc_live_123",
+      host: "https://us.i.posthog.com",
+      serviceName: "focus-tasks",
+    });
+    expect(recoveredSync).toEqual({
+      status: "active",
+      logsIntegrationId: "timed_out_logs_99",
+      errorsIntegrationId: "ok_err_100",
+    });
   });
 
   test("org-scoped project lookup validates IDs and never sends partial app_urls when read fails", async () => {
@@ -1339,7 +1377,7 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       expect(disabledViaDeployKey.error).toBeUndefined();
       expect(liveStreams.size).toBe(0);
 
-      // 4. reconcileAfterAppSync restores mid-flight enable(88, personalApiKey: "phx_mid") even before active: true
+      // 4. reconcileAfterAppSync restores committed active enable(88, personalApiKey: "phx_mid") AND defers cleanly when enable is actively provisioning!
       failTokenDetails = false;
       const sealed88Tok = await sealSecret(userId, SCOPES.appPostHogToken(appId), "phc_88");
       const sealed88Pers = await sealSecret(userId, SCOPES.appPostHogPersonalKey(appId), "phx_mid");
@@ -1351,7 +1389,7 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
           .unique();
         await ctx.db.patch("appConnections", row!._id, {
           posthog: {
-            active: false,
+            active: true,
             projectId: 88,
             projectName: "Project 88",
             organizationId: "org-r4-new",
@@ -1359,13 +1397,11 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
             apiHost: "https://us.posthog.com",
             ingestHost: "https://us.i.posthog.com",
             projectToken: sealed88Tok,
+            personalApiKey: sealed88Pers,
             provisionedAt: Date.now(),
           },
-          posthogPending: {
-            projectId: 88,
-            personalApiKey: sealed88Pers,
-            requestedAt: Date.now(),
-          },
+          posthogPending: undefined,
+          posthogProvisioning: undefined,
         });
       });
       convexToken = "phc_stale_55";
@@ -1378,6 +1414,91 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       });
       expect(convexToken).toBe("phc_88");
       expect(convexPersonalKey).toBe("phx_mid");
+
+      // 5. While enable(88) is still fetching project 88 (posthogProvisioning active, inactive prevPh=55),
+      // stale disable defers without pushing stale phc_55; if enable(88) fails 403, Convex stays null.
+      const sealed55Tok = await sealSecret(userId, SCOPES.appPostHogToken(appId), "phc_55");
+      await t.run(async (ctx) => {
+        await ctx.db.patch("apps", appId, { features: ["analytics"], analyticsConfigSeq: 60 });
+        const row = await ctx.db
+          .query("appConnections")
+          .withIndex("by_appId", (q) => q.eq("appId", appId))
+          .unique();
+        await ctx.db.patch("appConnections", row!._id, {
+          posthog: {
+            active: false,
+            projectId: 55,
+            projectName: "Old 55",
+            organizationId: "org-r4-new",
+            region: "us",
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            projectToken: sealed55Tok,
+            provisionedAt: Date.now(),
+          },
+          posthogPending: { projectId: 88, requestedAt: Date.now() },
+          posthogProvisioning: { configSeq: 60, expiresAt: Date.now() + 120_000 },
+        });
+      });
+      convexToken = null;
+      await t.action(internal.analytics.internal.reconcileAfterAppSync, {
+        userId,
+        appId,
+        expectedConfigSeq: 59,
+        pushedProjectId: 55,
+      });
+      // Deferred to in-flight enable(88): must NOT leak old phc_55!
+      expect(convexToken).toBeNull();
+      const afterDefer = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+      );
+      expect(afterDefer?.posthogRemoteDirtyCount).toBeGreaterThanOrEqual(1);
+
+      // 6. Active org switch: prevPh.active === true on org-old still checkpoints createdNewProject for org-r4-new!
+      await t.run(async (ctx) => {
+        await ctx.db.patch("apps", appId, { features: ["analytics"], analyticsConfigSeq: 70 });
+        const row = await ctx.db
+          .query("appConnections")
+          .withIndex("by_appId", (q) => q.eq("appId", appId))
+          .unique();
+        await ctx.db.patch("appConnections", row!._id, {
+          posthog: {
+            active: true,
+            projectId: 11,
+            projectName: "Active Old Org",
+            organizationId: "org-r4-old",
+            region: "us",
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            projectToken: sealed55Tok,
+            provisionedAt: Date.now(),
+          },
+          posthogCreatingLease: { configSeq: 69, expiresAt: Date.now() + 90_000, waitingConfigSeq: 70 },
+          posthogPending: undefined,
+          posthogProvisioning: undefined,
+        });
+      });
+      const switchedTok = await sealSecret(userId, SCOPES.appPostHogToken(appId), "phc_org_new_777");
+      const switchedCp = await t.mutation(internal.analytics.internal.checkpointPostHogProject, {
+        userId,
+        appId,
+        expectedConfigSeq: 69,
+        createdNewProject: true,
+        projectId: 777,
+        projectName: "Switched Org Project",
+        organizationId: "org-r4-new",
+        region: "us",
+        apiHost: "https://us.posthog.com",
+        ingestHost: "https://us.i.posthog.com",
+        projectToken: switchedTok,
+        provisionedAt: Date.now(),
+      });
+      expect(switchedCp.stillCurrent).toBe(false);
+      const afterSwitchCp = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
+      );
+      expect(afterSwitchCp?.posthog?.projectId).toBe(777);
+      expect(afterSwitchCp?.posthog?.organizationId).toBe("org-r4-new");
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
