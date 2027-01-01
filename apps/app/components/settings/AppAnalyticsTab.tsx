@@ -106,9 +106,10 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
     )
   }
 
-  const openPostHogOAuth = (existingUrl?: string) => {
+  const openPostHogOAuth = () => {
     hapticSelection()
-    if (existingUrl) return void openExternalUrl(existingUrl)
+    // Always start a fresh PostHog OAuth flow so clicking Connect PostHog never reopens a
+    // 10-minute expired or superseded authorization URL from an earlier attempt.
     void runAux('ph:oauth', async () => {
       try {
         const flow = await connectProvider('posthog')
@@ -205,6 +206,16 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
             })
           }
           hapticNotification('error')
+        } else if (res.convexIntegrations.status === 'failed') {
+          setActionError(null)
+          setOauth(null)
+          hapticNotification('error')
+          showToast(
+            res.convexIntegrations.note
+              ? `Convex stream sync failed: ${res.convexIntegrations.note}`
+              : 'PostHog secrets synced, but Convex Pro stream sync failed',
+            'error',
+          )
         } else {
           setActionError(null)
           setOauth(null)
@@ -242,7 +253,6 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
   const resolvedError: AnalyticsError | null =
     baseError &&
     (baseError.code === 'posthog_not_connected' || baseError.code === 'posthog_auth_revoked') &&
-    !baseError.connectUrl &&
     oauth
       ? { ...baseError, ...oauth }
       : baseError
@@ -457,7 +467,7 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
                     variant="default"
                     endIcon="external"
                     disabled={oauthBusy}
-                    onClick={() => openPostHogOAuth(resolvedError.connectUrl)}
+                    onClick={() => openPostHogOAuth()}
                   >
                     {oauthBusy ? 'Opening…' : 'Connect PostHog'}
                   </ActionBtn>

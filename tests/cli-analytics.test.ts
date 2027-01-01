@@ -183,6 +183,30 @@ describe('disposabl analytics CLI command', () => {
       })
       expect(process.exitCode).toBe(1)
       expect(errors[0]).toContain('Analytics disabled, but remote cleanup needs retry')
+
+      process.exitCode = 0
+      errors.length = 0
+      await runAnalyticsCommand({
+        bin: 'disposabl',
+        tail: ['sync', '--app', 'habit-loop'],
+        showHelp: false,
+        callApi: async (path) => {
+          if (path === 'apps/list') return appsList
+          return {
+            appId: 'app_123',
+            status: 'enabled',
+            enabled: true,
+            convexIntegrations: {
+              status: 'failed',
+              note: 'Convex deployment API returned HTTP 503.',
+            },
+          }
+        },
+        output: () => {},
+        logError: (m) => errors.push(m),
+      })
+      expect(process.exitCode).toBe(1)
+      expect(errors[0]).toContain('Convex deployment API returned HTTP 503.')
     } finally {
       process.exitCode = origExit ?? 0
     }
