@@ -418,13 +418,21 @@ export async function listPostHogProjects(
   return { ok: true, projects };
 }
 
+export function isValidPostHogProjectId(projectId: number): boolean {
+  return Number.isSafeInteger(projectId) && projectId > 0;
+}
+
 export async function getPostHogProject(
   apiHost: string,
   accessToken: string,
+  organizationId: string,
   projectId: number,
 ): Promise<{ ok: true; project: PostHogProjectSummary; appUrls: string[] } | { ok: false; status: number; message: string }> {
+  if (!isValidPostHogProjectId(projectId)) {
+    return { ok: false, status: 400, message: "Invalid PostHog project ID." };
+  }
   const res = await timedFetch(
-    `${apiHost}/api/projects/${projectId}/`,
+    `${apiHost}/api/organizations/${encodeURIComponent(organizationId)}/projects/${projectId}/`,
     { headers: bearerHeaders(accessToken) },
     15_000,
   );
@@ -456,13 +464,25 @@ export const FULL_CAPTURE_PROJECT_SETTINGS = {
 export async function configurePostHogProjectSettings(
   apiHost: string,
   accessToken: string,
+  organizationId: string,
   projectId: number,
   appUrls: readonly string[],
-): Promise<boolean> {
-  const existing = await getPostHogProject(apiHost, accessToken, projectId);
-  const mergedUrls = [...new Set([...(existing.ok ? existing.appUrls : []), ...appUrls.filter(Boolean)])];
+  existingAppUrls?: readonly string[],
+): Promise<{ ok: true } | { ok: false; status: number; message: string }> {
+  if (!isValidPostHogProjectId(projectId)) {
+    return { ok: false, status: 400, message: "Invalid PostHog project ID." };
+  }
+  let baseUrls = existingAppUrls;
+  if (baseUrls === undefined) {
+    const existing = await getPostHogProject(apiHost, accessToken, organizationId, projectId);
+    if (!existing.ok) {
+      return { ok: false, status: existing.status, message: existing.message };
+    }
+    baseUrls = existing.appUrls;
+  }
+  const mergedUrls = [...new Set([...baseUrls, ...appUrls.filter(Boolean)])];
   const res = await timedFetch(
-    `${apiHost}/api/projects/${projectId}/`,
+    `${apiHost}/api/organizations/${encodeURIComponent(organizationId)}/projects/${projectId}/`,
     {
       method: "PATCH",
       headers: bearerHeaders(accessToken, true),
@@ -473,7 +493,12 @@ export async function configurePostHogProjectSettings(
     },
     15_000,
   );
-  return Boolean(res?.ok);
+  if (!res) return { ok: false, status: 503, message: "PostHog API unavailable." };
+  if (!res.ok) {
+    const err = parsePostHogErrorBody(await res.text().catch(() => ""), res.status);
+    return { ok: false, status: res.status, message: err.message };
+  }
+  return { ok: true };
 }
 
 /**

@@ -4,16 +4,19 @@ import { convexTest } from "convex-test";
 import { defineSchema } from "convex/server";
 import { internal } from "../convex/_generated/api";
 import { hashState, sealSecret } from "../convex/lib/core";
+import { SCOPES } from "../convex/lib/crypto";
 import {
   removeConvexPostHogIntegrations,
   syncConvexPostHogIntegrations,
 } from "../convex/lib/convex";
 import {
   classifyPostHogProjectLimit,
+  configurePostHogProjectSettings,
   createPkcePair,
   createPostHogProject,
   extractOrgProjectLimit,
   FULL_CAPTURE_PROJECT_SETTINGS,
+  getPostHogProject,
   POSTHOG_CIMD_PATH,
   POSTHOG_FREE_PROJECT_LIMIT,
   POSTHOG_OAUTH_AUTHORIZE_URL,
@@ -52,7 +55,9 @@ describe("PostHog OAuth CIMD & PKCE", () => {
 
   test("generates RFC 7636 PKCE S256 verifier/challenge and region-agnostic authorize URL", async () => {
     const prevKey = process.env.CONNECTIONS_ENCRYPTION_KEY;
+    const prevSite = process.env.CONVEX_SITE_URL;
     process.env.CONNECTIONS_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    process.env.CONVEX_SITE_URL = "https://some.convex.site";
     try {
       const { codeVerifier, codeChallenge } = await createPkcePair();
       expect(codeVerifier.length).toBeGreaterThanOrEqual(43);
@@ -70,6 +75,8 @@ describe("PostHog OAuth CIMD & PKCE", () => {
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
+      if (prevSite === undefined) delete process.env.CONVEX_SITE_URL;
+      else process.env.CONVEX_SITE_URL = prevSite;
     }
   });
 });
@@ -222,7 +229,7 @@ describe("PostHog project creation & plan limit classification (only on error)",
 });
 
 describe("Convex Deployment API PostHog integrations automation", () => {
-  test("creates both postHogLogs and postHogErrorTracking for paid Convex Pro deployments and deletes cleanly", async () => {
+  test("updates existing integrations in place via PATCH without deleting, creates missing ones, and retains failed delete IDs", async () => {
     const calls: Array<{ method: string; url: string; body?: unknown }> = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -236,8 +243,11 @@ describe("Convex Deployment API PostHog integrations automation", () => {
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (method === "DELETE") {
-        return new Response(null, { status: 200 });
+      if (method === "PATCH" && url.endsWith("/api/v1/integrations/old_logs_id")) {
+        return new Response(
+          JSON.stringify({ id: "old_logs_id", logStreamType: "postHogLogs" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
       }
       if (method === "POST" && url.endsWith("/api/v1/integrations")) {
         const kind = (body as { logStreamType?: string })?.logStreamType;
@@ -248,6 +258,15 @@ describe("Convex Deployment API PostHog integrations automation", () => {
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
+      }
+      if (method === "DELETE" && url.endsWith("/old_logs_id")) {
+        return new Response(null, { status: 200 });
+      }
+      if (method === "DELETE" && url.endsWith("/new_err_1")) {
+        return new Response(JSON.stringify({ message: "Temporary Convex outage" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       return new Response("Not Found", { status: 404 });
     }) as typeof fetch;
@@ -260,14 +279,15 @@ describe("Convex Deployment API PostHog integrations automation", () => {
 
     expect(synced).toEqual({
       status: "active",
-      logsIntegrationId: "new_logs_1",
+      logsIntegrationId: "old_logs_id",
       errorsIntegrationId: "new_err_1",
     });
-    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/old_logs_id"))).toBe(true);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
     expect(
       calls.some(
         (c) =>
-          c.method === "POST" &&
+          c.method === "PATCH" &&
+          c.url.endsWith("/api/v1/integrations/old_logs_id") &&
           (c.body as { logStreamType?: string })?.logStreamType === "postHogLogs" &&
           (c.body as { serviceName?: string })?.serviceName === "focus-tasks",
       ),
@@ -281,13 +301,40 @@ describe("Convex Deployment API PostHog integrations automation", () => {
     ).toBe(true);
 
     calls.length = 0;
-    await removeConvexPostHogIntegrations("team:slug|tok", "happy-otter-123", {
-      logsIntegrationId: "new_logs_1",
+    const removed = await removeConvexPostHogIntegrations("team:slug|tok", "happy-otter-123", {
+      logsIntegrationId: "old_logs_id",
       errorsIntegrationId: "new_err_1",
     });
-    expect(calls.map((c) => `${c.method} ${c.url.split("/").at(-1)}`).sort()).toEqual([
-      "DELETE new_err_1",
-      "DELETE new_logs_1",
+    expect(removed.ok).toBe(false);
+    expect(removed.remainingLogsId).toBeUndefined();
+    expect(removed.remainingErrorsId).toBe("new_err_1");
+    expect(removed.error).toContain("Temporary Convex outage");
+  });
+
+  test("org-scoped project lookup validates IDs and never sends partial app_urls when read fails", async () => {
+    const invalid = await getPostHogProject("https://us.posthog.com", "pha_tok", "org-1", 0);
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.status).toBe(400);
+
+    const calls: Array<{ method: string; url: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? "GET", url: String(input) });
+      return new Response(JSON.stringify({ detail: "Timeout" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const settingsRes = await configurePostHogProjectSettings(
+      "https://us.posthog.com",
+      "pha_tok",
+      "org-1",
+      42,
+      ["https://app.disposabl.xyz"],
+    );
+    expect(settingsRes.ok).toBe(false);
+    expect(calls).toEqual([
+      { method: "GET", url: "https://us.posthog.com/api/organizations/org-1/projects/42/" },
     ]);
   });
 
@@ -424,6 +471,353 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
         project: null,
       });
       expect(st?.error).toBeUndefined();
+    } finally {
+      if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
+      else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
+      if (prevSite === undefined) delete process.env.CONVEX_SITE_URL;
+      else process.env.CONVEX_SITE_URL = prevSite;
+    }
+  });
+
+  test("fences stale disable, checkpoints projects before secret sync, preserves queued choices, persists setup limits, and falls back on mismatched Convex team", async () => {
+    const prevKey = process.env.CONNECTIONS_ENCRYPTION_KEY;
+    const prevSite = process.env.CONVEX_SITE_URL;
+    process.env.CONNECTIONS_ENCRYPTION_KEY = btoa("0123456789abcdef0123456789abcdef");
+    process.env.CONVEX_SITE_URL = "https://some.convex.site";
+    try {
+      const t = convexTest(schema, modules);
+      registerStateMachines(t);
+      t.registerComponent("staticHosting", defineSchema({}), { "./_generated/api.js": async () => ({}) });
+
+      const { userId, readyAppId, creatingAppId } = await t.run(async (ctx) => {
+        const uid = await ctx.db.insert("users", {
+          provider: "google",
+          verifiedEmail: "owner@example.com",
+        });
+        const sealedPostHog = await sealSecret(uid, "posthog:us:org-1", "pha_valid");
+        const sealedPostHogRefresh = await sealSecret(uid, "posthog:us:org-1", "phr_1");
+        const sealedWrongConvexTeam = await sealSecret(uid, "convex:999", "team:wrong|tok");
+        await ctx.db.insert("connections", {
+          userId: uid,
+          posthog: {
+            region: "us",
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            organizationId: "org-1",
+            organizationName: "Acme",
+            accessToken: sealedPostHog,
+            refreshToken: sealedPostHogRefresh,
+            expiresAt: Date.now() + 3600_000,
+            scopes: [...POSTHOG_OAUTH_SCOPES],
+            connectedAt: Date.now(),
+          },
+          convex: {
+            teamId: 999,
+            teamSlug: "wrong-team",
+            accessToken: sealedWrongConvexTeam,
+          },
+        });
+        const readyId = await ctx.db.insert("apps", {
+          userId: uid,
+          idempotencyKey: "k-ready",
+          name: "Ready App",
+          platforms: ["web"],
+          features: ["authentication"],
+          visibility: "private",
+          state: {
+            kind: "ready",
+            slug: "ready-app",
+            github: { owner: "acme", installationId: "", repoName: "ready-app", repositoryId: 10 },
+            convex: {
+              teamId: 1,
+              projectId: 2,
+              deploymentName: "ready-app-123",
+              siteUrl: "https://ready-app-123.convex.site",
+            },
+            readyAt: Date.now(),
+          },
+        });
+        await ctx.db.insert("appSecrets", {
+          appId: readyId,
+          name: "CONVEX_DEPLOY_KEY",
+          value: await sealSecret(
+            uid,
+            SCOPES.appSecret(readyId, "CONVEX_DEPLOY_KEY"),
+            "prod:ready-app-123|deploy_tok",
+          ),
+          target: "github",
+        });
+
+        const creatingId = await ctx.db.insert("apps", {
+          userId: uid,
+          idempotencyKey: "k-creating",
+          name: "Creating App",
+          platforms: ["web"],
+          features: [],
+          visibility: "private",
+          state: {
+            kind: "creating_convex",
+            slug: "creating-app",
+            github: { owner: "acme", installationId: "1", repoName: "creating-app", repositoryId: 11 },
+            convexTeamId: 1,
+            retryCount: 0,
+            opSeq: 1,
+            deadlineAt: Date.now() + 60_000,
+          },
+        });
+        return { userId: uid, readyAppId: readyId, creatingAppId: creatingId };
+      });
+
+      // 1. Calling enable before app is ready queues projectId & personalApiKey.
+      const queuedRes = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId: creatingAppId,
+        projectId: 77,
+        personalApiKey: "phx_queued_key",
+      });
+      expect(queuedRes.error?.code).toBe("app_not_ready");
+      const queuedConn = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", creatingAppId)).unique(),
+      );
+      expect(queuedConn?.posthogPending?.projectId).toBe(77);
+      expect(typeof queuedConn?.posthogPending?.personalApiKey).toBe("string");
+
+      // 2. Retry after secret sync failure reuses the checkpointed project instead of creating twice,
+      // and Convex Pro stream sync ignores the wrong Convex team (999) and uses CONVEX_DEPLOY_KEY.
+      let projectCreateCount = 0;
+      let envSyncAttempts = 0;
+      let integrationsAuthHeader = "";
+      let deleteStreamAttempts = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const auth = new Headers(init?.headers).get("Authorization") ?? "";
+        if (method === "POST" && url === "https://us.posthog.com/api/organizations/org-1/projects/") {
+          projectCreateCount++;
+          return new Response(
+            JSON.stringify({ id: 55, name: "Ready App", api_token: "phc_created_55", is_demo: false }),
+            { status: 201, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://us.posthog.com/api/organizations/org-1/projects/55/") {
+          if (method === "GET") {
+            return new Response(
+              JSON.stringify({
+                id: 55,
+                name: "Ready App",
+                api_token: "phc_created_55",
+                is_demo: false,
+                app_urls: ["https://other.example.com"],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          return new Response(JSON.stringify({ id: 55 }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.endsWith("/api/v1/update_environment_variables")) {
+          envSyncAttempts++;
+          if (envSyncAttempts === 1) {
+            return new Response(JSON.stringify({ message: "Convex busy" }), { status: 503 });
+          }
+          return new Response(null, { status: 200 });
+        }
+        if (url === "https://ready-app-123.convex.cloud/api/v1/integrations") {
+          integrationsAuthHeader = auth;
+          if (method === "GET") {
+            return new Response(JSON.stringify({ integrations: [] }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          const body = JSON.parse(String(init?.body ?? "{}")) as { logStreamType?: string };
+          return new Response(
+            JSON.stringify({
+              id: body.logStreamType === "postHogLogs" ? "logs_55" : "errs_55",
+              logStreamType: body.logStreamType,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (method === "DELETE" && url.includes("/api/v1/integrations/")) {
+          deleteStreamAttempts++;
+          if (deleteStreamAttempts <= 2) {
+            return new Response(JSON.stringify({ message: "Transient delete fail" }), {
+              status: 503,
+            });
+          }
+          return new Response(null, { status: 200 });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      const firstAttempt = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId: readyAppId,
+      });
+      expect(projectCreateCount).toBe(1);
+      expect(firstAttempt.enabled).toBe(false);
+      expect(firstAttempt.status).toBe("needs_attention");
+      expect(firstAttempt.error?.code).toBe("posthog_error");
+
+      // Status persists the error and listPendingApps still includes the inactive app.
+      const pendingBeforeRetry = await t.query(internal.analytics.internal.listPendingApps, {
+        userId,
+      });
+      expect(pendingBeforeRetry.map((p) => p.appId)).toEqual([readyAppId]);
+
+      const secondAttempt = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId: readyAppId,
+      });
+      expect(projectCreateCount).toBe(1); // Reused checkpointed project!
+      expect(secondAttempt.enabled).toBe(true);
+      expect(secondAttempt.status).toBe("enabled");
+      expect(secondAttempt.error).toBeUndefined();
+      expect(secondAttempt.convexIntegrations).toEqual({
+        status: "active",
+        logsActive: true,
+        errorTrackingActive: true,
+      });
+      expect(integrationsAuthHeader).toBe("Convex prod:ready-app-123|deploy_tok");
+
+      // 3. Stale disableScheduled cannot revert an enabled app whose analyticsConfigSeq moved on.
+      await t.action(internal.analytics.internal.disableScheduled, {
+        userId,
+        appId: readyAppId,
+        expectedConfigSeq: 0,
+      });
+      const stillEnabled = await t.query(internal.analytics.internal.status, {
+        userId,
+        appId: readyAppId,
+      });
+      expect(stillEnabled?.enabled).toBe(true);
+
+      // 4. Failed stream deletion on disable retains stream IDs and records cleanup_failed; retry clears them.
+      const failedDisable = await t.action(internal.analytics.internal.disable, {
+        userId,
+        appId: readyAppId,
+      });
+      expect(failedDisable.enabled).toBe(false);
+      expect(failedDisable.status).toBe("disabled");
+      expect(failedDisable.error?.code).toBe("cleanup_failed");
+      const connAfterFailedDisable = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", readyAppId)).unique(),
+      );
+      expect(connAfterFailedDisable?.posthog?.active).toBe(false);
+      expect(connAfterFailedDisable?.posthog?.convexLogsIntegrationId).toBe("logs_55");
+      expect(connAfterFailedDisable?.posthog?.convexErrorsIntegrationId).toBe("errs_55");
+
+      const retryDisable = await t.action(internal.analytics.internal.disable, {
+        userId,
+        appId: readyAppId,
+      });
+      expect(retryDisable.enabled).toBe(false);
+      expect(retryDisable.error).toBeUndefined();
+      const connAfterCleanDisable = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", readyAppId)).unique(),
+      );
+      expect(connAfterCleanDisable?.posthog?.convexLogsIntegrationId).toBeUndefined();
+      expect(connAfterCleanDisable?.posthog?.convexErrorsIntegrationId).toBeUndefined();
+
+      // 5. Background configureGeneratedApp hitting project limit persists the limit details onto status,
+      // and rotating PostHog refresh tokens updates in-memory phConn across consecutive 401 retries.
+      const limitAppId = await t.run(async (ctx) =>
+        ctx.db.insert("apps", {
+          userId,
+          idempotencyKey: "k-limit",
+          name: "Second App",
+          platforms: ["web"],
+          features: ["analytics"],
+          visibility: "private",
+          analyticsConfigSeq: 3,
+          state: {
+            kind: "ready",
+            slug: "second-app",
+            github: { owner: "acme", installationId: "", repoName: "second-app", repositoryId: 12 },
+            convex: {
+              teamId: 1,
+              projectId: 3,
+              deploymentName: "second-app-123",
+              siteUrl: "https://second-app-123.convex.site",
+            },
+            readyAt: Date.now(),
+          },
+        }),
+      );
+
+      let refreshCalls = 0;
+      const seenRefreshTokens: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const auth = new Headers(init?.headers).get("Authorization") ?? "";
+        if (url === "https://us.posthog.com/oauth/token/") {
+          refreshCalls++;
+          const params = new URLSearchParams(String(init?.body ?? ""));
+          seenRefreshTokens.push(params.get("refresh_token") ?? "");
+          return new Response(
+            JSON.stringify({
+              access_token: `pha_rotated_${refreshCalls}`,
+              refresh_token: `phr_rotated_${refreshCalls}`,
+              expires_in: 3600,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (method === "POST" && url === "https://us.posthog.com/api/organizations/org-1/projects/") {
+          if (auth === "Bearer pha_valid") {
+            return new Response(JSON.stringify({ detail: "Token expired" }), {
+              status: 401,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              detail:
+                "You have reached the maximum limit of allowed projects for your current plan. Upgrade your plan to be able to create and manage more projects.",
+            }),
+            { status: 403, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://us.posthog.com/api/organizations/org-1/") {
+          return new Response(
+            JSON.stringify({ id: "org-1", name: "Acme", available_product_features: [] }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/api/organizations/org-1/projects/?limit=100")) {
+          return new Response(
+            JSON.stringify({
+              results: [{ id: 55, name: "Ready App", api_token: "phc_created_55", is_demo: false }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      await t.action(internal.analytics.internal.configureGeneratedApp, {
+        userId,
+        appId: limitAppId,
+        configSeq: 3,
+      });
+      expect(refreshCalls).toBe(1);
+      expect(seenRefreshTokens).toEqual(["phr_1"]);
+
+      const limitStatus = await t.query(internal.analytics.internal.status, {
+        userId,
+        appId: limitAppId,
+      });
+      expect(limitStatus?.enabled).toBe(false);
+      expect(limitStatus?.status).toBe("needs_attention");
+      expect(limitStatus?.error?.code).toBe("posthog_project_limit");
+      expect(limitStatus?.error?.limitTier).toBe("free");
+      expect(limitStatus?.error?.projectLimit).toBe(1);
+      expect(limitStatus?.error?.billingUrl).toBe("https://us.posthog.com/organization/billing");
+      expect(limitStatus?.error?.existingProjects).toEqual([{ id: 55, name: "Ready App" }]);
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;

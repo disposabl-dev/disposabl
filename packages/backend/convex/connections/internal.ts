@@ -112,6 +112,8 @@ const APP_SLOTS = [
   "appleStore",
   "playStore",
   "posthog",
+  "posthogPending",
+  "posthogError",
   "notificationPlatforms",
 ] as const;
 
@@ -643,7 +645,7 @@ export async function runAppSync(
     cx.set(k, val);
     derived.add(k);
   }
-  if (app.features.includes("analytics") && appConn?.posthog) {
+  if (app.features.includes("analytics") && appConn?.posthog?.active) {
     const phToken = await unsealOrThrow(
       userId,
       SCOPES.appPostHogToken(appId),
@@ -1159,7 +1161,7 @@ export const getApp = platform.internalQuery({
       applePush: appConn?.applePush ?? null,
       appleStore: presentAppleStoreLink(appConn?.appleStore),
       playStore: presentPlayStoreLink(appConn?.playStore),
-      posthog: presentPostHogApp(appConn?.posthog),
+      posthog: presentPostHogApp(appConn?.posthog?.active ? appConn.posthog : undefined),
       secrets: secrets
         .map(({ _id, name, target }) => ({ _id, name, target }))
         .sort((a, b) => a.name.localeCompare(b.name)),

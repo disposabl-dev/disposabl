@@ -731,6 +731,7 @@
                   "posthog_auth_revoked",
                   "posthog_permission_denied",
                   "posthog_error",
+                  "cleanup_failed",
                   "app_not_ready"
                 ]
               },
@@ -998,6 +999,7 @@
                   "posthog_auth_revoked",
                   "posthog_permission_denied",
                   "posthog_error",
+                  "cleanup_failed",
                   "app_not_ready"
                 ]
               },
@@ -1318,6 +1320,7 @@
                       "posthog_auth_revoked",
                       "posthog_permission_denied",
                       "posthog_error",
+                      "cleanup_failed",
                       "app_not_ready"
                     ]
                   },
@@ -1577,6 +1580,7 @@
                   "posthog_auth_revoked",
                   "posthog_permission_denied",
                   "posthog_error",
+                  "cleanup_failed",
                   "app_not_ready"
                 ]
               },

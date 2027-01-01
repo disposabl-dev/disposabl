@@ -17,6 +17,7 @@ import { SCOPES } from "../lib/crypto";
 import { createGithubRepo } from "../lib/github";
 import { sealAndroidKeystore } from "../lib/google";
 import { appMachine } from "../machines";
+import { bumpAnalyticsConfigSeq } from "../analytics/internal";
 import { bumpNotificationConfigSeq } from "../notifications/internal";
 import { appConvexInfo, appErrorCode, appStage } from "../states";
 import { hasCustomGoogleServices } from "./access";
@@ -370,6 +371,7 @@ export const onStepComplete = internalMutation({
           await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
             userId: ready.userId,
             appId,
+            configSeq: await bumpAnalyticsConfigSeq(ctx, appId),
           });
         const [row, hasCustomGs] = await Promise.all([
           ctx.db
