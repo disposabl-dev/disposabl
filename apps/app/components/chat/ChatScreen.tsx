@@ -772,6 +772,7 @@ export function ChatScreen({
               ) : (
                 <ChatConnectionsCard
                   isLatest={msg.id === lastMessageId}
+                  reconnectProvider={gate.reconnectProvider}
                   onAutoStart={handleContinueAfterGate}
                 />
               )}

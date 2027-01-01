@@ -28,7 +28,11 @@ function ConnectedWebAuthMenu() {
       {isAuthenticated ? (
         <Link
           href="/sign-in"
-          className={`${buttonVariants({ variant: 'outline', size: 'sm' })} min-h-11 px-3.5 md:min-h-9 md:px-3`}
+          className={buttonVariants({
+            variant: 'outline',
+            size: 'sm',
+            className: 'min-h-11 px-3.5 md:min-h-9 md:px-3',
+          })}
         >
           Account
         </Link>
@@ -36,13 +40,22 @@ function ConnectedWebAuthMenu() {
         <>
           <Link
             href="/sign-in"
-            className={`${buttonVariants({ variant: 'outline', size: 'sm' })} min-h-11 px-3.5 md:min-h-9 md:border-transparent md:bg-transparent md:px-3`}
+            className={buttonVariants({
+              variant: 'outline',
+              size: 'sm',
+              className:
+                'min-h-11 px-3.5 md:min-h-9 md:border-transparent md:bg-transparent md:px-3',
+            })}
           >
             Sign in
           </Link>
           <Link
             href="/get-started"
-            className={`${buttonVariants({ variant: 'default', size: 'sm' })} hidden md:inline-flex`}
+            className={buttonVariants({
+              variant: 'default',
+              size: 'sm',
+              className: 'hidden md:inline-flex',
+            })}
           >
             Get started
           </Link>

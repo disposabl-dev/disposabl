@@ -26,7 +26,7 @@ describe('computeMobileVisualViewport', () => {
     ).toEqual(INACTIVE_MOBILE_VIEWPORT)
   })
 
-  test('ignores pinch-zoom even when visualViewport shrinks', () => {
+  test('ignores pinch-zoom and non-positive viewport heights', () => {
     expect(
       computeMobileVisualViewport({
         innerHeight: 844,
@@ -35,9 +35,18 @@ describe('computeMobileVisualViewport', () => {
         scale: 2,
       }),
     ).toEqual(INACTIVE_MOBILE_VIEWPORT)
+
+    expect(
+      computeMobileVisualViewport({
+        innerHeight: 844,
+        viewportHeight: 0,
+        offsetTop: 0,
+        scale: 1,
+      }),
+    ).toEqual(INACTIVE_MOBILE_VIEWPORT)
   })
 
-  test('tracks active virtual keyboard height and offsetTop cleanly', () => {
+  test('tracks active virtual keyboard height and offsetTop cleanly without inflating short landscape heights', () => {
     expect(
       computeMobileVisualViewport({
         innerHeight: 844,
@@ -54,10 +63,10 @@ describe('computeMobileVisualViewport', () => {
       },
     })
 
-    // Clamps negative bounce offsetTop to 0 and keeps a safe minimum height.
+    // Clamps negative bounce offsetTop to 0 and preserves actual short landscape visible height.
     expect(
       computeMobileVisualViewport({
-        innerHeight: 844,
+        innerHeight: 390,
         viewportHeight: 180,
         offsetTop: -12,
         scale: 1,
@@ -66,7 +75,7 @@ describe('computeMobileVisualViewport', () => {
       keyboardOpen: true,
       viewportStyle: {
         top: 0,
-        height: 240,
+        height: 180,
         bottom: 'auto',
       },
     })
@@ -74,16 +83,25 @@ describe('computeMobileVisualViewport', () => {
 })
 
 describe('parseChatGate', () => {
-  test('detects connections gate from marker and backend prepareTurn error phrases', () => {
+  test('distinguishes initial connect gates from expired reconnect gates by provider', () => {
     for (const text of [
       '[[disposabl:connections]]',
       'Connect GitHub to continue.',
-      'Reconnect GitHub to continue.',
       'Connect Convex to continue.',
-      'Reconnect Convex to continue.',
     ]) {
       expect(parseChatGate(text)).toEqual({ kind: 'connections', checkoutUrls: {} })
     }
+
+    expect(parseChatGate('Reconnect GitHub to continue.')).toEqual({
+      kind: 'connections',
+      checkoutUrls: {},
+      reconnectProvider: 'github',
+    })
+    expect(parseChatGate('Reconnect Convex to continue.')).toEqual({
+      kind: 'connections',
+      checkoutUrls: {},
+      reconnectProvider: 'convex',
+    })
   })
 
   test('detects billing gate and ignores ordinary assistant messages', () => {

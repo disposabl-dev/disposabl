@@ -3,7 +3,7 @@ import { cn } from '@disposabl/kit/client/ui/utils'
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isSubscription, plans, topups, type Product } from '../../../../payments'
-import { parseChatGate, type ChatGateKind } from '../../lib/chatGate'
+import { parseChatGate, type ChatGateKind, type ReconnectProvider } from '../../lib/chatGate'
 import { hapticImpact, navigateCheckoutUrl, openExternalUrl } from '../../lib/native'
 import { DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
@@ -36,7 +36,7 @@ const CONN_COPY = {
   ],
 } as const
 
-export { parseChatGate, type ChatGateKind }
+export { parseChatGate, type ChatGateKind, type ReconnectProvider }
 
 const GateDone = ({ text }: { text: string }) => (
   <div className="flex w-full max-w-[440px] items-center justify-between gap-2.5 rounded-[14px] border border-ds-border bg-ds-surface px-[13px] py-2.5 box-border">
@@ -84,16 +84,22 @@ function useAutoStart(
 function ConnectionStep({
   provider,
   connected,
+  reconnect = false,
   label,
+  onConfirmReconnected,
 }: {
   provider: 'github' | 'convex'
   connected: boolean
+  reconnect?: boolean
   label?: string | null
+  onConfirmReconnected?: () => void
 }) {
   const { connectProvider, showToast } = useWorkspaceActions()
   const [busy, setBusy] = useState(false)
   const [pendingUrl, setPendingUrl] = useState<string | null>(null)
-  const [name, headline, subtitle] = CONN_COPY[provider]
+  const [name, defaultHeadline, defaultSubtitle] = CONN_COPY[provider]
+  const headline = reconnect ? `Your ${name} authorization expired.` : defaultHeadline
+  const subtitle = reconnect ? `Reconnect ${name} so we can continue building.` : defaultSubtitle
 
   useEffect(() => {
     if (connected) {
@@ -146,9 +152,31 @@ function ConnectionStep({
         >
           {busy ? <DisposablInlineLoader /> : <Glyph name={provider} size={15} />}
           <span>
-            {busy ? `Opening ${name}…` : pendingUrl ? `Open ${name} link again` : `Connect ${name}`}
+            {busy
+              ? `Opening ${name}…`
+              : pendingUrl
+                ? `Open ${name} link again`
+                : reconnect
+                  ? `Reconnect ${name}`
+                  : `Connect ${name}`}
           </span>
         </button>
+        {pendingUrl && reconnect && onConfirmReconnected && (
+          <button
+            type="button"
+            className={cn(
+              BTN,
+              'min-h-11 rounded-xl border-0 bg-ds-coral px-4 text-[13px] font-medium text-ds-accent-ink hover:bg-ds-accent-hover',
+            )}
+            disabled={busy}
+            onClick={() => {
+              hapticImpact('light')
+              onConfirmReconnected()
+            }}
+          >
+            <span>Continue building</span>
+          </button>
+        )}
         {pendingUrl && (
           <button
             type="button"
@@ -165,7 +193,9 @@ function ConnectionStep({
       </div>
       {pendingUrl && (
         <span className="text-[12.5px] leading-[1.4] text-ds-ink-muted" role="status">
-          Waiting for {name} authorization — updates automatically once finished.
+          {reconnect
+            ? `Finish authorizing ${name}, then tap Continue building.`
+            : `Waiting for ${name} authorization — updates automatically once finished.`}
         </span>
       )}
     </div>
@@ -175,22 +205,31 @@ function ConnectionStep({
 export function ChatConnectionsCard({
   isLatest = false,
   wasBlocked = false,
+  reconnectProvider,
   onAutoStart,
 }: {
   isLatest?: boolean
   wasBlocked?: boolean
+  reconnectProvider?: ReconnectProvider
   onAutoStart?: () => void
 }) {
   const { connections, connectionsLoaded } = useWorkspaceBilling()
   const { chatActive } = useWorkspaceApps()
-  const githubReady = Boolean(connections.github)
-  const convexReady = Boolean(connections.convex)
+  const [reconnected, setReconnected] = useState(false)
+  useEffect(() => {
+    setReconnected(false)
+  }, [reconnectProvider])
+
+  const githubNeedsReconnect = reconnectProvider === 'github' && !reconnected
+  const convexNeedsReconnect = reconnectProvider === 'convex' && !reconnected
+  const githubReady = Boolean(connections.github) && !githubNeedsReconnect
+  const convexReady = Boolean(connections.convex) && !convexNeedsReconnect
   const allReady = connectionsLoaded && githubReady && convexReady
   const { autoStartedRef } = useAutoStart(
     allReady,
     connectionsLoaded && !allReady,
     isLatest,
-    wasBlocked,
+    wasBlocked || Boolean(reconnectProvider),
     chatActive,
     onAutoStart,
   )
@@ -209,12 +248,24 @@ export function ChatConnectionsCard({
   }
   return (
     <div className="flex flex-col gap-2.5" role="region" aria-label="Connect accounts">
-      <ConnectionStep provider="github" connected={githubReady} label={connections.github?.owner} />
+      <ConnectionStep
+        provider="github"
+        connected={githubReady}
+        reconnect={githubNeedsReconnect}
+        label={connections.github?.owner}
+        onConfirmReconnected={
+          githubNeedsReconnect && isLatest ? () => setReconnected(true) : undefined
+        }
+      />
       {githubReady && (
         <ConnectionStep
           provider="convex"
           connected={convexReady}
+          reconnect={convexNeedsReconnect}
           label={connections.convex?.teamSlug}
+          onConfirmReconnected={
+            convexNeedsReconnect && isLatest ? () => setReconnected(true) : undefined
+          }
         />
       )}
     </div>

@@ -124,7 +124,7 @@ describe('mobile chat and responsive web layout', () => {
         const filterBtn = Array.from(document.querySelectorAll('button')).find(
           (b) => (b.textContent || '').trim().toLowerCase() === 'all',
         )
-        if (!items.length || !filterBtn) return true
+        if (!items.length || !filterBtn) return false
         const itemRect = items[items.length - 1]!.getBoundingClientRect()
         const filterRect = filterBtn.getBoundingClientRect()
         return itemRect.bottom <= filterRect.top + 2

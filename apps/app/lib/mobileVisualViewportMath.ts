@@ -12,7 +12,11 @@ export function computeMobileVisualViewport(metrics: {
   offsetTop: number
   scale: number
 }): MobileVisualViewportState {
-  if (!Number.isFinite(metrics.innerHeight) || !Number.isFinite(metrics.viewportHeight)) {
+  if (
+    !Number.isFinite(metrics.innerHeight) ||
+    !Number.isFinite(metrics.viewportHeight) ||
+    metrics.viewportHeight <= 0
+  ) {
     return INACTIVE_MOBILE_VIEWPORT
   }
   if (metrics.scale > 1.05) return INACTIVE_MOBILE_VIEWPORT
@@ -21,8 +25,8 @@ export function computeMobileVisualViewport(metrics: {
   return {
     keyboardOpen: true,
     viewportStyle: {
-      top: Math.max(0, Math.round(metrics.offsetTop)),
-      height: Math.max(240, Math.round(metrics.viewportHeight)),
+      top: Number.isFinite(metrics.offsetTop) ? Math.max(0, Math.round(metrics.offsetTop)) : 0,
+      height: Math.round(metrics.viewportHeight),
       bottom: 'auto',
     },
   }

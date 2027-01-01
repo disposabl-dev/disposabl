@@ -1,12 +1,15 @@
 import { plans, topups, type Product } from '../../../payments'
 
 export type ChatGateKind = 'billing' | 'connections' | null
+export type ReconnectProvider = 'github' | 'convex'
 
-const CONNECTIONS_GATE_RE = /\b(?:re)?connect\s+(?:github|convex)\s+to\s+continue\b/i
+const RECONNECT_GATE_RE = /\breconnect\s+(github|convex)\s+to\s+continue\b/i
+const CONNECT_GATE_RE = /\bconnect\s+(?:github|convex)\s+to\s+continue\b/i
 
 export function parseChatGate(text: string): {
   kind: ChatGateKind
   checkoutUrls: Partial<Record<string, string>>
+  reconnectProvider?: ReconnectProvider
 } {
   if (text.includes('[[disposabl:billing]]') || /out of credits/i.test(text)) {
     const checkoutUrls: Partial<Record<string, string>> = {}
@@ -25,9 +28,18 @@ export function parseChatGate(text: string): {
     }
     return { kind: 'billing', checkoutUrls }
   }
+  const reconnectMatch = RECONNECT_GATE_RE.exec(text)
+  if (reconnectMatch?.[1]) {
+    const provider = reconnectMatch[1].toLowerCase() as ReconnectProvider
+    return {
+      kind: 'connections',
+      checkoutUrls: {},
+      reconnectProvider: provider,
+    }
+  }
   return {
     kind:
-      text.includes('[[disposabl:connections]]') || CONNECTIONS_GATE_RE.test(text)
+      text.includes('[[disposabl:connections]]') || CONNECT_GATE_RE.test(text)
         ? 'connections'
         : null,
     checkoutUrls: {},
