@@ -51,29 +51,30 @@ Check whether you are already signed in:
 bunx disposabl whoami --no-update
 ```
 
-*(Fallback without Bun: `npx disposabl whoami --no-update` inside the project, or `npx --yes @disposabl/cli whoami --no-update`. On CLI builds that support `login status`, `whoami --no-update` works across all builds.)*
+_(Fallback without Bun: `npx disposabl whoami --no-update` inside the project, or `npx --yes @disposabl/cli whoami --no-update`. On CLI builds that support `login status`, `whoami --no-update` works across all builds.)_
 
-If not signed in, start any-device login **non-blocking** so you immediately get the one-click approval URL without hanging the shell:
+If not signed in, start any-device login **non-blocking** in a private temporary directory so you immediately get the one-click approval URL without hanging the shell:
 
 ```sh
-nohup bunx disposabl login --no-browser --no-update >/tmp/disposabl-login.out 2>/tmp/disposabl-login.err </dev/null &
+LOGIN_DIR="$(mktemp -d)"
+nohup bunx disposabl login --no-browser --no-update >"$LOGIN_DIR/out" 2>"$LOGIN_DIR/err" </dev/null &
 sleep 2
-cat /tmp/disposabl-login.err /tmp/disposabl-login.out
+cat "$LOGIN_DIR/err" "$LOGIN_DIR/out"
 ```
 
-*(Replace `bunx disposabl` with `npx disposabl` or `npx --yes @disposabl/cli` if `bun` is absent.)*
+_(Replace `bunx disposabl` with `npx disposabl` or `npx --yes @disposabl/cli` if `bun` is absent.)_
 
 Share the printed approval link (and confirmation code) with the user — it works on their phone, laptop, or any browser with one click — and wait for them to confirm sign-in, then re-run `bunx disposabl whoami --no-update`. **Do not skip to local-only** unless the user explicitly asks to stay offline or local-only.
 
 ## 5. Provision Before Writing Backend or UI Code
 
-First lock the app's real `name`, lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, `platforms`, and `features` in `disposabl.json`. Then provision the hosted app, GitHub repo, and Convex deployment immediately:
+First lock the app's real `name`, lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, `platforms`, and `features` in `disposabl.json`. Then provision the hosted app, GitHub repo, and Convex deployment immediately — passing both `--platforms` and `--features` matching `disposabl.json` so requested capabilities (such as `authentication`, `payments`, or `notifications`) are provisioned right away:
 
 ```sh
-bunx disposabl apps create --name "<App Name>" --platforms <platforms> --no-update --wait
+bunx disposabl apps create --name "<App Name>" --platforms <platforms> --features <features> --no-update --wait
 ```
 
-*(Use `npx disposabl` or `npx --yes @disposabl/cli` if `bun` is absent. Match `--platforms` to `disposabl.json`.)*
+_(Use `npx disposabl` or `npx --yes @disposabl/cli` if `bun` is absent. Match `--platforms` and `--features` to `disposabl.json`, e.g. `--platforms web,ios,android,macos --features authentication`; omit `--features` or pass `--features ""` if `features` is empty.)_
 
 If GitHub or Convex is not connected on the user's account yet, start the connection flow(s), share the returned URL(s) with the user to approve in their browser, and then re-run `apps create`:
 

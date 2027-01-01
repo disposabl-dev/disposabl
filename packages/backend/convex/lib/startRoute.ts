@@ -27,10 +27,7 @@ export function prefersStartHtml(accept: string | null): boolean {
   return wantsHtml;
 }
 
-export function resolveStartRouteTarget(
-  pathname: string,
-  accept: string | null,
-): StartRouteTarget {
+export function resolveStartRouteTarget(pathname: string, accept: string | null): StartRouteTarget {
   const clean = pathname.replace(/\/+$/, "") || "/";
   if (clean === "/start.md") {
     return {

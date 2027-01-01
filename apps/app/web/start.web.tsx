@@ -8,7 +8,7 @@ import { findRepoRoot } from '@disposabl/kit/scripts/docs-build'
 import { stripLeadingH1 } from '@disposabl/kit/scripts/markdown-utils'
 import { useLoader, watchFile } from 'one'
 import { renderMarkdown } from 'one/markdown'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Glyph } from '../components/design/Icons'
 import {
   PUB_ACCENT_CTA_CLASS,
@@ -38,10 +38,31 @@ export default function StartPage() {
   const { content } = useLoader(loader)
   const [idea, setIdea] = useState('')
   const [copied, copy] = useCopyFeedback(1800)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const failTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const inputId = useId()
+
+  useEffect(
+    () => () => {
+      if (failTimerRef.current !== undefined) clearTimeout(failTimerRef.current)
+    },
+    [],
+  )
 
   const trimmedIdea = idea.trim().replace(/\s+/g, ' ')
   const promptText = trimmedIdea ? `${BASE_PROMPT} and build me ${trimmedIdea}` : BASE_PROMPT
+
+  const handleCopyPrompt = () => {
+    void copy(promptText).then((ok) => {
+      if (failTimerRef.current !== undefined) clearTimeout(failTimerRef.current)
+      if (ok) {
+        setCopyFailed(false)
+        return
+      }
+      setCopyFailed(true)
+      failTimerRef.current = setTimeout(() => setCopyFailed(false), 2800)
+    })
+  }
 
   const siteUrl = features.siteUrl
   const startUrl = toAbsoluteUrl('/start', siteUrl)
@@ -95,9 +116,7 @@ export default function StartPage() {
         >
           <div className="flex flex-col gap-2">
             <div className="flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <span className="text-[13px] font-medium text-ds-ink-secondary">
-                Prompt to paste
-              </span>
+              <span className="text-[13px] font-medium text-ds-ink-secondary">Prompt to paste</span>
               <span className="font-mono text-xs text-ds-ink-muted">Markdown for agents</span>
             </div>
             <div className="rounded-xl bg-ds-surface-2 px-4 py-3.5 font-mono text-[14px] leading-[1.55] text-ds-ink wrap-anywhere select-all">
@@ -107,7 +126,8 @@ export default function StartPage() {
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor={inputId} className="text-[13px] font-medium text-ds-ink-secondary">
-              What are you building? <span className="font-normal text-ds-ink-muted">(optional)</span>
+              What are you building?{' '}
+              <span className="font-normal text-ds-ink-muted">(optional)</span>
             </label>
             <input
               id={inputId}
@@ -123,18 +143,22 @@ export default function StartPage() {
           <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <button
               type="button"
-              onClick={() => void copy(promptText)}
+              onClick={handleCopyPrompt}
               className={`${PUB_ACCENT_CTA_CLASS} w-full sm:w-auto sm:min-w-[152px]`}
             >
-              <Glyph name={copied ? 'check' : 'copy'} size={16} />
-              <span>{copied ? 'Copied' : 'Copy prompt'}</span>
+              <Glyph name={copyFailed ? 'alert' : copied ? 'check' : 'copy'} size={16} />
+              <span>{copyFailed ? 'Copy failed' : copied ? 'Copied' : 'Copy prompt'}</span>
             </button>
             <a href="/start.md" className={`${PUB_SECONDARY_CTA_CLASS} w-full sm:w-auto`}>
               <Glyph name="code" size={16} />
               <span>View raw /start.md</span>
             </a>
             <span className="sr-only" role="status" aria-live="polite">
-              {copied ? 'Prompt copied to clipboard' : ''}
+              {copyFailed
+                ? 'Copy failed. Select the prompt text above to copy manually.'
+                : copied
+                  ? 'Prompt copied to clipboard'
+                  : ''}
             </span>
           </div>
         </section>

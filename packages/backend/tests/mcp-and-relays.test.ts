@@ -24,9 +24,7 @@ const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/componen
 const SITE_URL = "https://some.convex.site";
 const ENC_KEY = btoa("0123456789abcdef0123456789abcdef");
 
-function setupTest(
-  staticAssets: Record<string, { storageUrl: string; etag?: string }> = {},
-) {
+function setupTest(staticAssets: Record<string, { storageUrl: string; etag?: string }> = {}) {
   const t = convexTest(schema, modules);
   registerStateMachines(t);
   rateLimiterTest.register(t);
@@ -587,7 +585,10 @@ describe("MCP and signed relay invariants", () => {
 
     const t = setupTest(
       Object.fromEntries(
-        Object.entries(startAssets).map(([k, v]) => [k, { storageUrl: v.storageUrl, etag: v.etag }]),
+        Object.entries(startAssets).map(([k, v]) => [
+          k,
+          { storageUrl: v.storageUrl, etag: v.etag },
+        ]),
       ),
     );
 
@@ -611,7 +612,13 @@ describe("MCP and signed relay invariants", () => {
     expect(browserHtml.headers.get("Access-Control-Allow-Origin")).toBeNull();
     expect(await browserHtml.text()).toContain("Start with your coding agent");
 
-    for (const accept of [undefined, "*/*", "text/markdown", "text/plain", "text/html, text/markdown"]) {
+    for (const accept of [
+      undefined,
+      "*/*",
+      "text/markdown",
+      "text/plain",
+      "text/html, text/markdown",
+    ]) {
       const res = await t.fetch("/start", {
         method: "GET",
         headers: accept ? { Accept: accept } : undefined,
@@ -622,6 +629,24 @@ describe("MCP and signed relay invariants", () => {
       expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
       expect(await res.text()).toContain("# Build an App with Disposabl");
     }
+
+    // Trailing slash /start/ matches /start negotiation for both browsers and agents
+    const slashHtml = await t.fetch("/start/", {
+      method: "GET",
+      headers: { Accept: "text/html" },
+    });
+    expect(slashHtml.status).toBe(200);
+    expect(slashHtml.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(slashHtml.headers.get("Vary")).toBe("Accept");
+
+    const slashMd = await t.fetch("/start/", {
+      method: "GET",
+      headers: { Accept: "*/*" },
+    });
+    expect(slashMd.status).toBe(200);
+    expect(slashMd.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+    expect(slashMd.headers.get("Vary")).toBe("Accept");
+    expect(slashMd.headers.get("Access-Control-Allow-Origin")).toBe("*");
 
     const notModified = await t.fetch("/start", {
       method: "GET",

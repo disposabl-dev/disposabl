@@ -60,7 +60,7 @@ export function LandingPage({
   const [slug, setSlug] = useState<'snowglobe-3d' | 'neon-drift'>('snowglobe-3d')
   const [device, setDevice] = useState<'ios' | 'web'>('ios')
   const [demoState, setDemoState] = useState<DemoState>(initialDemoState)
-  const [copiedStart, setCopiedStart] = useState(false)
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   useEffect(
@@ -71,12 +71,13 @@ export function LandingPage({
   )
 
   const handleCopyStartPrompt = () => {
-    void copyText(AGENT_START_PROMPT).then((ok) => {
-      if (!ok) return
-      setCopiedStart(true)
-      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => setCopiedStart(false), 1800)
-    })
+    void copyText(AGENT_START_PROMPT)
+      .catch(() => false)
+      .then((ok) => {
+        setCopyState(ok ? 'copied' : 'failed')
+        if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = setTimeout(() => setCopyState('idle'), ok ? 1800 : 2800)
+      })
   }
 
   const showcaseApp =
@@ -118,7 +119,7 @@ export function LandingPage({
             <span className="text-[12.5px] leading-[1.4] text-ds-ink-muted">
               Using Claude Code, Codex, or Cursor?
             </span>
-            <code className="font-mono text-[12.5px] leading-[1.4] font-medium text-ds-ink wrap-anywhere">
+            <code className="font-mono text-[12.5px] leading-[1.4] font-medium text-ds-ink wrap-anywhere select-all">
               {AGENT_START_PROMPT}
             </code>
           </div>
@@ -127,10 +128,25 @@ export function LandingPage({
               type="button"
               onClick={handleCopyStartPrompt}
               className="inline-flex min-h-11 min-w-[74px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-ds-border-strong bg-ds-surface px-3 font-sans text-xs font-medium text-ds-ink transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus sm:min-h-8 sm:px-2.5"
-              aria-label={copiedStart ? 'Copied agent start prompt' : 'Copy agent start prompt'}
+              aria-label={
+                copyState === 'copied'
+                  ? 'Copied agent start prompt'
+                  : copyState === 'failed'
+                    ? 'Copy failed — select prompt manually'
+                    : 'Copy agent start prompt'
+              }
             >
-              <Glyph name={copiedStart ? 'check' : 'copy'} size={13} />
-              <span>{copiedStart ? 'Copied' : 'Copy'}</span>
+              <Glyph
+                name={copyState === 'copied' ? 'check' : copyState === 'failed' ? 'alert' : 'copy'}
+                size={13}
+              />
+              <span>
+                {copyState === 'copied'
+                  ? 'Copied'
+                  : copyState === 'failed'
+                    ? 'Copy failed'
+                    : 'Copy'}
+              </span>
             </button>
             <a
               href="/start"
@@ -138,6 +154,13 @@ export function LandingPage({
             >
               Guide
             </a>
+            <span className="sr-only" role="status" aria-live="polite">
+              {copyState === 'copied'
+                ? 'Prompt copied to clipboard'
+                : copyState === 'failed'
+                  ? 'Copy failed. Select the prompt text to copy manually.'
+                  : ''}
+            </span>
           </div>
         </div>
       </section>

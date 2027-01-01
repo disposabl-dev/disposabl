@@ -84,7 +84,7 @@ const serveStartRoute = httpAction(async (ctx, request) => {
   return new Response(await res.text(), { status: 200, headers });
 });
 
-for (const path of ["/start", "/start.md", "/start.html"] as const) {
+for (const path of ["/start", "/start/", "/start.md", "/start.html"] as const) {
   http.route({ path, method: "GET", handler: serveStartRoute });
 }
 
