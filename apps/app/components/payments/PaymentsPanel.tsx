@@ -14,6 +14,7 @@ import { useRefreshOnSpend } from '../../lib/workspaceData'
 import { DisposablMark } from '../design/Brand'
 import { BRAND_BTN } from '../shared/SettingRow'
 import { CreditBreakdown } from './CreditBreakdown'
+import { LocalFreeCallout } from './LocalFreeCallout'
 
 export { usePaymentsSession, usePaymentStatus }
 
@@ -80,6 +81,7 @@ export function PaymentsPanel({ defaultExpanded = true, site }: PanelProps) {
       }
       brandButtonClassName={BRAND_BTN}
       afterBalanceSlot={<CreditBreakdown />}
+      footerSlot={<LocalFreeCallout />}
       extraRefreshKey={!existing ? spendTick : undefined}
     />
   )
