@@ -267,19 +267,24 @@ function LiveAppAnalyticsTab({ app }: { app: AppItem }) {
               : 'Pre-wired across Web, iOS, Android, macOS, CLI & Convex. Enable anytime — even after launch.'
           }
           trailing={
-            <ActionBtn
-              variant={status.enabled ? 'outline' : 'default'}
-              disabled={busy}
-              onClick={() => (status.enabled ? runDisable() : runEnable())}
-            >
-              {isBusy('disable')
-                ? 'Disabling…'
-                : isBusy('enable')
-                  ? 'Enabling…'
-                  : status.enabled
-                    ? 'Disable'
-                    : 'Enable Analytics'}
-            </ActionBtn>
+            status.enabled ? (
+              <ActionBtn variant="outline" disabled={busy} onClick={runDisable}>
+                {isBusy('disable') ? 'Disabling…' : 'Disable'}
+              </ActionBtn>
+            ) : status.featureEnabled ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <ActionBtn variant="outline" disabled={busy} onClick={runDisable}>
+                  {isBusy('disable') ? 'Disabling…' : 'Disable'}
+                </ActionBtn>
+                <ActionBtn variant="default" disabled={busy} onClick={() => runEnable()}>
+                  {isBusy('enable') ? 'Enabling…' : status.error ? 'Retry' : 'Enable'}
+                </ActionBtn>
+              </div>
+            ) : (
+              <ActionBtn variant="default" disabled={busy} onClick={() => runEnable()}>
+                {isBusy('enable') ? 'Enabling…' : 'Enable Analytics'}
+              </ActionBtn>
+            )
           }
         >
           <div className="flex flex-col gap-2.5">
