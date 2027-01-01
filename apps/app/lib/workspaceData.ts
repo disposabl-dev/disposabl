@@ -8,6 +8,7 @@ import { computeStudioPollPlan } from './studioPoll'
 import type {
   AppAccessLevel,
   AppDeployment,
+  AppFeatureKey,
   AppItem,
   AppPreviewItem,
   AppVisibility,
@@ -305,7 +306,7 @@ export type WorkspaceBackendData = {
   createApp: (input: {
     name: string
     platforms: PlatformKey[]
-    features: Array<'authentication'>
+    features: Array<AppFeatureKey>
   }) => Promise<string>
   deleteApp: (appId: string) => Promise<void>
   updateAppVisibility: (appId: string, visibility: AppVisibility) => Promise<void>
@@ -314,7 +315,7 @@ export type WorkspaceBackendData = {
   connections: ConnectionsState
   connectionsLoaded: boolean
   connectProvider: (
-    provider: 'github' | 'convex' | 'googleCloud',
+    provider: 'github' | 'convex' | 'googleCloud' | 'posthog',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
   openCheckout: (productId: string) => Promise<string | null>
   refreshBalance: () => Promise<void>
@@ -573,6 +574,7 @@ const EMPTY_CONNECTIONS: ConnectionsState = {
   github: null,
   convex: null,
   googleCloud: null,
+  posthog: null,
   apple: false,
   play: false,
   appleAuth: false,
@@ -885,7 +887,13 @@ export function useLiveWorkspaceData(
       ...(e.app.url && { url: e.app.url }),
       ...(e.app.customDomain && { customDomain: e.app.customDomain }),
       platforms: e.app.platforms as PlatformKey[],
-      features: e.app.features.filter((f): f is 'authentication' => f === 'authentication'),
+      features: e.app.features.filter(
+        (f): f is AppFeatureKey =>
+          f === 'authentication' ||
+          f === 'payments' ||
+          f === 'notifications' ||
+          f === 'analytics',
+      ),
       ...(e.app.github && {
         githubOwner: e.app.github.owner,
         githubRepoName: e.app.github.repoName,
@@ -952,6 +960,15 @@ export function useLiveWorkspaceData(
             convex: liveConnections.convex ? { teamSlug: liveConnections.convex.teamSlug } : null,
             googleCloud: liveConnections.googleCloud
               ? { email: liveConnections.googleCloud.email }
+              : null,
+            posthog: liveConnections.posthog
+              ? {
+                  organizationName: liveConnections.posthog.organizationName,
+                  region: liveConnections.posthog.region,
+                  ...(liveConnections.posthog.email
+                    ? { email: liveConnections.posthog.email }
+                    : {}),
+                }
               : null,
             apple: Boolean(liveConnections.apple),
             play: Boolean(liveConnections.play),

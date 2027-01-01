@@ -1,0 +1,140 @@
+import { describe, expect, test } from 'bun:test'
+import { classifyAppSecret } from '../apps/app/lib/settingsData'
+import { runAnalyticsCommand } from '../packages/cli/analytics.mjs'
+
+describe('disposabl analytics CLI command', () => {
+  const appsList = [
+    { app: { appId: 'app_123', slug: 'habit-loop', name: 'Habit Loop' } },
+  ]
+
+  test('connect-posthog starts PostHog OAuth flow', async () => {
+    const calls: Array<{ path: string; method: string; args: unknown }> = []
+    const outputs: unknown[] = []
+    await runAnalyticsCommand({
+      bin: 'disposabl',
+      tail: ['connect-posthog'],
+      showHelp: false,
+      callApi: async (path, method, args) => {
+        calls.push({ path, method, args })
+        return { url: 'https://oauth.posthog.com/oauth/authorize/?code_challenge=abc' }
+      },
+      output: (v) => outputs.push(v),
+    })
+    expect(calls).toEqual([
+      { path: 'connections/startFlow', method: 'POST', args: { provider: 'posthog' } },
+    ])
+    expect(outputs[0]).toEqual({
+      url: 'https://oauth.posthog.com/oauth/authorize/?code_challenge=abc',
+    })
+  })
+
+  test('status, disable, sync, projects resolve app by slug and call expected routes', async () => {
+    const calls: Array<{ path: string; method: string; args: unknown }> = []
+    const callApi = async (path: string, method: string, args: unknown) => {
+      calls.push({ path, method, args })
+      if (path === 'apps/list') return appsList
+      return { ok: true }
+    }
+    const output = () => {}
+
+    await runAnalyticsCommand({ bin: 'disposabl', tail: ['status', '--app', 'habit-loop'], showHelp: false, callApi, output })
+    await runAnalyticsCommand({ bin: 'disposabl', tail: ['disable', '--app', 'habit-loop'], showHelp: false, callApi, output })
+    await runAnalyticsCommand({ bin: 'disposabl', tail: ['sync', '--app', 'habit-loop'], showHelp: false, callApi, output })
+    await runAnalyticsCommand({ bin: 'disposabl', tail: ['projects', '--app', 'habit-loop'], showHelp: false, callApi, output })
+
+    expect(calls.filter((c) => c.path !== 'apps/list')).toEqual([
+      { path: 'analytics/status', method: 'GET', args: { appId: 'app_123' } },
+      { path: 'analytics/disable', method: 'POST', args: { appId: 'app_123' } },
+      { path: 'analytics/syncIntegrations', method: 'POST', args: { appId: 'app_123' } },
+      { path: 'analytics/listProjects', method: 'POST', args: { appId: 'app_123' } },
+    ])
+  })
+
+  test('enable surfaces project-limit error with billing URL & existing project choices and sets exitCode 1', async () => {
+    const origExit = process.exitCode
+    const errors: string[] = []
+    const outputs: unknown[] = []
+    try {
+      process.exitCode = 0
+      await runAnalyticsCommand({
+        bin: 'disposabl',
+        tail: ['enable', '--app', 'habit-loop'],
+        showHelp: false,
+        callApi: async (path) => {
+          if (path === 'apps/list') return appsList
+          return {
+            appId: 'app_123',
+            status: 'needs_attention',
+            enabled: false,
+            error: {
+              code: 'posthog_project_limit',
+              title: 'PostHog Free plan limit (1 project)',
+              message: 'Your PostHog Free organization allows up to 1 project.',
+              billingUrl: 'https://us.posthog.com/organization/billing',
+              existingProjects: [{ id: 42, name: 'Main Project' }],
+              cliCommand: 'disposabl analytics enable --app habit-loop --project-id <id>',
+            },
+          }
+        },
+        output: (v) => outputs.push(v),
+        logError: (m) => errors.push(m),
+      })
+
+      expect(process.exitCode).toBe(1)
+      expect(errors[0]).toContain('PostHog Free plan limit (1 project)')
+      expect(errors[0]).toContain('https://us.posthog.com/organization/billing')
+      expect(errors[0]).toContain('#42: Main Project')
+      expect(errors[0]).toContain('--project-id <id>')
+    } finally {
+      process.exitCode = origExit ?? 0
+    }
+  })
+
+  test('enable supports --project-id, --personal-api-key, and --clear-personal-api-key', async () => {
+    const sent: unknown[] = []
+    const callApi = async (path: string, _m: string, args: unknown) => {
+      if (path === 'apps/list') return appsList
+      sent.push(args)
+      return { status: 'enabled', enabled: true }
+    }
+
+    await runAnalyticsCommand({
+      bin: 'disposabl',
+      tail: ['enable', '--app', 'habit-loop', '--project-id', '77', '--personal-api-key', 'phx_test'],
+      showHelp: false,
+      callApi,
+      output: () => {},
+    })
+    await runAnalyticsCommand({
+      bin: 'disposabl',
+      tail: ['enable', '--app', 'habit-loop', '--clear-personal-api-key'],
+      showHelp: false,
+      callApi,
+      output: () => {},
+    })
+
+    expect(sent).toEqual([
+      { appId: 'app_123', projectId: 77, personalApiKey: 'phx_test' },
+      { appId: 'app_123', personalApiKey: null },
+    ])
+
+    await expect(
+      runAnalyticsCommand({
+        bin: 'disposabl',
+        tail: ['enable', '--app', 'habit-loop', '--project-id', 'abc'],
+        showHelp: false,
+        callApi,
+        output: () => {},
+      }),
+    ).rejects.toThrow(/Invalid --project-id/)
+  })
+
+  test('classifyAppSecret categorizes managed PostHog secrets as analytics', () => {
+    expect(classifyAppSecret('POSTHOG_PROJECT_TOKEN')).toBe('analytics')
+    expect(classifyAppSecret('POSTHOG_HOST')).toBe('analytics')
+    expect(classifyAppSecret('POSTHOG_PERSONAL_API_KEY')).toBe('analytics')
+    expect(classifyAppSecret('ONE_PUBLIC_POSTHOG_KEY')).toBe('analytics')
+    expect(classifyAppSecret('ONE_PUBLIC_POSTHOG_HOST')).toBe('analytics')
+    expect(classifyAppSecret('OPENAI_API_KEY')).toBe('custom')
+  })
+})
