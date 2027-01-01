@@ -197,10 +197,12 @@ function ConvexAnalyticsPreferenceSync({
   optedOut,
   preferenceQuery,
   setPreferenceMutation,
+  onResolved,
 }: {
   optedOut: boolean
   preferenceQuery: Parameters<typeof useQuery>[0]
   setPreferenceMutation: Parameters<typeof useMutation>[0]
+  onResolved: (resolved: boolean) => void
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth()
   const remotePref = useQuery(
@@ -213,16 +215,37 @@ function ConvexAnalyticsPreferenceSync({
   const initializedRef = useRef(false)
   const prevLocalRef = useRef<boolean | null>(null)
   const prevRemoteRef = useRef<boolean | null | undefined>(undefined)
+  const inFlightCountRef = useRef(0)
+
+  const sendPersist = useCallback(
+    (next: boolean) => {
+      inFlightCountRef.current += 1
+      void persistPref({ optedOut: next })
+        .catch(() => {})
+        .finally(() => {
+          inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1)
+        })
+    },
+    [persistPref],
+  )
 
   useEffect(() => {
-    if (isLoading) return
+    if (isLoading) {
+      onResolved(false)
+      return
+    }
     if (!isAuthenticated) {
       initializedRef.current = false
       prevLocalRef.current = null
       prevRemoteRef.current = undefined
+      inFlightCountRef.current = 0
+      onResolved(true)
       return
     }
-    if (remotePref === undefined || remotePref === null) return
+    if (remotePref === undefined || remotePref === null) {
+      onResolved(false)
+      return
+    }
 
     const remote = remotePref.optedOut
     if (!initializedRef.current) {
@@ -231,12 +254,15 @@ function ConvexAnalyticsPreferenceSync({
       if (remote === true && !optedOut) {
         prevLocalRef.current = true
         writeAnalyticsOptOut(true)
+        onResolved(true)
         return
       }
       prevLocalRef.current = optedOut
-      if (remote === null && optedOut) {
-        void persistPref({ optedOut: true }).catch(() => {})
+      if (optedOut && remote !== true) {
+        // Local opt-out always wins over a missing or previously opted-in account preference.
+        sendPersist(true)
       }
+      onResolved(true)
       return
     }
 
@@ -244,19 +270,20 @@ function ConvexAnalyticsPreferenceSync({
     const remoteChanged = prevRemoteRef.current !== remote
     if (localChanged) {
       prevLocalRef.current = optedOut
-      if (remote !== optedOut) {
-        void persistPref({ optedOut }).catch(() => {})
-      }
+      prevRemoteRef.current = remote
+      // Always persist every local toggle so rapid true -> false -> true transitions never drop
+      // the latest choice while an earlier mutation's query echo is still in flight.
+      sendPersist(optedOut)
       return
     }
     if (remoteChanged) {
       prevRemoteRef.current = remote
-      if (typeof remote === 'boolean' && remote !== optedOut) {
+      if (inFlightCountRef.current === 0 && typeof remote === 'boolean' && remote !== optedOut) {
         prevLocalRef.current = remote
         writeAnalyticsOptOut(remote)
       }
     }
-  }, [isAuthenticated, isLoading, optedOut, remotePref, persistPref])
+  }, [isAuthenticated, isLoading, optedOut, remotePref, sendPersist, onResolved])
 
   return null
 }
@@ -376,11 +403,18 @@ export function AnalyticsProvider({
   const isClient = useIsClient()
   const convexAvailable = useConvexAvailable()
   const [remoteConfig, setRemoteConfig] = useState<AnalyticsPublicConfig | undefined>(undefined)
+  const needsAccountConsent = Boolean(convexAvailable && preferenceQuery && setPreferenceMutation)
+  const [accountConsentResolved, setAccountConsentResolved] = useState(false)
   const optedOut = useSyncExternalStore(
     subscribeAnalyticsOptOut,
     () => (isClient ? readAnalyticsOptOut() : false),
     () => false,
   )
+  // Hold capture & identification opted-out until signed-in account consent loads so a user who
+  // opted out on another device never has replay/events/identity emitted during boot.
+  const effectiveOptedOut = optedOut || (needsAccountConsent && !accountConsentResolved)
+  const effectiveOptedOutRef = useRef(effectiveOptedOut)
+  effectiveOptedOutRef.current = effectiveOptedOut
 
   const buildConfig = useMemo(() => readBuildTimeConfig(), [])
 
@@ -424,7 +458,7 @@ export function AnalyticsProvider({
       host: resolved.host,
       appName,
       appVersion,
-      optedOut: readAnalyticsOptOut(),
+      optedOut: effectiveOptedOutRef.current,
       tracingHosts: extractConvexTracingHosts(),
       enableSessionReplay,
       enableConsoleLogs,
@@ -453,10 +487,10 @@ export function AnalyticsProvider({
       }
       if (client.enabled) {
         if (next) client.optOut()
-        else client.optIn()
+        else if (!needsAccountConsent || accountConsentResolved) client.optIn()
       }
     },
-    [client],
+    [client, needsAccountConsent, accountConsentResolved],
   )
 
   const ctxValue = useMemo<AnalyticsContextValue>(
@@ -477,33 +511,34 @@ export function AnalyticsProvider({
 
   return (
     <AnalyticsContext.Provider value={ctxValue}>
-      <AnalyticsConsentSync client={client} optedOut={optedOut} />
+      <AnalyticsConsentSync client={client} optedOut={effectiveOptedOut} />
       {convexAvailable && configQuery && (
         <ConvexAnalyticsConfigSync configQuery={configQuery} onConfig={setRemoteConfig} />
       )}
-      {convexAvailable && preferenceQuery && setPreferenceMutation && (
+      {needsAccountConsent && preferenceQuery && setPreferenceMutation && (
         <ConvexAnalyticsPreferenceSync
           optedOut={optedOut}
           preferenceQuery={preferenceQuery}
           setPreferenceMutation={setPreferenceMutation}
+          onResolved={setAccountConsentResolved}
         />
       )}
       {convexAvailable && accountQuery && distinctId === undefined && (
         <ConvexAnalyticsIdentitySync
           client={client}
-          optedOut={optedOut}
+          optedOut={effectiveOptedOut}
           accountQuery={accountQuery}
         />
       )}
-      {distinctId !== undefined && (
-        <ExplicitAnalyticsIdentitySync
-          client={client}
-          optedOut={optedOut}
-          distinctId={distinctId}
-          userProperties={userProperties}
-        />
+      <ExplicitAnalyticsIdentitySync
+        client={client}
+        optedOut={effectiveOptedOut}
+        distinctId={distinctId}
+        userProperties={userProperties}
+      />
+      {isClient && client.enabled && (
+        <AnalyticsRouteTracker client={client} optedOut={effectiveOptedOut} />
       )}
-      {isClient && client.enabled && <AnalyticsRouteTracker client={client} optedOut={optedOut} />}
       {content}
     </AnalyticsContext.Provider>
   )

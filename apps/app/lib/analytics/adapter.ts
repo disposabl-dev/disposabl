@@ -472,8 +472,10 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     ])
   }
 
+  let bootEventsEmitted = false
   const emitBootEvents = () => {
-    if (destroyed || isOptedOut) return
+    if (bootEventsEmitted || destroyed || isOptedOut) return
+    bootEventsEmitted = true
     const priorCrash = consumeCrashMarker()
     if (priorCrash) {
       client.capture('$app_crash_recovery', {
@@ -521,10 +523,16 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         if (typeof dev.systemName === 'string' && dev.systemName) {
           baseProps.$os = dev.systemName
           platformAttrs['os.name'] = dev.systemName
+          if (tracesConfig.resourceAttributes) {
+            tracesConfig.resourceAttributes['os.name'] = dev.systemName
+          }
         }
         if (typeof dev.systemVersion === 'string' && dev.systemVersion) {
           baseProps.$os_version = dev.systemVersion
           platformAttrs['os.version'] = dev.systemVersion
+          if (tracesConfig.resourceAttributes) {
+            tracesConfig.resourceAttributes['os.version'] = dev.systemVersion
+          }
         }
         if (typeof dev.model === 'string' && dev.model) {
           baseProps.$device_name = dev.model
@@ -751,7 +759,8 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       isOptedOut = false
       if (!destroyed) {
         void client.optIn()
-        void client.reloadFeatureFlagsAsync().catch(() => {})
+        if (!bootEventsEmitted) emitBootEvents()
+        else void client.reloadFeatureFlagsAsync().catch(() => {})
       }
     },
     flush: flushAll,

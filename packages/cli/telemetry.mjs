@@ -324,6 +324,7 @@ class DisposablCliPostHog extends PostHogCore {
     if (options.signal) signals.push(options.signal);
     const combinedSignal =
       typeof AbortSignal.any === "function" ? AbortSignal.any(signals) : ctrl.signal;
+    const isIngest = /\/(?:batch|capture|i\/v1\/(?:logs|metrics|traces))\/?(?:\?|$)/i.test(url);
     try {
       const res = await fetch(url, {
         method: options.method,
@@ -331,7 +332,7 @@ class DisposablCliPostHog extends PostHogCore {
         body: options.body,
         signal: combinedSignal,
       });
-      if (!res.ok && /\/(?:batch|capture|i\/v1\/(?:logs|metrics|traces))\/?(?:\?|$)/i.test(url)) {
+      if (!res.ok && isIngest) {
         // Best-effort CLI telemetry must never pollute stderr via PostHogCore's logFlushError().
         return {
           status: 204,
@@ -346,13 +347,18 @@ class DisposablCliPostHog extends PostHogCore {
         json: () => res.json(),
         headers: res.headers,
       };
-    } catch {
-      return {
-        status: 204,
-        text: async () => "",
-        json: async () => ({}),
-        headers: { get: () => null },
-      };
+    } catch (err) {
+      // Only synthesize a silent 204 for ingest routes or intentional shutdown/detach aborts.
+      // Non-ingest routes (like /flags) re-throw so @posthog/core preserves cached flag_details.
+      if (isIngest || this._detached || ctrl.signal.aborted) {
+        return {
+          status: 204,
+          text: async () => "",
+          json: async () => ({}),
+          headers: { get: () => null },
+        };
+      }
+      throw err;
     } finally {
       this._inflightControllers.delete(ctrl);
     }
