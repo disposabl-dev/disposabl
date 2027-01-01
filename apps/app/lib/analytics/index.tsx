@@ -744,6 +744,7 @@ class AnalyticsErrorBoundaryInner extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     const { client, appVersion } = this.props
+    if (!client.enabled || client.optedOut) return
     addBreadcrumb('error', `React ErrorBoundary: ${error.message}`)
     const platform = (One as unknown as { platform?: string })?.platform ?? 'web'
     const route =

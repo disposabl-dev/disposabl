@@ -152,7 +152,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         maskAllInputs: true,
         maskTextSelector: '[data-ph-mask]',
         blockSelector:
-          '[data-ph-block], img[data-ph-mask], video[data-ph-mask], canvas[data-ph-mask], [data-ph-mask] img, [data-ph-mask] video, [data-ph-mask] canvas',
+          '[data-ph-block], input[type="file"], img[data-ph-mask], video[data-ph-mask], canvas[data-ph-mask], [data-ph-mask] img, [data-ph-mask] video, [data-ph-mask] canvas',
         maskAttributeFn: (name, value, element) => {
           if (!value || !element || typeof element.closest !== 'function') return value
           if (!element.closest('[data-ph-mask], [data-ph-block]')) return value
@@ -428,8 +428,8 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       message: string,
       data?: Record<string, unknown>,
     ) {
-      recordBreadcrumb(category, message, data)
       if (destroyed || isOptedOut) return
+      recordBreadcrumb(category, message, data)
       try {
         instance.addExceptionStep(`[${category}] ${message}`, data)
       } catch {
