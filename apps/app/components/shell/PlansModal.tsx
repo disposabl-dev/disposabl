@@ -1,11 +1,11 @@
 import { cn } from '@disposabl/kit/client/ui/utils'
-import { platform } from 'one'
+import { platform, useRouter } from 'one'
 import { Dialog } from 'one/ui'
 import { lazy, Suspense } from 'react'
 import { plans, topups } from '../../../../payments'
-import { openExternalUrl } from '../../lib/native'
 import { DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
+import { LocalFreeCallout } from '../payments/LocalFreeCallout'
 import { ModalClose } from '../ui/modal-close'
 import { useWorkspace } from './WorkspaceContext'
 
@@ -13,6 +13,7 @@ const LazyPayments = lazy(() => import('../payments/PaymentsPanel'))
 
 export function PlansModal() {
   const { plansModalOpen, setPlansModalOpen, isAuthenticated, onOpenLogin } = useWorkspace()
+  const router = useRouter()
   if (!plansModalOpen) return null
   const maxDollars = Math.max(...plans.map((p) => p.dollars))
 
@@ -40,7 +41,7 @@ export function PlansModal() {
             </Suspense>
           ) : (
             <div className="flex flex-col gap-2.5">
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2.5">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(190px,100%),1fr))] gap-2.5">
                 {plans.map((plan) => {
                   const featured = plans.length > 1 && plan.dollars === maxDollars
                   return (
@@ -79,7 +80,7 @@ export function PlansModal() {
               {topups.map((pack) => (
                 <div
                   key={pack.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-ds-border bg-ds-surface-2 px-4 py-3.5"
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-ds-border bg-ds-surface-2 px-4 py-3.5"
                 >
                   <div className="flex items-baseline gap-2.5">
                     <strong className="text-[15px] font-medium">Credit pack</strong>
@@ -100,11 +101,13 @@ export function PlansModal() {
                 onClick={() => {
                   setPlansModalOpen(false)
                   if (onOpenLogin) onOpenLogin()
-                  else if (platform === 'web') void openExternalUrl('/sign-in')
+                  else if (platform === 'web') router.push('/login')
                 }}
               >
                 <span>Sign in</span>
               </button>
+
+              <LocalFreeCallout variant="bordered" />
             </div>
           )}
         </Dialog.Popup>

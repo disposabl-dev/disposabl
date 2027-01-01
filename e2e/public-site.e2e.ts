@@ -92,10 +92,84 @@ describe('public site', () => {
     ).toBeVisible()
   })
 
-  test('pricing page renders plan heading', async ({ screen }) => {
+  test('pricing page renders Free local development tier alongside cloud plans', async ({
+    screen,
+  }) => {
     await screen.navigate('/pricing')
 
     await expect(screen.getByRole('heading', { name: /Simple credit plans/i })).toBeVisible()
+    await expect(screen.getByRole('heading', { name: /^Free$/i })).toBeVisible()
+    await expect(screen.getByText('Local development')).toBeVisible()
+    await expect(screen.getByText('$0')).toBeVisible()
+    await expect(screen.getByText('Follow https://disposabl.dev/start')).toBeVisible()
+    await expect(screen.getByRole('heading', { name: /^Lite$/i })).toBeVisible()
+    await expect(screen.getByRole('heading', { name: /^Factory$/i })).toBeVisible()
+    await expect(screen.getByRole('link', { name: /^Choose Lite$/i })).toHaveAttribute(
+      'href',
+      '/login?billing=1',
+    )
+    await expect(screen.getByRole('link', { name: /^Choose Factory$/i })).toHaveAttribute(
+      'href',
+      '/login?billing=1',
+    )
+    await expect(screen.getByRole('link', { name: /^Buy 500 credits$/i })).toHaveAttribute(
+      'href',
+      '/login?billing=1',
+    )
+
+    // Controlled clipboard success path
+    await screen.evaluate(() => {
+      ;(window as unknown as { __copiedPrompt?: string }).__copiedPrompt = undefined
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            ;(window as unknown as { __copiedPrompt?: string }).__copiedPrompt = text
+          },
+        },
+      })
+    })
+    const copyBtn = screen.getByRole('button', { name: /Copy local development prompt/i })
+    await expect(copyBtn).toBeVisible()
+    await copyBtn.tap()
+    await expect(
+      screen.getByRole('button', { name: /Copied local development prompt/i }),
+    ).toBeVisible()
+    const copiedPrompt = await screen.evaluate(
+      () => (window as unknown as { __copiedPrompt?: string }).__copiedPrompt,
+    )
+    expect(copiedPrompt).toBe('Follow https://disposabl.dev/start')
+
+    // Controlled clipboard failure path
+    await screen.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async () => {
+            throw new Error('Clipboard permission denied')
+          },
+        },
+      })
+    })
+    await screen.getByRole('button', { name: /Copied local development prompt/i }).tap()
+    await expect(
+      screen.getByRole('button', { name: /Copy failed — select prompt manually/i }),
+    ).toBeVisible()
+    await expect(
+      screen.getByText(/Couldn’t copy automatically\. Select the prompt above to copy\./i),
+    ).toBeVisible()
+
+    const hasHorizontalOverflow = await screen.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    )
+    expect(hasHorizontalOverflow).toBe(false)
+
+    const guideLink = screen.getByRole('link', { name: /^Setup guide$/i })
+    await expect(guideLink).toBeVisible()
+    await guideLink.tap()
+    await expect(
+      screen.getByRole('heading', { name: /Start with your coding agent/i }),
+    ).toBeVisible()
   })
 
   test('changelog page renders release heading', async ({ screen }) => {
@@ -132,6 +206,9 @@ describe('public site', () => {
     expect(pricingHtml).toMatch(
       /property="og:image" content="https?:\/\/[^"]+\/og\/pricing\.png\?v=[0-9a-f]{8}"/,
     )
+    expect(pricingHtml).toContain('Free (Local development)')
+    expect(pricingHtml).toContain('"price":"0"')
+    expect(pricingHtml).toContain('Free local development with your own coding agent')
 
     if (isPreview) {
       expect(changelogHtml).toContain('content="noindex, nofollow"')

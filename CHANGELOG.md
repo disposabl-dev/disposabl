@@ -1,5 +1,17 @@
 # Changelog
 
+## 2027-01-02
+
+### Free local development tier on pricing and billing screens
+Platforms: Web, Mac, iOS, Android
+
+Building locally with your own coding agent is now featured as a free tier right alongside cloud credit plans on the pricing page and inside the in-app billing modal.
+
+- Added a Free local development tier on the pricing page with a one-click prompt copy button and a direct link to the setup guide.
+- Added a Free local development card to the in-app plans and billing screens so signed-in and signed-out users can copy the starter prompt or open the setup guide on any device.
+- Preserved billing intent when choosing a paid plan from the pricing page and kept web sign-in in the same tab.
+- Refined the credit usage breakdown card so narrow phone screens display usage bars, percentages, and activity rows cleanly without clipping.
+
 ## 2027-01-01
 
 ### Smoother Studio refresh and multi-platform Canvas previews

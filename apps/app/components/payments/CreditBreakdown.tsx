@@ -10,7 +10,8 @@ import { Glyph } from '../design/Icons'
 export { formatCredits, formatRelativeTime, formatTokenCount }
 export type CreditBreakdownData = NonNullable<FunctionReturnType<typeof api.usage.breakdown>>
 
-const BAR = 'h-full min-w-1 transition-[width] duration-200 ease-out motion-reduce:transition-none'
+const BAR =
+  'h-full min-w-1 transition-[flex-grow] duration-200 ease-out motion-reduce:transition-none'
 
 export function CreditBreakdownCard({
   data,
@@ -50,13 +51,16 @@ export function CreditBreakdownCard({
     <section
       aria-label="Recent usage"
       aria-busy={loading || undefined}
-      className={cn('flex flex-col rounded-xl bg-muted/40 p-4', empty ? 'gap-2' : 'gap-3')}
+      className={cn(
+        'flex w-full min-w-0 flex-col rounded-xl bg-muted/40 p-4',
+        empty ? 'gap-2' : 'gap-3',
+      )}
     >
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <span className="text-xs font-medium text-muted-foreground">Recent usage</span>
         <span
           className={cn(
-            'text-sm font-semibold tabular-nums',
+            'shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums',
             loading ? 'text-muted-foreground' : 'text-foreground',
           )}
         >
@@ -73,11 +77,14 @@ export function CreditBreakdownCard({
       {loading ? (
         <>
           <div className="h-2 w-full rounded-full bg-border" aria-hidden="true" />
-          <div className="grid grid-cols-2 gap-3" aria-hidden="true">
+          <div
+            className="grid grid-cols-1 gap-2.5 min-[320px]:grid-cols-2 min-[320px]:gap-3"
+            aria-hidden="true"
+          >
             {['w-20', 'w-24'].map((w) => (
-              <div key={w} className="flex flex-col gap-1.5">
-                <div className={`h-3 ${w} rounded bg-border`} />
-                <div className="h-4 w-16 rounded bg-border" />
+              <div key={w} className="flex min-w-0 flex-col gap-1.5">
+                <div className={`h-3 max-w-full ${w} rounded bg-border`} />
+                <div className="h-4 w-16 max-w-full rounded bg-border" />
               </div>
             ))}
           </div>
@@ -95,16 +102,23 @@ export function CreditBreakdownCard({
           >
             {buckets.map(([lbl, bg, , pct]) =>
               pct > 0 ? (
-                <div key={lbl} style={{ width: `${pct}%` }} className={cn(BAR, bg)} />
+                <div
+                  key={lbl}
+                  style={{ flexGrow: Math.max(0, pct), flexBasis: 0 }}
+                  className={cn(BAR, bg)}
+                />
               ) : null,
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-2.5 min-[320px]:grid-cols-2 min-[320px]:gap-3">
             {buckets.map(([lbl, bg, cr, pct, cnt, s, p]) => (
               <div key={lbl} className="flex min-w-0 flex-col gap-0.5">
-                <div className="flex items-center gap-1.5">
-                  <span className={cn('h-2 w-2 shrink-0 rounded-full', bg)} aria-hidden="true" />
+                <div className="flex items-start gap-1.5">
+                  <span
+                    className={cn('mt-[5px] h-2 w-2 shrink-0 rounded-full', bg)}
+                    aria-hidden="true"
+                  />
                   <span className="text-xs font-medium text-muted-foreground wrap-anywhere">
                     {lbl}
                   </span>
@@ -173,7 +187,7 @@ export function CreditBreakdownCard({
                           </div>
                         </div>
                       </div>
-                      <span className="shrink-0 text-end text-xs font-medium text-foreground tabular-nums">
+                      <span className="shrink-0 whitespace-nowrap text-end text-xs font-medium text-foreground tabular-nums">
                         {formatCredits(e.credits)} cr
                       </span>
                     </div>
