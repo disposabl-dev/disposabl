@@ -99,31 +99,37 @@ export const settle = internalMutation({
       credits = toCredits(costNanos);
     const meta = extractUsageEventMetadata(req);
     if (meta.kind === "ai" && analytics.enabled) {
-      await analytics
-        .captureAiGeneration(ctx, {
-          distinctId: String(userId),
-          traceId: meta.threadId ?? args.requestId,
-          spanId: args.requestId,
-          ...(meta.purpose ? { spanName: meta.purpose } : {}),
-          model: meta.model,
-          ...(args.promptTokens !== undefined ? { inputTokens: args.promptTokens } : {}),
-          ...(args.completionTokens !== undefined ? { outputTokens: args.completionTokens } : {}),
-          ...(args.cachedTokens !== undefined ? { cachedInputTokens: args.cachedTokens } : {}),
-          ...(args.cachedWriteTokens !== undefined
-            ? { cacheCreationInputTokens: args.cachedWriteTokens }
-            : {}),
-          latencySeconds: Math.max(0, args.latencyMs) / 1000,
-          totalCostUsd: costNanos / 1e9,
-          isError: Boolean(args.error),
-          ...(args.error ? { error: args.error } : {}),
-          properties: {
-            kind: "ai",
-            credits,
-            ...(meta.appId ? { app_id: meta.appId } : {}),
-            ...(meta.actionName ? { action_name: meta.actionName } : {}),
-          },
-        })
-        .catch(() => {});
+      const account = await ctx.db
+        .query("connections")
+        .withIndex("by_userId", (q) => q.eq("userId", userId))
+        .unique();
+      if (account?.analyticsOptOut !== true) {
+        await analytics
+          .captureAiGeneration(ctx, {
+            distinctId: String(userId),
+            traceId: meta.threadId ?? args.requestId,
+            spanId: args.requestId,
+            ...(meta.purpose ? { spanName: meta.purpose } : {}),
+            model: meta.model,
+            ...(args.promptTokens !== undefined ? { inputTokens: args.promptTokens } : {}),
+            ...(args.completionTokens !== undefined ? { outputTokens: args.completionTokens } : {}),
+            ...(args.cachedTokens !== undefined ? { cachedInputTokens: args.cachedTokens } : {}),
+            ...(args.cachedWriteTokens !== undefined
+              ? { cacheCreationInputTokens: args.cachedWriteTokens }
+              : {}),
+            latencySeconds: Math.max(0, args.latencyMs) / 1000,
+            totalCostUsd: costNanos / 1e9,
+            isError: Boolean(args.error),
+            ...(args.error ? { error: args.error } : {}),
+            properties: {
+              kind: "ai",
+              credits,
+              ...(meta.appId ? { app_id: meta.appId } : {}),
+              ...(meta.actionName ? { action_name: meta.actionName } : {}),
+            },
+          })
+          .catch(() => {});
+      }
     }
     if (!credits) return { costNanos, jobId: null };
     const tokens = (args.promptTokens ?? 0) + (args.completionTokens ?? 0);

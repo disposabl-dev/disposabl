@@ -66,22 +66,14 @@ function readOneContext(appName: string, appVersion?: string): Record<string, un
         props.app_version = info.version
       }
       if (typeof info.build === 'string' && info.build) props.$app_build = info.build
-      if (typeof info.bundleId === 'string' && info.bundleId) props.$app_namespace = info.bundleId
+      const appId =
+        typeof info.applicationId === 'string' && info.applicationId
+          ? info.applicationId
+          : typeof info.bundleId === 'string' && info.bundleId
+            ? info.bundleId
+            : null
+      if (appId) props.$app_namespace = appId
       if (typeof info.name === 'string' && info.name) props.$app_name = info.name
-    }
-  } catch {
-    /* ignore */
-  }
-  try {
-    const dev = (One as unknown as { Device?: Record<string, unknown> })?.Device
-    if (dev) {
-      if (typeof dev.osName === 'string' && dev.osName) props.$os = dev.osName
-      if (typeof dev.osVersion === 'string' && dev.osVersion) props.$os_version = dev.osVersion
-      if (typeof dev.model === 'string' && dev.model) props.$device_name = dev.model
-      if (typeof dev.manufacturer === 'string' && dev.manufacturer) {
-        props.$device_manufacturer = dev.manufacturer
-      }
-      if (typeof dev.type === 'string' && dev.type) props.$device_type = dev.type
     }
   } catch {
     /* ignore */
@@ -480,8 +472,8 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     ])
   }
 
-  // Emit recovery report from any prior fatal session crash on boot.
-  if (!isOptedOut) {
+  const emitBootEvents = () => {
+    if (destroyed || isOptedOut) return
     const priorCrash = consumeCrashMarker()
     if (priorCrash) {
       client.capture('$app_crash_recovery', {
@@ -496,6 +488,61 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     }
     client.capture('Application Opened')
     void client.reloadFeatureFlagsAsync().catch(() => {})
+  }
+
+  // Hydrate async native device metadata (systemName, systemVersion, model, interfaceIdiom)
+  // via One.Device.getInfo() before emitting Application Opened so boot & subsequent events carry it.
+  const deviceApi = (
+    One as unknown as {
+      Device?: {
+        getInfo?: () => Promise<{
+          model?: string
+          systemName?: string
+          systemVersion?: string
+          interfaceIdiom?: string
+          isSimulator?: boolean
+        }>
+      }
+    }
+  )?.Device
+  if (typeof deviceApi?.getInfo === 'function') {
+    let bootEmitted = false
+    const finishBoot = () => {
+      if (bootEmitted) return
+      bootEmitted = true
+      emitBootEvents()
+    }
+    const bootTimer = setTimeout(finishBoot, 150)
+    ;(bootTimer as unknown as { unref?: () => void })?.unref?.()
+    void deviceApi
+      .getInfo()
+      .then((dev) => {
+        if (!dev || destroyed) return
+        if (typeof dev.systemName === 'string' && dev.systemName) {
+          baseProps.$os = dev.systemName
+          platformAttrs['os.name'] = dev.systemName
+        }
+        if (typeof dev.systemVersion === 'string' && dev.systemVersion) {
+          baseProps.$os_version = dev.systemVersion
+          platformAttrs['os.version'] = dev.systemVersion
+        }
+        if (typeof dev.model === 'string' && dev.model) {
+          baseProps.$device_name = dev.model
+        }
+        if (typeof dev.interfaceIdiom === 'string' && dev.interfaceIdiom) {
+          baseProps.$device_type = dev.interfaceIdiom
+        }
+        if (typeof dev.isSimulator === 'boolean') {
+          baseProps.$is_simulator = dev.isSimulator
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(bootTimer)
+        finishBoot()
+      })
+  } else {
+    emitBootEvents()
   }
 
   // Subscribe to native global uncaught error and unhandled promise rejection events (forwarded by One on iOS/Android/macOS).

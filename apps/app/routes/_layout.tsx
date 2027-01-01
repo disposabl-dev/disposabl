@@ -15,6 +15,8 @@ export default function Layout() {
       <AnalyticsProvider
         configQuery={api.analytics.index.config}
         accountQuery={api.users.me}
+        preferenceQuery={api.analytics.index.preference}
+        setPreferenceMutation={api.analytics.index.setPreference}
         appName={app.name}
         appVersion={features.appVersion}
       >

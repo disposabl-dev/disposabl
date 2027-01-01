@@ -340,7 +340,7 @@ function ChatComposer(p: {
   const body = (
     <>
       {pendingFiles.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-1 pt-0.5">
+        <div data-ph-mask className="flex flex-wrap gap-2 px-1 pt-0.5">
           {pendingFiles.map((att) => (
             <div
               key={att.id}
@@ -351,6 +351,7 @@ function ChatComposer(p: {
             >
               {att.kind === 'image' ? (
                 <img
+                  data-ph-block
                   src={att.uri}
                   alt={att.filename}
                   className="h-[50px] w-[50px] rounded-[11px] object-cover"

@@ -213,6 +213,7 @@ export default defineSchema({
     googleCloud: v.optional(googleCloudConnection),
     posthog: v.optional(posthogConnection),
     apns: v.optional(apnsConnection),
+    analyticsOptOut: v.optional(v.boolean()),
   }).index("by_userId", ["userId"]),
 
   appConnections: defineTable({
