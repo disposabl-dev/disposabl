@@ -47,6 +47,7 @@ export const analyticsErrorView = v.object({
     v.literal("connect_posthog"),
     v.literal("upgrade_or_link_project"),
     v.literal("retry"),
+    v.literal("retry_cleanup"),
   ),
   connectUrl: v.optional(v.string()),
   connectUrlError: v.optional(v.string()),

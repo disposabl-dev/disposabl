@@ -695,7 +695,7 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       });
       expect(stillEnabled?.enabled).toBe(true);
 
-      // 4. Failed stream deletion on disable retains stream IDs and records cleanup_failed; retry clears them.
+      // 4. Failed stream deletion on disable retains stream IDs and records cleanup_failed with action=retry_cleanup; retry clears them.
       const failedDisable = await t.action(internal.analytics.internal.disable, {
         userId,
         appId: readyAppId,
@@ -703,6 +703,7 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       expect(failedDisable.enabled).toBe(false);
       expect(failedDisable.status).toBe("disabled");
       expect(failedDisable.error?.code).toBe("cleanup_failed");
+      expect(failedDisable.error?.action).toBe("retry_cleanup");
       const connAfterFailedDisable = await t.run(async (ctx) =>
         ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", readyAppId)).unique(),
       );
@@ -721,6 +722,41 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       );
       expect(connAfterCleanDisable?.posthog?.convexLogsIntegrationId).toBeUndefined();
       expect(connAfterCleanDisable?.posthog?.convexErrorsIntegrationId).toBeUndefined();
+
+      // 4b. Explicit enable({ projectId, personalApiKey }) on a ready app persists posthogPending even if
+      // PostHog OAuth is revoked, and claimPendingApps atomically bumps analyticsConfigSeq so overlapping
+      // automatic workers cannot share the same configSeq.
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ detail: "Token revoked" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+
+      const revokedRes = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId: readyAppId,
+        projectId: 88,
+        personalApiKey: "phx_preserve_me",
+      });
+      expect(revokedRes.error?.code).toBe("posthog_auth_revoked");
+      const afterRevokedConn = await t.run(async (ctx) =>
+        ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", readyAppId)).unique(),
+      );
+      expect(afterRevokedConn?.posthogPending?.projectId).toBe(88);
+      expect(typeof afterRevokedConn?.posthogPending?.personalApiKey).toBe("string");
+
+      const seqBeforeClaim = await t.run(async (ctx) => (await ctx.db.get("apps", readyAppId))?.analyticsConfigSeq ?? 0);
+      const claimed = await t.mutation(internal.analytics.internal.claimPendingApps, { userId });
+      const claimedReady = claimed.find((c) => c.appId === readyAppId);
+      expect(claimedReady?.configSeq).toBe(seqBeforeClaim + 1);
+      // Stale automatic run holding seqBeforeClaim is immediately fenced out.
+      const staleStillCurrent = await t.query(internal.analytics.internal.checkCurrentSeq, {
+        userId,
+        appId: readyAppId,
+        expectedConfigSeq: seqBeforeClaim,
+        requireEnabled: true,
+      });
+      expect(staleStillCurrent).toBe(false);
 
       // 5. Background configureGeneratedApp hitting project limit persists the limit details onto status,
       // and rotating PostHog refresh tokens updates in-memory phConn across consecutive 401 retries.
