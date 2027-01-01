@@ -361,7 +361,7 @@ function useAutoOpenSandboxSplit(
   ])
 }
 
-function NativeTabsBody() {
+function NativeTabsBody({ onKeepDemoChat }: { onKeepDemoChat?: () => void }) {
   const duo = useDuoState()
   const { activeTab } = useWorkspaceUI()
   const { apps, sandboxCanvas } = useWorkspaceApps()
@@ -393,6 +393,7 @@ function NativeTabsBody() {
       >
         <Tabs.Screen
           name="index"
+          listeners={onKeepDemoChat ? { tabPress: onKeepDemoChat } : undefined}
           options={{
             title: 'Chat',
             tabBarIcon: isIos
@@ -728,6 +729,7 @@ type LayoutShellProps = {
   onOpenSettings?: () => void
   onOpenLogin?: () => void
   onOpenPlans?: () => void
+  onKeepDemoChat?: () => void
   signedIn?: boolean
   demoMode?: boolean
   userLabel?: string
@@ -737,6 +739,7 @@ type LayoutShellProps = {
 function RoutedWorkspaceHost({
   mode,
   scheme: _scheme,
+  onKeepDemoChat,
   ...props
 }: LayoutShellProps & { mode: 'native-tabs' | 'sidebar' }) {
   const duo = useDuoLayout()
@@ -745,10 +748,17 @@ function RoutedWorkspaceHost({
   const handleNavigateTab = useCallback(
     (tab: TabId) => {
       if (tab === 'apps' && (pathname === '/apps' || pathname.startsWith('/apps/'))) return
-      const target = tab === 'chat' ? '/' : `/${tab}`
+      if (tab === 'chat') {
+        if (props.demoMode) onKeepDemoChat?.()
+        if (pathname !== '/') {
+          router.replace(props.demoMode ? { pathname: '/', params: { demo: '1' } } : '/')
+        }
+        return
+      }
+      const target = `/${tab}` as '/apps' | '/guides'
       if (target !== pathname) router.replace(target)
     },
-    [pathname, router],
+    [onKeepDemoChat, pathname, props.demoMode, router],
   )
   return (
     <DuoStateContext.Provider value={duo}>
@@ -758,7 +768,11 @@ function RoutedWorkspaceHost({
         routeTab={tabFromPath(pathname)}
         onNavigateTab={handleNavigateTab}
       >
-        {mode === 'native-tabs' ? <NativeTabsBody /> : <DesktopSidebarBody />}
+        {mode === 'native-tabs' ? (
+          <NativeTabsBody onKeepDemoChat={onKeepDemoChat} />
+        ) : (
+          <DesktopSidebarBody />
+        )}
       </WorkspaceProvider>
     </DuoStateContext.Provider>
   )

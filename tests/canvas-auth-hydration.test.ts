@@ -45,6 +45,18 @@ describe("Canvas auth hydration & synthetic session helpers", () => {
     // Embedded iframes disable live Convex auth and must never report a stored session.
     fakeWindow.top = {};
     expect(hasStoredConvexSession(url)).toBe(false);
+
+    // Restricted browser storage policies can throw on window.localStorage property access.
+    const throwingWindow: Record<string, unknown> = {};
+    throwingWindow.self = throwingWindow;
+    throwingWindow.top = throwingWindow;
+    Object.defineProperty(throwingWindow, "localStorage", {
+      get() {
+        throw new Error("SecurityError: storage blocked");
+      },
+    });
+    (globalThis as Record<string, unknown>).window = throwingWindow;
+    expect(hasStoredConvexSession(url)).toBe(false);
   });
 
   test("isSyntheticCanvasAccount only matches dev Canvas synthetic emails", () => {
@@ -56,28 +68,23 @@ describe("Canvas auth hydration & synthetic session helpers", () => {
     expect(isSyntheticCanvasAccount(undefined)).toBe(false);
   });
 
-  test("disposabl.json canvas config declares focused routes and excludes /docs/agent/*", () => {
+  test("disposabl.json canvas config schedules only real native routes on macOS/mobile", () => {
     const root = join(import.meta.dir, "..");
     const manifest = JSON.parse(readFileSync(join(root, "disposabl.json"), "utf8")) as {
       canvas?: { routes?: string[]; exclude?: string[] };
     };
-    expect(manifest.canvas?.routes).toEqual(
-      expect.arrayContaining([
-        "/device",
-        "/connect",
-        "/apps/snowglobe-3d?demo=1",
-        "/apps/snowglobe-3d/stores/app-store?demo=1",
-        "/apps/snowglobe-3d/stores/play-store?demo=1",
-      ]),
-    );
+    expect(manifest.canvas?.routes).toEqual(["/?demo=1"]);
     expect(manifest.canvas?.exclude).toEqual(
       expect.arrayContaining(["/docs/agent", "/docs/agent/*"]),
     );
 
     const plan = buildSyncPlan(root);
-    const routes = new Set((plan.screens as Array<{ route: string }>).map((s) => s.route));
-    for (const r of manifest.canvas?.routes ?? []) {
-      expect(routes.has(r)).toBe(true);
-    }
+    const nativeTargets = new Set(["macos", "ios", "ios-duo", "android"]);
+    const nativeRoutes = new Set(
+      (plan.jobs as Array<{ target: string; route: string }>)
+        .filter((j) => nativeTargets.has(j.target))
+        .map((j) => j.route),
+    );
+    expect([...nativeRoutes].sort()).toEqual(["/", "/?demo=1", "/apps", "/guides"]);
   });
 });

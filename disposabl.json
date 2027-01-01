@@ -51,11 +51,7 @@
   },
   "canvas": {
     "routes": [
-      "/device",
-      "/connect",
-      "/apps/snowglobe-3d?demo=1",
-      "/apps/snowglobe-3d/stores/app-store?demo=1",
-      "/apps/snowglobe-3d/stores/play-store?demo=1"
+      "/?demo=1"
     ],
     "exclude": [
       "/docs/agent",

@@ -722,11 +722,7 @@ function OfflineWorkspaceHost({
   ...props
 }: ProviderShellProps & { authLoading?: boolean }) {
   const host = useHostState()
-  const webDemoRequested = useSyncExternalStore(
-    subscribeDemoRoute,
-    readDemoRequested,
-    () => false,
-  )
+  const webDemoRequested = useSyncExternalStore(subscribeDemoRoute, readDemoRequested, () => false)
   const demoMode = Boolean(props.demoMode) || webDemoRequested
   const backend = useOfflineWorkspaceData(host.selectedAppSlug, {
     onRequireLogin: props.onOpenLogin,

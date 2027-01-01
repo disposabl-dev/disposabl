@@ -15,7 +15,7 @@ import { FeedbackDialog } from '@disposabl/kit/client/feedback/ui'
 import { useQuery } from 'convex/react'
 import { One, usePathname, useSearchParams } from 'one'
 import { SafeArea } from 'one/ui'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { app, paymentsEnabled } from '../../lib/features'
 import { readStorage, writeStorage } from '../../lib/native'
@@ -41,6 +41,30 @@ function useHapticsPref() {
 const wrapPayments = (enabled: boolean, children: ReactNode) =>
   enabled ? <DisposablPaymentsProvider enabled>{children}</DisposablPaymentsProvider> : children
 
+class DevPreviewQueryBoundary extends Component<
+  { onError: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch() {
+    this.props.onError()
+  }
+  render() {
+    return this.state.failed ? null : this.props.children
+  }
+}
+
+function DevPreviewProbe({ onResult }: { onResult: (allowed: boolean) => void }) {
+  const allowed = useQuery(api.canvas.devPreviewEnabled, {})
+  useEffect(() => {
+    if (typeof allowed === 'boolean') onResult(allowed)
+  }, [allowed, onResult])
+  return null
+}
+
 function MobileShellChrome(p: {
   scheme: 'light' | 'dark'
   haptics: boolean
@@ -53,6 +77,7 @@ function MobileShellChrome(p: {
   demoMode?: boolean
   userLabel?: string
   onOpenLogin?: () => void
+  onKeepDemoChat?: () => void
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [plansOpen, setPlansOpen] = useState(false)
@@ -75,6 +100,7 @@ function MobileShellChrome(p: {
         onOpenPlans={paymentsEnabled ? trigger(() => setPlansOpen(true)) : undefined}
         signedIn={p.signedIn}
         demoMode={p.demoMode}
+        onKeepDemoChat={p.onKeepDemoChat}
         userLabel={p.userLabel}
         scheme={p.scheme}
       />
@@ -120,19 +146,28 @@ function ConnectedNativeHomeShell({
   const scheme = useAppScheme()
   const pathname = usePathname()
   const searchParams = useSearchParams({ global: true })
-  const devPreviewQuery = useQuery(api.canvas.devPreviewEnabled, {})
   const buildDevPreview = process.env.ONE_PUBLIC_DEV_CANVAS_PREVIEW === '1'
+  const [backendDevPreview, setBackendDevPreview] = useState<boolean | null>(null)
+  const [demoChatTab, setDemoChatTab] = useState(false)
+  useEffect(() => {
+    if (signedIn || pathname !== '/') setDemoChatTab(false)
+  }, [pathname, signedIn])
   const demoParam = searchParams.get('demo') === '1' || searchParams.get('demo') === 'true'
   const isStudioTabPath =
     pathname === '/apps' ||
     pathname.startsWith('/apps/') ||
     pathname === '/guides' ||
     pathname.startsWith('/guides/')
-  const wantsDevStudio = !signedIn && (demoParam || isStudioTabPath)
-  const devPreview =
-    devPreviewQuery === false ? false : buildDevPreview || devPreviewQuery === true
-  const devPreviewPending = wantsDevStudio && !buildDevPreview && devPreviewQuery === undefined
-  const devDemoStudio = wantsDevStudio && devPreview
+  const wantsDevStudio = !signedIn && (demoParam || isStudioTabPath || demoChatTab)
+  const shouldProbeDevPreview = buildDevPreview && wantsDevStudio
+  const devDemoStudio = shouldProbeDevPreview && backendDevPreview !== false
+  const handleDevPreviewError = useCallback(() => setBackendDevPreview(false), [])
+  const handleKeepDemoChat = useCallback(() => setDemoChatTab(true), [])
+  const devProbeNode = shouldProbeDevPreview ? (
+    <DevPreviewQueryBoundary onError={handleDevPreviewError}>
+      <DevPreviewProbe onResult={setBackendDevPreview} />
+    </DevPreviewQueryBoundary>
+  ) : null
   const [haptics, setHaptics] = useHapticsPref()
   const [open, setOpen] = useState(false)
   const [pendingFlow, setPendingFlow] = useState<{ flow: EmailFlowKind; code: string } | null>(null)
@@ -190,7 +225,7 @@ function ConnectedNativeHomeShell({
   if (isMobilePlatform) {
     const showMobileStudio = mobileSignedIn || devDemoStudio
     const mobileBody = !showMobileStudio ? (
-      (loading || devPreviewPending) && !open && !closingForAuth ? (
+      loading && !open && !closingForAuth ? (
         <SafeArea.View
           className={`mobile-${scheme.value} scheme-${scheme.value} flex flex-1 items-center justify-center bg-background text-foreground`}
         >
@@ -210,12 +245,14 @@ function ConnectedNativeHomeShell({
         site={site}
         signedIn={mobileSignedIn}
         demoMode={devDemoStudio}
+        onKeepDemoChat={devDemoStudio ? handleKeepDemoChat : undefined}
         userLabel={account?.label}
         onOpenLogin={openLogin}
       />
     )
     return (
       <>
+        {devProbeNode}
         {wrapPayments(paymentsEnabled && mobileSignedIn, mobileBody)}
         {open && (
           <NativeAuthDialog
@@ -238,7 +275,7 @@ function ConnectedNativeHomeShell({
 
   const showDesktopStudio = signedIn || devDemoStudio
   const desktopBody = !showDesktopStudio ? (
-    (loading || devPreviewPending) && !open ? (
+    loading && !open ? (
       <div
         className={`ds-desktop-surface mobile-${scheme.value} scheme-${scheme.value} flex h-dvh w-full flex-1 items-center justify-center bg-background text-foreground`}
         role="status"
@@ -253,6 +290,7 @@ function ConnectedNativeHomeShell({
     <NativeTabsLayoutShell
       signedIn={signedIn}
       demoMode={devDemoStudio}
+      onKeepDemoChat={devDemoStudio ? handleKeepDemoChat : undefined}
       userLabel={account?.label}
       onOpenLogin={() => setOpen(true)}
       onOpenSettings={() => setOpen(true)}
@@ -260,6 +298,7 @@ function ConnectedNativeHomeShell({
   )
   return (
     <>
+      {devProbeNode}
       {wrapPayments(paymentsEnabled && signedIn, desktopBody)}
       <NativeAuthDialog
         open={open}

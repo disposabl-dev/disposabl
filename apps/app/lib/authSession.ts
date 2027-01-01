@@ -21,15 +21,17 @@ export function hasStoredConvexSession(
   convexUrl: string | undefined = process.env.VITE_CONVEX_URL,
 ): boolean {
   const win = getBrowserWindow()
-  if (!win || isEmbeddedWindow(win) || typeof win.localStorage?.getItem !== 'function') {
+  if (!win || isEmbeddedWindow(win)) {
     return false
   }
   const suffix = convexUrl?.trim().replace(/[^a-zA-Z0-9]/g, '')
   if (!suffix) return false
   try {
+    const storage = win.localStorage
+    if (typeof storage?.getItem !== 'function') return false
     return Boolean(
-      win.localStorage.getItem(`__convexAuthJWT_${suffix}`) ||
-        win.localStorage.getItem(`__convexAuthRefreshToken_${suffix}`),
+      storage.getItem(`__convexAuthJWT_${suffix}`) ||
+      storage.getItem(`__convexAuthRefreshToken_${suffix}`),
     )
   } catch {
     return false

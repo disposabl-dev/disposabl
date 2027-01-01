@@ -95,8 +95,6 @@ describe("dev Canvas guards and payments:current fallback", () => {
 
     // Production deployments must still fail loudly when AUTUMN_SECRET_KEY is missing.
     process.env.DISPOSABL_SITE_URL = "https://www.disposabl.dev";
-    await expect(authed.action(api.payments.current, {})).rejects.toThrow(
-      /AUTUMN_SECRET_KEY/,
-    );
+    await expect(authed.action(api.payments.current, {})).rejects.toThrow(/AUTUMN_SECRET_KEY/);
   });
 });
