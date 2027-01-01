@@ -122,24 +122,41 @@ function readSetupManifest(manifestPath, app, appLinks, cwd) {
   };
 }
 
-function extractStagedField(draft, fields) {
+function extractStagedField(draft, fields, locale = "en-US") {
   const changes = Array.isArray(draft?.changes) ? draft.changes : [];
+  const targetLocale = locale.trim().toLowerCase();
+  const deletedFields = new Set();
   for (let i = changes.length - 1; i >= 0; i--) {
     const item = changes[i];
-    if (!item || item.op === "delete") continue;
-    if (fields.includes(item.field) && typeof item.after === "string" && item.after.trim()) {
+    if (!item || !fields.includes(item.field)) continue;
+    const itemLocale = typeof item.locale === "string" ? item.locale.trim().toLowerCase() : "";
+    if (itemLocale && itemLocale !== targetLocale) continue;
+    const key = `${item.field}::${itemLocale}`;
+    if (item.op === "delete") {
+      deletedFields.add(key);
+      continue;
+    }
+    if (deletedFields.has(key)) continue;
+    if (typeof item.after === "string" && item.after.trim()) {
       return item.after.trim();
     }
   }
   return "";
 }
 
-function suggestAppleSku(slug, bundleId, appName) {
+function isDottedStoreId(value) {
+  return (
+    typeof value === "string" &&
+    /^[a-zA-Z0-9][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9][a-zA-Z0-9_-]*)+$/.test(value.trim())
+  );
+}
+
+function suggestAppleSku(slug, bundleId, appName, suffix = "ios") {
   const base = (slug || bundleId || appName || "app")
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  return `${base || "app"}-ios`;
+  return `${base || "app"}-${suffix}`;
 }
 
 function buildStoreSetupGuide({ store, bin, appSlug, appName, identifier, platforms, locale, data }) {
@@ -155,11 +172,12 @@ function buildStoreSetupGuide({ store, bin, appSlug, appName, identifier, platfo
   const nextCommand = `${bin} publish connect --app ${slugArg} --store ${store}${identifier ? ` --identifier ${identifier}` : ""}`;
 
   if (isApple) {
-    const sku = suggestAppleSku(appSlug, identifier, appName);
     const applePlatforms =
       platforms.includes("ios") || !platforms.includes("macos")
         ? ["iOS", ...(platforms.includes("macos") ? ["macOS"] : [])]
         : ["macOS"];
+    const macosOnly = applePlatforms.length === 1 && applePlatforms[0] === "macOS";
+    const sku = suggestAppleSku(appSlug, identifier, appName, macosOnly ? "macos" : "ios");
     return {
       store: "apple",
       status,
@@ -184,7 +202,9 @@ function buildStoreSetupGuide({ store, bin, appSlug, appName, identifier, platfo
         `Register Bundle ID "${idDisplay}" at ${APPLE_REGISTER_BUNDLE_ID_URL} (Explicit App ID for ${applePlatforms.join(" / ")}).`,
         `Open ${APPLE_CREATE_APP_URL}, click + -> New App, and enter Name "${nameDisplay}", Bundle ID "${idDisplay}", Primary Language (${locale}), and SKU "${sku}".`,
         `Link the app in Disposabl: ${nextCommand}`,
-        "Run Actions -> Pipeline -> Run workflow (force_native: true) or merge a native change — Disposabl CI preflight will pass and automatically deliver signed builds to TestFlight internal testing.",
+        macosOnly
+          ? "Run Actions -> Pipeline -> Run workflow (force_native: true) or merge a native change — Disposabl CI builds the signed macOS app while App Store Connect manages store releases."
+          : "Run Actions -> Pipeline -> Run workflow (force_native: true) or merge a native change — Disposabl CI preflight will pass and automatically deliver signed builds to TestFlight internal testing.",
       ],
       nextCommand,
     };
@@ -292,13 +312,17 @@ export async function runPublishCommand({
 
     const appSlug = data?.app?.slug || app?.slug || manifest?.scheme || "";
     const baseName = data?.app?.name || app?.name || manifest?.name || "";
-    const platforms = manifest?.platforms ?? (Array.isArray(app?.platforms) ? app.platforms : []);
+    const platforms = manifest?.platforms?.length
+      ? manifest.platforms
+      : Array.isArray(app?.platforms)
+        ? app.platforms.map((p) => String(p).trim().toLowerCase()).filter(Boolean)
+        : [];
     const locale = manifest?.locale || "en-US";
 
     let targetStores;
     if (explicitStore) {
       targetStores = [explicitStore];
-    } else if (platforms.some((p) => p === "ios" || p === "android")) {
+    } else if (platforms.length > 0) {
       targetStores = [];
       if (platforms.includes("ios") || platforms.includes("macos")) targetStores.push("apple");
       if (platforms.includes("android")) targetStores.push("play");
@@ -312,13 +336,26 @@ export async function runPublishCommand({
       const stagedName = extractStagedField(
         data?.drafts?.[store],
         isApple ? ["appInfoLocalization.name", "app.name"] : ["listing.title"],
+        locale,
       );
+      const storeState = data?.stores?.[store]?.state;
+      const connectedId =
+        storeState?.kind === "connected" && typeof storeState.identifier === "string"
+          ? storeState.identifier.trim()
+          : "";
+      const unlinkedDottedId =
+        storeState?.kind !== "connected" &&
+        isDottedStoreId(storeState?.identifier) &&
+        storeState.identifier.trim().toLowerCase() !== appSlug.toLowerCase()
+          ? storeState.identifier.trim()
+          : "";
       const identifier =
         explicitId ||
         (isApple ? data?.appLinks?.apple?.bundleId : data?.appLinks?.play?.packageName) ||
-        data?.stores?.[store]?.state?.identifier ||
+        connectedId ||
         (isApple ? manifest?.bundleId : manifest?.packageName) ||
-        app?.packageName ||
+        (isDottedStoreId(app?.packageName) ? app.packageName.trim() : "") ||
+        unlinkedDottedId ||
         "";
       stores[store] = buildStoreSetupGuide({
         store,

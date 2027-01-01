@@ -20,8 +20,16 @@ function makeMockApi() {
         },
         accountReady: { apple: true, play: true },
         appLinks: { apple: null, play: null },
-        stores: { apple: { state: { kind: "unlinked" } }, play: null },
-        drafts: { apple: { changes: [{ field: "appInfoLocalization.name" }] }, play: null },
+        stores: { apple: { state: { kind: "unlinked", identifier: "orbit-weather" } }, play: null },
+        drafts: {
+          apple: {
+            changes: [
+              { field: "appInfoLocalization.name", locale: "en-US", after: "Orbit Weather" },
+              { field: "appInfoLocalization.name", locale: "fr-FR", after: "Météo Orbite" },
+            ],
+          },
+          play: null,
+        },
         submissions: [],
         events: [],
       };
@@ -362,6 +370,131 @@ describe("disposabl publish CLI", () => {
       ).rejects.toThrow("--identifier cannot be blank");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("setup ignores unlinked slug fallback, filters staged name by locale, and scopes macOS-only / web-only apps", async () => {
+    const emptyDir = mkdtempSync(join(tmpdir(), "cli-publish-setup-edge-"));
+    try {
+      const makeEdgeApi = (platforms: string[], packageName?: string) => async (path: string) => {
+        if (path === "apps/list") {
+          return [
+            {
+              app: {
+                appId: "app_edge",
+                slug: "orbit-weather",
+                name: "Orbit Weather",
+                platforms,
+                ...(packageName ? { packageName } : {}),
+              },
+            },
+          ];
+        }
+        return {
+          app: { _id: "app_edge", slug: "orbit-weather", name: "Orbit Weather" },
+          previewUrls: {
+            appStore: "https://www.disposabl.dev/apps/app_edge/stores/app-store",
+            playStore: "https://www.disposabl.dev/apps/app_edge/stores/play-store",
+          },
+          accountReady: { apple: true, play: true },
+          appLinks: { apple: null, play: null },
+          stores: {
+            apple: { state: { kind: "unlinked", identifier: "orbit-weather" } },
+            play: { state: { kind: "unlinked", identifier: "orbit-weather" } },
+          },
+          drafts: {
+            apple: {
+              changes: [
+                { field: "appInfoLocalization.name", locale: "en-US", after: "Orbit Weather US" },
+                { field: "appInfoLocalization.name", locale: "fr-FR", after: "Météo Orbite" },
+              ],
+            },
+            play: {
+              changes: [{ field: "listing.title", locale: "fr-FR", after: "Météo Orbite Play" }],
+            },
+          },
+        };
+      };
+
+      // 1. Remote-only run with unlinked slug fallback uses app.packageName and en-US staged name (not fr-FR)
+      let outRemote: any;
+      await runPublishCommand({
+        bin: "disposabl",
+        tail: ["setup", "--app", "orbit-weather"],
+        showHelp: false,
+        callApi: makeEdgeApi(["web", "ios", "android"], "com.example.orbit"),
+        cwd: emptyDir,
+        openUrl: () => true,
+        output: (v: unknown) => {
+          outRemote = v;
+        },
+      });
+      expect(outRemote.stores.apple.bundleId).toBe("com.example.orbit");
+      expect(outRemote.stores.apple.fields.appName).toBe("Orbit Weather US");
+      expect(outRemote.stores.apple.nextCommand).toContain("--identifier com.example.orbit");
+      expect(outRemote.stores.play.packageName).toBe("com.example.orbit");
+      // fr-FR staged title does not leak into en-US defaultLocale; falls back to base app name
+      expect(outRemote.stores.play.fields.appName).toBe("Orbit Weather");
+
+      // 2. Remote-only run with no packageName never prints bare slug as Bundle ID
+      let outNoPkg: any;
+      await runPublishCommand({
+        bin: "disposabl",
+        tail: ["setup", "--app", "orbit-weather", "--store", "apple"],
+        showHelp: false,
+        callApi: makeEdgeApi(["web", "ios"]),
+        cwd: emptyDir,
+        openUrl: () => true,
+        output: (v: unknown) => {
+          outNoPkg = v;
+        },
+      });
+      expect(outNoPkg.bundleId).toBeNull();
+      expect(outNoPkg.nextCommand).toBe("disposabl publish connect --app orbit-weather --store apple");
+
+      // 3. macOS-only app includes only Apple (not Google Play) and opens only Apple URLs
+      const openedMac: string[] = [];
+      let outMac: any;
+      await runPublishCommand({
+        bin: "disposabl",
+        tail: ["setup", "--app", "orbit-weather", "--open"],
+        showHelp: false,
+        callApi: makeEdgeApi(["web", "macos"], "com.example.orbit"),
+        cwd: emptyDir,
+        openUrl: (u: string) => {
+          openedMac.push(u);
+          return true;
+        },
+        output: (v: unknown) => {
+          outMac = v;
+        },
+      });
+      expect(Object.keys(outMac.stores)).toEqual(["apple"]);
+      expect(outMac.stores.apple.fields.platforms).toEqual(["macOS"]);
+      expect(outMac.stores.apple.fields.sku).toBe("orbit-weather-macos");
+      expect(openedMac.every((u) => !u.includes("play.google.com"))).toBe(true);
+
+      // 4. Web-only app returns empty stores and opens nothing
+      const openedWeb: string[] = [];
+      let outWeb: any;
+      await runPublishCommand({
+        bin: "disposabl",
+        tail: ["setup", "--app", "orbit-weather", "--open"],
+        showHelp: false,
+        callApi: makeEdgeApi(["web"]),
+        cwd: emptyDir,
+        openUrl: (u: string) => {
+          openedWeb.push(u);
+          return true;
+        },
+        output: (v: unknown) => {
+          outWeb = v;
+        },
+      });
+      expect(outWeb.stores).toEqual({});
+      expect(openedWeb).toEqual([]);
+    } finally {
+      rmSync(emptyDir, { recursive: true, force: true });
     }
   });
 });
