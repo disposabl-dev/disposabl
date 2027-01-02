@@ -267,12 +267,14 @@ sync_peach() {
         log_tail "peach: warning: Linux x64 native headless host install failed (keeping Chromium fallback)" "$host_log"
       fi
       rm -f "$host_log"
-      if [ -d /var/lib/peachd/.peach/host ] && [ ! -L /var/lib/peachd/.peach/host ] && [ ! -L "$SB_HOME/.peach/host" ]; then
-        mkdir -p "$SB_HOME/.peach/host"
-        if cp -a /var/lib/peachd/.peach/host/. "$SB_HOME/.peach/host/" 2>/dev/null; then
-          rm -rf /var/lib/peachd/.peach/host && ln -sfn "$SB_HOME/.peach/host" /var/lib/peachd/.peach/host && chown -h peachd:peachd /var/lib/peachd/.peach/host 2>/dev/null || true
+      for sub in desktop host; do
+        if [ -d "/var/lib/peachd/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ] && [ ! -L "$SB_HOME/.peach/$sub" ]; then
+          mkdir -p "$SB_HOME/.peach/$sub"
+          if cp -a "/var/lib/peachd/.peach/$sub/." "$SB_HOME/.peach/$sub/" 2>/dev/null; then
+            rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub" 2>/dev/null || true
+          fi
         fi
-      fi
+      done
       fix_peach_perms
     fi
   fi

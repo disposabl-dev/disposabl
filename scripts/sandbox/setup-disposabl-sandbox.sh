@@ -108,12 +108,14 @@ else
         fi
         rm -f /tmp/peach-native-host.log
       fi
-      if [ -d /var/lib/peachd/.peach/host ] && [ ! -L /var/lib/peachd/.peach/host ] && [ ! -L "$SB_HOME/.peach/host" ]; then
-        mkdir -p "$SB_HOME/.peach/host"
-        if cp -a /var/lib/peachd/.peach/host/. "$SB_HOME/.peach/host/" 2>/dev/null; then
-          rm -rf /var/lib/peachd/.peach/host && ln -sfn "$SB_HOME/.peach/host" /var/lib/peachd/.peach/host && chown -h peachd:peachd /var/lib/peachd/.peach/host
+      for sub in desktop host; do
+        if [ -d "/var/lib/peachd/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ] && [ ! -L "$SB_HOME/.peach/$sub" ]; then
+          mkdir -p "$SB_HOME/.peach/$sub"
+          if cp -a "/var/lib/peachd/.peach/$sub/." "$SB_HOME/.peach/$sub/" 2>/dev/null; then
+            rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub"
+          fi
         fi
-      fi
+      done
     fi
     PEACH_SHARED_DIRS=()
     for d in "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do

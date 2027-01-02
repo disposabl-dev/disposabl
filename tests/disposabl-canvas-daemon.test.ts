@@ -29,6 +29,7 @@ import {
   captureDisplayClip,
   captureSlotWithPeachState,
   captureValidatedFrame,
+  closeRemoteCdpBrowser,
   detectLinuxNativeHost,
   executeInPlaceLaneSwitch,
   filterBenignRuntimeErrors,
@@ -49,6 +50,7 @@ import {
   resetSharedLaneOnExplicitLoad,
   resolveDaemonChromiumBinary,
   resolveLocalDevPort,
+  resolveNativeHostLocalDevPort,
   runGroupedSimBatch,
   shouldUseLinuxNativeHost,
   simBatchGroupTimeoutMs,
@@ -2583,10 +2585,25 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
         }),
       ).toBe(false)
 
-      // resolveLocalDevPort accepts port / root loopback URL and rejects non-root custom paths
+      // resolveLocalDevPort preserves local bundle URLs for canvas-route navigation,
+      // while resolveNativeHostLocalDevPort restricts native-host boot to bare ports / root URLs!
       expect(resolveLocalDevPort('4320')).toBe(4320)
       expect(resolveLocalDevPort('http://127.0.0.1:4320/')).toBe(4320)
-      expect(resolveLocalDevPort('http://127.0.0.1:4320/custom.bundle')).toBeNull()
+      expect(resolveLocalDevPort('http://localhost:4320/native.bundle?platform=ios')).toBe(4320)
+      expect(resolveNativeHostLocalDevPort('4320')).toBe(4320)
+      expect(resolveNativeHostLocalDevPort('http://127.0.0.1:4320/')).toBe(4320)
+      expect(resolveNativeHostLocalDevPort('http://127.0.0.1:4320/custom.bundle')).toBeNull()
+      expect(resolveNativeHostLocalDevPort('http://127.0.0.1:4320/?variant=test')).toBeNull()
+
+      // parsePeachDoChainResult rejects exit-0 top-level success:false / error payloads without steps
+      expect(parsePeachDoChainResult('{"success":false,"error":"target missing"}', 2, true)).toEqual({
+        ok: false,
+        errorOutput: 'target missing',
+      })
+      expect(parsePeachDoChainResult('{"error":"boom"}', 1, true)).toEqual({
+        ok: false,
+        errorOutput: 'boom',
+      })
 
       // attachChildExitCleanup registers and detaches exit listener cleanly
       const beforeExitListeners = process.listenerCount('exit')
@@ -2635,6 +2652,44 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
       })
     } finally {
       rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  test('closeRemoteCdpBrowser sends Browser.close to the browser-level /json/version WebSocket target', async () => {
+    const receivedMethods: string[] = []
+    let sawBrowserPath = false
+    const mockCdp = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(req, server) {
+        const u = new URL(req.url)
+        if (u.pathname === '/json/version') {
+          return Response.json({
+            webSocketDebuggerUrl: `ws://127.0.0.1:${mockCdp.port}/devtools/browser/test-id`,
+          })
+        }
+        if (u.pathname === '/devtools/browser/test-id') {
+          sawBrowserPath = true
+          if (server.upgrade(req)) return
+          return new Response('upgrade failed', { status: 400 })
+        }
+        return new Response('not found', { status: 404 })
+      },
+      websocket: {
+        message(ws, raw) {
+          const msg = JSON.parse(String(raw)) as { id?: number; method?: string }
+          if (msg.method) receivedMethods.push(msg.method)
+          ws.send(JSON.stringify({ id: msg.id, result: {} }))
+        },
+      },
+    })
+    try {
+      const ok = await closeRemoteCdpBrowser(mockCdp.port!, 1500)
+      expect(ok).toBe(true)
+      expect(sawBrowserPath).toBe(true)
+      expect(receivedMethods).toEqual(['Browser.close'])
+    } finally {
+      mockCdp.stop(true)
     }
   })
 })

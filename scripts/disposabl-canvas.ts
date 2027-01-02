@@ -1835,6 +1835,7 @@ async function navigateViaCanvasBridge(opts) {
 }
 
 // scripts/canvas/daemon.ts
+import { spawn as spawnChildProcess } from "child_process";
 import {
   existsSync as existsSync2,
   mkdirSync,
@@ -1990,10 +1991,25 @@ function resolveLocalDevPort(target) {
       return null;
     if (u.hostname !== "127.0.0.1" && u.hostname !== "localhost" && u.hostname !== "[::1]" && u.hostname !== "::1")
       return null;
-    if (u.pathname && u.pathname !== "/")
-      return null;
     const p = Number(u.port);
     return Number.isInteger(p) && p >= 3000 && p <= 9999 ? p : null;
+  } catch {
+    return null;
+  }
+}
+function resolveNativeHostLocalDevPort(target) {
+  if (!target)
+    return null;
+  if (/^\d+$/.test(target))
+    return resolveLocalDevPort(target);
+  const port = resolveLocalDevPort(target);
+  if (port === null)
+    return null;
+  try {
+    const u = new URL(target);
+    if (u.pathname && u.pathname !== "/" || u.search || u.hash)
+      return null;
+    return port;
   } catch {
     return null;
   }
@@ -2613,7 +2629,7 @@ function shouldUseLinuxNativeHost(opts) {
   return env.DISPOSABL_CANVAS_NATIVE_HOST === "1" || Boolean(env.PEACH_API_KEY?.trim());
 }
 function killManagedChild(proc, sig = "SIGTERM") {
-  if (!proc || proc.exitCode !== null)
+  if (!proc || proc.exitCode !== null || proc.signalCode)
     return;
   if (process.platform !== "win32" && typeof proc.pid === "number" && proc.pid > 0) {
     try {
@@ -2671,6 +2687,58 @@ function wrapCdpPage(context, page) {
       };
     }
   };
+}
+async function closeRemoteCdpBrowser(cdpPort, timeoutMs = 1000) {
+  let browserWsUrl = null;
+  try {
+    const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`, {
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 800))
+    });
+    if (!res.ok)
+      return false;
+    const data = await res.json();
+    if (typeof data?.webSocketDebuggerUrl === "string" && data.webSocketDebuggerUrl.startsWith("ws")) {
+      browserWsUrl = data.webSocketDebuggerUrl;
+    }
+  } catch {
+    return false;
+  }
+  if (!browserWsUrl)
+    return false;
+  return await new Promise((resolve) => {
+    let settled = false;
+    let sent = false;
+    const finish = (ok, sock) => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        sock?.close();
+      } catch {}
+      resolve(ok);
+    };
+    const sock = new WebSocket(browserWsUrl);
+    const timer = setTimeout(() => finish(false, sock), timeoutMs);
+    sock.addEventListener("open", () => {
+      try {
+        sock.send(JSON.stringify({ id: 1, method: "Browser.close", params: {} }));
+        sent = true;
+      } catch {
+        finish(false, sock);
+      }
+    }, { once: true });
+    sock.addEventListener("message", (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.id === 1) {
+          finish(!msg.error, sock);
+        }
+      } catch {}
+    });
+    sock.addEventListener("close", () => finish(sent), { once: true });
+    sock.addEventListener("error", () => finish(false, sock), { once: true });
+  });
 }
 async function connectRemoteCdpPage(cdpPort, deviceScaleFactor, timeoutMs = 8000, shouldAbort) {
   const deadline = Date.now() + timeoutMs;
@@ -2874,8 +2942,14 @@ async function connectRemoteCdpPage(cdpPort, deviceScaleFactor, timeoutMs = 8000
       try {
         if (connected && ws.readyState === WebSocket.OPEN) {
           await send("Page.stopScreencast", {}, 600).catch(() => {});
-          if (closeOpts?.closeBrowser !== false) {
-            await send("Browser.close", {}, 800).catch(() => {});
+        }
+        let browserClosed = false;
+        if (closeOpts?.closeBrowser !== false) {
+          browserClosed = await closeRemoteCdpBrowser(cdpPort, 1000).catch(() => false);
+        }
+        if (connected && ws.readyState === WebSocket.OPEN) {
+          if (closeOpts?.closeBrowser !== false && !browserClosed) {
+            await send("Page.close", {}, 600).catch(() => {});
           }
           ws.close();
         }
@@ -3665,11 +3739,11 @@ function groupSimCommands(steps) {
   }));
 }
 function parsePeachDoChainResult(rawStdout, expectedCount, exitOk) {
-  const obj = extractJsonCandidate(rawStdout, (o) => "ok" in o || Array.isArray(o.steps) || Array.isArray(o.results));
+  const obj = extractJsonCandidate(rawStdout, (o) => "ok" in o || "success" in o || "error" in o || Array.isArray(o.steps) || Array.isArray(o.results));
   if (!obj) {
     return { ok: exitOk };
   }
-  const topOk = obj.ok !== false;
+  const topOk = obj.ok !== false && obj.success !== false && !obj.error;
   const rawSteps = Array.isArray(obj.steps) ? obj.steps : Array.isArray(obj.results) ? obj.results : null;
   if (!rawSteps) {
     if (!exitOk || !topOk) {
@@ -3919,7 +3993,7 @@ function startCanvasServer(rawArgv) {
   const resolution = getFlag(args, "--resolution") ?? (process.platform === "linux" ? "low" : "medium");
   const rawMaxActiveFlag = getFlag(args, "--max-active");
   const maxLiveSims = Math.max(1, Math.min(MAX_LIVE_SIMS, Number(rawMaxActiveFlag ?? MAX_LIVE_SIMS) || MAX_LIVE_SIMS));
-  const advertisedMaxActive = rawMaxActiveFlag !== undefined ? Math.max(1, Math.min(SLOTS.length, Number(rawMaxActiveFlag) || 1)) : 1;
+  const advertisedMaxActive = rawMaxActiveFlag !== undefined ? Math.max(1, Math.min(maxLiveSims, Number(rawMaxActiveFlag) || 1)) : 1;
   const nativeHostInfo = detectLinuxNativeHost();
   let nativeHostDisabledReason = null;
   const HOP_HEADERS = new Set([
@@ -4565,6 +4639,8 @@ function startCanvasServer(rawArgv) {
     } catch {
       return false;
     }
+    if (shuttingDown)
+      return false;
     const openArgs = buildNativeHostOpenArgs({
       slot: st.slot,
       posture,
@@ -4580,22 +4656,30 @@ function startCanvasServer(rawArgv) {
       ...ENV_WITH_PATH,
       ...chromium && !process.env.PEACH_CHROMIUM_EXECUTABLE ? { PEACH_CHROMIUM_EXECUTABLE: chromium.executablePath } : {}
     };
-    const proc = Bun.spawn([RUNTIME_BIN, ...openArgs], {
+    const proc = spawnChildProcess(RUNTIME_BIN, openArgs, {
       env: spawnEnv,
-      stdout: "ignore",
-      stderr: "ignore"
+      stdio: "ignore",
+      detached: process.platform !== "win32"
     });
+    proc.unref();
     const detachExit = attachChildExitCleanup(proc);
     let exitedCode = null;
-    proc.exited.then((code) => {
-      exitedCode = code;
+    proc.on("error", () => {
+      exitedCode = -1;
+      detachExit();
+    });
+    proc.once("exit", (code, sig) => {
+      exitedCode = code ?? (sig ? -1 : 0);
       detachExit();
     });
     const cleanupFailedAttempt = async (reason, cdpHandle, ownedSimId) => {
       if (!shuttingDown)
         nativeHostDisabledReason = reason;
-      if (cdpHandle)
+      if (cdpHandle) {
         await cdpHandle.close({ closeBrowser: true }).catch(() => {});
+      } else {
+        await closeRemoteCdpBrowser(cdpPort, 600).catch(() => false);
+      }
       if (ownedSimId)
         await runSim(ownedSimId, ["close"], 4000).catch(() => {});
       killManagedChild(proc, "SIGTERM");
@@ -4872,7 +4956,7 @@ function startCanvasServer(rawArgv) {
           }
         }
       }
-      const localPort = resolveLocalDevPort(target);
+      const localPort = resolveNativeHostLocalDevPort(target);
       let bootedViaNativeHost = false;
       if (shouldUseLinuxNativeHost({
         nativeHostInfo,
@@ -5320,8 +5404,17 @@ function startCanvasServer(rawArgv) {
             st.touched = true;
             st.loadGen++;
           }
-          await runPool(chosen, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, target ?? null, isLoad ? body.appName : null, {
-            explicitLoad: isLoad
+          const reloadedLanes = new Set;
+          const loadTasks = chosen.map((st) => {
+            const laneId = laneIdForSlot(st.slot);
+            const forceReload = isLoad && !reloadedLanes.has(laneId);
+            if (forceReload)
+              reloadedLanes.add(laneId);
+            return { st, forceReload };
+          });
+          await runPool(loadTasks, ({ st, forceReload }) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, target ?? null, isLoad ? body.appName : null, {
+            explicitLoad: isLoad,
+            forceReload
           })));
           const items = chosen.map((s) => serializeSlot(s, false));
           return Response.json(isLoad ? { ok: true, target, loaded: items } : { ok: true, cleared: items });
@@ -5770,6 +5863,7 @@ export {
   captureDisplayClip,
   captureSlotWithPeachState,
   captureValidatedFrame,
+  closeRemoteCdpBrowser,
   detectLinuxNativeHost,
   executeInPlaceLaneSwitch,
   filterBenignRuntimeErrors,
@@ -5796,6 +5890,7 @@ export {
   resetSharedLaneOnExplicitLoad,
   resolveDaemonChromiumBinary,
   resolveLocalDevPort,
+  resolveNativeHostLocalDevPort,
   resolveSlotSelection,
   runGroupedSimBatch,
   selectEvictionVictims,
