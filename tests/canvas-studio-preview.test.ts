@@ -169,17 +169,19 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     ).toEqual({ intervalMs: STUDIO_ATTACH_POLL_MS, attach: true })
   })
 
-  test('disposabl-canvas simulator daemon retains only the 4 active Canvas mobile targets and sizes foldable Duo viewports cleanly', () => {
+  test('disposabl-canvas simulator daemon retains only the 4 active Canvas mobile targets and sizes frameless 1:1 viewports cleanly', () => {
     expect(SLOTS.map((s) => s.id)).toEqual([
       'ios-17-pro',
       'and-pixel-10',
       'ios-duo-closed',
       'ios-duo-book',
     ])
-    expect(viewportForSlot({ foldable: false })).toEqual({ width: 520, height: 960 })
-    expect(viewportForSlot({ foldable: true }, 'closed')).toEqual({ width: 520, height: 960 })
-    expect(viewportForSlot({ foldable: true }, 'book')).toEqual({ width: 1120, height: 900 })
-    expect(viewportForSlot({ foldable: true }, 'open')).toEqual({ width: 1120, height: 900 })
+    expect(viewportForSlot({ foldable: false })).toEqual({ width: 402, height: 874 })
+    expect(viewportForSlot(SLOTS[0]!)).toEqual({ width: 402, height: 874 })
+    expect(viewportForSlot(SLOTS[1]!)).toEqual({ width: 360, height: 808 })
+    expect(viewportForSlot({ foldable: true }, 'closed')).toEqual({ width: 466, height: 678 })
+    expect(viewportForSlot({ foldable: true }, 'book')).toEqual({ width: 951, height: 669 })
+    expect(viewportForSlot({ foldable: true }, 'open')).toEqual({ width: 951, height: 669 })
   })
 
   test('toolchainSync v12 detects stale live Peach runtime vs disk active and passes bash -n', () => {
@@ -233,7 +235,13 @@ describe('Sandbox Canvas Studio embed proxy', () => {
         res.end('console.log("orbit-dev-asset");')
         return
       }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' })
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'X-Frame-Options': 'DENY',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+      })
       res.end(
         `<html><head><script src="/assets/app.js"></script></head><body>Dev app ${req.url}</body></html>`,
       )
@@ -268,13 +276,20 @@ describe('Sandbox Canvas Studio embed proxy', () => {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'X-Frame-Options': 'DENY',
+          'Cross-Origin-Opener-Policy': 'same-origin',
+          'Cross-Origin-Embedder-Policy': 'require-corp',
+          'Cross-Origin-Resource-Policy': 'same-origin',
           'Set-Cookie': `canvas_token_${boardPort}=${token}; HttpOnly; SameSite=Strict`,
         })
         res.end('<html><body>Mock Kit Canvas</body></html>')
         return
       }
       if (req.url === '/api/objects/screen.png') {
-        res.writeHead(200, { 'Content-Type': 'image/png', 'X-Frame-Options': 'DENY' })
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'X-Frame-Options': 'DENY',
+          'Cross-Origin-Resource-Policy': 'same-origin',
+        })
         res.end(Buffer.from('PNGDATA'))
         return
       }
@@ -333,16 +348,17 @@ describe('Sandbox Canvas Studio embed proxy', () => {
 
     try {
       const base = `http://127.0.0.1:${proxyPort}`
+      expect(CANVAS_STUDIO_PROXY_VERSION).toBe('v5')
       const health = (await waitForJson(`${base}/__proxy_health`)) as Record<string, unknown>
       expect(health).toMatchObject({
         ok: true,
-        version: CANVAS_STUDIO_PROXY_VERSION,
+        version: 'v5',
         boardReady: true,
         appId: 'orbit',
         port: boardPort,
       })
 
-      // Cross-site iframe GET / works, strips X-Frame-Options + Set-Cookie, sets frame-ancestors CSP
+      // Cross-site iframe GET / works, strips X-Frame-Options, COOP/COEP/CORP, and Set-Cookie, sets frame-ancestors CSP
       const rootRes = await fetch(`${base}/`, {
         headers: {
           Origin: 'https://www.disposabl.dev',
@@ -352,16 +368,20 @@ describe('Sandbox Canvas Studio embed proxy', () => {
       expect(rootRes.status).toBe(200)
       expect(await rootRes.text()).toContain('Mock Kit Canvas')
       expect(rootRes.headers.get('x-frame-options')).toBeNull()
+      expect(rootRes.headers.get('cross-origin-opener-policy')).toBeNull()
+      expect(rootRes.headers.get('cross-origin-embedder-policy')).toBeNull()
+      expect(rootRes.headers.get('cross-origin-resource-policy')).toBeNull()
       expect(rootRes.headers.get('set-cookie')).toBeNull()
       expect(rootRes.headers.get('content-security-policy')).toBe(
         `frame-ancestors ${CANVAS_STUDIO_FRAME_ANCESTORS}`,
       )
 
-      // Object image loads without browser cookies
+      // Object image loads without browser cookies and without CORP restrictions
       const imgRes = await fetch(`${base}/api/objects/screen.png`, {
         headers: { 'Sec-Fetch-Site': 'cross-site' },
       })
       expect(imgRes.status).toBe(200)
+      expect(imgRes.headers.get('cross-origin-resource-policy')).toBeNull()
       expect(await imgRes.text()).toBe('PNGDATA')
 
       // Non-allowlisted dev port is rejected (SSRF protection)
@@ -385,6 +405,9 @@ describe('Sandbox Canvas Studio embed proxy', () => {
       expect(devProxied.status).toBe(200)
       expect(await devProxied.text()).toContain('Dev app /pricing')
       expect(devProxied.headers.get('x-frame-options')).toBeNull()
+      expect(devProxied.headers.get('cross-origin-opener-policy')).toBeNull()
+      expect(devProxied.headers.get('cross-origin-embedder-policy')).toBeNull()
+      expect(devProxied.headers.get('cross-origin-resource-policy')).toBeNull()
       expect(devProxied.headers.get('referrer-policy')).toBe('same-origin')
 
       const mobile = await fetch(`${base}/api/dev-server/ensure`, {

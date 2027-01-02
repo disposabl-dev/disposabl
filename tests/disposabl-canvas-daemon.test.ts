@@ -22,7 +22,9 @@ import {
   applySimCacheUpdates,
   attachBrowserExitCleanup,
   buildChromiumLaunchArgs,
+  buildTargetUrl,
   CanvasHandoffStore,
+  captureDisplayClip,
   groupSimCommands,
   isLoopbackAddress,
   pushMjpegChunk,
@@ -259,7 +261,92 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
     expect(clients.has(broken)).toBe(false)
   })
 
-  test('launchCdpBrowser launches real headless Chromium over CDP and cleans up profile & process on close', async () => {
+  test('buildTargetUrl sets frameless stage flags for all slots and target forms', () => {
+    const meta = { bridgePort: 7668, activeRuntime: 'ios-26', fetchProxyPort: 7669 }
+    const iosSlot = SLOTS.find((s) => s.id === 'ios-17-pro')!
+    const androidSlot = SLOTS.find((s) => s.id === 'and-pixel-10')!
+    const duoBookSlot = SLOTS.find((s) => s.id === 'ios-duo-book')!
+
+    for (const rawUrl of [
+      buildTargetUrl(meta, iosSlot, undefined, null, 'low'),
+      buildTargetUrl(meta, iosSlot, undefined, '4320', 'medium'),
+      buildTargetUrl(meta, androidSlot, undefined, 'http://127.0.0.1:4320', 'low'),
+      buildTargetUrl(meta, duoBookSlot, 'book', '4320', 'high'),
+    ]) {
+      const u = new URL(rawUrl)
+      expect(u.searchParams.get('frameless')).toBe('1')
+      expect(u.searchParams.get('showFrame')).toBe('0')
+      expect(u.searchParams.get('showMenuBar')).toBe('0')
+      expect(u.searchParams.get('showRail')).toBe('0')
+      expect(u.searchParams.get('transparentStage')).toBe('1')
+    }
+
+    const duoUrl = new URL(buildTargetUrl(meta, duoBookSlot, 'book', '4320', 'medium'))
+    expect(duoUrl.searchParams.get('orientation')).toBe('landscape')
+    expect(duoUrl.searchParams.get('posture')).toBe('book')
+    expect(duoUrl.searchParams.get('rest')).toBe('book')
+    expect(duoUrl.searchParams.get('bundle')).toContain('platform=ios')
+
+    const androidUrl = new URL(
+      buildTargetUrl(meta, androidSlot, undefined, 'http://127.0.0.1:4320', 'low'),
+    )
+    expect(androidUrl.searchParams.get('orientation')).toBe('portrait')
+    expect(androidUrl.searchParams.get('bundle')).toContain('platform=android')
+  })
+
+  test('captureDisplayClip validates display host bounds, aspect ratio tolerance, and evaluate failures', async () => {
+    const iosSlot = { ptW: 402, ptH: 874 }
+    const duoBookSlot = { ptW: 951, ptH: 669 }
+    const fakePage = (value: unknown) => ({ evaluate: async () => value })
+
+    // Exact display match
+    expect(
+      await captureDisplayClip(fakePage({ x: 59, y: 43, width: 402, height: 874 }), iosSlot),
+    ).toEqual({ x: 59, y: 43, width: 402, height: 874 })
+
+    // Scaled match within <= 4pt aspect tolerance: (438 * 402) / 201 = 876 (diff = 2)
+    expect(
+      await captureDisplayClip(fakePage({ x: 10, y: 12, width: 201, height: 438 }), iosSlot),
+    ).toEqual({ x: 10, y: 12, width: 201, height: 438 })
+
+    // Aspect ratio mismatch (full viewport stage 520x960 != 402x874) -> null
+    expect(
+      await captureDisplayClip(fakePage({ x: 0, y: 0, width: 520, height: 960 }), iosSlot),
+    ).toBeNull()
+
+    // Foldable landscape slot accepts landscape host and rejects portrait host
+    expect(
+      await captureDisplayClip(fakePage({ x: 84, y: 115, width: 951, height: 669 }), duoBookSlot),
+    ).toEqual({ x: 84, y: 115, width: 951, height: 669 })
+    expect(
+      await captureDisplayClip(fakePage({ x: 27, y: 141, width: 466, height: 678 }), duoBookSlot),
+    ).toBeNull()
+
+    // Missing, invalid, negative, zero-sized, or throwing evaluate -> null
+    for (const bad of [
+      null,
+      undefined,
+      { x: -1, y: 0, width: 402, height: 874 },
+      { x: 0, y: -2, width: 402, height: 874 },
+      { x: 0, y: 0, width: 0, height: 874 },
+      { x: 0, y: 0, width: 402, height: 0 },
+      { x: Number.NaN, y: 0, width: 402, height: 874 },
+    ]) {
+      expect(await captureDisplayClip(fakePage(bad), iosSlot)).toBeNull()
+    }
+    expect(
+      await captureDisplayClip(
+        {
+          evaluate: async () => {
+            throw new Error('target closed')
+          },
+        },
+        iosSlot,
+      ),
+    ).toBeNull()
+  })
+
+  test('launchCdpBrowser launches real headless Chromium over CDP, clips [data-sootsim-canvas-host], and cleans up on close', async () => {
     const found = findChromiumBinary()
     if (!found) return
     const browser = await launchCdpBrowser({
@@ -272,7 +359,7 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
       expect(browser.isConnected()).toBe(true)
       expect(existsSync(profileDir)).toBe(true)
       const ctx = await browser.newContext({
-        viewport: { width: 402, height: 874 },
+        viewport: { width: 520, height: 960 },
         ignoreHTTPSErrors: true,
         deviceScaleFactor: 1,
       })
@@ -280,14 +367,95 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
       await page.goto(
         'data:text/html,' +
           encodeURIComponent(
-            '<!doctype html><title>Canvas [12345678-1234-1234-1234-1234567890ab]</title><body style="background:#111;color:#fff">ok</body>',
+            '<!doctype html><title>Canvas [12345678-1234-1234-1234-1234567890ab]</title><style>html,body{margin:0;padding:0;background:#222;}#peach-display-host{position:relative;width:520px;height:960px;}[data-sootsim-canvas-host="true"]{position:absolute;left:59px;top:43px;width:402px;height:874px;background:#fff;}</style><div id="peach-display-host"><div data-sootsim-canvas-host="true">ok</div></div>',
           ),
       )
       expect(await page.title()).toContain('12345678-1234-1234-1234-1234567890ab')
-      const png = await page.screenshot({ type: 'png' })
+      const clip = await captureDisplayClip(page, { ptW: 402, ptH: 874 })
+      expect(clip).toEqual({ x: 59, y: 43, width: 402, height: 874 })
+      const png = await page.screenshot({ type: 'png', clip })
       expect(png.byteLength).toBeGreaterThan(100)
       expect(png.subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+      // PNG IHDR width/height match the clipped display host, not the 520x960 stage
+      expect(png.readUInt32BE(16)).toBe(402)
+      expect(png.readUInt32BE(20)).toBe(874)
+
+      // Full-viewport 1:1 frameless host with subpixel overflow (e.g. 402.4x874.4 in 402x874) clamps cleanly instead of returning null
+      await page.setViewportSize({ width: 402, height: 874 })
+      await page.goto(
+        'data:text/html,' +
+          encodeURIComponent(
+            '<!doctype html><style>html,body{margin:0;padding:0;overflow:hidden;background:#f8f6f2;}[data-sootsim-canvas-host="true"]{position:absolute;left:0;top:0;width:402.4px;height:874.4px;background:#fff;}</style><div data-sootsim-canvas-host="true">live</div>',
+          ),
+      )
+      const framelessClip = await captureDisplayClip(page, { ptW: 402, ptH: 874 })
+      expect(framelessClip).toEqual({
+        x: 0,
+        y: 0,
+        width: 402,
+        height: 874,
+      })
+
+      // Compare clipped firstJpeg, saved PNG capture, and a real CDP Page.startScreencast JPEG at 402x874
+      const readJpegSize = (buf: Buffer) => {
+        let i = 2
+        while (i + 9 < buf.byteLength) {
+          if (buf[i] !== 0xff) {
+            i += 1
+            continue
+          }
+          const marker = buf[i + 1]!
+          if (marker === 0xc0 || marker === 0xc2) {
+            return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) }
+          }
+          const len = buf.readUInt16BE(i + 2)
+          if (len < 2) break
+          i += 2 + len
+        }
+        return null
+      }
+      const firstJpeg = await page.screenshot({
+        type: 'jpeg',
+        quality: 80,
+        clip: framelessClip!,
+      })
+      const savedFramelessPng = await page.screenshot({
+        type: 'png',
+        clip: framelessClip!,
+      })
       const cdp = await ctx.newCDPSession(page)
+      const screencastJpeg = await new Promise<Buffer>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for screencast frame')), 5000)
+        cdp.on('Page.screencastFrame', async (params: { data: string; sessionId: number }) => {
+          clearTimeout(timer)
+          await cdp.send('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {})
+          resolve(Buffer.from(params.data, 'base64'))
+        })
+        void cdp
+          .send('Page.startScreencast', {
+            format: 'jpeg',
+            quality: 80,
+            maxWidth: 402,
+            maxHeight: 874,
+            everyNthFrame: 1,
+          })
+          .catch(reject)
+      })
+      await cdp.send('Page.stopScreencast').catch(() => {})
+      expect(readJpegSize(firstJpeg)).toEqual({ width: 402, height: 874 })
+      expect(readJpegSize(screencastJpeg)).toEqual({ width: 402, height: 874 })
+      expect(savedFramelessPng.readUInt32BE(16)).toBe(402)
+      expect(savedFramelessPng.readUInt32BE(20)).toBe(874)
+
+      // Host clipped well outside viewport bounds (> 1px) still returns null
+      await page.goto(
+        'data:text/html,' +
+          encodeURIComponent(
+            '<!doctype html><style>html,body{margin:0;}[data-sootsim-canvas-host="true"]{position:absolute;left:200px;top:0;width:402px;height:874px;}</style><div data-sootsim-canvas-host="true"></div>',
+          ),
+      )
+      expect(await captureDisplayClip(page, { ptW: 402, ptH: 874 })).toBeNull()
+
       await cdp.detach()
       await ctx.close()
     } finally {
