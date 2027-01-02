@@ -181,7 +181,9 @@ try {
   if (!skipDiscovery) {
     if (savedCreds.userId && telemetry.enabled) {
       telemetry.identify(savedCreds.userId);
-    } else if (!savedCreds.hasAccountAuth) {
+    } else if (!savedCreds.userId) {
+      // Scrub any prior session user's persisted identity when running signed out or via API key
+      // so a different account's DISPOSABL_API_KEY can never inherit an earlier user's distinct_id.
       telemetry.resetIdentity();
     }
   }

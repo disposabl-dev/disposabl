@@ -85,6 +85,8 @@ const URL_PROPERTY_KEYS = new Set([
   '$referrer',
   '$initial_current_url',
   '$initial_referrer',
+  '$session_entry_url',
+  '$session_entry_referrer',
   '$prev_pageview_pathname',
   '$pathname',
   'url',
@@ -153,7 +155,7 @@ export function redactAnalyticsSecrets(text: string): string {
     )
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[redacted]')
     .replace(
-      /\b(?:phx_[A-Za-z0-9_-]{12,}|phs_[A-Za-z0-9_-]{12,}|am_sk_(?:test|live)_[A-Za-z0-9_-]+|sk_(?:test|live)_[A-Za-z0-9_-]+|whsec_[A-Za-z0-9_-]{12,}|dsp_(?:publish|feedback|api)?_[A-Za-z0-9_-]{12,}|dsk_(?:live|test)?_[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|(?:prod|preview|dev):[a-z0-9:_-]+\|[A-Za-z0-9+/=_-]{16,})\b/g,
+      /\b(?:phx_[A-Za-z0-9_-]{12,}|phs_[A-Za-z0-9_-]{12,}|mcp_(?:sk|at|rt|ac)_[A-Za-z0-9_-]{12,}|am_sk_(?:test|live)_[A-Za-z0-9_-]+|sk_(?:test|live)_[A-Za-z0-9_-]+|whsec_[A-Za-z0-9_-]{12,}|dsp_(?:(?:publish|feedback|api)_)?[A-Za-z0-9_-]{12,}|dsk_(?:(?:live|test)_)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|(?:prod|preview|dev):[a-z0-9:_-]+\|[A-Za-z0-9+/=_-]{16,})\b/g,
       '[redacted]',
     )
     .replace(
@@ -161,7 +163,7 @@ export function redactAnalyticsSecrets(text: string): string {
       '$1[redacted]',
     )
     .replace(
-      /(\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|authorization|cookie|set-cookie)\s*[:=]\s*["']?)(?!Bearer \[redacted\]|Basic \[redacted\]|\[redacted\])([^\s,"'&;}\]]+)/gi,
+      /(\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|authorization|cookie|set-cookie)["']?\s*[:=]\s*["']?)(?!Bearer \[redacted\]|Basic \[redacted\]|\[redacted\])([^\s,"'&;}\]]+)/gi,
       '$1[redacted]',
     )
     .replace(/\/(?:Users|home)\/[^/\s"'`]+/g, '/[redacted]')
@@ -221,7 +223,7 @@ export function sanitizeAnalyticsValue(
   extraPaths?: readonly string[],
   depth = 0,
 ): unknown {
-  if (depth > 4) return value
+  if (depth > 8) return value
   if (typeof value === 'string') {
     return /^https?:\/\//i.test(value)
       ? (sanitizeAnalyticsUrl(value, extraPaths) ?? redactAnalyticsSecrets(value))

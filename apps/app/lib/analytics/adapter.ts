@@ -49,6 +49,9 @@ import {
 const LIBRARY_ID = 'disposabl-one'
 const LIBRARY_VERSION = '1.0.0'
 const PERSIST_PREFIX = 'disposabl.posthog.'
+// Track process-lifetime Application Opened emission per app config so transient sensitive-route
+// suppression (e.g. / -> /login -> /) does not emit duplicate cold-start Application Opened events.
+const openedAppKeys = new Set<string>()
 
 function toFlagValue(value: unknown): FeatureFlagValue | undefined {
   return typeof value === 'boolean' || typeof value === 'string' ? value : undefined
@@ -501,6 +504,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     ])
   }
 
+  const openKey = `${token}|${host}|${options.appName}`
   let bootEventsEmitted = false
   const emitBootEvents = () => {
     if (bootEventsEmitted || destroyed || isOptedOut) return
@@ -517,7 +521,10 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         crash_breadcrumbs: priorCrash.breadcrumbs,
       } as Properties)
     }
-    client.capture('Application Opened')
+    if (!openedAppKeys.has(openKey)) {
+      openedAppKeys.add(openKey)
+      client.capture('Application Opened')
+    }
     void client.reloadFeatureFlagsAsync().catch(() => {})
   }
 

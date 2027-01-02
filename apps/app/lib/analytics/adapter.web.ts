@@ -53,6 +53,45 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
   const currentBrowserPathname = () =>
     typeof window !== 'undefined' ? window.location?.pathname : undefined
   const isOnSensitivePath = () => isSensitiveAnalyticsPath(currentBrowserPathname(), excludePaths)
+  const seedSanitizedInitialPersonInfo = (
+    ph: Pick<PostHog, 'get_property' | 'register' | 'register_once'>,
+  ) => {
+    const rawRef = typeof document !== 'undefined' ? document.referrer : ''
+    const safeReferrer = rawRef
+      ? (sanitizeAnalyticsUrl(rawRef, excludePaths) ?? '$direct')
+      : '$direct'
+    const safeUrl =
+      typeof window !== 'undefined' && window.location?.href
+        ? sanitizeAnalyticsUrl(window.location.href, excludePaths)
+        : undefined
+    try {
+      const existing = ph.get_property?.('$initial_person_info') as
+        { r?: string; u?: string } | string | undefined
+      if (!existing || existing === 'None' || typeof existing !== 'object') {
+        ph.register_once({
+          $initial_person_info: {
+            r: safeReferrer,
+            ...(safeUrl ? { u: safeUrl } : {}),
+          },
+        })
+      } else {
+        const nextR = existing.r
+          ? (sanitizeAnalyticsUrl(existing.r, excludePaths) ?? '$direct')
+          : '$direct'
+        const nextU = existing.u ? sanitizeAnalyticsUrl(existing.u, excludePaths) : undefined
+        if (nextR !== existing.r || nextU !== existing.u) {
+          ph.register({
+            $initial_person_info: {
+              r: nextR,
+              ...(nextU ? { u: nextU } : {}),
+            },
+          })
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
   const emitPriorCrashIfAny = (ph: Pick<PostHog, 'capture'>) => {
     if (crashRecoveryChecked || destroyed || isOptedOut || isOnSensitivePath()) return
     crashRecoveryChecked = true
@@ -253,6 +292,9 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
           stopPostHogInstance(posthogInst)
           return
         }
+        // Seed sanitized $initial_person_info BEFORE capture/flags so raw document.referrer
+        // (e.g. from /device?request=...&code=...) never leaks in POST /flags/?v=4 person_properties.
+        seedSanitizedInitialPersonInfo(posthogInst)
         // Register common super properties FIRST so initial pageview and all subsequent events carry them.
         posthogInst.register({
           app_name: options.appName,
@@ -473,6 +515,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       if (destroyed) return
       // PostHog resets consent to `opt_out_capturing_by_default`, so always re-apply current consent right after reset.
       instance.reset()
+      seedSanitizedInitialPersonInfo(instance)
       applyConsent(isOptedOut)
     },
     group(type, key, properties) {

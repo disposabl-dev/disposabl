@@ -2500,9 +2500,10 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       expect(inactiveRes.error?.code).toBe("posthog_project_limit");
       expect(clearedTokenOnInactive).toBe(true);
 
-      // 4. Account-level preference query (for CLI / API) accurately reflects connections.analyticsOptOut
+      // 4. Account-level preference query (for CLI / API) accurately reflects connections.analyticsOptOut and userId
       expect(await t.query(internal.analytics.internal.preference, { userId })).toEqual({
         optedOut: null,
+        userId,
       });
       await t.run(async (ctx) => {
         const conn = await ctx.db
@@ -2513,6 +2514,7 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       });
       expect(await t.query(internal.analytics.internal.preference, { userId })).toEqual({
         optedOut: true,
+        userId,
       });
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;

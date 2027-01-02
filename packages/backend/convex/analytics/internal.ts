@@ -2704,14 +2704,21 @@ export const preference = platform.internalQuery({
   platforms: { api: true, mcp: false },
   description: "Read the authenticated user's account-level analytics opt-out preference.",
   args: { userId: v.id("users") },
-  returns: v.object({ optedOut: v.union(v.boolean(), v.null()) }),
-  handler: async (ctx, { userId }): Promise<{ optedOut: boolean | null }> => {
+  returns: v.object({
+    optedOut: v.union(v.boolean(), v.null()),
+    userId: v.id("users"),
+  }),
+  handler: async (
+    ctx,
+    { userId },
+  ): Promise<{ optedOut: boolean | null; userId: Id<"users"> }> => {
     const row = await ctx.db
       .query("connections")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
     return {
       optedOut: typeof row?.analyticsOptOut === "boolean" ? row.analyticsOptOut : null,
+      userId,
     };
   },
 });

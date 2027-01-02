@@ -834,7 +834,45 @@ describe('disposabl analytics CLI command', () => {
       await optedInTel.shutdown(500)
       expect(capturedEvents.some((e) => e.event === 'cli_command_succeeded' && e.distinct_id === 'user_opted_in')).toBe(true)
 
-      // 5. `telemetry status` refreshes and reports account opt-out accurately
+      // 5. Account B using DISPOSABL_API_KEY (userId: null) NEVER inherits Account A's persisted sdkState
+      prefMode = 'opted_in'
+      const aliceTel = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        projectToken: 'phc_acct_pref_test',
+        host: baseUrl,
+        origin: baseUrl,
+        cloudOrigin: baseUrl,
+        userId: 'user_alice',
+        apiKey: 'dsk_live_alice',
+        env,
+      })
+      aliceTel.identify('user_alice')
+      aliceTel.capture('cli_alice_evt', {})
+      await aliceTel.shutdown(500)
+
+      // Account B with API key only (userId: null) and preference response without userId -> scrubbed to anonymous (never user_alice!)
+      const bobApiKeyTel = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        projectToken: 'phc_acct_pref_test',
+        host: baseUrl,
+        origin: baseUrl,
+        cloudOrigin: baseUrl,
+        userId: null,
+        apiKey: 'dsk_live_bob_env',
+        env,
+      })
+      bobApiKeyTel.resetIdentity()
+      bobApiKeyTel.capture('cli_bob_apikey_evt', {})
+      await bobApiKeyTel.shutdown(500)
+      const bobEvt = capturedEvents.find((e) => e.event === 'cli_bob_apikey_evt')
+      expect(bobEvt?.distinct_id).toBeTruthy()
+      expect(bobEvt?.distinct_id).not.toBe('user_alice')
+
+      // 6. `telemetry status` refreshes and reports account opt-out and unverified fail-closed state accurately
       prefMode = 'opted_out'
       const statusOut: unknown[] = []
       await runTelemetryCommand({
@@ -848,6 +886,24 @@ describe('disposabl analytics CLI command', () => {
         env: { ...env, DISPOSABL_API_KEY: 'dsk_live_status_check' },
       })
       expect(statusOut[0]).toMatchObject({ enabled: false, optedOut: true, optedOutBy: 'account' })
+
+      prefMode = 'error'
+      const unverifiedOut: unknown[] = []
+      await runTelemetryCommand({
+        bin: 'disposabl',
+        scheme: 'disposabl',
+        tail: ['status', '--json'],
+        output: (v) => unverifiedOut.push(v),
+        projectToken: 'phc_acct_pref_test',
+        origin: baseUrl,
+        cloudOrigin: baseUrl,
+        env: { ...env, DISPOSABL_API_KEY: 'dsk_live_unverified_key' },
+      })
+      expect(unverifiedOut[0]).toMatchObject({
+        enabled: false,
+        optedOut: true,
+        optedOutBy: 'account_unverified',
+      })
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
       rmSync(tmpHome, { recursive: true, force: true })
@@ -877,11 +933,53 @@ describe('disposabl analytics CLI command', () => {
       'https://www.disposabl.dev/device',
     )
 
-    const longLog = `${'x'.repeat(480)} Authorization: Bearer super_secret_tok_999 phx_personal_key_123456789012`
+    const longLog = `${'x'.repeat(480)} Authorization: Bearer super_secret_tok_999 phx_personal_key_123456789012 mcp_sk_secret12345678 mcp_at_token12345678 dsp_baresecret12345 dsk_baresecret12345 {"token":"json_tok_99","password":"json_pw_88"}`
     const scrubbed = redactAnalyticsSecrets(longLog)
     expect(scrubbed).not.toContain('super_secret_tok_999')
     expect(scrubbed).not.toContain('phx_personal_key_123456789012')
+    expect(scrubbed).not.toContain('mcp_sk_secret12345678')
+    expect(scrubbed).not.toContain('mcp_at_token12345678')
+    expect(scrubbed).not.toContain('dsp_baresecret12345')
+    expect(scrubbed).not.toContain('dsk_baresecret12345')
+    expect(scrubbed).not.toContain('json_tok_99')
+    expect(scrubbed).not.toContain('json_pw_88')
     expect(scrubbed).toContain('Bearer [redacted]')
+
+    const cleanedEv = sanitizePostHogEvent(
+      {
+        uuid: '2',
+        event: '$pageview',
+        properties: {
+          $current_url: 'https://www.disposabl.dev/?code=SECRET&tab=apps',
+          $session_entry_referrer: 'https://www.disposabl.dev/device?request=r1&code=ABCD',
+          $session_entry_url: 'https://www.disposabl.dev/?state=XYZ&tab=apps',
+          $exception_list: [
+            {
+              type: 'Error',
+              value: 'err',
+              stacktrace: {
+                frames: [
+                  {
+                    filename: '/Users/alice/app.ts',
+                    abs_path: 'https://www.disposabl.dev/device?code=9999',
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+      '/',
+    )
+    expect(cleanedEv?.properties.$session_entry_referrer).toBe('https://www.disposabl.dev/device')
+    expect(cleanedEv?.properties.$session_entry_url).toBe('https://www.disposabl.dev/?tab=apps')
+    const frame = (
+      cleanedEv?.properties.$exception_list as Array<{
+        stacktrace: { frames: Array<{ filename: string; abs_path: string }> }
+      }>
+    )[0]?.stacktrace.frames[0]
+    expect(frame?.filename).not.toContain('/Users/alice')
+    expect(frame?.abs_path).toBe('https://www.disposabl.dev/device')
 
     expect(
       sanitizePostHogEvent(

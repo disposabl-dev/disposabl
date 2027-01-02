@@ -1173,10 +1173,15 @@
                 "type": "null"
               }
             ]
+          },
+          "userId": {
+            "type": "string",
+            "description": "ID of a document in \"users\""
           }
         },
         "required": [
-          "optedOut"
+          "optedOut",
+          "userId"
         ],
         "additionalProperties": false
       }

@@ -175,6 +175,7 @@ export function getCliTelemetryStatus({
   cloudOrigin,
   userId,
   apiKey,
+  accountPrefVerificationFailed = false,
   env = process.env,
 } = {}) {
   const resolvedScheme = scheme || bin || "disposabl";
@@ -196,7 +197,8 @@ export function getCliTelemetryStatus({
   const accountOptOut = Boolean(
     prefKey && bucket.accountPreferences?.[prefKey]?.optedOut === true,
   );
-  const optedOut = envOptOut || fileOptOut || accountOptOut;
+  const unverifiedAccountOptOut = Boolean(accountPrefVerificationFailed && !accountOptOut);
+  const optedOut = envOptOut || fileOptOut || accountOptOut || unverifiedAccountOptOut;
   const cached =
     bucket.remoteConfig && typeof bucket.remoteConfig === "object"
       ? bucket.remoteConfig
@@ -232,7 +234,9 @@ export function getCliTelemetryStatus({
         ? "config"
         : accountOptOut
           ? "account"
-          : null,
+          : unverifiedAccountOptOut
+            ? "account_unverified"
+            : null,
     configured: Boolean(configuredToken),
     host: configuredToken ? resolvedHost : null,
     statePath,
@@ -323,7 +327,12 @@ export async function fetchAccountAnalyticsPreference({
         const json = await res.json();
         const val = json?.data ?? json;
         if (val && typeof val === "object" && "optedOut" in val) {
-          return { optedOut: typeof val.optedOut === "boolean" ? val.optedOut : null };
+          const resolvedUserId =
+            typeof val.userId === "string" && val.userId.trim() ? val.userId.trim() : null;
+          return {
+            optedOut: typeof val.optedOut === "boolean" ? val.optedOut : null,
+            ...(resolvedUserId ? { userId: resolvedUserId } : {}),
+          };
         }
       }
     } catch {
@@ -789,6 +798,21 @@ export function createCliTelemetry({
     pendingOps.length = 0;
   };
 
+  const scrubStoredIdentityIfAnonymous = () => {
+    const latest = readStateFile(statePath);
+    if (isCliTelemetryOptedOut(env, latest)) return getDeploymentBucket(latest, depKey).sdkState;
+    const bucket = getDeploymentBucket(latest, depKey);
+    if (!lastIdentify && isIdentifiedSdkState(bucket.sdkState)) {
+      const updated = mergeDeploymentBucket(statePath, depKey, (curr) =>
+        isIdentifiedSdkState(curr.sdkState)
+          ? { ...curr, sdkState: scrubIdentifiedSdkState(curr.sdkState) }
+          : curr,
+      );
+      return getDeploymentBucket(updated, depKey).sdkState;
+    }
+    return bucket.sdkState;
+  };
+
   const activateClientIfReady = () => {
     if (
       closed ||
@@ -801,13 +825,15 @@ export function createCliTelemetry({
       return;
     }
     if (!client) {
-      const freshBucket = getDeploymentBucket(readStateFile(statePath), depKey);
+      // Never inherit a previously signed-in user's sdkState when activating without a verified userId
+      // (e.g. switching to another account via DISPOSABL_API_KEY).
+      const initialSdkState = scrubStoredIdentityIfAnonymous();
       client = new DisposablCliPostHog(
         activeToken,
         activeHost || DEFAULT_HOST,
         statePath,
         depKey,
-        freshBucket.sdkState,
+        initialSdkState,
         {
           bin,
           version,
@@ -819,6 +845,10 @@ export function createCliTelemetry({
     if (lastIdentify) {
       try {
         client.identifyUser(lastIdentify.distinctId, lastIdentify.properties);
+      } catch {}
+    } else {
+      try {
+        client.resetIfIdentified();
       } catch {}
     }
     for (const op of pendingOps.splice(0, pendingOps.length)) {
@@ -874,6 +904,9 @@ export function createCliTelemetry({
           return;
         }
         accountOptedOut = false;
+        if (!lastIdentify && pref.userId) {
+          lastIdentify = { distinctId: pref.userId, properties: undefined };
+        }
         activateClientIfReady();
       })
       .catch(() => {
@@ -1054,6 +1087,17 @@ export function createCliTelemetry({
           runOrQueue((c) => {
             if (lastIdentify === token) c.identifyUser(nextUserId);
           });
+        } else if (!nextUserId) {
+          // No verified session userId (e.g. DISPOSABL_API_KEY): ensure no stale user identity leaks.
+          if (!lastIdentify) {
+            if (client) {
+              try {
+                client.resetIfIdentified();
+              } catch {}
+            } else {
+              scrubStoredIdentityIfAnonymous();
+            }
+          }
         }
         return;
       }
@@ -1190,27 +1234,36 @@ export async function runTelemetryCommand({
   const resolvedScheme = scheme || bin || "disposabl";
   if (sub === "status") {
     const creds = readSavedCliCredentials(origin, resolvedScheme, env, bin);
-    if (creds.hasAccountAuth && (creds.apiKey || creds.accessToken)) {
-      const pref = await fetchAccountAnalyticsPreference({
-        origin,
-        cloudOrigin,
-        apiKey: creds.apiKey,
-        accessToken: creds.accessToken,
-        fetchImpl,
-      });
-      const prefKey = accountPrefKeyFor(creds.userId, creds.apiKey);
-      if (pref && prefKey) {
-        const statePath = getCliAnalyticsStatePath(resolvedScheme, env);
-        const depKey = deploymentKeyFor(cloudOrigin);
-        mergeDeploymentBucket(statePath, depKey, (bucket) => ({
-          ...bucket,
-          accountPreferences: {
-            ...(bucket.accountPreferences && typeof bucket.accountPreferences === "object"
-              ? bucket.accountPreferences
-              : {}),
-            [prefKey]: { optedOut: pref.optedOut, fetchedAt: Date.now() },
-          },
-        }));
+    let accountPrefVerificationFailed = false;
+    if (creds.hasAccountAuth) {
+      if (creds.apiKey || creds.accessToken) {
+        const pref = await fetchAccountAnalyticsPreference({
+          origin,
+          cloudOrigin,
+          apiKey: creds.apiKey,
+          accessToken: creds.accessToken,
+          fetchImpl,
+        });
+        const prefKey = accountPrefKeyFor(creds.userId, creds.apiKey);
+        if (pref) {
+          if (prefKey) {
+            const statePath = getCliAnalyticsStatePath(resolvedScheme, env);
+            const depKey = deploymentKeyFor(cloudOrigin);
+            mergeDeploymentBucket(statePath, depKey, (bucket) => ({
+              ...bucket,
+              accountPreferences: {
+                ...(bucket.accountPreferences && typeof bucket.accountPreferences === "object"
+                  ? bucket.accountPreferences
+                  : {}),
+                [prefKey]: { optedOut: pref.optedOut, fetchedAt: Date.now() },
+              },
+            }));
+          }
+        } else {
+          accountPrefVerificationFailed = true;
+        }
+      } else {
+        accountPrefVerificationFailed = true;
       }
     }
     return output(
@@ -1221,6 +1274,7 @@ export async function runTelemetryCommand({
         host,
         origin,
         cloudOrigin,
+        accountPrefVerificationFailed,
         env,
       }),
     );
