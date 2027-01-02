@@ -1342,7 +1342,7 @@ describe('disposabl analytics CLI command', () => {
     expect(
       resolveAnalyticsPublicConfig({
         POSTHOG_PROJECT_TOKEN: 'phc_prod_only',
-        POSTHOG_DISABLED: '1',
+        DISPOSABL_ENV: 'development',
       }).enabled,
     ).toBe(false)
     expect(

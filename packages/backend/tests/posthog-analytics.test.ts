@@ -2520,7 +2520,6 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       // 5. Production-only guard: even with POSTHOG_PROJECT_TOKEN set, non-production env disables public config
       process.env.POSTHOG_PROJECT_TOKEN = "phc_prod_only_guard";
       const prevPreview = process.env.CONVEX_PREVIEW_NAME;
-      const prevPhDisabled = process.env.POSTHOG_DISABLED;
       const prevDisposablEnv = process.env.DISPOSABL_ENV;
       try {
         process.env.CONVEX_PREVIEW_NAME = "pr-238";
@@ -2531,16 +2530,10 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
         expect((await t.query(api.analytics.index.config, {})).enabled).toBe(false);
         delete process.env.DISPOSABL_ENV;
 
-        process.env.POSTHOG_DISABLED = "1";
-        expect((await t.query(api.analytics.index.config, {})).enabled).toBe(false);
-        delete process.env.POSTHOG_DISABLED;
-
         expect((await t.query(api.analytics.index.config, {})).enabled).toBe(true);
       } finally {
         if (prevPreview === undefined) delete process.env.CONVEX_PREVIEW_NAME;
         else process.env.CONVEX_PREVIEW_NAME = prevPreview;
-        if (prevPhDisabled === undefined) delete process.env.POSTHOG_DISABLED;
-        else process.env.POSTHOG_DISABLED = prevPhDisabled;
         if (prevDisposablEnv === undefined) delete process.env.DISPOSABL_ENV;
         else process.env.DISPOSABL_ENV = prevDisposablEnv;
       }

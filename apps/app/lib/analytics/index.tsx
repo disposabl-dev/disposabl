@@ -88,7 +88,6 @@ function isLocalOrNonProductionHost(hostname?: string, protocol?: string): boole
 }
 
 export function isAnalyticsSuppressed(checkBrowserLocation = true): boolean {
-  if (process.env.ONE_PUBLIC_POSTHOG_DISABLED === '1') return true
   if (process.env.ONE_PUBLIC_DISPOSABL_CANVAS_DEV === '1') return true
   if (process.env.CONVEX_PREVIEW_NAME) return true
   // PostHog is strictly production-only: never activate in local dev (`one dev`, Debug native builds,
