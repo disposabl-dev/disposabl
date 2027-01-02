@@ -598,6 +598,8 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     void client.reloadFeatureFlagsAsync().catch(() => {})
   }
 
+  let teardownAdapter: (() => void) | undefined
+
   // Hydrate async native device metadata (systemName, systemVersion, model, interfaceIdiom)
   // via One.Device.getInfo() before emitting Application Opened so boot & subsequent events carry it.
   const deviceApi = (
@@ -648,6 +650,12 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         }
         if (typeof dev.isSimulator === 'boolean') {
           baseProps.$is_simulator = dev.isSimulator
+          if (dev.isSimulator) {
+            isOptedOut = true
+            void client.optOut()
+            teardownAdapter?.()
+            return
+          }
         }
       })
       .catch(() => {})
@@ -767,8 +775,40 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     /* ignore */
   }
 
+  const destroy = () => {
+    if (destroyed) return
+    destroyed = true
+    unsubCoreFlags?.()
+    unsubAppState?.()
+    restoreConsole?.()
+    if (attachedGlobalListeners && typeof globalThis.removeEventListener === 'function') {
+      try {
+        globalThis.removeEventListener('error', onGlobalError as EventListener)
+        globalThis.removeEventListener('unhandledrejection', onUnhandledRejection as EventListener)
+      } catch {
+        /* ignore */
+      }
+    }
+    flagListeners.clear()
+    if (isOptedOut) {
+      logsEngine.clearQueue()
+      metricsEngine.reset()
+      tracesEngine.reset()
+      return
+    }
+    void Promise.allSettled([
+      logsEngine.flush(),
+      metricsEngine.flush(),
+      tracesEngine.flush(),
+      client.shutdown(1000),
+    ])
+  }
+  teardownAdapter = destroy
+
   return {
-    enabled: true,
+    get enabled() {
+      return !destroyed
+    },
     get optedOut() {
       return isOptedOut
     },
@@ -916,36 +956,6 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         flagListeners.delete(listener)
       }
     },
-    destroy() {
-      if (destroyed) return
-      destroyed = true
-      unsubCoreFlags?.()
-      unsubAppState?.()
-      restoreConsole?.()
-      if (attachedGlobalListeners && typeof globalThis.removeEventListener === 'function') {
-        try {
-          globalThis.removeEventListener('error', onGlobalError as EventListener)
-          globalThis.removeEventListener(
-            'unhandledrejection',
-            onUnhandledRejection as EventListener,
-          )
-        } catch {
-          /* ignore */
-        }
-      }
-      flagListeners.clear()
-      if (isOptedOut) {
-        logsEngine.clearQueue()
-        metricsEngine.reset()
-        tracesEngine.reset()
-        return
-      }
-      void Promise.allSettled([
-        logsEngine.flush(),
-        metricsEngine.flush(),
-        tracesEngine.flush(),
-        client.shutdown(1000),
-      ])
-    },
+    destroy,
   }
 }
