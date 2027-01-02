@@ -283,10 +283,44 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     }
   }
 
+  const initialId =
+    typeof options.initialDistinctId === 'string'
+      ? options.initialDistinctId.trim() || null
+      : options.initialDistinctId
+  const safePropsKey = (props?: Record<string, unknown>): string => {
+    if (!props) return ''
+    try {
+      return JSON.stringify(props)
+    } catch {
+      return Object.keys(props).sort().join(',')
+    }
+  }
+  let lastIdentified: { id: string; propsKey: string } | null = null
+
+  // Reconcile settled auth identity BEFORE optIn/boot events so a signed-out relaunch or
+  // account switch never attributes Application Opened, $app_crash_recovery, or /flags to a prior user.
+  if (initialId === null) {
+    const currentId = client.getDistinctId()
+    const anonId = client.getAnonymousId()
+    if (currentId && anonId && currentId !== anonId) {
+      client.reset()
+    }
+  } else if (typeof initialId === 'string') {
+    const currentId = client.getDistinctId()
+    const anonId = client.getAnonymousId()
+    if (currentId && anonId && currentId !== anonId && currentId !== initialId) {
+      client.reset()
+    }
+  }
+
   if (options.optedOut) {
     void client.optOut()
   } else {
     void client.optIn()
+    if (typeof initialId === 'string') {
+      lastIdentified = { id: initialId, propsKey: safePropsKey(options.initialUserProperties) }
+      client.identify(initialId, options.initialUserProperties as Properties | undefined)
+    }
   }
 
   const unsubCoreFlags = client.on('featureflags', () => {
@@ -363,6 +397,42 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       serviceName: options.appName,
       environment,
       ...(options.appVersion ? { serviceVersion: options.appVersion } : {}),
+      beforeSpanSend: [
+        (span) => {
+          if (destroyed || isOptedOut) return null
+          return {
+            ...span,
+            name: typeof span.name === 'string' ? redactAnalyticsSecrets(span.name) : span.name,
+            ...(span.status
+              ? {
+                  status: {
+                    ...span.status,
+                    ...(typeof span.status.message === 'string'
+                      ? { message: redactAnalyticsSecrets(span.status.message) }
+                      : {}),
+                  },
+                }
+              : {}),
+            attributes: span.attributes
+              ? (sanitizeAnalyticsValue(span.attributes, excludePaths) as typeof span.attributes)
+              : span.attributes,
+            events: Array.isArray(span.events)
+              ? span.events.map((ev) => ({
+                  ...ev,
+                  name: typeof ev.name === 'string' ? redactAnalyticsSecrets(ev.name) : ev.name,
+                  ...(ev.attributes
+                    ? {
+                        attributes: sanitizeAnalyticsValue(
+                          ev.attributes,
+                          excludePaths,
+                        ) as typeof ev.attributes,
+                      }
+                    : {}),
+                }))
+              : span.events,
+          }
+        },
+      ],
     },
     platformAttrs,
     coreLogger,
@@ -718,18 +788,29 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     identify(distinctId, properties) {
       if (destroyed || isOptedOut || !distinctId.trim()) return
       const cleanId = distinctId.trim()
+      const propsKey = safePropsKey(properties)
       const currentId = client.getDistinctId()
       const anonId = client.getAnonymousId()
+      if (
+        lastIdentified &&
+        lastIdentified.id === cleanId &&
+        lastIdentified.propsKey === propsKey &&
+        currentId === cleanId
+      ) {
+        return
+      }
       if (currentId && anonId && currentId !== anonId && currentId !== cleanId) {
         client.reset()
         logsEngine.reset()
         if (isOptedOut) void client.optOut()
         else void client.optIn()
       }
+      lastIdentified = { id: cleanId, propsKey }
       client.identify(cleanId, properties as Properties)
     },
     reset() {
       if (destroyed) return
+      lastIdentified = null
       client.reset()
       logsEngine.reset()
       if (isOptedOut) void client.optOut()
@@ -740,6 +821,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       const currentId = client.getDistinctId()
       const anonId = client.getAnonymousId()
       if (!currentId || !anonId || currentId === anonId) return
+      lastIdentified = null
       client.reset()
       logsEngine.reset()
       if (isOptedOut) void client.optOut()

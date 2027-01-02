@@ -533,7 +533,41 @@ class DisposablCliPostHog extends PostHogCore {
 
     this._traces = new PostHogTraces(
       this,
-      resolveTracesConfig({ serviceName, serviceVersion }, resourceAttributes, SILENT_INTERNAL_LOGGER),
+      resolveTracesConfig(
+        {
+          serviceName,
+          serviceVersion,
+          beforeSpanSend: [
+            (span) => {
+              if (this._detached || this._isOptedOutFn()) return null;
+              return {
+                ...span,
+                name: typeof span.name === "string" ? redactCliSecrets(span.name) : span.name,
+                ...(span.status
+                  ? {
+                      status: {
+                        ...span.status,
+                        ...(typeof span.status.message === "string"
+                          ? { message: redactCliSecrets(span.status.message) }
+                          : {}),
+                      },
+                    }
+                  : {}),
+                attributes: span.attributes ? sanitizeCliValue(span.attributes) : span.attributes,
+                events: Array.isArray(span.events)
+                  ? span.events.map((ev) => ({
+                      ...ev,
+                      name: typeof ev.name === "string" ? redactCliSecrets(ev.name) : ev.name,
+                      ...(ev.attributes ? { attributes: sanitizeCliValue(ev.attributes) } : {}),
+                    }))
+                  : span.events,
+              };
+            },
+          ],
+        },
+        resourceAttributes,
+        SILENT_INTERNAL_LOGGER,
+      ),
       SILENT_INTERNAL_LOGGER,
       () => ({ distinctId: this.getDistinctId(), sessionId: undefined }),
       new SyncSpanContextManager(),

@@ -72,6 +72,10 @@ export type AnalyticsAdapterOptions = {
   appVersion?: string
   environment?: string
   optedOut: boolean
+  /** Settled initial identity (`null` = explicitly signed out, string = signed-in user id, `undefined` = unmanaged). */
+  initialDistinctId?: string | null
+  /** Optional traits applied alongside `initialDistinctId` before boot/crash events fire. */
+  initialUserProperties?: Record<string, unknown>
   tracingHosts?: readonly string[]
   enableSessionReplay?: boolean
   enableConsoleLogs?: boolean

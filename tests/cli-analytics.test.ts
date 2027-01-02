@@ -1003,4 +1003,241 @@ describe('disposabl analytics CLI command', () => {
       ),
     ).toBeNull()
   })
+
+  test('CLI traces redact secrets/PII via beforeSpanSend and web adapter reconciles stale identity & preserves super props', async () => {
+    const { createServer } = await import('node:http')
+    const { gunzipSync } = await import('node:zlib')
+    const ROOT = join(import.meta.dir, '..')
+    const tmpHome = mkdtempSync(join(tmpdir(), 'disposabl-cli-trace-redact-'))
+    const tracePayloads: string[] = []
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks)
+        const text =
+          req.headers['content-encoding'] === 'gzip'
+            ? gunzipSync(raw).toString('utf8')
+            : raw.toString('utf8')
+        if (req.url?.includes('/i/v1/traces')) tracePayloads.push(text)
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.end('{}')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const addr = server.address() as import('node:net').AddressInfo
+    const baseUrl = `http://127.0.0.1:${addr.port}`
+
+    try {
+      const tel = createCliTelemetry({
+        bin: 'disposabl',
+        scheme: 'disposabl',
+        version: '1.2.3',
+        projectToken: 'phc_trace_redact_test',
+        host: baseUrl,
+        env: { XDG_CONFIG_HOME: tmpHome },
+      })
+      const span = tel.startSpan('cli.secret.cmd?code=SPAN_SECRET_999', {
+        detail: 'alice@example.com Bearer tok_trace_1234567890',
+      })
+      const err = new Error(
+        'Trace boom alice@example.com Bearer tok_err_9876543210 phx_personal_99999999999999 mcp_sk_secret1234567890 dsk_secret1234567890 {"password":"pw_trace_secret"} https://www.disposabl.dev/device?code=CODE_TRACE_777 /Users/alice/dev/app.ts',
+      )
+      span.recordException(err)
+      span.end()
+      await tel.shutdown(800)
+
+      expect(tracePayloads.length).toBeGreaterThan(0)
+      const joinedTraces = tracePayloads.join('\n')
+      for (const secret of [
+        'alice@example.com',
+        'tok_trace_1234567890',
+        'tok_err_9876543210',
+        'phx_personal_99999999999999',
+        'mcp_sk_secret1234567890',
+        'dsk_secret1234567890',
+        'pw_trace_secret',
+        'CODE_TRACE_777',
+        'SPAN_SECRET_999',
+        '/Users/alice',
+      ]) {
+        expect(joinedTraces).not.toContain(secret)
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      rmSync(tmpHome, { recursive: true, force: true })
+    }
+
+    // Live posthog-js subprocess probe: verify signed-out relaunch after persisted "user_alice"
+    // emits 0 requests/events under "user_alice", and reset/account-switch keep app_name/platform/app_version.
+    const probeScript = `
+      import { Window } from 'happy-dom';
+      const win = new Window({ url: 'https://www.disposabl.dev/' });
+      Object.defineProperty(win.navigator, 'userAgent', {
+        value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        configurable: true,
+      });
+      Object.defineProperty(win.navigator, 'webdriver', { value: false, configurable: true });
+      const sent = [];
+      const mockFetch = async (url, init) => {
+        let bodyText = '';
+        if (typeof init?.body === 'string') bodyText = init.body;
+        else if (init?.body instanceof Uint8Array) bodyText = Buffer.from(init.body).toString('utf8');
+        else if (init?.body instanceof ArrayBuffer) bodyText = Buffer.from(init.body).toString('utf8');
+        else if (init?.body && typeof init.body.arrayBuffer === 'function') {
+          bodyText = Buffer.from(await init.body.arrayBuffer()).toString('utf8');
+        }
+        sent.push({ url: String(url), body: bodyText });
+        return { ok: true, status: 200, text: async () => '{}', json: async () => ({}), headers: new Headers() };
+      };
+      win.fetch = mockFetch;
+      globalThis.window = win;
+      globalThis.document = win.document;
+      globalThis.navigator = win.navigator;
+      globalThis.location = win.location;
+      globalThis.localStorage = win.localStorage;
+      globalThis.sessionStorage = win.sessionStorage;
+      globalThis.fetch = mockFetch;
+      globalThis.navigator.sendBeacon = (url, data) => {
+        sent.push({ url: String(url), body: typeof data === 'string' ? data : '' });
+        return true;
+      };
+
+      const posthog = (await import('posthog-js')).default;
+      const origInit = posthog.init.bind(posthog);
+      posthog.init = (token, config, name) =>
+        origInit(token, { ...config, request_batching: false, disable_compression: true }, name);
+
+      Bun.plugin({
+        name: 'one-stub',
+        setup(build) {
+          build.onResolve({ filter: /^one$/ }, () => ({ path: 'one', namespace: 'one-stub' }));
+          build.onLoad({ filter: /.*/, namespace: 'one-stub' }, () => ({
+            contents: 'export const One = { Platform: { OS: "web" }, Storage: { getItem: (k) => globalThis.localStorage.getItem(k), setItem: (k, v) => globalThis.localStorage.setItem(k, v), removeItem: (k) => globalThis.localStorage.removeItem(k) } };',
+            loader: 'js',
+          }));
+        },
+      });
+
+      const { createAnalyticsAdapter } = await import(${JSON.stringify(join(ROOT, 'apps/app/lib/analytics/adapter.web.ts'))});
+      const { persistCrashMarker } = await import(${JSON.stringify(join(ROOT, 'apps/app/lib/analytics/breadcrumbs.ts'))});
+
+      // Seed prior identified session ("user_alice") + pending crash marker
+      const session1 = createAnalyticsAdapter({
+        projectToken: 'phc_relaunch_test',
+        host: 'https://us.i.posthog.com',
+        appName: 'Disposabl',
+        appVersion: '1.2.3',
+        optedOut: false,
+        enableSessionReplay: false,
+        enableConsoleLogs: false,
+      });
+      session1.identify('user_alice');
+      session1.destroy();
+      sent.length = 0;
+
+      persistCrashMarker({
+        timestamp: Date.now(),
+        route: '/chat',
+        appVersion: '1.2.3',
+        platform: 'web',
+        errorName: 'Error',
+        errorMessage: 'prior crash',
+        breadcrumbs: [],
+      });
+
+      // Signed-out relaunch (initialDistinctId: null) must reset "user_alice" BEFORE /flags or $app_crash_recovery
+      const session2 = createAnalyticsAdapter({
+        projectToken: 'phc_relaunch_test',
+        host: 'https://us.i.posthog.com',
+        appName: 'Disposabl',
+        appVersion: '1.2.3',
+        optedOut: false,
+        initialDistinctId: null,
+        enableSessionReplay: false,
+        enableConsoleLogs: false,
+      });
+      session2.capture('after_signed_out_relaunch');
+      const anonAfterRelaunch = session2.getDistinctId();
+      await new Promise((r) => setTimeout(r, 80));
+
+      // Account switch bob -> carol must keep super props (app_name, platform, app_version)
+      session2.identify('user_bob');
+      session2.identify('user_carol');
+      session2.capture('after_account_switch');
+      session2.reset();
+      session2.capture('after_explicit_reset');
+      await new Promise((r) => setTimeout(r, 80));
+      session2.destroy();
+
+      const parsedEvents = [];
+      for (const req of sent) {
+        if (!req.url.includes('/e/')) continue;
+        try {
+          const obj = JSON.parse(req.body);
+          if (Array.isArray(obj)) parsedEvents.push(...obj);
+          else if (Array.isArray(obj?.batch)) parsedEvents.push(...obj.batch);
+          else if (obj && typeof obj === 'object') parsedEvents.push(obj);
+        } catch {}
+      }
+      const aliceLeaks = sent.filter((r) => r.body.includes('user_alice'));
+      const crashEv = parsedEvents.find((e) => e.event === '$app_crash_recovery');
+      const relaunchEv = parsedEvents.find((e) => e.event === 'after_signed_out_relaunch');
+      const switchEv = parsedEvents.find((e) => e.event === 'after_account_switch');
+      const resetEv = parsedEvents.find((e) => e.event === 'after_explicit_reset');
+      console.log(JSON.stringify({
+        aliceLeakCount: aliceLeaks.length,
+        anonAfterRelaunch,
+        crashDistinctId: crashEv?.properties?.distinct_id ?? crashEv?.distinct_id,
+        relaunchProps: {
+          app_name: relaunchEv?.properties?.app_name,
+          platform: relaunchEv?.properties?.platform,
+          app_version: relaunchEv?.properties?.app_version,
+        },
+        switchProps: {
+          distinct_id: switchEv?.properties?.distinct_id ?? switchEv?.distinct_id,
+          app_name: switchEv?.properties?.app_name,
+          platform: switchEv?.properties?.platform,
+          app_version: switchEv?.properties?.app_version,
+        },
+        resetProps: {
+          app_name: resetEv?.properties?.app_name,
+          platform: resetEv?.properties?.platform,
+          app_version: resetEv?.properties?.app_version,
+        },
+      }));
+      process.exit(0);
+    `
+    const proc = Bun.spawnSync({
+      cmd: ['bun', '-e', probeScript],
+      cwd: join(ROOT, 'apps/app'),
+      env: process.env,
+      timeout: 15_000,
+    })
+    if (proc.exitCode !== 0) {
+      throw new Error(proc.stderr.toString('utf8') || `probe exited ${proc.exitCode}`)
+    }
+    const wire = JSON.parse(proc.stdout.toString('utf8').trim().split('\n').pop() || '{}')
+    expect(wire.aliceLeakCount).toBe(0)
+    expect(wire.anonAfterRelaunch).toBeTruthy()
+    expect(wire.anonAfterRelaunch).not.toBe('user_alice')
+    expect(wire.crashDistinctId).toBe(wire.anonAfterRelaunch)
+    expect(wire.relaunchProps).toEqual({
+      app_name: 'Disposabl',
+      platform: 'web',
+      app_version: '1.2.3',
+    })
+    expect(wire.switchProps).toEqual({
+      distinct_id: 'user_carol',
+      app_name: 'Disposabl',
+      platform: 'web',
+      app_version: '1.2.3',
+    })
+    expect(wire.resetProps).toEqual({
+      app_name: 'Disposabl',
+      platform: 'web',
+      app_version: '1.2.3',
+    })
+  })
 })
