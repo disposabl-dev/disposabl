@@ -60,6 +60,14 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
       ['do', 'tap', '1', '2', '--no-wait'],
       ['do', 'tap', '1', '2', '--timeout', '5000'],
       ['do', 'tap', '1', '2', '--timeout=5000'],
+      ['do', 'tap', '--text', 'Sign in'],
+      ['do', 'tap', '--testid=submit'],
+      ['do', 'settle', '1', '--strict'],
+      ['do', 'tap', '1', '2', '--frames', '10'],
+      ['do', 'tap', '1', '2', '--duration=500'],
+      ['do', 'tap', '1', '2', '--output=/tmp/out.mp4'],
+      ['do', 'tap', '--help'],
+      ['do', 'tap', '-h'],
     ]) {
       expect(groupSimCommands([flagged, ['do', 'key', 'return']])).toEqual([
         { args: flagged, count: 1 },

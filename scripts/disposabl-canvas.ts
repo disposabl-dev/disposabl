@@ -2439,7 +2439,7 @@ var BATCHABLE_DO_ACTIONS = new Set([
   "settle",
   "sleep"
 ]);
-var isChainScopedDoFlag = (arg) => arg === "--then" || arg === "--json" || arg === "--no-wait" || arg === "--timeout" || arg.startsWith("--timeout=");
+var isChainScopedDoFlag = (arg) => /^--(?:then|json|no-wait|strict|help)$|^-h$|^--(?:timeout|frames|duration|output|testid|text)(?:=|$)/.test(arg);
 function canCoalesceDoStep(args) {
   return args[0] === "do" && args.length > 1 && BATCHABLE_DO_ACTIONS.has(args[1]) && !args.some(isChainScopedDoFlag);
 }
