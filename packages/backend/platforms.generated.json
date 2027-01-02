@@ -4233,6 +4233,21 @@
               ],
               "additionalProperties": false
             }
+          },
+          "canvasUrl": {
+            "type": "string"
+          },
+          "browserUrl": {
+            "type": "string"
+          },
+          "previewToken": {
+            "type": "string"
+          },
+          "authMode": {
+            "enum": [
+              "boat_cookie",
+              "cubicle_token"
+            ]
           }
         },
         "required": [

@@ -25,13 +25,18 @@ import {
   buildTargetUrl,
   CanvasHandoffStore,
   captureDisplayClip,
+  captureValidatedFrame,
+  filterBenignRuntimeErrors,
   groupSimCommands,
   isLoopbackAddress,
+  isSuspiciouslyTinyFrame,
   pushMjpegChunk,
   resolveDaemonChromiumBinary,
   runGroupedSimBatch,
   simBatchGroupTimeoutMs,
   SLOTS,
+  waitForDisplayReady,
+  waitForTenantAppMount,
 } from '../scripts/canvas/daemon'
 
 describe('disposabl-canvas direct CDP & binary discovery', () => {
@@ -322,6 +327,20 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
       await captureDisplayClip(fakePage({ x: 27, y: 141, width: 466, height: 678 }), duoBookSlot),
     ).toBeNull()
 
+    // Unready inner <canvas> (e.g. unscaled corner or zero backing store) -> null
+    expect(
+      await captureDisplayClip(
+        fakePage({ x: 0, y: 0, width: 402, height: 874, canvasReady: false }),
+        iosSlot,
+      ),
+    ).toBeNull()
+    expect(
+      await captureDisplayClip(
+        fakePage({ x: 0, y: 0, width: 402, height: 874, canvasReady: true }),
+        iosSlot,
+      ),
+    ).toEqual({ x: 0, y: 0, width: 402, height: 874 })
+
     // Missing, invalid, negative, zero-sized, or throwing evaluate -> null
     for (const bad of [
       null,
@@ -455,6 +474,26 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
           ),
       )
       expect(await captureDisplayClip(page, { ptW: 402, ptH: 874 })).toBeNull()
+
+      // Inner <canvas> that has not yet resized to fill the host (20x45 miniature in 402x874 host) is rejected until resized
+      await page.goto(
+        'data:text/html,' +
+          encodeURIComponent(
+            '<!doctype html><style>html,body{margin:0;padding:0;overflow:hidden;}[data-sootsim-canvas-host="true"]{position:absolute;left:0;top:0;width:402px;height:874px;}</style><div data-sootsim-canvas-host="true"><canvas id="c" width="20" height="45" style="width:20px;height:45px;"></canvas></div>',
+          ),
+      )
+      expect(await captureDisplayClip(page, { ptW: 402, ptH: 874 })).toBeNull()
+
+      // Once <canvas> resizes asynchronously to fill the host with non-zero backing store, waitForDisplayReady resolves cleanly
+      void page.evaluate(
+        `setTimeout(() => { const c = document.getElementById('c'); if (c) { c.width = 402; c.height = 874; c.style.width = '402px'; c.style.height = '874px'; } }, 60)`,
+      )
+      expect(await waitForDisplayReady(page, { ptW: 402, ptH: 874 }, 2500, { pollIntervalMs: 30 })).toEqual({
+        x: 0,
+        y: 0,
+        width: 402,
+        height: 874,
+      })
 
       await cdp.detach()
       await ctx.close()
@@ -1012,6 +1051,7 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
         capabilities: {
           canvasRoute: true,
           canvasAuth: true,
+          frameless: true,
           batch: true,
           stream: true,
           skipCapture: true,
@@ -1140,6 +1180,258 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
         })
       })
     }
+  })
+})
+
+describe('disposabl-canvas cold-boot readiness, tiny-frame retry, and runtime error filtering', () => {
+  test('waitForDisplayReady polls until host width >= 50%, canvasReady is true, and two rAFs settle', async () => {
+    const iosSlot = { ptW: 402, ptH: 874 }
+    let clipPoll = 0
+    let rafCalls = 0
+    const page = {
+      evaluate: async (expr: string) => {
+        if (expr.includes('requestAnimationFrame')) {
+          rafCalls += 1
+          return true
+        }
+        clipPoll += 1
+        // 1: missing host, 2: host too small (< 50% width), 3: unresized canvas, 4+: ready
+        if (clipPoll === 1) return null
+        if (clipPoll === 2) return { x: 0, y: 0, width: 100, height: 217, canvasReady: true }
+        if (clipPoll === 3) return { x: 0, y: 0, width: 402, height: 874, canvasReady: false }
+        return { x: 0, y: 0, width: 402, height: 874, canvasReady: true }
+      },
+    }
+
+    const ready = await waitForDisplayReady(page, iosSlot, 1000, { pollIntervalMs: 5 })
+    expect(ready).toEqual({ x: 0, y: 0, width: 402, height: 874 })
+    expect(rafCalls).toBe(1)
+    expect(clipPoll).toBe(5)
+
+    // Times out cleanly when host stays too narrow (< ptW * 0.5)
+    const tooSmall = await waitForDisplayReady(
+      { evaluate: async () => ({ x: 0, y: 0, width: 80, height: 174, canvasReady: true }) },
+      iosSlot,
+      30,
+      { pollIntervalMs: 5 },
+    )
+    expect(tooSmall).toBeNull()
+  })
+
+  test('isSuspiciouslyTinyFrame and captureValidatedFrame fast-path warm shots and retry tiny cold-boot captures', async () => {
+    const androidSlot = { ptW: 360, ptH: 808 }
+    const iosSlot = { ptW: 402, ptH: 874 }
+    const tinyViewport = { ptW: 100, ptH: 100 }
+
+    expect(isSuspiciouslyTinyFrame(2860, androidSlot)).toBe(true)
+    expect(isSuspiciouslyTinyFrame(2979, iosSlot)).toBe(true)
+    expect(isSuspiciouslyTinyFrame(45_000, iosSlot)).toBe(false)
+    expect(isSuspiciouslyTinyFrame(2860, tinyViewport)).toBe(false)
+
+    // 1. Warm slot returns immediately on first screenshot without retrying or invoking peach screenshot
+    let shotCount = 0
+    let simShotCount = 0
+    const warmBuf = Buffer.alloc(42_000, 1)
+    const warmRes = await captureValidatedFrame({
+      slot: iosSlot,
+      page: {
+        evaluate: async () => ({ x: 0, y: 0, width: 402, height: 874, canvasReady: true }),
+        screenshot: async () => {
+          shotCount += 1
+          return warmBuf
+        },
+      },
+      captureSimScreenshot: async () => {
+        simShotCount += 1
+        return Buffer.alloc(50_000, 2)
+      },
+      retryDelayMs: 5,
+      displayReadyTimeoutMs: 50,
+    })
+    expect(warmRes).toBe(warmBuf)
+    expect(shotCount).toBe(1)
+    expect(simShotCount).toBe(0)
+
+    // 2. Cold slot with 2,860-byte corner frame waits, re-checks display ready, and commits valid retried frame
+    shotCount = 0
+    simShotCount = 0
+    const tinyBuf = Buffer.alloc(2860, 1)
+    const recoveredBuf = Buffer.alloc(38_000, 2)
+    const retriedRes = await captureValidatedFrame({
+      slot: androidSlot,
+      page: {
+        evaluate: async (expr) =>
+          expr.includes('requestAnimationFrame')
+            ? true
+            : { x: 0, y: 0, width: 360, height: 808, canvasReady: true },
+        screenshot: async () => {
+          shotCount += 1
+          return shotCount === 1 ? tinyBuf : recoveredBuf
+        },
+      },
+      captureSimScreenshot: async () => {
+        simShotCount += 1
+        return Buffer.alloc(50_000, 3)
+      },
+      retryDelayMs: 5,
+      displayReadyTimeoutMs: 50,
+    })
+    expect(retriedRes).toBe(recoveredBuf)
+    expect(shotCount).toBe(2)
+    expect(simShotCount).toBe(0)
+
+    // 3. Persistent tiny clipped frame falls back to peach screenshot and returns the larger frame
+    shotCount = 0
+    simShotCount = 0
+    const peachBuf = Buffer.alloc(41_000, 4)
+    const fallbackRes = await captureValidatedFrame({
+      slot: iosSlot,
+      page: {
+        evaluate: async (expr) =>
+          expr.includes('requestAnimationFrame')
+            ? true
+            : { x: 0, y: 0, width: 402, height: 874, canvasReady: true },
+        screenshot: async () => {
+          shotCount += 1
+          return Buffer.alloc(2979, 1)
+        },
+      },
+      captureSimScreenshot: async () => {
+        simShotCount += 1
+        return peachBuf
+      },
+      retryDelayMs: 5,
+      displayReadyTimeoutMs: 50,
+    })
+    expect(fallbackRes).toBe(peachBuf)
+    expect(shotCount).toBe(2)
+    expect(simShotCount).toBe(1)
+
+    // 4. Legitimately minimal screen still returns largest available tiny frame instead of failing
+    const minimalRes = await captureValidatedFrame({
+      slot: iosSlot,
+      page: {
+        evaluate: async (expr) =>
+          expr.includes('requestAnimationFrame')
+            ? true
+            : { x: 0, y: 0, width: 402, height: 874, canvasReady: true },
+        screenshot: async () => Buffer.alloc(3200, 5),
+      },
+      captureSimScreenshot: async () => null,
+      retryDelayMs: 5,
+      displayReadyTimeoutMs: 50,
+    })
+    expect(minimalRes?.byteLength).toBe(3200)
+
+    // 5. Explicitly unready display host (canvasReady: false) NEVER falls through to unclipped screenshot
+    let unclippedCalled = false
+    const unreadyRes = await captureValidatedFrame({
+      slot: androidSlot,
+      page: {
+        evaluate: async () => ({ x: 0, y: 0, width: 360, height: 808, canvasReady: false }),
+        screenshot: async (opts) => {
+          if (!opts.clip) unclippedCalled = true
+          return Buffer.alloc(4000, 6)
+        },
+      },
+      captureSimScreenshot: async () => null,
+      retryDelayMs: 5,
+      displayReadyTimeoutMs: 30,
+    })
+    expect(unreadyRes).toBeNull()
+    expect(unclippedCalled).toBe(false)
+  })
+
+  test('waitForTenantAppMount exits immediately when mounted and returns false cleanly on timeout', async () => {
+    let calls = 0
+    const immediate = await waitForTenantAppMount(
+      async (expr) => {
+        calls += 1
+        expect(expr).toContain('__disposablCanvasBridge')
+        expect(expr).toContain('__oneNative')
+        return { ok: true, value: true }
+      },
+      1000,
+      { pollIntervalMs: 5 },
+    )
+    expect(immediate).toBe(true)
+    expect(calls).toBe(1)
+
+    calls = 0
+    const delayed = await waitForTenantAppMount(
+      async () => {
+        calls += 1
+        return { ok: true, value: calls >= 3 }
+      },
+      1000,
+      { pollIntervalMs: 5 },
+    )
+    expect(delayed).toBe(true)
+    expect(calls).toBe(3)
+
+    const timedOut = await waitForTenantAppMount(
+      async () => ({ ok: true, value: false }),
+      25,
+      { pollIntervalMs: 5 },
+    )
+    expect(timedOut).toBe(false)
+  })
+
+  test('filterBenignRuntimeErrors strips Chromium ResizeObserver loop warnings while preserving real errors and counts', () => {
+    expect(filterBenignRuntimeErrors('')).toBe('no errors captured')
+    expect(filterBenignRuntimeErrors('   ')).toBe('no errors captured')
+    expect(filterBenignRuntimeErrors('no errors captured')).toBe('no errors captured')
+
+    // Single and multiple benign ResizeObserver errors -> "no errors captured"
+    expect(
+      filterBenignRuntimeErrors(
+        '1 error(s):\n\nResizeObserver loop completed with undelivered notifications.',
+      ),
+    ).toBe('no errors captured')
+    expect(
+      filterBenignRuntimeErrors(
+        '2 error(s):\n\n[12:00:00] ResizeObserver loop completed with undelivered notifications.\n    at window\n\n[12:00:01] ResizeObserver loop limit exceeded',
+      ),
+    ).toBe('no errors captured')
+    expect(
+      filterBenignRuntimeErrors('ResizeObserver loop completed with undelivered notifications.'),
+    ).toBe('no errors captured')
+
+    // Mixed benign + real errors with blank-line blocks -> updated count and real errors only
+    expect(
+      filterBenignRuntimeErrors(
+        '3 error(s):\n\n[12:00:00] ResizeObserver loop completed with undelivered notifications.\n    at window\n\n[12:00:01] TypeError: Cannot read properties of undefined\n    at Workspace (app.js:42:10)\n\n[12:00:02] ReferenceError: foo is not defined',
+      ),
+    ).toBe(
+      '2 error(s):\n\n[12:00:01] TypeError: Cannot read properties of undefined\n    at Workspace (app.js:42:10)\n\n[12:00:02] ReferenceError: foo is not defined',
+    )
+
+    // Mixed benign + real errors with single-newline entries + indented stack trace
+    expect(
+      filterBenignRuntimeErrors(
+        '2 error(s):\nResizeObserver loop limit exceeded\nTypeError: boom\n    at fn (app.js:10:2)',
+      ),
+    ).toBe('1 error(s):\n\nTypeError: boom\n    at fn (app.js:10:2)')
+
+    // Real errors without ResizeObserver warnings remain 100% untouched
+    const realError =
+      '1 error(s):\n\nError: core operation webView requires a Peach host adapter\n    at WebView (bundle.js:99:1)'
+    expect(filterBenignRuntimeErrors(realError)).toBe(realError)
+
+    // JSON output is filtered structurally without breaking JSON syntax
+    expect(
+      filterBenignRuntimeErrors(
+        JSON.stringify([
+          { message: 'ResizeObserver loop completed with undelivered notifications.' },
+          { message: 'TypeError: real failure' },
+        ]),
+      ),
+    ).toBe(JSON.stringify([{ message: 'TypeError: real failure' }]))
+    expect(
+      filterBenignRuntimeErrors(
+        JSON.stringify([{ message: 'ResizeObserver loop limit exceeded' }]),
+      ),
+    ).toBe('no errors captured')
   })
 })
 

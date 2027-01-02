@@ -2,9 +2,11 @@ import { cn } from '@disposabl/kit/client/ui/utils'
 import { platform } from 'one'
 import { WebView, type WebViewHandle } from 'one/ui'
 import { useEffect, useRef, useState } from 'react'
+import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { ActionBtn } from '../shared/SettingRow'
+import { NativeWebViewBoundary } from './NativeWebViewBoundary'
 import { normalizePreviewUrl } from './previewAnnotation'
 import { SandboxCanvasStandby, type SandboxCanvasFrameProps } from './SandboxCanvasStandby'
 
@@ -25,7 +27,11 @@ export function SandboxCanvasFrame({
   const prevReload = useRef(reloadKey)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [unavailableKey, setUnavailableKey] = useState<string | null>(null)
+  const unavailableKeyRef = useRef<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const boundaryKey = `${safeUrl ?? ''}-${appId ?? ''}-${attempt}`
+  const webViewUnavailable = unavailableKey === boundaryKey
 
   useEffect(() => {
     const keyChanged = frameKey !== prevFrameKey.current
@@ -33,12 +39,18 @@ export function SandboxCanvasFrame({
     prevFrameKey.current = frameKey
     prevReload.current = reloadKey
     setFailed(false)
-    setLoading(Boolean(safeUrl))
+    if (unavailableKeyRef.current !== boundaryKey) {
+      setLoading(Boolean(safeUrl))
+    }
     if (reloadChanged && !keyChanged) {
       if (ref.current) ref.current.reload()
-      else setAttempt((n) => n + 1)
+      else {
+        unavailableKeyRef.current = null
+        setUnavailableKey(null)
+        setAttempt((n) => n + 1)
+      }
     }
-  }, [safeUrl, appId, reloadKey, frameKey])
+  }, [safeUrl, appId, reloadKey, frameKey, boundaryKey])
 
   if (!safeUrl || !boardReady) {
     return <SandboxCanvasStandby boardStarting={boardStarting} onRetry={onRetry} />
@@ -46,15 +58,24 @@ export function SandboxCanvasFrame({
 
   const handleRetry = () => {
     setFailed(false)
+    unavailableKeyRef.current = null
+    setUnavailableKey(null)
     setLoading(true)
     setAttempt((n) => n + 1)
     ref.current?.reload()
     onRetry?.()
   }
 
+  const actionHeightCls =
+    platform === 'android'
+      ? 'min-h-12 sm:min-h-12'
+      : platform === 'ios'
+        ? 'min-h-11 sm:min-h-11'
+        : 'min-h-11 sm:min-h-9'
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-ds-canvas">
-      {loading && !failed ? (
+      {loading && !failed && !webViewUnavailable ? (
         <div
           role="status"
           aria-live="polite"
@@ -79,39 +100,82 @@ export function SandboxCanvasFrame({
           <ActionBtn
             variant="outline"
             icon="refresh"
-            className={cn(
-              'mt-1 border-ds-border-strong px-4',
-              platform === 'android'
-                ? 'min-h-12 sm:min-h-12'
-                : platform === 'ios'
-                  ? 'min-h-11 sm:min-h-11'
-                  : 'min-h-11 sm:min-h-9',
-            )}
+            className={cn('mt-1 border-ds-border-strong px-4', actionHeightCls)}
             onClick={handleRetry}
           >
             Retry
           </ActionBtn>
         </div>
       ) : (
-        <WebView
-          key={`${safeUrl}-${appId ?? ''}-${attempt}`}
-          ref={ref}
-          source={safeUrl}
-          onLoadStart={() => {
-            setFailed(false)
-            setLoading(true)
-          }}
-          onLoadEnd={() => setLoading(false)}
+        <NativeWebViewBoundary
+          resetKey={boundaryKey}
           onError={() => {
+            unavailableKeyRef.current = boundaryKey
+            setUnavailableKey(boundaryKey)
             setLoading(false)
-            setFailed(true)
           }}
-          onProcessTerminate={() => {
-            setLoading(false)
-            setFailed(true)
-          }}
-          style={{ flex: 1, width: '100%', height: '100%' }}
-        />
+          fallback={(_error, reset) => (
+            <div
+              role="status"
+              className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-ds-canvas p-6 text-center"
+            >
+              <Glyph name="globe" size={24} color="var(--ds-ink-muted)" />
+              <div className="flex flex-col items-center gap-1">
+                <p className="m-0 text-sm font-semibold text-ds-ink">Embedded Canvas unavailable</p>
+                <p className="m-0 max-w-[320px] text-[13px] leading-relaxed text-ds-ink-muted">
+                  Inline web previews aren’t supported in this runtime. Open Disposabl Canvas in
+                  your browser to inspect live screens.
+                </p>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                <ActionBtn
+                  variant="default"
+                  icon="external"
+                  className={cn('px-4', actionHeightCls)}
+                  onClick={() => {
+                    hapticSelection()
+                    void openExternalUrl(safeUrl)
+                  }}
+                >
+                  Open Canvas in browser
+                </ActionBtn>
+                <ActionBtn
+                  variant="outline"
+                  icon="refresh"
+                  className={cn('border-ds-border-strong px-4', actionHeightCls)}
+                  onClick={() => {
+                    reset()
+                    handleRetry()
+                  }}
+                >
+                  Retry
+                </ActionBtn>
+              </div>
+            </div>
+          )}
+        >
+          <WebView
+            key={boundaryKey}
+            ref={ref}
+            source={safeUrl}
+            onLoadStart={() => {
+              setFailed(false)
+              unavailableKeyRef.current = null
+              setUnavailableKey(null)
+              setLoading(true)
+            }}
+            onLoadEnd={() => setLoading(false)}
+            onError={() => {
+              setLoading(false)
+              setFailed(true)
+            }}
+            onProcessTerminate={() => {
+              setLoading(false)
+              setFailed(true)
+            }}
+            style={{ flex: 1, width: '100%', height: '100%' }}
+          />
+        </NativeWebViewBoundary>
       )}
     </div>
   )

@@ -125,10 +125,12 @@ export function createSandboxAdapter(
   ctx: ActionCtx,
   ref: SandboxRef,
   box: CubicleBox | null,
+  cubicleClient?: Pick<CubicleClient, "execCommand" | "updateBox">,
 ): SandboxAdapter {
+  const getClient = () => cubicleClient ?? getCubicleClient();
   const exec: SandboxAdapter["exec"] = async (command, timeoutSeconds, signal) => {
     if (box)
-      return getCubicleClient().execCommand(box.id, {
+      return getClient().execCommand(box.id, {
         argv: ["bash", "-lc", command],
         timeoutSeconds,
         ...(signal && { signal }),
@@ -145,7 +147,7 @@ export function createSandboxAdapter(
     exec,
     mkdir: async (dir, signal) => {
       const r = box
-        ? await getCubicleClient().execCommand(box.id, {
+        ? await getClient().execCommand(box.id, {
             argv: ["mkdir", "-p", "--", dir],
             timeoutSeconds: 15,
             ...(signal && { signal }),
@@ -157,7 +159,7 @@ export function createSandboxAdapter(
         );
     },
     updateTtl: async (ttlSeconds) => {
-      if (box) await getCubicleClient().updateBox(box.id, { pauseOnIdleSeconds: ttlSeconds });
+      if (box) await getClient().updateBox(box.id, { pauseOnIdleSeconds: ttlSeconds });
       else await boat.update(ctx, { ...ref, ttlSeconds });
     },
   };
@@ -223,12 +225,19 @@ export function getCubicleConfig(): { size: CubicleBoxSize; baseImage: CubicleBa
   return { size, baseImage };
 }
 
-export async function getCubicle(ref: SandboxRef) {
-  const box = await getCubicleClient().getBox(
+async function getCubicleWithClient(
+  ref: SandboxRef,
+  client: Pick<CubicleClient, "getBox"> = getCubicleClient(),
+) {
+  const box = await client.getBox(
     cubicleBoxRef(cubicleBoxName(ref.ownerId, ref.key), env.CUBICLE_ORG),
   );
   if (box && box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
   return box;
+}
+
+export async function getCubicle(ref: SandboxRef) {
+  return getCubicleWithClient(ref);
 }
 
 export async function startCubicleSafe(
@@ -266,14 +275,26 @@ const boatPeachBootstrap = (keyB64?: string) =>
       ]
     : [];
 
+export type EnsureBoatOptions = {
+  skipPostStartExec?: boolean;
+  existingRow?: { sandboxId?: string | null; state: string; lastError?: string | null } | null;
+  ttlSeconds?: number;
+};
+
 export async function ensureBoat(
   ctx: ActionCtx,
   ref: SandboxRef,
   halted: () => Promise<boolean>,
   onStarting: (sessionId?: string, opts?: { warm?: boolean }) => Promise<void>,
+  opts?: EnsureBoatOptions,
 ) {
-  let row = await ctx.runQuery(components.boat.sandboxes.get, ref),
+  let row =
+      opts && "existingRow" in opts
+        ? opts.existingRow
+        : await ctx.runQuery(components.boat.sandboxes.get, ref),
     kind: "warm" | "create" | "recreate" | "resume" = "warm";
+  const boatOpts =
+    opts?.ttlSeconds !== undefined ? { ...BOAT_OPTS, ttlSeconds: opts.ttlSeconds } : BOAT_OPTS;
   const boot = async (k: "create" | "recreate" | "resume") => {
     await onStarting();
     if (k === "recreate")
@@ -281,10 +302,10 @@ export async function ensureBoat(
         if (!isBoatMissing(e)) throw e;
       });
     kind = k;
-    if (k === "resume") return boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } });
+    if (k === "resume") return boat.resume(ctx, { ...ref, options: { ...boatOpts } });
     const from = await resolveBoatCreateSnapshot(ctx);
     try {
-      return await boat.create(ctx, { ...ref, options: { ...BOAT_OPTS, from } });
+      return await boat.create(ctx, { ...ref, options: { ...boatOpts, from } });
     } catch (err) {
       if (from !== SANDBOX_SNAPSHOT && isBoatSnapshotMissing(err)) {
         // Clear the unlinked `creating` record so the fallback create gets a fresh Idempotency-Key.
@@ -293,7 +314,7 @@ export async function ensureBoat(
         });
         return await boat.create(ctx, {
           ...ref,
-          options: { ...BOAT_OPTS, from: SANDBOX_SNAPSHOT },
+          options: { ...boatOpts, from: SANDBOX_SNAPSHOT },
         });
       }
       throw err;
@@ -333,42 +354,55 @@ export async function ensureBoat(
   const peachKey = env.PEACH_API_KEY?.trim(),
     keyB64 = peachKey ? encodeUtf8Base64(peachKey) : undefined,
     now = Date.now();
+  const needsToolchainSync =
+    kind !== "warm" || now - (lastWarmSyncAt.get(ref.key) ?? 0) >= WARM_SYNC_INTERVAL_MS;
   let peachReady: Promise<void> | undefined;
-  if (kind !== "warm") {
-    lastWarmSyncAt.set(ref.key, now);
-    peachReady = boat
-      .exec(ctx, {
-        ...ref,
-        command: [...boatPeachBootstrap(keyB64), buildBackgroundToolchainSyncCommand(keyB64)].join(
-          "\n",
-        ),
-        timeoutSeconds: 25,
-      })
-      .then(
-        () => undefined,
-        () => undefined,
-      );
-  } else if (now - (lastWarmSyncAt.get(ref.key) ?? 0) >= WARM_SYNC_INTERVAL_MS) {
-    lastWarmSyncAt.set(ref.key, now);
-    peachReady = boat
-      .exec(ctx, {
-        ...ref,
-        command: buildBackgroundToolchainSyncCommand(keyB64),
-        timeoutSeconds: 10,
-      })
-      .then(
-        () => undefined,
-        () => undefined,
-      );
+  if (needsToolchainSync) lastWarmSyncAt.set(ref.key, now);
+  if (!opts?.skipPostStartExec) {
+    if (kind !== "warm") {
+      peachReady = boat
+        .exec(ctx, {
+          ...ref,
+          command: [...boatPeachBootstrap(keyB64), buildBackgroundToolchainSyncCommand(keyB64)].join(
+            "\n",
+          ),
+          timeoutSeconds: 25,
+        })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+    } else if (needsToolchainSync) {
+      peachReady = boat
+        .exec(ctx, {
+          ...ref,
+          command: buildBackgroundToolchainSyncCommand(keyB64),
+          timeoutSeconds: 10,
+        })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+    }
   }
-  return { ready: true as const, peachReady };
+  return {
+    ready: true as const,
+    peachReady,
+    sandboxId: row.sandboxId ?? null,
+    wasRunning: kind === "warm",
+    needsToolchainSync,
+  };
 }
 
-async function createCubicle(ref: SandboxRef, sessionId: string): Promise<CubicleBox> {
+async function createCubicle(
+  ref: SandboxRef,
+  sessionId: string,
+  idleSeconds = SANDBOX_IDLE_SECONDS,
+): Promise<CubicleBox> {
   const client = getCubicleClient(),
     params = {
       name: cubicleBoxName(ref.ownerId, ref.key),
-      pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS,
+      pauseOnIdleSeconds: idleSeconds,
       wait: true,
     };
   const labels = { app: "disposabl", owner: ref.ownerId, session: sessionId },
@@ -445,9 +479,12 @@ export type EnsureCubicleDeps = {
   getExisting?: (ref: SandboxRef) => Promise<CubicleBox | null>;
   create?: (ref: SandboxRef, sessionId: string) => Promise<CubicleBox>;
   peachApiKey?: string;
+  existingBox?: CubicleBox | null;
+  idleSeconds?: number;
+  skipPostStartExec?: boolean;
 };
 
-export async function ensureCubicle(
+async function ensureCubicleWithMeta(
   ref: SandboxRef,
   halted: () => Promise<boolean>,
   onStarting: (
@@ -455,10 +492,17 @@ export async function ensureCubicle(
     opts?: { sinceMs?: number; deferTick?: boolean },
   ) => Promise<void>,
   deps?: EnsureCubicleDeps,
-) {
+): Promise<{ box: CubicleBox; wasRunning: boolean; ttlUpdated: boolean }> {
   const client = deps?.client ?? getCubicleClient(),
-    existing = deps?.getExisting ? await deps.getExisting(ref) : await getCubicle(ref),
-    create = deps?.create ?? createCubicle,
+    existing =
+      deps && "existingBox" in deps
+        ? (deps.existingBox ?? null)
+        : deps?.getExisting
+          ? await deps.getExisting(ref)
+          : await getCubicleWithClient(ref, client),
+    create =
+      deps?.create ??
+      ((r: SandboxRef, sessionId: string) => createCubicle(r, sessionId, deps?.idleSeconds)),
     sid = crypto.randomUUID();
   let startupAtMs = Date.now();
   if (existing && existing.labels.owner !== ref.ownerId)
@@ -542,16 +586,19 @@ export async function ensureCubicle(
 
   const wasRunning = !recreated && existing?.state === "running";
   const needsSession = !wasRunning || !box.labels.session;
-  const needsIdleCap =
-    !wasRunning &&
-    (box.pauseOnIdleSeconds === null || box.pauseOnIdleSeconds > SANDBOX_IDLE_SECONDS);
-  if (needsSession || needsIdleCap)
+  const targetIdle = deps?.idleSeconds;
+  const needsIdleUpdate =
+    targetIdle !== undefined
+      ? needsSession
+      : !wasRunning &&
+        (box.pauseOnIdleSeconds === null || box.pauseOnIdleSeconds > SANDBOX_IDLE_SECONDS);
+  if (needsSession || needsIdleUpdate)
     box = await client.updateBox(box.id, {
       ...(needsSession && { labels: { session: sid } }),
-      ...(needsIdleCap && { pauseOnIdleSeconds: SANDBOX_IDLE_SECONDS }),
+      ...(needsIdleUpdate && { pauseOnIdleSeconds: targetIdle ?? SANDBOX_IDLE_SECONDS }),
     });
   if (needsSession) await onStarting(sid, { sinceMs: startupAtMs });
-  if (!wasRunning) {
+  if (!wasRunning && !deps?.skipPostStartExec) {
     const key =
       (deps?.peachApiKey !== undefined ? deps.peachApiKey : env.PEACH_API_KEY)?.trim() || "";
     if (key) await client.writeFile(box.id, CUBICLE_PEACH_KEY_FILE, key, "utf8");
@@ -573,7 +620,20 @@ export async function ensureCubicle(
       timeoutSeconds: 25,
     });
   }
-  return box;
+  const ttlUpdated = targetIdle !== undefined && box.pauseOnIdleSeconds === targetIdle;
+  return { box, wasRunning, ttlUpdated };
+}
+
+export async function ensureCubicle(
+  ref: SandboxRef,
+  halted: () => Promise<boolean>,
+  onStarting: (
+    sessionId: string,
+    opts?: { sinceMs?: number; deferTick?: boolean },
+  ) => Promise<void>,
+  deps?: EnsureCubicleDeps,
+) {
+  return (await ensureCubicleWithMeta(ref, halted, onStarting, deps)).box;
 }
 
 export async function stopProvider(
@@ -620,16 +680,21 @@ type CanvasHealthSlot = {
 };
 type CanvasHealthProbe = {
   ready: boolean;
+  hasRequiredCaps: boolean;
   clients: number;
   tunnels: number[];
   slots: CanvasHealthSlot[];
   verifiedIdle: boolean;
 };
+type CubiclePreviewClient = Pick<
+  CubicleClient,
+  "readFile" | "writeFile" | "listPreviews" | "createPreview"
+>;
 const clampCanvasTtl = (rawTtl?: number) =>
   Math.max(300, Math.min(7200, Math.floor(rawTtl ?? SANDBOX_IDLE_SECONDS)));
 
-async function getOrCreateCubiclePreview(
-  client: CubicleClient,
+async function getCachedCubiclePreview(
+  client: Pick<CubicleClient, "readFile" | "listPreviews">,
   boxId: string,
   port: number,
   cacheFile: string,
@@ -654,8 +719,19 @@ async function getOrCreateCubiclePreview(
       }
     }
   } catch {
-    /* recreate */
+    /* miss */
   }
+  return null;
+}
+
+async function getOrCreateCubiclePreview(
+  client: CubiclePreviewClient,
+  boxId: string,
+  port: number,
+  cacheFile: string,
+) {
+  const cached = await getCachedCubiclePreview(client, boxId, port, cacheFile);
+  if (cached) return cached;
   const created = await client.createPreview(boxId, { port });
   const payload: CachedCanvasPreview = {
     port,
@@ -668,12 +744,21 @@ async function getOrCreateCubiclePreview(
   return { url: created.url, browserUrl: created.browserUrl, token: created.token };
 }
 
-const getOrCreateCubicleCanvasPreview = (client: CubicleClient, boxId: string) =>
+const getCachedCubicleCanvasPreview = (
+  client: Pick<CubicleClient, "readFile" | "listPreviews">,
+  boxId: string,
+) => getCachedCubiclePreview(client, boxId, 7670, CANVAS_PREVIEW_CACHE_FILE);
+
+const getOrCreateCubicleCanvasPreview = (client: CubiclePreviewClient, boxId: string) =>
   getOrCreateCubiclePreview(client, boxId, 7670, CANVAS_PREVIEW_CACHE_FILE);
+
+const PROBE_ATTACH_OK_MARKER = "__CANVAS_ATTACH_OK__";
+const PROBE_ATTACH_DEGRADED_MARKER = "__CANVAS_ATTACH_DEGRADED__";
 
 async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthProbe> {
   const empty = (verifiedIdle = false): CanvasHealthProbe => ({
     ready: false,
+    hasRequiredCaps: false,
     clients: 0,
     tunnels: [],
     slots: [],
@@ -681,21 +766,43 @@ async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthP
   });
   const probe = await adapter
     .exec(
-      "out=$(curl -sS --max-time 3 http://127.0.0.1:7670/health 2>/dev/null); rc=$?; if [ $rc -eq 0 ]; then printf '%s' \"$out\"; elif [ $rc -eq 7 ]; then printf '__NOT_RUNNING__'; else exit $rc; fi",
+      `out=$(curl -sS --max-time 3 http://127.0.0.1:7670/health 2>/dev/null); rc=$?; if [ $rc -eq 0 ]; then printf '%s' "$out"; if [ ! -f /var/lib/disposabl/canvas-reload.pending ] && { [ ! -x /usr/local/sbin/peach-bridge-bootstrap ] || { [ -r /run/peachd/daemon.json ] && (exec 3<>/dev/tcp/127.0.0.1/7668) 2>/dev/null; }; }; then printf '\\n${PROBE_ATTACH_OK_MARKER}'; else printf '\\n${PROBE_ATTACH_DEGRADED_MARKER}'; fi; elif [ $rc -eq 7 ]; then printf '__NOT_RUNNING__'; else exit $rc; fi`,
       10,
     )
     .catch(() => null);
   if (!probe || probe.exitCode !== 0) return empty();
-  const body = probe.stdout.trim();
+  let body = probe.stdout.trim();
   if (body === "__NOT_RUNNING__") return empty(true);
+  if (!body) return empty();
+  let bridgeAndReloadOk = true;
+  if (body.endsWith(`\n${PROBE_ATTACH_OK_MARKER}`)) {
+    body = body.slice(0, -(PROBE_ATTACH_OK_MARKER.length + 1)).trim();
+  } else if (body.endsWith(`\n${PROBE_ATTACH_DEGRADED_MARKER}`)) {
+    bridgeAndReloadOk = false;
+    body = body.slice(0, -(PROBE_ATTACH_DEGRADED_MARKER.length + 1)).trim();
+  }
   if (!body) return empty();
   try {
     const p = JSON.parse(body) as {
       ok?: unknown;
+      apiSim?: unknown;
+      capabilities?: unknown;
       clients?: unknown;
       tunnels?: unknown;
       items?: unknown;
     };
+    const caps =
+      p.capabilities && typeof p.capabilities === "object"
+        ? (p.capabilities as Record<string, unknown>)
+        : null;
+    const hasRequiredCaps =
+      bridgeAndReloadOk &&
+      p.ok === true &&
+      p.apiSim === true &&
+      caps?.canvasRoute === true &&
+      caps?.stream === true &&
+      caps?.canvasAuth === true &&
+      caps?.frameless === true;
     const validClients =
         typeof p.clients === "number" && Number.isFinite(p.clients) && p.clients >= 0,
       clients = validClients ? Math.floor(p.clients as number) : 0;
@@ -719,6 +826,7 @@ async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthP
       : [];
     return {
       ready: p.ok === true,
+      hasRequiredCaps,
       clients,
       tunnels,
       slots,
@@ -738,7 +846,8 @@ export function buildCanvasServiceHelperScript(scriptUrl = DISPOSABL_CANVAS_URL)
   const safeUrl = scriptUrl.replace(/'/g, "'\\''");
   return [
     `is_ready() { curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
-    `canvas_has_route_cap() { local h; h="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1; printf '%s' "$h" | grep -Fq '"canvasRoute":true' && printf '%s' "$h" | grep -Fq '"stream":true'; }`,
+    `health_has_route_cap() { printf '%s' "$1" | grep -Fq '"canvasRoute":true' && printf '%s' "$1" | grep -Fq '"stream":true' && printf '%s' "$1" | grep -Fq '"canvasAuth":true' && printf '%s' "$1" | grep -Fq '"frameless":true'; }`,
+    `canvas_has_route_cap() { local h; h="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1; health_has_route_cap "$h"; }`,
     `canvas_is_idle() {`,
     `  local health=""`,
     `  health="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1`,
@@ -752,7 +861,7 @@ export function buildCanvasServiceHelperScript(scriptUrl = DISPOSABL_CANVAS_URL)
     `if isinstance(items, list) and any(isinstance(i, dict) and i.get("status") == "booting" for i in items): sys.exit(1)` +
       `' >/dev/null 2>&1`,
     `}`,
-    `canvas_disk_has_route_cap() { grep -Fq 'canvasRoute: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"canvas-route"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"/api/stream"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; }`,
+    `canvas_disk_has_route_cap() { grep -Fq 'canvasRoute: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"canvas-route"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"/api/stream"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq 'canvasAuth: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"/api/canvas-auth"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq 'frameless: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; }`,
     `canvas_script_stale_and_idle() {`,
     `  { [ -f /var/lib/disposabl/canvas-reload.pending ] || ! canvas_has_route_cap; } && canvas_is_idle`,
     `}`,
@@ -795,83 +904,264 @@ export function buildCanvasStudioRefreshPreamble(scriptUrl = DISPOSABL_CANVAS_UR
   return [
     `(`,
     `[ -r /run/peachd/daemon.json ] || exit 0`,
-    `if [ -f /var/lib/disposabl/canvas-reload.pending ] || ! { h="$(curl -sf --max-time 1 http://127.0.0.1:7670/health 2>/dev/null)" && printf '%s' "$h" | grep -Fq '"canvasRoute":true' && printf '%s' "$h" | grep -Fq '"stream":true'; }; then`,
+    `if [ -f /var/lib/disposabl/canvas-reload.pending ] || ! { h="$(curl -sf --max-time 1 http://127.0.0.1:7670/health 2>/dev/null)" && printf '%s' "$h" | grep -Fq '"canvasRoute":true' && printf '%s' "$h" | grep -Fq '"stream":true' && printf '%s' "$h" | grep -Fq '"canvasAuth":true' && printf '%s' "$h" | grep -Fq '"frameless":true'; }; then`,
     `  nohup bash -c 'printf %s "$1" | base64 -d | bash' _ '${bgB64}' >/dev/null 2>&1 </dev/null &`,
     `fi`,
     `) >/dev/null 2>&1 || true`,
   ].join("\n");
 }
 
-export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, rawTtl?: number) {
+export function buildCanvasStartCheckScript(opts: {
+  provider: SandboxProvider;
+  peachKey?: string;
+  fastCheckOnly?: boolean;
+  triggerToolchainSync?: boolean;
+  scriptUrl?: string;
+}): string {
+  const isCubicle = opts.provider === "cubicle";
+  const hasKey = Boolean(opts.peachKey);
+  const hasReloadKeyExpr = hasKey ? "true" : "[ -r /run/ascii-secrets/env.sh ]";
+  const toolchainSyncCmd =
+    opts.triggerToolchainSync && !opts.fastCheckOnly
+      ? buildBackgroundToolchainSyncCommand(
+          !isCubicle && opts.peachKey ? encodeUtf8Base64(opts.peachKey) : undefined,
+          isCubicle && opts.peachKey ? { keySourceFile: CUBICLE_PEACH_KEY_FILE } : undefined,
+        )
+      : "";
+
+  const lines: string[] = [
+    ...(isCubicle && hasKey && !opts.fastCheckOnly
+      ? [
+          `trap 'rm -f "${CUBICLE_PEACH_KEY_FILE}"' EXIT`,
+          `chmod 0600 '${CUBICLE_PEACH_KEY_FILE}' 2>/dev/null || true`,
+        ]
+      : []),
+    buildCanvasServiceHelperScript(opts.scriptUrl),
+    `peach_bridge_ready() { [ ! -x /usr/local/sbin/peach-bridge-bootstrap ] || { [ -r /run/peachd/daemon.json ] && (exec 3<>/dev/tcp/127.0.0.1/7668) 2>/dev/null; }; }`,
+    `bridge_needs_start() { ${hasReloadKeyExpr} && ! peach_bridge_ready; }`,
+    `runtime_matches_disk() {`,
+    `  [ -r /run/peachd/daemon.json ] || return 0`,
+    `  local disk_rt="" live_rt=""`,
+    `  for f in /var/lib/peachd/.peach/runtimes/active /home/*/.peach/runtimes/active; do [ -r "$f" ] && { disk_rt="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"; [ -n "$disk_rt" ] && break; }; done`,
+    `  [ -n "$disk_rt" ] || return 0`,
+    `  if grep -Fq -- "\\"activeRuntime\\":\\"$disk_rt\\"" /run/peachd/daemon.json 2>/dev/null || grep -Fq -- "\\"activeRuntime\\": \\"$disk_rt\\"" /run/peachd/daemon.json 2>/dev/null; then return 0; fi`,
+    `  live_rt="$(python3 -c 'import json,sys`,
+    `try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())`,
+    `except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"`,
+    `  [ -z "$live_rt" ] || [ "$disk_rt" = "$live_rt" ]`,
+    `}`,
+    `runtime_stale_and_idle() {`,
+    `  ${hasReloadKeyExpr} || return 1`,
+    `  ! runtime_matches_disk && canvas_is_idle`,
+    `}`,
+  ];
+
+  if (toolchainSyncCmd) {
+    lines.push(
+      `kick_toolchain_sync() {`,
+      `  (`,
+      toolchainSyncCmd,
+      `  ) </dev/null >/dev/null 2>&1 9>&- || true`,
+      `}`,
+    );
+  }
+
+  lines.push(
+    `_h="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null || true)"`,
+    `if [ -n "$_h" ] && printf '%s' "$_h" | grep -Fq '"apiSim":true' && health_has_route_cap "$_h" && [ ! -f /var/lib/disposabl/canvas-reload.pending ] && ! bridge_needs_start && { ! ${hasReloadKeyExpr} || runtime_matches_disk; }; then`,
+    ...(toolchainSyncCmd ? [`  kick_toolchain_sync`] : []),
+    `  exit 0`,
+    `fi`,
+  );
+
+  if (opts.fastCheckOnly) {
+    lines.push(
+      `if ! is_ready || bridge_needs_start || runtime_stale_and_idle || canvas_script_stale_and_idle; then exit 42; fi`,
+      `is_ready`,
+    );
+    return lines.join("\n");
+  }
+
+  let bootstrapLine = `sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true`;
+  if (opts.peachKey) {
+    if (isCubicle) {
+      const cleanupAfter = toolchainSyncCmd ? "" : `; rm -f '${CUBICLE_PEACH_KEY_FILE}'`;
+      bootstrapLine = `if [ -x /usr/local/sbin/peach-bridge-bootstrap ] && [ -r '${CUBICLE_PEACH_KEY_FILE}' ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < '${CUBICLE_PEACH_KEY_FILE}'; fi${cleanupAfter}`;
+    } else {
+      bootstrapLine = boatPeachBootstrap(encodeUtf8Base64(opts.peachKey))[0]!;
+    }
+  }
+
+  lines.push(
+    `if ! is_ready || bridge_needs_start || runtime_stale_and_idle || canvas_script_stale_and_idle; then`,
+    `  exec 9>/tmp/disposabl-canvas-start.lock`,
+    `  flock -w 40 9 || exit 1`,
+    `  if ! is_ready || bridge_needs_start || runtime_stale_and_idle || canvas_script_stale_and_idle; then`,
+    `    need_sync_restart=0`,
+    `    need_bridge_bootstrap=0`,
+    `    was_ready=0`,
+    `    is_ready && was_ready=1`,
+    `    ensure_latest_canvas_script`,
+    `    if bridge_needs_start || runtime_stale_and_idle; then need_sync_restart=1; need_bridge_bootstrap=1; sudo systemctl stop peach-bridge.service >/dev/null 2>&1 9>&- || true; fi`,
+    `    if [ "$was_ready" -eq 1 ] && canvas_script_stale_and_idle && { [ -f /var/lib/disposabl/canvas-reload.pending ] || canvas_disk_has_route_cap; }; then need_sync_restart=1; fi`,
+    `    if [ "$was_ready" -eq 0 ] || [ "$need_sync_restart" -eq 1 ]; then`,
+    `      if [ "$was_ready" -eq 0 ] || [ "$need_bridge_bootstrap" -eq 1 ]; then (${bootstrapLine}) 9>&-; fi`,
+    `      sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
+    `      if [ "$need_sync_restart" -eq 1 ]; then sudo systemctl restart disposabl-canvas.service >/dev/null 2>&1 9>&- || true; else sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true; fi`,
+    `      for _ in $(seq 1 80); do is_ready && break; sleep 0.25; done`,
+    `      if is_ready && { [ "$need_sync_restart" -eq 1 ] || canvas_has_route_cap; }; then sudo rm -f /var/lib/disposabl/canvas-reload.pending 2>/dev/null || true; fi`,
+    `    fi`,
+    `  fi`,
+    `fi`,
+    `if is_ready; then`,
+    ...(toolchainSyncCmd ? [`  kick_toolchain_sync`] : []),
+    `  exit 0`,
+    `fi`,
+    `exit 1`,
+  );
+  return lines.join("\n");
+}
+
+type CubicleCanvasClient = Pick<
+  CubicleClient,
+  | "getBox"
+  | "deleteBox"
+  | "startBox"
+  | "pauseBox"
+  | "waitForBoxState"
+  | "updateBox"
+  | "writeFile"
+  | "readFile"
+  | "execCommand"
+  | "listPreviews"
+  | "createPreview"
+>;
+
+export type StartCanvasSandboxDeps = {
+  provider?: SandboxProvider;
+  checkCredits?: (ctx: ActionCtx, userId: Id<"users">) => Promise<unknown>;
+  cubicleClient?: CubicleCanvasClient;
+  getCubicle?: (ref: SandboxRef) => Promise<CubicleBox | null>;
+  createCubicle?: (ref: SandboxRef, sessionId: string) => Promise<CubicleBox>;
+  peachApiKey?: string;
+  hostBoat?: (
+    ctx: ActionCtx,
+    args: SandboxRef & { port: number; public: boolean; title: string },
+  ) => Promise<{ url: string }>;
+};
+
+export async function startCanvasSandbox(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  rawTtl?: number,
+  deps?: StartCanvasSandboxDeps,
+) {
   const ttlSeconds = clampCanvasTtl(rawTtl);
-  await checkCredits(ctx, userId);
-  const provider = getSandboxProvider(),
+  const provider = deps?.provider ?? getSandboxProvider(),
     providerLabel = formatProviderLabel(provider),
     ref = sandboxRefFor(userId);
+  let cachedClient: CubicleCanvasClient | null = deps?.cubicleClient ?? null;
+  const getClient = () => (cachedClient ??= getCubicleClient());
+
+  // Run credit check and initial sandbox lookup in parallel while preserving
+  // strict fail-closed ordering before any sandbox start/resume/create/billing.
+  const creditsPromise = (deps?.checkCredits ?? checkCredits)(ctx, userId);
+  const prefetchPromise = (async () => {
+    if (provider === "cubicle") {
+      const box = deps?.getCubicle
+        ? await deps.getCubicle(ref)
+        : await getCubicleWithClient(ref, getClient());
+      return { box, boatRow: undefined };
+    }
+    const boatRow = await ctx.runQuery(components.boat.sandboxes.get, ref);
+    return { box: undefined, boatRow };
+  })().then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  try {
+    await creditsPromise;
+  } catch (err) {
+    await prefetchPromise;
+    throw err;
+  }
+  const prefetched = await prefetchPromise;
+  if (!prefetched.ok) throw prefetched.error;
+
   const tickStarter = createTickStarter(ctx, userId, provider);
   let box: CubicleBox | null = null;
+  const peachKey =
+    (deps?.peachApiKey !== undefined ? deps.peachApiKey : env.PEACH_API_KEY)?.trim() || "";
   try {
-    let sandboxId: string;
     if (provider === "cubicle") {
-      box = await ensureCubicle(ref, async () => false, tickStarter.onStarting);
-      sandboxId = box.id;
-    } else {
-      const b = await ensureBoat(ctx, ref, async () => false, tickStarter.onStarting);
-      if (!b.ready)
-        throw new ConvexError(`Failed to start ${providerLabel} sandbox for Disposabl Canvas.`);
-      await b.peachReady;
-      const row = await ctx.runQuery(components.boat.sandboxes.get, ref);
-      if (!row?.sandboxId) throw new ConvexError(`${providerLabel} sandbox is missing after boot.`);
-      sandboxId = row.sandboxId;
-    }
-    const adapter = createSandboxAdapter(ctx, ref, box),
-      peachKey = env.PEACH_API_KEY?.trim(),
-      client = box ? getCubicleClient() : null;
-    let bootstrapLine = `  sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true;`;
-    if (peachKey) {
-      if (box && client) {
-        await client.writeFile(box.id, CUBICLE_PEACH_KEY_FILE, peachKey, "utf8");
-        bootstrapLine = `  if [ -x /usr/local/sbin/peach-bridge-bootstrap ] && [ -r '${CUBICLE_PEACH_KEY_FILE}' ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < '${CUBICLE_PEACH_KEY_FILE}'; fi; rm -f '${CUBICLE_PEACH_KEY_FILE}';`;
-      } else bootstrapLine = `  ${boatPeachBootstrap(encodeUtf8Base64(peachKey))[0]}`;
-    }
-    const hasReloadKeyExpr = peachKey ? "true" : "[ -r /run/ascii-secrets/env.sh ]";
-    const checkCmd = [
-      ...(box && peachKey ? [`trap 'rm -f "${CUBICLE_PEACH_KEY_FILE}"' EXIT`] : []),
-      buildCanvasServiceHelperScript(),
-      `runtime_stale_and_idle() {`,
-      `  ${hasReloadKeyExpr} || return 1`,
-      `  [ -r /run/peachd/daemon.json ] || return 1`,
-      `  local disk_rt="" live_rt=""`,
-      `  for f in /var/lib/peachd/.peach/runtimes/active /home/*/.peach/runtimes/active; do [ -r "$f" ] && { disk_rt="$(tr -d '[:space:]' < "$f" 2>/dev/null || true)"; [ -n "$disk_rt" ] && break; }; done`,
-      `  [ -n "$disk_rt" ] || return 1`,
-      `  live_rt="$(python3 -c 'import json,sys`,
-      `try: print(str(json.load(open(sys.argv[1])).get("activeRuntime") or "").strip())`,
-      `except Exception: pass' /run/peachd/daemon.json 2>/dev/null || true)"`,
-      `  [ -n "$live_rt" ] && [ "$disk_rt" != "$live_rt" ] || return 1`,
-      `  canvas_is_idle`,
-      `}`,
-      `if ! is_ready || runtime_stale_and_idle || canvas_script_stale_and_idle; then exec 9>/tmp/disposabl-canvas-start.lock; flock -w 40 9 || exit 1; if ! is_ready || runtime_stale_and_idle || canvas_script_stale_and_idle; then`,
-      `    need_sync_restart=0`,
-      `    was_ready=0`,
-      `    is_ready && was_ready=1`,
-      `    ensure_latest_canvas_script`,
-      `    if runtime_stale_and_idle; then need_sync_restart=1; sudo systemctl stop peach-bridge.service >/dev/null 2>&1 9>&- || true; fi`,
-      `    if [ "$was_ready" -eq 1 ] && canvas_script_stale_and_idle && { [ -f /var/lib/disposabl/canvas-reload.pending ] || canvas_disk_has_route_cap; }; then need_sync_restart=1; fi`,
-      `    if [ "$was_ready" -eq 0 ] || [ "$need_sync_restart" -eq 1 ]; then`,
-      `      (${bootstrapLine}) 9>&-`,
-      `      sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 9>&- || true`,
-      `      if [ "$need_sync_restart" -eq 1 ]; then sudo systemctl restart disposabl-canvas.service >/dev/null 2>&1 9>&- || true; else sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 9>&- || true; fi`,
-      `      for _ in $(seq 1 40); do is_ready && break; sleep 0.5; done`,
-      `      if is_ready && { [ "$need_sync_restart" -eq 1 ] || canvas_has_route_cap; }; then sudo rm -f /var/lib/disposabl/canvas-reload.pending 2>/dev/null || true; fi`,
-      `    fi; fi; fi; is_ready`,
-    ].join("\n");
-    if ((await adapter.exec(checkCmd, 45)).exitCode !== 0)
-      throw new ConvexError(
-        `Disposabl Canvas (:7670) did not become ready inside the ${providerLabel} sandbox.`,
-      );
-    if (box && client) {
-      await adapter.updateTtl(ttlSeconds);
-      const preview = await getOrCreateCubicleCanvasPreview(client, box.id);
+      const client = getClient();
+      const ensured = await ensureCubicleWithMeta(ref, async () => false, tickStarter.onStarting, {
+        client,
+        existingBox: prefetched.value.box,
+        create: deps?.createCubicle,
+        peachApiKey: peachKey,
+        idleSeconds: ttlSeconds,
+        skipPostStartExec: true,
+      });
+      box = ensured.box;
+      const sandboxId = box.id;
+      const adapter = createSandboxAdapter(ctx, ref, box, client);
+
+      const runFullCheck = async (triggerToolchainSync: boolean) => {
+        if (peachKey) await client.writeFile(box!.id, CUBICLE_PEACH_KEY_FILE, peachKey, "utf8");
+        const checkCmd = buildCanvasStartCheckScript({
+          provider: "cubicle",
+          peachKey,
+          triggerToolchainSync,
+        });
+        let execRes: { exitCode: number; timedOut: boolean; stdout: string; stderr: string };
+        try {
+          execRes = await adapter.exec(checkCmd, 45);
+        } catch (err) {
+          if (peachKey) {
+            await adapter.exec(`rm -f '${CUBICLE_PEACH_KEY_FILE}'`, 5).catch(() => {});
+          }
+          throw err;
+        }
+        if (execRes.timedOut && peachKey) {
+          await adapter.exec(`rm -f '${CUBICLE_PEACH_KEY_FILE}'`, 5).catch(() => {});
+        }
+        if (execRes.exitCode !== 0)
+          throw new ConvexError(
+            `Disposabl Canvas (:7670) did not become ready inside the ${providerLabel} sandbox.`,
+          );
+      };
+
+      const readyPromise = (async () => {
+        if (ensured.wasRunning && peachKey) {
+          const fastCmd = buildCanvasStartCheckScript({
+            provider: "cubicle",
+            peachKey,
+            fastCheckOnly: true,
+          });
+          const fastRes = await adapter.exec(fastCmd, 25);
+          if (fastRes.exitCode === 0) return;
+          if (fastRes.timedOut)
+            throw new ConvexError(
+              `Disposabl Canvas (:7670) did not become ready inside the ${providerLabel} sandbox.`,
+            );
+          await runFullCheck(false);
+          return;
+        }
+        await runFullCheck(!ensured.wasRunning);
+      })();
+      const previewPromise = getOrCreateCubicleCanvasPreview(client, box.id);
+      const ttlPromise = ensured.ttlUpdated ? Promise.resolve() : adapter.updateTtl(ttlSeconds);
+
+      const [readyRes, previewRes, ttlRes] = await Promise.allSettled([
+        readyPromise,
+        previewPromise,
+        ttlPromise,
+      ]);
+      if (readyRes.status === "rejected") throw readyRes.reason;
+      if (ttlRes.status === "rejected") throw ttlRes.reason;
+      if (previewRes.status === "rejected") throw previewRes.reason;
+      const preview = previewRes.value;
       return {
         canvasUrl: preview.url,
         browserUrl: preview.browserUrl,
@@ -883,13 +1173,42 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
         ttlSeconds,
       };
     }
-    await adapter.updateTtl(ttlSeconds).catch(() => {});
-    const hosted = await boat.host(ctx, {
-      ...ref,
-      port: 7670,
-      public: false,
-      title: "Disposabl Canvas",
+
+    const b = await ensureBoat(ctx, ref, async () => false, tickStarter.onStarting, {
+      existingRow: prefetched.value.boatRow,
+      ttlSeconds,
+      skipPostStartExec: true,
     });
+    if (!b.ready)
+      throw new ConvexError(`Failed to start ${providerLabel} sandbox for Disposabl Canvas.`);
+    let sandboxId = b.sandboxId;
+    if (!sandboxId) {
+      const row = await ctx.runQuery(components.boat.sandboxes.get, ref);
+      if (!row?.sandboxId) throw new ConvexError(`${providerLabel} sandbox is missing after boot.`);
+      sandboxId = row.sandboxId;
+    }
+    const adapter = createSandboxAdapter(ctx, ref, null);
+    const checkCmd = buildCanvasStartCheckScript({
+      provider: "boat",
+      peachKey,
+      triggerToolchainSync: b.needsToolchainSync,
+    });
+    if ((await adapter.exec(checkCmd, 45)).exitCode !== 0)
+      throw new ConvexError(
+        `Disposabl Canvas (:7670) did not become ready inside the ${providerLabel} sandbox.`,
+      );
+    const hostBoat = deps?.hostBoat ?? ((c, args) => boat.host(c, args));
+    const [, hostedRes] = await Promise.allSettled([
+      adapter.updateTtl(ttlSeconds).catch(() => {}),
+      hostBoat(ctx, {
+        ...ref,
+        port: 7670,
+        public: false,
+        title: "Disposabl Canvas",
+      }),
+    ]);
+    if (hostedRes.status === "rejected") throw hostedRes.reason;
+    const hosted = hostedRes.value;
     return {
       canvasUrl: hosted.url,
       authMode: "boat_cookie" as const,
@@ -899,17 +1218,54 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
       ttlSeconds,
     };
   } catch (err) {
-    if (tickStarter.hasStarted()) await stopProvider(ctx, ref, provider, box).catch(() => {});
+    if (tickStarter.hasStarted())
+      await stopProvider(ctx, ref, provider, box, undefined, cachedClient ?? undefined).catch(
+        () => {},
+      );
     throw err;
   }
 }
 
-export async function statusCanvasSandbox(ctx: ActionCtx, userId: Id<"users">) {
-  const provider = getSandboxProvider(),
+export type StatusCanvasSandboxDeps = {
+  provider?: SandboxProvider;
+  cubicleClient?: Pick<
+    CubicleClient,
+    | "getBox"
+    | "execCommand"
+    | "updateBox"
+    | "readFile"
+    | "writeFile"
+    | "listPreviews"
+    | "createPreview"
+  >;
+  getCubicle?: (ref: SandboxRef) => Promise<CubicleBox | null>;
+  hostBoat?: (
+    ctx: ActionCtx,
+    args: SandboxRef & { port: number; public: boolean; title: string },
+  ) => Promise<{ url: string }>;
+};
+
+export async function statusCanvasSandbox(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  deps?: StatusCanvasSandboxDeps,
+) {
+  const provider = deps?.provider ?? getSandboxProvider(),
     ref = sandboxRefFor(userId);
+  let cachedClient: StatusCanvasSandboxDeps["cubicleClient"] | null = deps?.cubicleClient ?? null;
+  const getClient = () => (cachedClient ??= getCubicleClient());
+  const resolveState = async () => {
+    if (provider === "cubicle") {
+      const box = deps?.getCubicle
+        ? await deps.getCubicle(ref)
+        : await getCubicleWithClient(ref, getClient());
+      return { box, state: box?.state ?? null, sandboxId: box?.id ?? null };
+    }
+    return resolveProviderState(ctx, ref, provider);
+  };
   const [activeAgent, { box, state, sandboxId }] = await Promise.all([
     ctx.runQuery(components.agent.messages.getStatus, { userId }).then((s) => Boolean(s.isActive)),
-    resolveProviderState(ctx, ref, provider),
+    resolveState(),
   ]);
   const base = {
     state: state ?? "stopped",
@@ -925,13 +1281,65 @@ export async function statusCanvasSandbox(ctx: ActionCtx, userId: Id<"users">) {
       tunnels: [] as number[],
       slots: [] as CanvasHealthSlot[],
     };
-  const health = await probeCanvasHealth(createSandboxAdapter(ctx, ref, box));
+  const adapter = createSandboxAdapter(
+    ctx,
+    ref,
+    box,
+    provider === "cubicle" ? getClient() : undefined,
+  );
+  if (box) {
+    const client = getClient();
+    const [health, cachedPreview] = await Promise.all([
+      probeCanvasHealth(adapter),
+      getCachedCubicleCanvasPreview(client, box.id).catch(() => null),
+    ]);
+    const preview =
+      health.ready && health.hasRequiredCaps
+        ? (cachedPreview ?? (await getOrCreateCubicleCanvasPreview(client, box.id).catch(() => null)))
+        : null;
+    const attachCreds =
+      health.ready && health.hasRequiredCaps && preview
+        ? {
+            canvasUrl: preview.url,
+            browserUrl: preview.browserUrl,
+            previewToken: preview.token,
+            authMode: "cubicle_token" as const,
+          }
+        : {};
+    return {
+      running: true,
+      canvasReady: health.ready,
+      ...base,
+      tunnels: health.tunnels,
+      slots: health.slots,
+      ...attachCreds,
+    };
+  }
+  const hostBoat = deps?.hostBoat ?? ((c, args) => boat.host(c, args));
+  const health = await probeCanvasHealth(adapter);
+  const hosted =
+    health.ready && health.hasRequiredCaps
+      ? await hostBoat(ctx, {
+          ...ref,
+          port: 7670,
+          public: false,
+          title: "Disposabl Canvas",
+        }).catch(() => null)
+      : null;
+  const attachCreds =
+    health.ready && health.hasRequiredCaps && hosted?.url
+      ? {
+          canvasUrl: hosted.url,
+          authMode: "boat_cookie" as const,
+        }
+      : {};
   return {
     running: true,
     canvasReady: health.ready,
     ...base,
     tunnels: health.tunnels,
     slots: health.slots,
+    ...attachCreds,
   };
 }
 

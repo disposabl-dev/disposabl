@@ -254,27 +254,79 @@ const DISPLAY_HOST_CLIP_EXPR = `(() => {
     right > innerWidth + 1 ||
     bottom > innerHeight + 1
   ) {
-    return null;
+    return { x: 0, y: 0, width: 0, height: 0, canvasReady: false };
   }
   const clampedW = Math.min(width, innerWidth - x);
   const clampedH = Math.min(height, innerHeight - y);
-  if (clampedW <= 0 || clampedH <= 0) return null;
-  return { x: x + scrollX, y: y + scrollY, width: clampedW, height: clampedH };
+  if (clampedW <= 0 || clampedH <= 0) {
+    return { x: 0, y: 0, width: 0, height: 0, canvasReady: false };
+  }
+  const hostCanvases = host.matches('canvas')
+    ? [host]
+    : Array.from(host.querySelectorAll('canvas'));
+  const candidateCanvases =
+    hostCanvases.length > 0
+      ? hostCanvases
+      : Array.from(document.querySelectorAll('#peach-display-host canvas'));
+  let canvasReady = true;
+  if (candidateCanvases.length > 0) {
+    canvasReady = candidateCanvases.some((canvas) => {
+      const cr = canvas.getBoundingClientRect();
+      return (
+        Number.isFinite(cr.width) &&
+        Number.isFinite(cr.height) &&
+        canvas.width > 0 &&
+        canvas.height > 0 &&
+        cr.width >= clampedW * 0.85 &&
+        cr.height >= clampedH * 0.85
+      );
+    });
+  }
+  return { x: x + scrollX, y: y + scrollY, width: clampedW, height: clampedH, canvasReady };
 })()`;
 
-export async function captureDisplayClip(
+const WAIT_TWO_RAF_EXPR = `new Promise((resolve) => {
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    resolve(true);
+  };
+  const timer = setTimeout(finish, 250);
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        clearTimeout(timer);
+        finish();
+      });
+    });
+  } else {
+    clearTimeout(timer);
+    finish();
+  }
+})`;
+
+export type DisplayHostProbe =
+  | { status: "ready"; clip: DisplayClip }
+  | { status: "unready" }
+  | { status: "absent" };
+
+export async function probeDisplayHost(
   page: { evaluate: (expr: string) => Promise<unknown> },
   slot: Pick<DeviceSlot, "ptW" | "ptH">,
-): Promise<DisplayClip | null> {
-  if (!(slot.ptW > 0 && slot.ptH > 0)) return null;
+): Promise<DisplayHostProbe> {
+  if (!(slot.ptW > 0 && slot.ptH > 0)) return { status: "absent" };
   let rect: unknown;
   try {
     rect = await page.evaluate(DISPLAY_HOST_CLIP_EXPR);
   } catch {
-    return null;
+    return { status: "absent" };
   }
-  if (!rect || typeof rect !== "object") return null;
-  const { x, y, width, height } = rect as Partial<DisplayClip>;
+  if (!rect || typeof rect !== "object") return { status: "absent" };
+  const { x, y, width, height, canvasReady } = rect as Partial<DisplayClip> & {
+    canvasReady?: unknown;
+  };
+  if (canvasReady === false) return { status: "unready" };
   if (
     typeof x !== "number" ||
     typeof y !== "number" ||
@@ -289,10 +341,255 @@ export async function captureDisplayClip(
     width <= 0 ||
     height <= 0
   ) {
+    return { status: "unready" };
+  }
+  if (Math.abs((height * slot.ptW) / width - slot.ptH) > 4) return { status: "unready" };
+  return { status: "ready", clip: { x, y, width, height } };
+}
+
+export async function captureDisplayClip(
+  page: { evaluate: (expr: string) => Promise<unknown> },
+  slot: Pick<DeviceSlot, "ptW" | "ptH">,
+): Promise<DisplayClip | null> {
+  const probed = await probeDisplayHost(page, slot);
+  return probed.status === "ready" ? probed.clip : null;
+}
+
+export async function waitForDisplayReady(
+  page: { evaluate: (expr: string) => Promise<unknown> },
+  slot: Pick<DeviceSlot, "ptW" | "ptH">,
+  timeoutMs = 4000,
+  opts?: { pollIntervalMs?: number },
+): Promise<DisplayClip | null> {
+  if (!(slot.ptW > 0 && slot.ptH > 0)) return null;
+  const pollIntervalMs = opts?.pollIntervalMs ?? 120;
+  const minWidth = slot.ptW * 0.5;
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  for (;;) {
+    const clip = await captureDisplayClip(page, slot);
+    if (clip && clip.width >= minWidth) {
+      try {
+        await page.evaluate(WAIT_TWO_RAF_EXPR);
+      } catch {
+        // Re-verify bounds below; closed pages return null from captureDisplayClip.
+      }
+      const settled = await captureDisplayClip(page, slot);
+      if (settled && settled.width >= minWidth) {
+        return settled;
+      }
+    }
+    if (Date.now() >= deadline) return null;
+    await Bun.sleep(Math.min(pollIntervalMs, Math.max(1, deadline - Date.now())));
+  }
+}
+
+export const SUSPICIOUS_TINY_FRAME_BYTES = 5000;
+export const LARGE_VIEWPORT_AREA_PX = 200_000;
+
+export function isSuspiciouslyTinyFrame(
+  byteLength: number,
+  slot: Pick<DeviceSlot, "ptW" | "ptH">,
+): boolean {
+  return byteLength < SUSPICIOUS_TINY_FRAME_BYTES && slot.ptW * slot.ptH >= LARGE_VIEWPORT_AREA_PX;
+}
+
+export async function captureValidatedFrame(opts: {
+  slot: Pick<DeviceSlot, "ptW" | "ptH">;
+  page?: {
+    evaluate: (expr: string) => Promise<unknown>;
+    screenshot: (options: { type: "png"; clip?: DisplayClip }) => Promise<Buffer>;
+  };
+  captureSimScreenshot?: () => Promise<Buffer | null>;
+  retryDelayMs?: number;
+  displayReadyTimeoutMs?: number;
+}): Promise<Buffer | null> {
+  const { slot, page } = opts;
+  const shotRaw = async (clip: DisplayClip | null): Promise<Buffer | null> => {
+    if (!page) return null;
+    try {
+      const b = await page.screenshot(clip ? { type: "png", clip } : { type: "png" });
+      return b.byteLength > 1000 ? b : null;
+    } catch {
+      return null;
+    }
+  };
+
+  let bestTiny: Buffer | null = null;
+  const rememberTiny = (candidate: Buffer | null) => {
+    if (candidate && (!bestTiny || candidate.byteLength > bestTiny.byteLength)) {
+      bestTiny = candidate;
+    }
+  };
+
+  const initialProbe: DisplayHostProbe = page
+    ? await probeDisplayHost(page, slot)
+    : { status: "absent" };
+  let clip: DisplayClip | null = initialProbe.status === "ready" ? initialProbe.clip : null;
+  let displayExplicitlyUnready = false;
+  if (initialProbe.status === "unready" && page) {
+    clip = await waitForDisplayReady(page, slot, opts.displayReadyTimeoutMs ?? 2000);
+    if (!clip) {
+      displayExplicitlyUnready = true;
+    }
+  }
+
+  if (clip) {
+    const clipped = await shotRaw(clip);
+    if (clipped) {
+      if (!isSuspiciouslyTinyFrame(clipped.byteLength, slot)) {
+        return clipped;
+      }
+      rememberTiny(clipped);
+      await Bun.sleep(opts.retryDelayMs ?? 350);
+      const retryClip =
+        (await waitForDisplayReady(page!, slot, opts.displayReadyTimeoutMs ?? 2000)) ??
+        (await captureDisplayClip(page!, slot)) ??
+        clip;
+      const retried = await shotRaw(retryClip);
+      if (retried) {
+        if (!isSuspiciouslyTinyFrame(retried.byteLength, slot)) {
+          return retried;
+        }
+        rememberTiny(retried);
+      }
+    }
+  }
+
+  if (opts.captureSimScreenshot) {
+    try {
+      const simShot = await opts.captureSimScreenshot();
+      if (simShot && simShot.byteLength > 1000) {
+        if (displayExplicitlyUnready) {
+          if (!isSuspiciouslyTinyFrame(simShot.byteLength, slot)) {
+            return simShot;
+          }
+        } else if (!bestTiny || simShot.byteLength >= bestTiny.byteLength) {
+          return simShot;
+        }
+      }
+    } catch {
+      // Fall through to best available frame.
+    }
+  }
+
+  if (displayExplicitlyUnready) {
     return null;
   }
-  if (Math.abs((height * slot.ptW) / width - slot.ptH) > 4) return null;
-  return { x, y, width, height };
+
+  if (bestTiny) return bestTiny;
+
+  if (!clip) {
+    const unclipped = await shotRaw(null);
+    if (unclipped) return unclipped;
+  }
+  return null;
+}
+
+export const TENANT_MOUNT_PROBE_EXPR =
+  "Boolean(globalThis.__disposablCanvasBridge) || Boolean(globalThis.__oneNative)";
+
+export async function waitForTenantAppMount(
+  evalTenantJs: TenantJsEvalFn,
+  timeoutMs = 4000,
+  opts?: { pollIntervalMs?: number },
+): Promise<boolean> {
+  const pollIntervalMs = opts?.pollIntervalMs ?? 250;
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  for (;;) {
+    const remainingMs = Math.max(250, deadline - Date.now());
+    const res = await evalTenantJs(TENANT_MOUNT_PROBE_EXPR, Math.min(2500, remainingMs)).catch(
+      () => ({
+        ok: false,
+        value: false,
+      }),
+    );
+    if (res.ok && Boolean(res.value)) return true;
+    if (Date.now() >= deadline) return false;
+    await Bun.sleep(Math.min(pollIntervalMs, Math.max(1, deadline - Date.now())));
+  }
+}
+
+const BENIGN_RESIZE_OBSERVER_ERROR_RE =
+  /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\.?/i;
+const PEACH_ERROR_HEADER_RE = /^(\d+)\s+error\(s\):\s*(?:\r?\n([\s\S]*))?$/i;
+
+function splitRuntimeErrorBlocks(
+  body: string,
+  declaredCount?: number,
+): { blocks: string[]; hadBlankSeparators: boolean } {
+  const trimmed = body.trim();
+  if (!trimmed) return { blocks: [], hadBlankSeparators: false };
+  const byBlank = trimmed
+    .split(/\r?\n[ \t]*\r?\n/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (byBlank.length > 1 || declaredCount === 1) {
+    return { blocks: byBlank, hadBlankSeparators: byBlank.length > 1 };
+  }
+  const blocks: string[] = [];
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    if (blocks.length > 0 && (/^[ \t]+/.test(line) || /^at\s+/.test(line))) {
+      blocks[blocks.length - 1] += `\n${line}`;
+    } else {
+      blocks.push(line);
+    }
+  }
+  return { blocks, hadBlankSeparators: false };
+}
+
+export function filterBenignRuntimeErrors(raw: string): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "no errors captured";
+  if (!BENIGN_RESIZE_OBSERVER_ERROR_RE.test(trimmed)) return trimmed;
+
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const isBenignEntry = (entry: unknown) => {
+        if (typeof entry === "string") return BENIGN_RESIZE_OBSERVER_ERROR_RE.test(entry);
+        if (entry && typeof entry === "object") {
+          const obj = entry as Record<string, unknown>;
+          const msg =
+            typeof obj.message === "string"
+              ? obj.message
+              : typeof obj.error === "string"
+                ? obj.error
+                : typeof obj.text === "string"
+                  ? obj.text
+                  : JSON.stringify(obj);
+          return BENIGN_RESIZE_OBSERVER_ERROR_RE.test(msg);
+        }
+        return false;
+      };
+      if (Array.isArray(parsed)) {
+        const kept = parsed.filter((entry) => !isBenignEntry(entry));
+        return kept.length === 0 ? "no errors captured" : JSON.stringify(kept);
+      }
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        Array.isArray((parsed as { errors?: unknown }).errors)
+      ) {
+        const obj = parsed as { errors: unknown[]; [key: string]: unknown };
+        const kept = obj.errors.filter((entry) => !isBenignEntry(entry));
+        return kept.length === 0 ? "no errors captured" : JSON.stringify({ ...obj, errors: kept });
+      }
+    } catch {
+      // Fall through to text block filtering.
+    }
+  }
+
+  const headerMatch = PEACH_ERROR_HEADER_RE.exec(trimmed);
+  const declaredCount = headerMatch ? Number(headerMatch[1]) : undefined;
+  const body = headerMatch ? (headerMatch[2] ?? "") : trimmed;
+  const { blocks, hadBlankSeparators } = splitRuntimeErrorBlocks(body, declaredCount);
+  const remaining = blocks.filter((block) => !BENIGN_RESIZE_OBSERVER_ERROR_RE.test(block));
+  if (remaining.length === 0) return "no errors captured";
+  if (headerMatch) {
+    return `${remaining.length} error(s):\n\n${remaining.join("\n\n")}`;
+  }
+  return remaining.join(hadBlankSeparators ? "\n\n" : "\n");
 }
 
 export function buildChromiumLaunchArgs(
@@ -1787,33 +2084,24 @@ function startCanvasServer(rawArgv: string[]) {
   };
   async function captureSlotFrame(st: SlotState): Promise<Buffer | null> {
     if (!bridgeMeta) return null;
-    const shotPage = async (clip: DisplayClip | null) => {
-      if (!st.page) return null;
-      try {
-        const b = await st.page.screenshot(clip ? { type: "png", clip } : { type: "png" });
-        return b.byteLength > 1000 ? commitFrame(st, b) : null;
-      } catch {
-        return null;
-      }
-    };
-    const clip = st.page ? await captureDisplayClip(st.page, st) : null;
-    if (clip) {
-      const clipped = await shotPage(clip);
-      if (clipped) return clipped;
-    }
-    if (st.simId) {
-      const out = `/tmp/disposabl-canvas-${canvasPort}-${st.slot.id}.png`;
-      rmSync(out, { force: true });
-      if ((await runSim(st.simId, ["screenshot", "--output", out], 12000)).ok && existsSync(out)) {
-        const b = Buffer.from(await Bun.file(out).arrayBuffer());
-        if (b.byteLength > 1000) return commitFrame(st, b);
-      }
-    }
-    if (!clip) {
-      const unclipped = await shotPage(null);
-      if (unclipped) return unclipped;
-    }
-    return null;
+    const bytes = await captureValidatedFrame({
+      slot: st,
+      page: st.page,
+      captureSimScreenshot: st.simId
+        ? async () => {
+            const out = `/tmp/disposabl-canvas-${canvasPort}-${st.slot.id}.png`;
+            rmSync(out, { force: true });
+            if (
+              (await runSim(st.simId!, ["screenshot", "--output", out], 12000)).ok &&
+              existsSync(out)
+            ) {
+              return Buffer.from(await Bun.file(out).arrayBuffer());
+            }
+            return null;
+          }
+        : undefined,
+    });
+    return bytes ? commitFrame(st, bytes) : null;
   }
   async function waitForSimId(page: CdpPage, timeoutMs = 15000): Promise<string | null> {
     for (const deadline = Date.now() + timeoutMs; Date.now() < deadline;) {
@@ -1893,11 +2181,17 @@ function startCanvasServer(rawArgv: string[]) {
       if (st.simId && target) {
         await Bun.sleep(600);
         for (let a = 0; a < 2; a++) {
-          if ((await runSim(st.simId, ["wait", "ready", "--max-ms", "6000"], 9000)).ok) break;
+          const maxMs = a === 0 ? "8000" : "6000";
+          const timeoutMs = a === 0 ? 11_000 : 9_000;
+          if ((await runSim(st.simId, ["wait", "ready", "--max-ms", maxMs], timeoutMs)).ok) break;
           const nextId = await waitForSimId(st.page!, 3000);
           if (nextId && nextId !== st.simId) st.simId = nextId;
           await Bun.sleep(800);
         }
+        await waitForTenantAppMount(
+          (expr, timeoutMs) => evalTenantJs(st.simId!, expr, timeoutMs),
+          4000,
+        );
         if (st.slot.foldable && st.posture && st.posture !== "closed") {
           const pr = await runSim(st.simId, ["device", "posture", st.posture], 8000);
           if (pr.ok) st.currentPosture = st.posture;
@@ -1906,11 +2200,12 @@ function startCanvasServer(rawArgv: string[]) {
           st.currentPosture = st.posture;
         }
       } else await Bun.sleep(1800);
+      if (st.page) await waitForDisplayReady(st.page, st, 3500);
       const frame = await captureSlotFrame(st);
       if (!frame) throw new Error("Failed to capture simulator screen");
       if (st.simId) {
         const err = await runSim(st.simId, ["get", "errors", "5"], 8000);
-        st.lastErrors = (err.stdout || err.stderr).trim() || "no errors captured";
+        st.lastErrors = filterBenignRuntimeErrors(err.stdout || err.stderr);
       }
       if (st.streamClients.size > 0) void ensureScreencast(st);
       st.lastUsedAt = Date.now();
@@ -1962,6 +2257,7 @@ function startCanvasServer(rawArgv: string[]) {
       if (res.ok) s.currentPosture = posture;
       if (!opts?.noCapture) {
         await Bun.sleep(260);
+        if (s.page) await waitForDisplayReady(s.page, s, 2000);
         await captureSlotFrame(s);
       }
       return { ok: res.ok, output: res.stdout || res.stderr };
@@ -1976,7 +2272,7 @@ function startCanvasServer(rawArgv: string[]) {
     if (simArgs[0] === "get" && simArgs[1] === "errors") {
       if (s.simId && bridgeMeta) {
         const r = await runSim(s.simId, simArgs),
-          out = (r.stdout || r.stderr).trim() || "no errors captured";
+          out = filterBenignRuntimeErrors(r.stdout || r.stderr);
         s.lastErrors = out;
         return { id: s.slot.id, simId: s.simId, ok: r.ok, output: out };
       }
@@ -2128,6 +2424,7 @@ function startCanvasServer(rawArgv: string[]) {
           capabilities: {
             canvasRoute: true,
             canvasAuth: true,
+            frameless: true,
             batch: true,
             stream: true,
             skipCapture: true,
@@ -2577,6 +2874,10 @@ function startCanvasServer(rawArgv: string[]) {
           s.currentSessionId = stateRef.currentSessionId;
           s.currentSessionTag = stateRef.currentSessionTag;
           s.currentRoute = stateRef.currentRoute;
+          if (out.ok && out.applied) {
+            await Bun.sleep(350);
+            if (s.page) await waitForDisplayReady(s.page, s, 1500);
+          }
           s.lastUsedAt = Date.now();
           return out;
         });

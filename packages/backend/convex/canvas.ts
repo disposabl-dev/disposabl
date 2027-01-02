@@ -41,6 +41,10 @@ const statusReturns = v.object({
       posture: v.union(v.string(), v.null()),
     }),
   ),
+  canvasUrl: v.optional(v.string()),
+  browserUrl: v.optional(v.string()),
+  previewToken: v.optional(v.string()),
+  authMode: v.optional(v.union(v.literal("boat_cookie"), v.literal("cubicle_token"))),
 });
 const heartbeatReturns = v.object({ ok: v.boolean(), ttlSeconds: v.number() });
 const stopReturns = v.object({
