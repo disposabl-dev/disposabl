@@ -121,9 +121,7 @@ export function SandboxCanvasFrame({
             >
               <Glyph name="globe" size={24} color="var(--ds-ink-muted)" />
               <div className="flex flex-col items-center gap-1">
-                <p className="m-0 text-sm font-semibold text-ds-ink">
-                  Embedded Canvas unavailable
-                </p>
+                <p className="m-0 text-sm font-semibold text-ds-ink">Embedded Canvas unavailable</p>
                 <p className="m-0 max-w-[320px] text-[13px] leading-relaxed text-ds-ink-muted">
                   Inline web previews aren’t supported in this runtime. Open Disposabl Canvas in
                   your browser to inspect live screens.

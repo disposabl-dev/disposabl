@@ -2,6 +2,15 @@
 
 ## 2027-01-02
 
+### Faster Canvas sandbox connect, cleaner mobile simulator captures, and resilient Duo previews
+Platforms: Web, iOS, Android, Mac, CLI
+
+Connecting cloud mobile simulators from Disposabl Canvas now starts and attaches faster, cold-boot simulator screenshots wait for full display paint without noisy browser ResizeObserver warnings, and foldable Duo laptop previews degrade cleanly when embedded web views are unavailable.
+
+- Eliminates redundant sandbox bootstrap, credit, and preview roundtrips during Canvas Connect and returns direct attach credentials for already-running sandboxes.
+- Auto-upgrades older cloud sandboxes for signed-in mobile sessions and frameless captures, verifies inner simulator canvas paint before capturing first frames, and filters benign ResizeObserver warnings.
+- Wraps native live and Canvas web previews in a resilient fallback boundary so foldable Duo laptop views never crash when an embedded WebView host adapter is unavailable.
+
 ### Instant background CLI updates, local Canvas sign-in, and cloud mobile simulators
 Platforms: Web, iOS, Android, Mac, CLI
 
