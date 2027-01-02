@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** Disposabl Mobile Simulator Service — headless iOS, Android, and Foldable Duo simulator daemon for Disposabl Canvas. */
 
-import { launchCdpBrowser } from "@disposabl/kit/canvas/cdp";
+import { findChromiumBinary, launchCdpBrowser } from "@disposabl/kit/canvas/cdp";
 import { navigateViaCanvasBridge } from "@disposabl/kit/canvas/navigation";
 
 type CdpBrowser = Awaited<ReturnType<typeof launchCdpBrowser>>;
@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -632,22 +633,222 @@ export async function applyCanvasAuthHandoff(opts: {
   }
 }
 
+const HEADLESS_SHELL_NAME_RE = /^chrome-headless-shell(?:\.exe)?$/i;
+const DAEMON_PATH_BROWSER_NAMES = [
+  "chrome-headless-shell",
+  "google-chrome",
+  "google-chrome-stable",
+  "chromium",
+  "chromium-browser",
+  "brave-browser",
+  "microsoft-edge",
+];
+
+// Extend kit's shared discovery with Snap Chromium and PATH lookups preserved from the standalone daemon.
+export function resolveDaemonChromiumBinary(opts: {
+  platform?: NodeJS.Platform;
+  arch?: string;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  systemCandidates?: string[] | null;
+  snapPaths?: string[];
+} = {}): { executablePath: string; isHeadlessShell: boolean; source: string } | null {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const shared = findChromiumBinary({
+    headless: true,
+    platform,
+    arch: opts.arch ?? process.arch,
+    env,
+    homeDir: opts.homeDir ?? os.homedir(),
+    systemCandidates: opts.systemCandidates ?? null,
+  });
+  if (shared) return shared;
+  const isRegularFile = (p: string) => {
+    try {
+      return existsSync(p) && statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (platform === "linux") {
+    for (const snapPath of opts.snapPaths ?? ["/snap/bin/chromium"]) {
+      if (isRegularFile(snapPath)) {
+        return { executablePath: snapPath, isHeadlessShell: false, source: "snap" };
+      }
+    }
+  }
+  const pathDirs = String(env.PATH ?? "")
+    .split(path.delimiter)
+    .filter(Boolean);
+  for (const dir of pathDirs) {
+    for (const name of DAEMON_PATH_BROWSER_NAMES) {
+      const candidate = path.join(dir, name);
+      if (isRegularFile(candidate)) {
+        return {
+          executablePath: candidate,
+          isHeadlessShell: HEADLESS_SHELL_NAME_RE.test(name),
+          source: "path",
+        };
+      }
+    }
+  }
+  return null;
+}
+
+type ManagedCdpBrowser = {
+  _child?: {
+    pid?: number;
+    exitCode?: number | null;
+    kill?: (sig?: NodeJS.Signals | number) => boolean;
+  } | null;
+  _userDataDir?: string | null;
+  close: () => Promise<void>;
+};
+
+// Synchronously kill Chromium and remove its temporary profile on abrupt daemon exit,
+// and detach the listener once normal browser.close() completes.
+export function attachBrowserExitCleanup(browser: ManagedCdpBrowser): () => void {
+  const child = browser._child ?? null;
+  const userDataDir = typeof browser._userDataDir === "string" ? browser._userDataDir : null;
+  let detached = false;
+  const syncExitHandler = () => {
+    if (child && child.exitCode === null && typeof child.pid === "number" && child.pid > 0) {
+      if (process.platform !== "win32") {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          try {
+            child.kill?.("SIGKILL");
+          } catch {}
+        }
+      } else {
+        try {
+          child.kill?.("SIGKILL");
+        } catch {}
+      }
+    }
+    if (userDataDir) {
+      try {
+        rmSync(userDataDir, { recursive: true, force: true });
+      } catch {}
+    }
+  };
+  const detach = () => {
+    if (detached) return;
+    detached = true;
+    process.off("exit", syncExitHandler);
+  };
+  process.once("exit", syncExitHandler);
+  const originalClose = browser.close.bind(browser);
+  browser.close = async () => {
+    try {
+      await originalClose();
+    } finally {
+      detach();
+    }
+  };
+  return detach;
+}
+
+// Allowlist verified `peach do --then` batchable actions (excludes reload, wait, tap-best,
+// scan, keycode, dispatch, gesture, stop-animation) and exclude chain-scoped flags.
+const BATCHABLE_DO_ACTIONS = new Set([
+  "tap",
+  "double-tap",
+  "tap-text",
+  "tap-id",
+  "type",
+  "type-into",
+  "key",
+  "key-sequence",
+  "dismiss",
+  "scroll",
+  "drag",
+  "swipe",
+  "long-press",
+  "action",
+  "increment",
+  "decrement",
+  "touch",
+  "pinch",
+  "settle",
+  "sleep",
+]);
+
+const isChainScopedDoFlag = (arg: string) =>
+  arg === "--then" ||
+  arg === "--json" ||
+  arg === "--no-wait" ||
+  arg === "--timeout" ||
+  arg.startsWith("--timeout=");
+
+function canCoalesceDoStep(args: string[]): boolean {
+  return (
+    args[0] === "do" &&
+    args.length > 1 &&
+    BATCHABLE_DO_ACTIONS.has(args[1]!) &&
+    !args.some(isChainScopedDoFlag)
+  );
+}
+
 // Validate every command before grouping. Preserve separate results and never
 // replay a failed chain, since earlier actions may already have taken effect.
 export function groupSimCommands(steps: string[][]) {
-  const groups: { args: string[]; count: number }[] = [];
+  const groups: { args: string[]; count: number; coalesceable: boolean }[] = [];
   for (const args of steps) {
+    const coalesceable = canCoalesceDoStep(args);
     const previous = groups.at(-1);
-    if (args[0] === "do" && args.length > 1 && previous?.args[0] === "do" &&
-        previous.args.length > 1 && previous.count < 8 &&
-        !args.includes("--then") && (previous.count > 1 || !previous.args.includes("--then"))) {
+    if (coalesceable && previous?.coalesceable && previous.count < 8) {
       previous.args.push("--then", ...args.slice(1));
       previous.count++;
     } else {
-      groups.push({ args: [...args], count: 1 });
+      groups.push({ args: [...args], count: 1, coalesceable });
     }
   }
-  return groups;
+  return groups.map(({ args, count }) => ({ args, count }));
+}
+
+export type SimBatchStepResult = {
+  id: string;
+  simId: string | null;
+  ok: boolean;
+  output: string;
+  skipped?: boolean;
+  grouped?: boolean;
+  stepCount?: number;
+  startIndex?: number;
+};
+
+export async function runGroupedSimBatch(
+  steps: string[][],
+  execStep: (args: string[]) => Promise<SimBatchStepResult>,
+  onFailedDoChain?: () => void,
+): Promise<SimBatchStepResult[]> {
+  const results: SimBatchStepResult[] = [];
+  let completedSteps = 0;
+  for (const { args, count } of groupSimCommands(steps)) {
+    const result = await execStep(args);
+    if (result.ok) {
+      for (let i = 0; i < count; i++) results.push(result);
+      completedSteps += count;
+    } else {
+      // Never claim individual outcomes for a failed coalesced chain or replay it.
+      results.push(
+        count > 1
+          ? {
+              ...result,
+              grouped: true,
+              stepCount: count,
+              startIndex: completedSteps,
+            }
+          : result,
+      );
+      if (args[0] === "do") onFailedDoChain?.();
+      break;
+    }
+  }
+  return results;
 }
 
 export function validateSimArgs(
@@ -1462,7 +1663,14 @@ function startCanvasServer(rawArgv: string[]) {
         await Bun.sleep(500);
       }
       bridgeMeta ??= readBridgeMetadata();
-      const browser = await launchCdpBrowser({ extraArgs: buildChromiumLaunchArgs(process.platform, bridgeMeta.spki) });
+      const binary = resolveDaemonChromiumBinary();
+      const browser = await launchCdpBrowser({
+        ...(binary
+          ? { executablePath: binary.executablePath, isHeadlessShell: binary.isHeadlessShell }
+          : {}),
+        extraArgs: buildChromiumLaunchArgs(process.platform, bridgeMeta.spki),
+      });
+      attachBrowserExitCleanup(browser);
       if (shuttingDown) {
         await browser.close().catch(() => {});
         return;
@@ -2318,28 +2526,22 @@ function startCanvasServer(rawArgv: string[]) {
           if (!checked.ok) return errRes(checked.error);
           validatedSteps.push(checked.args);
         }
-        const results: Array<{
-          id: string;
-          simId: string | null;
-          ok: boolean;
-          output: string;
-          skipped?: boolean;
-        }> = [];
+        let results: SimBatchStepResult[] = [];
         let frameBase64: string | undefined;
         let errors: string | undefined;
         await enqueueSlot(target.slot.id, async (s) => {
-          for (const { args, count } of groupSimCommands(validatedSteps)) {
-            const result = await executeSimStep(s, args, {
-              skipCapture: true,
-              force: Boolean(body.force),
-            });
-            for (let i = 0; i < count; i++) results.push(result);
-            if (!result.ok) {
+          results = await runGroupedSimBatch(
+            validatedSteps,
+            (args) =>
+              executeSimStep(s, args, {
+                skipCapture: true,
+                force: Boolean(body.force),
+              }),
+            () => {
               // A failed chain can still have changed the foreground route.
-              if (args[0] === "do") s.currentRoute = null;
-              break;
-            }
-          }
+              s.currentRoute = null;
+            },
+          );
           if (body.includeErrors) {
             const errStep = await executeSimStep(s, ["get", "errors", "5"], { skipCapture: true });
             errors = errStep.output;

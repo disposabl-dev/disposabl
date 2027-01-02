@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { useCanUseLiveConvex } from '../apps/app/lib/liveConvex'
 import { isEmbeddedFrame } from '../apps/app/lib/urlSync.web'
 
@@ -19,11 +20,14 @@ import { navigateViaCanvasBridge } from '@disposabl/kit/canvas/navigation'
 import {
   applyCanvasAuthHandoff,
   applySimCacheUpdates,
+  attachBrowserExitCleanup,
   buildChromiumLaunchArgs,
   CanvasHandoffStore,
   groupSimCommands,
   isLoopbackAddress,
   pushMjpegChunk,
+  resolveDaemonChromiumBinary,
+  runGroupedSimBatch,
   SLOTS,
 } from '../scripts/canvas/daemon'
 
@@ -43,6 +47,158 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
     ])
     expect(commands[0]).toHaveLength(4)
     expect(groupSimCommands(Array(9).fill(['do', 'tap', 'foo'])).map(g => g.count)).toEqual([8, 1])
+
+    // Unbatchable peach do subcommands and chain-scoped flags stay isolated
+    for (const unbatchable of ['reload', 'wait', 'tap-best', 'scan', 'keycode', 'dispatch', 'gesture', 'stop-animation']) {
+      expect(groupSimCommands([['do', unbatchable, 'arg'], ['do', 'tap', '1', '2']])).toEqual([
+        { args: ['do', unbatchable, 'arg'], count: 1 },
+        { args: ['do', 'tap', '1', '2'], count: 1 },
+      ])
+    }
+    for (const flagged of [
+      ['do', 'tap', '1', '2', '--json'],
+      ['do', 'tap', '1', '2', '--no-wait'],
+      ['do', 'tap', '1', '2', '--timeout', '5000'],
+      ['do', 'tap', '1', '2', '--timeout=5000'],
+    ]) {
+      expect(groupSimCommands([flagged, ['do', 'key', 'return']])).toEqual([
+        { args: flagged, count: 1 },
+        { args: ['do', 'key', 'return'], count: 1 },
+      ])
+      expect(groupSimCommands([['do', 'key', 'return'], flagged])).toEqual([
+        { args: ['do', 'key', 'return'], count: 1 },
+        { args: flagged, count: 1 },
+      ])
+    }
+  })
+
+  test('runGroupedSimBatch emits one marked grouped failure instead of duplicating failure across unrun actions', async () => {
+    const executed: string[][] = []
+    let clearedRoute = false
+    const res = await runGroupedSimBatch(
+      [
+        ['get', 'errors'],
+        ['do', 'tap', '1', '2'],
+        ['do', 'tap-text', 'Missing'],
+        ['do', 'key', 'return'],
+        ['get', 'errors'],
+      ],
+      async (args) => {
+        executed.push(args)
+        if (args[0] === 'get') return { id: 'ios-17-pro', simId: 'sim-1', ok: true, output: 'none' }
+        return { id: 'ios-17-pro', simId: 'sim-1', ok: false, output: 'tap-text failed' }
+      },
+      () => {
+        clearedRoute = true
+      },
+    )
+    expect(executed).toEqual([
+      ['get', 'errors'],
+      ['do', 'tap', '1', '2', '--then', 'tap-text', 'Missing', '--then', 'key', 'return'],
+    ])
+    expect(clearedRoute).toBe(true)
+    expect(res).toEqual([
+      { id: 'ios-17-pro', simId: 'sim-1', ok: true, output: 'none' },
+      {
+        id: 'ios-17-pro',
+        simId: 'sim-1',
+        ok: false,
+        output: 'tap-text failed',
+        grouped: true,
+        stepCount: 3,
+        startIndex: 1,
+      },
+    ])
+  })
+
+  test('resolveDaemonChromiumBinary falls back to Snap Chromium and PATH entries on Linux', () => {
+    const root = mkdtempSync(join(tmpdir(), 'disposabl-browser-find-'))
+    try {
+      const fakeHome = join(root, 'home')
+      const binDir = join(root, 'bin')
+      const snapBin = join(root, 'snap-chromium')
+      mkdirSync(fakeHome, { recursive: true })
+      mkdirSync(binDir, { recursive: true })
+      writeFileSync(snapBin, '#!/bin/sh\n')
+
+      const snapHit = resolveDaemonChromiumBinary({
+        platform: 'linux',
+        env: { PATH: binDir },
+        homeDir: fakeHome,
+        systemCandidates: [],
+        snapPaths: [snapBin],
+      })
+      expect(snapHit).toEqual({
+        executablePath: snapBin,
+        isHeadlessShell: false,
+        source: 'snap',
+      })
+
+      const pathBin = join(binDir, 'chromium')
+      writeFileSync(pathBin, '#!/bin/sh\n')
+      const pathHit = resolveDaemonChromiumBinary({
+        platform: 'linux',
+        env: { PATH: binDir },
+        homeDir: fakeHome,
+        systemCandidates: [],
+        snapPaths: [join(root, 'missing-snap')],
+      })
+      expect(pathHit).toEqual({
+        executablePath: pathBin,
+        isHeadlessShell: false,
+        source: 'path',
+      })
+
+      const shellBin = join(binDir, 'chrome-headless-shell')
+      writeFileSync(shellBin, '#!/bin/sh\n')
+      const shellHit = resolveDaemonChromiumBinary({
+        platform: 'linux',
+        env: { PATH: binDir },
+        homeDir: fakeHome,
+        systemCandidates: [],
+        snapPaths: [join(root, 'missing-snap')],
+      })
+      expect(shellHit).toEqual({
+        executablePath: shellBin,
+        isHeadlessShell: true,
+        source: 'path',
+      })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('attachBrowserExitCleanup detaches on close() and synchronously cleans up on abrupt parent exit', async () => {
+    const profileDir = mkdtempSync(join(tmpdir(), 'disposabl-browser-exit-'))
+    const beforeCount = process.listenerCount('exit')
+    try {
+      const fakeBrowser = {
+        _child: { pid: 0, exitCode: 0, kill: () => true },
+        _userDataDir: profileDir,
+        close: async () => {},
+      }
+      attachBrowserExitCleanup(fakeBrowser)
+      expect(process.listenerCount('exit')).toBe(beforeCount + 1)
+      await fakeBrowser.close()
+      expect(process.listenerCount('exit')).toBe(beforeCount)
+
+      // Abrupt exit path in a child process cleans up profile directory synchronously
+      const crashProfile = mkdtempSync(join(tmpdir(), 'disposabl-browser-crash-'))
+      const daemonPath = resolve(import.meta.dir, '../scripts/canvas/daemon.ts')
+      const child = spawn(
+        'bun',
+        [
+          '-e',
+          `import { attachBrowserExitCleanup } from ${JSON.stringify(daemonPath)}; attachBrowserExitCleanup({ _child: null, _userDataDir: ${JSON.stringify(crashProfile)}, close: async () => {} }); process.exit(1);`,
+        ],
+        { stdio: 'ignore' },
+      )
+      const code = await new Promise<number | null>((r) => child.once('close', r))
+      expect(code).toBe(1)
+      expect(existsSync(crashProfile)).toBe(false)
+    } finally {
+      rmSync(profileDir, { recursive: true, force: true })
+    }
   })
 
   test('buildChromiumLaunchArgs preserves ANGLE+Metal on macOS, SwiftShader on Linux, CDPScreenshotNewSurface, and SPKI', () => {

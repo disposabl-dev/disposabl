@@ -1835,6 +1835,7 @@ import {
   readdirSync as readdirSync2,
   readFileSync,
   rmSync as rmSync2,
+  statSync,
   writeFileSync
 } from "fs";
 import os2 from "os";
@@ -2321,18 +2322,163 @@ async function applyCanvasAuthHandoff(opts) {
     opts.handoffStore.delete(nonce);
   }
 }
+var HEADLESS_SHELL_NAME_RE2 = /^chrome-headless-shell(?:\.exe)?$/i;
+var DAEMON_PATH_BROWSER_NAMES = [
+  "chrome-headless-shell",
+  "google-chrome",
+  "google-chrome-stable",
+  "chromium",
+  "chromium-browser",
+  "brave-browser",
+  "microsoft-edge"
+];
+function resolveDaemonChromiumBinary(opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const shared = findChromiumBinary({
+    headless: true,
+    platform,
+    arch: opts.arch ?? process.arch,
+    env,
+    homeDir: opts.homeDir ?? os2.homedir(),
+    systemCandidates: opts.systemCandidates ?? null
+  });
+  if (shared)
+    return shared;
+  const isRegularFile = (p) => {
+    try {
+      return existsSync2(p) && statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (platform === "linux") {
+    for (const snapPath of opts.snapPaths ?? ["/snap/bin/chromium"]) {
+      if (isRegularFile(snapPath)) {
+        return { executablePath: snapPath, isHeadlessShell: false, source: "snap" };
+      }
+    }
+  }
+  const pathDirs = String(env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    for (const name of DAEMON_PATH_BROWSER_NAMES) {
+      const candidate = path.join(dir, name);
+      if (isRegularFile(candidate)) {
+        return {
+          executablePath: candidate,
+          isHeadlessShell: HEADLESS_SHELL_NAME_RE2.test(name),
+          source: "path"
+        };
+      }
+    }
+  }
+  return null;
+}
+function attachBrowserExitCleanup(browser) {
+  const child = browser._child ?? null;
+  const userDataDir = typeof browser._userDataDir === "string" ? browser._userDataDir : null;
+  let detached = false;
+  const syncExitHandler = () => {
+    if (child && child.exitCode === null && typeof child.pid === "number" && child.pid > 0) {
+      if (process.platform !== "win32") {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          try {
+            child.kill?.("SIGKILL");
+          } catch {}
+        }
+      } else {
+        try {
+          child.kill?.("SIGKILL");
+        } catch {}
+      }
+    }
+    if (userDataDir) {
+      try {
+        rmSync2(userDataDir, { recursive: true, force: true });
+      } catch {}
+    }
+  };
+  const detach = () => {
+    if (detached)
+      return;
+    detached = true;
+    process.off("exit", syncExitHandler);
+  };
+  process.once("exit", syncExitHandler);
+  const originalClose = browser.close.bind(browser);
+  browser.close = async () => {
+    try {
+      await originalClose();
+    } finally {
+      detach();
+    }
+  };
+  return detach;
+}
+var BATCHABLE_DO_ACTIONS = new Set([
+  "tap",
+  "double-tap",
+  "tap-text",
+  "tap-id",
+  "type",
+  "type-into",
+  "key",
+  "key-sequence",
+  "dismiss",
+  "scroll",
+  "drag",
+  "swipe",
+  "long-press",
+  "action",
+  "increment",
+  "decrement",
+  "touch",
+  "pinch",
+  "settle",
+  "sleep"
+]);
+var isChainScopedDoFlag = (arg) => arg === "--then" || arg === "--json" || arg === "--no-wait" || arg === "--timeout" || arg.startsWith("--timeout=");
+function canCoalesceDoStep(args) {
+  return args[0] === "do" && args.length > 1 && BATCHABLE_DO_ACTIONS.has(args[1]) && !args.some(isChainScopedDoFlag);
+}
 function groupSimCommands(steps) {
   const groups = [];
   for (const args of steps) {
+    const coalesceable = canCoalesceDoStep(args);
     const previous = groups.at(-1);
-    if (args[0] === "do" && args.length > 1 && previous?.args[0] === "do" && previous.args.length > 1 && previous.count < 8 && !args.includes("--then") && (previous.count > 1 || !previous.args.includes("--then"))) {
+    if (coalesceable && previous?.coalesceable && previous.count < 8) {
       previous.args.push("--then", ...args.slice(1));
       previous.count++;
     } else {
-      groups.push({ args: [...args], count: 1 });
+      groups.push({ args: [...args], count: 1, coalesceable });
     }
   }
-  return groups;
+  return groups.map(({ args, count }) => ({ args, count }));
+}
+async function runGroupedSimBatch(steps, execStep, onFailedDoChain) {
+  const results = [];
+  let completedSteps = 0;
+  for (const { args, count } of groupSimCommands(steps)) {
+    const result = await execStep(args);
+    if (result.ok) {
+      for (let i = 0;i < count; i++)
+        results.push(result);
+      completedSteps += count;
+    } else {
+      results.push(count > 1 ? {
+        ...result,
+        grouped: true,
+        stepCount: count,
+        startIndex: completedSteps
+      } : result);
+      if (args[0] === "do")
+        onFailedDoChain?.();
+      break;
+    }
+  }
+  return results;
 }
 function validateSimArgs(raw) {
   if (!Array.isArray(raw) || !raw.length)
@@ -2946,7 +3092,12 @@ function startCanvasServer(rawArgv) {
         await Bun.sleep(500);
       }
       bridgeMeta ??= readBridgeMetadata();
-      const browser = await launchCdpBrowser({ extraArgs: buildChromiumLaunchArgs(process.platform, bridgeMeta.spki) });
+      const binary = resolveDaemonChromiumBinary();
+      const browser = await launchCdpBrowser({
+        ...binary ? { executablePath: binary.executablePath, isHeadlessShell: binary.isHeadlessShell } : {},
+        extraArgs: buildChromiumLaunchArgs(process.platform, bridgeMeta.spki)
+      });
+      attachBrowserExitCleanup(browser);
       if (shuttingDown) {
         await browser.close().catch(() => {});
         return;
@@ -3625,23 +3776,16 @@ function startCanvasServer(rawArgv) {
               return errRes(checked.error);
             validatedSteps.push(checked.args);
           }
-          const results = [];
+          let results = [];
           let frameBase64;
           let errors;
           await enqueueSlot(target.slot.id, async (s) => {
-            for (const { args, count } of groupSimCommands(validatedSteps)) {
-              const result = await executeSimStep(s, args, {
-                skipCapture: true,
-                force: Boolean(body.force)
-              });
-              for (let i = 0;i < count; i++)
-                results.push(result);
-              if (!result.ok) {
-                if (args[0] === "do")
-                  s.currentRoute = null;
-                break;
-              }
-            }
+            results = await runGroupedSimBatch(validatedSteps, (args) => executeSimStep(s, args, {
+              skipCapture: true,
+              force: Boolean(body.force)
+            }), () => {
+              s.currentRoute = null;
+            });
             if (body.includeErrors) {
               const errStep = await executeSimStep(s, ["get", "errors", "5"], { skipCapture: true });
               errors = errStep.output;
@@ -3825,6 +3969,7 @@ export {
   THEME_INVALIDATING_VERBS,
   applyCanvasAuthHandoff,
   applySimCacheUpdates,
+  attachBrowserExitCleanup,
   buildCanvasAuthPollExpr,
   buildCanvasAuthStartExpr,
   buildChromiumLaunchArgs,
@@ -3836,7 +3981,9 @@ export {
   parseThemeArg,
   poolConcurrency,
   pushMjpegChunk,
+  resolveDaemonChromiumBinary,
   resolveSlotSelection,
+  runGroupedSimBatch,
   selectEvictionVictims,
   shouldSkipThemeSetting,
   validateSimArgs,
