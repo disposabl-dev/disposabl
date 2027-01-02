@@ -79,102 +79,35 @@ export function resolveAuthPageIntent(opts: {
   const cleanPath = opts.path.replace(/\/+$/, '') || '/'
   const safeExplicit = sanitizeReturnTo(opts.explicitReturnTo)
 
-  if (!STANDARD_AUTH_PATHS.has(cleanPath) || opts.params === null) {
-    return {
-      returnTo: safeExplicit,
-      returnToStorageKey: AUTH_RETURN_TO_STORAGE_KEY,
-      expandBilling: false,
-      storageAction: { kind: 'none' },
-    }
-  }
-
-  const isBillingIntent = opts.params.get('billing') === '1'
-  const isAccountIntent = opts.params.get('account') === '1'
-  const hasRequest = Boolean(opts.params.get('request'))
-
-  if (hasRequest) {
-    return {
-      returnTo: safeExplicit,
-      returnToStorageKey: AUTH_RETURN_TO_STORAGE_KEY,
-      expandBilling: false,
-      storageAction: { kind: 'none' },
-    }
-  }
-
-  if (safeExplicit) {
-    const currentTarget = isBillingIntent ? `${cleanPath}?billing=1` : cleanPath
-    if (safeExplicit === currentTarget) {
-      return {
-        returnTo: undefined,
-        returnToStorageKey: undefined,
-        expandBilling: isBillingIntent,
-        storageAction: { kind: 'clear' },
-      }
-    }
-    return {
-      returnTo: safeExplicit,
-      returnToStorageKey: AUTH_RETURN_TO_STORAGE_KEY,
-      expandBilling: isBillingIntent,
-      storageAction: { kind: 'none' },
-    }
-  }
-
-  if (isAccountIntent) {
-    return {
-      returnTo: undefined,
-      returnToStorageKey: undefined,
-      expandBilling: isBillingIntent,
-      storageAction: { kind: 'clear' },
-    }
-  }
-
-  if (isBillingIntent) {
-    if (opts.isAuthenticated && !opts.isLoading) {
-      return {
-        returnTo: undefined,
-        returnToStorageKey: undefined,
-        expandBilling: true,
-        storageAction: { kind: 'clear' },
-      }
-    }
-    if (!opts.isLoading && !opts.isAuthenticated) {
-      return {
-        returnTo: undefined,
-        returnToStorageKey: undefined,
-        expandBilling: true,
-        storageAction: { kind: 'write', value: '/login?billing=1' },
-      }
-    }
-    return {
-      returnTo: undefined,
-      returnToStorageKey: undefined,
-      expandBilling: true,
-      storageAction: { kind: 'none' },
-    }
-  }
-
-  const inSignInFlow = opts.sawSignedOut || (!opts.isLoading && !opts.isAuthenticated)
-  if (inSignInFlow) {
-    const preservedDeepLink =
-      opts.storedReturnTo &&
-      opts.storedReturnTo !== '/' &&
-      !/\?billing=1$/.test(opts.storedReturnTo)
-        ? opts.storedReturnTo
-        : undefined
-    return {
-      returnTo: preservedDeepLink ?? '/',
-      returnToStorageKey: AUTH_RETURN_TO_STORAGE_KEY,
-      expandBilling: false,
-      storageAction: { kind: 'none' },
-    }
-  }
-
-  return {
-    returnTo: undefined,
+  const passthrough: AuthIntentResolution = {
+    returnTo: safeExplicit,
     returnToStorageKey: AUTH_RETURN_TO_STORAGE_KEY,
     expandBilling: false,
     storageAction: { kind: 'none' },
   }
+  const { params, isAuthenticated, isLoading } = opts
+  if (!STANDARD_AUTH_PATHS.has(cleanPath) || !params || params.get('request')) return passthrough
+
+  const expandBilling = params.get('billing') === '1'
+  const currentTarget = expandBilling ? `${cleanPath}?billing=1` : cleanPath
+  if (safeExplicit && safeExplicit !== currentTarget) return { ...passthrough, expandBilling }
+
+  const clear: AuthIntentResolution = {
+    returnTo: undefined,
+    returnToStorageKey: undefined,
+    expandBilling,
+    storageAction: { kind: 'clear' },
+  }
+  if (safeExplicit || params.get('account') === '1') return clear
+  if (expandBilling) {
+    if (isLoading) return { ...clear, storageAction: { kind: 'none' } }
+    if (isAuthenticated) return clear
+    return { ...clear, storageAction: { kind: 'write', value: '/login?billing=1' } }
+  }
+  if (!opts.sawSignedOut && (isLoading || isAuthenticated)) return passthrough
+
+  const stored = opts.storedReturnTo
+  return { ...passthrough, returnTo: stored && !/\?billing=1$/.test(stored) ? stored : '/' }
 }
 
 function WebSignInSection({ api, mode, onMode, waiting }: SignInSectionRenderProps) {

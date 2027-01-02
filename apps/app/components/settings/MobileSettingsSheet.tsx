@@ -2,28 +2,20 @@ import type { EmailAuthApi } from '@disposabl/kit/client/auth'
 import { useAppScheme } from '@disposabl/kit/client/auth/hooks'
 import type { FeedbackApi } from '@disposabl/kit/client/feedback'
 import { usePaymentStatus } from '@disposabl/kit/client/payments'
-import {
-  SettingsRow,
-  SettingsSection,
-  SettingsSheet,
-  SettingsSheetFrame,
-} from '@disposabl/kit/client/settings'
-import { Badge, Button, Switch } from '@disposabl/kit/client/ui'
+import { SettingsRow, SettingsSection, SettingsSheet } from '@disposabl/kit/client/settings'
+import { Switch } from '@disposabl/kit/client/ui'
 import { useQuery } from 'convex/react'
 import { One, platform, useWindowSize } from 'one'
 import { useEffect, useState } from 'react'
 import { api as backendApi } from '../../../../packages/backend/convex/_generated/api'
-import { plans, topups } from '../../../../payments'
-import { app, paymentsEnabled } from '../../lib/features'
+import { plans } from '../../../../payments'
+import { paymentsEnabled } from '../../lib/features'
 import {
   getMobileSettingsItem,
   subscribeMobileSettingsItem,
 } from '../../lib/mobileSettingsRegistry'
 import { hapticSelection } from '../../lib/native'
 import { DELETE_ACCOUNT_DESCRIPTION } from '../auth/AccountActions'
-import { DisposablMark } from '../design/Brand'
-import { PaymentsPanel } from '../payments/PaymentsPanel'
-import { BRAND_BTN } from '../shared/SettingRow'
 import { ModalClose, ModalCloseSpacer } from '../ui/modal-close'
 
 function useSheetChrome() {
@@ -156,99 +148,4 @@ function AccountSettingsSheet(p: MobileSettingsSheetProps & { api: EmailAuthApi 
 
 export function MobileSettingsSheet(p: MobileSettingsSheetProps) {
   return p.api ? <AccountSettingsSheet {...p} api={p.api} /> : <SettingsSheetBody {...p} />
-}
-
-export function MobilePlansSheet(p: {
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  signedIn?: boolean
-  site?: string
-  onOpenLogin?: () => void
-}) {
-  const chrome = useSheetChrome()
-  return (
-    <SettingsSheetFrame
-      open={p.open}
-      onOpenChange={p.onOpenChange}
-      title="Plans & credits"
-      snapPoints={[0.92]}
-      closeButton={<ModalClose onClose={() => p.onOpenChange(false)} label="Close" />}
-      headerRight={<ModalCloseSpacer />}
-      contentClassName={chrome.contentClassName}
-      contentStyle={chrome.contentStyle}
-    >
-      {p.signedIn && paymentsEnabled ? (
-        <PaymentsPanel defaultExpanded site={p.site} />
-      ) : (
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {plans.map((pl, i) => {
-              const top = i === plans.length - 1 && plans.length > 1
-              return (
-                <div
-                  key={pl.id}
-                  className={`flex flex-col gap-2 rounded-xl border bg-card p-4 ${top ? 'border-brand/40' : 'border-border'}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <DisposablMark size={16} />
-                      <strong className="text-sm font-semibold text-card-foreground">
-                        {pl.name}
-                      </strong>
-                      {top ? (
-                        <Badge variant="outline" className="border-brand/40 text-brand">
-                          Popular
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <span className="text-sm font-semibold text-card-foreground tabular-nums">
-                      ${pl.dollars}/mo
-                    </span>
-                  </div>
-                  <span className="text-xs text-muted-foreground">{pl.tagline}</span>
-                </div>
-              )
-            })}
-          </div>
-          <SettingsSection divided>
-            {topups.map((t) => (
-              <SettingsRow
-                key={t.id}
-                label={
-                  <span className="inline-flex items-center gap-2">
-                    <strong className="font-semibold tabular-nums">
-                      {t.credits.toLocaleString()} {t.name}
-                    </strong>
-                    <Badge variant="secondary">Once</Badge>
-                  </span>
-                }
-                subtitle={t.tagline}
-                trailing={
-                  <strong className="text-sm font-semibold text-foreground tabular-nums">
-                    ${t.dollars}
-                  </strong>
-                }
-              />
-            ))}
-          </SettingsSection>
-          {p.onOpenLogin ? (
-            <Button
-              size="lg"
-              className={`${BRAND_BTN} w-full`}
-              onClick={() => {
-                p.onOpenChange(false)
-                setTimeout(p.onOpenLogin!, 120)
-              }}
-            >
-              Sign in to subscribe or top up
-            </Button>
-          ) : (
-            <p className="m-0 pt-1 text-center text-xs text-muted-foreground">
-              Sign in with your {app.name} account to subscribe or top up credits.
-            </p>
-          )}
-        </div>
-      )}
-    </SettingsSheetFrame>
-  )
 }

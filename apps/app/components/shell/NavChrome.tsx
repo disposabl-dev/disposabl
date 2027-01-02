@@ -728,12 +728,8 @@ export function TopChromeBar(p: {
                 : undefined
             }
             label={
-              p.canToggleDuo
-                ? p.duoActive
-                  ? 'Close preview'
-                  : sandboxCanvas.running
-                    ? 'Open Canvas preview'
-                    : 'Open live app preview'
+              p.canToggleDuo && p.duoActive
+                ? 'Close preview'
                 : sandboxCanvas.running
                   ? 'Open Canvas preview'
                   : 'Open live app preview'

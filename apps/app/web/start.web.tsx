@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { KC_PROSE_CLASS, useCopyFeedback } from '@disposabl/kit/client/content/Topbar'
+import { KC_PROSE_CLASS } from '@disposabl/kit/client/content/Topbar'
 import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
 import { SeoHead } from '@disposabl/kit/client/seo'
 import { buildBreadcrumbLd, buildWebPageLd, toAbsoluteUrl } from '@disposabl/kit/client/seo/schema'
@@ -8,7 +8,7 @@ import { findRepoRoot } from '@disposabl/kit/scripts/docs-build'
 import { stripLeadingH1 } from '@disposabl/kit/scripts/markdown-utils'
 import { useLoader, watchFile } from 'one'
 import { renderMarkdown } from 'one/markdown'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import { Glyph } from '../components/design/Icons'
 import {
   PUB_ACCENT_CTA_CLASS,
@@ -17,8 +17,8 @@ import {
   PublicPageShell,
 } from '../components/home/PublicPageShell'
 import { app, features } from '../lib/features'
+import { LOCAL_DEV_PROMPT, useCopyLocalPrompt } from '../lib/useCopyLocalPrompt'
 
-const BASE_PROMPT = 'Follow https://disposabl.dev/start'
 const START_DESCRIPTION =
   'Paste one line into Claude Code, Codex, Cursor, Antigravity, or Gemini CLI to scaffold, sign in, provision, and build a cross-platform Disposabl app.'
 
@@ -37,32 +37,15 @@ export async function loader() {
 export default function StartPage() {
   const { content } = useLoader(loader)
   const [idea, setIdea] = useState('')
-  const [copied, copy] = useCopyFeedback(1800)
-  const [copyFailed, setCopyFailed] = useState(false)
-  const failTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const inputId = useId()
-
-  useEffect(
-    () => () => {
-      if (failTimerRef.current !== undefined) clearTimeout(failTimerRef.current)
-    },
-    [],
-  )
-
   const trimmedIdea = idea.trim().replace(/\s+/g, ' ')
-  const promptText = trimmedIdea ? `${BASE_PROMPT} and build me ${trimmedIdea}` : BASE_PROMPT
+  const promptText = trimmedIdea
+    ? `${LOCAL_DEV_PROMPT} and build me ${trimmedIdea}`
+    : LOCAL_DEV_PROMPT
 
-  const handleCopyPrompt = () => {
-    void copy(promptText).then((ok) => {
-      if (failTimerRef.current !== undefined) clearTimeout(failTimerRef.current)
-      if (ok) {
-        setCopyFailed(false)
-        return
-      }
-      setCopyFailed(true)
-      failTimerRef.current = setTimeout(() => setCopyFailed(false), 2800)
-    })
-  }
+  const { copyState, copyPrompt } = useCopyLocalPrompt(promptText)
+  const copied = copyState === 'copied'
+  const copyFailed = copyState === 'failed'
 
   const siteUrl = features.siteUrl
   const startUrl = toAbsoluteUrl('/start', siteUrl)
@@ -134,7 +117,7 @@ export default function StartPage() {
               type="text"
               value={idea}
               onChange={(e) => setIdea(e.target.value)}
-              placeholder="a habit tracker for iPhone, Mac, and web"
+              placeholder="a daily habit tracker"
               autoComplete="off"
               className="min-h-11 w-full rounded-[10px] border border-ds-border-strong bg-ds-bg-editorial px-3.5 font-sans text-base text-ds-ink placeholder:text-ds-ink-muted transition-[border-color] duration-[140ms] ease-ds focus:border-ds-focus focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus motion-reduce:transition-none sm:text-[15px]"
             />
@@ -143,7 +126,7 @@ export default function StartPage() {
           <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <button
               type="button"
-              onClick={handleCopyPrompt}
+              onClick={copyPrompt}
               className={`${PUB_ACCENT_CTA_CLASS} w-full sm:w-auto sm:min-w-[152px]`}
             >
               <Glyph name={copyFailed ? 'alert' : copied ? 'check' : 'copy'} size={16} />

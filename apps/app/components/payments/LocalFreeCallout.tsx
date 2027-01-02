@@ -1,48 +1,14 @@
 import { Button, buttonVariants } from '@disposabl/kit/client/ui'
 import { cn } from '@disposabl/kit/client/ui/utils'
 import { platform } from 'one'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
+import { openExternalUrl } from '../../lib/native'
+import {
+  LOCAL_DEV_GUIDE_PATH,
+  LOCAL_DEV_GUIDE_URL,
+  LOCAL_DEV_PROMPT,
+  useCopyLocalPrompt,
+} from '../../lib/useCopyLocalPrompt'
 import { Glyph } from '../design/Icons'
-
-export const LOCAL_DEV_PROMPT = 'Follow https://disposabl.dev/start'
-export const LOCAL_DEV_GUIDE_PATH = '/start'
-export const LOCAL_DEV_GUIDE_URL = 'https://disposabl.dev/start'
-
-export type CopyPromptState = 'idle' | 'copied' | 'failed'
-
-export function useCopyLocalPrompt() {
-  const [copyState, setCopyState] = useState<CopyPromptState>('idle')
-  const mountedRef = useRef(true)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      if (timerRef.current !== undefined) clearTimeout(timerRef.current)
-    }
-  }, [])
-
-  const copyPrompt = useCallback(() => {
-    void copyText(LOCAL_DEV_PROMPT)
-      .catch(() => false)
-      .then((ok) => {
-        if (!mountedRef.current) return
-        if (ok) hapticSelection()
-        setCopyState(ok ? 'copied' : 'failed')
-        if (timerRef.current !== undefined) clearTimeout(timerRef.current)
-        timerRef.current = setTimeout(
-          () => {
-            if (mountedRef.current) setCopyState('idle')
-          },
-          ok ? 1800 : 2800,
-        )
-      })
-  }, [])
-
-  return { copyState, copyPrompt }
-}
 
 export function LocalFreeCallout({
   variant = 'embedded',

@@ -2,6 +2,11 @@
 
 ## 2027-01-02
 
+### Smoother workspace resizing and mobile previews
+Platforms: Web, iOS, Android, Mac
+
+The workspace now updates when the layout changes as you resize a window. Plans and credits share a scrollable mobile view, and Canvas groups consecutive simulator actions to reduce waits between steps.
+
 ### iOS Smart App Banner on Disposabl and generated apps
 Platforms: Web, iOS
 
