@@ -301,8 +301,9 @@ describe('Native WebView ErrorBoundary fallback (Peach / iPhone Duo laptop postu
     expect(dom.container.textContent).not.toContain('Loading Canvas')
   })
 
-  test('LivePreview.native catches Peach WebView adapter throw and falls back to DemoAppCanvas without crashing workspace', async () => {
+  test('LivePreview.native catches Peach WebView adapter throw and renders explicit unavailable state (never sample DemoAppCanvas) with open-in-browser and retry', async () => {
     webViewBehavior = 'throw'
+    let reloadCalls = 0
     const app = {
       _id: 'app_123',
       name: 'Snowglobe Studio',
@@ -321,30 +322,37 @@ describe('Native WebView ErrorBoundary fallback (Peach / iPhone Duo laptop postu
           app: app as Parameters<typeof LivePreview>[0]['app'],
           url: liveUrl,
           reloadKey: 0,
+          onReload: () => {
+            reloadCalls += 1
+          },
         }),
       ),
     )
 
-    // Parent workspace stays alive, URL host stays visible, and DemoAppCanvas renders cleanly
+    // Parent workspace stays alive, URL host stays visible, explicit unavailable state shown (no sample DemoAppCanvas)
     expect(dom.container.textContent).toContain('Workspace Alive')
     expect(dom.container.textContent).toContain('snowglobe.disposabl.dev')
-    expect(dom.container.textContent).toContain('Snowglobe Studio')
+    expect(dom.container.textContent).toContain('Embedded preview unavailable')
+    expect(dom.container.textContent).not.toContain('Glass dome refraction')
     expect(webViewRenderCount).toBeGreaterThanOrEqual(1)
 
-    // Updating reloadKey resets boundary so a healthy WebView mounts cleanly
+    const buttons = Array.from(dom.container.querySelectorAll('button'))
+    const openBtn = buttons.find((b) => b.textContent?.includes('Open in'))
+    const retryBtn = buttons.find((b) => b.textContent?.trim() === 'Retry')
+    expect(openBtn).toBeTruthy()
+    expect(retryBtn).toBeTruthy()
+
+    await act(async () => {
+      openBtn!.click()
+    })
+    expect(openedExternalUrls).toEqual([`${liveUrl}/`])
+
+    // Clicking Retry after WebView adapter becomes available recovers the embedded WebView
     webViewBehavior = 'render'
-    await dom.rerender(
-      createElement(
-        'div',
-        { 'data-testid': 'parent-workspace' },
-        createElement('span', null, 'Workspace Alive'),
-        createElement(LivePreview, {
-          app: app as Parameters<typeof LivePreview>[0]['app'],
-          url: liveUrl,
-          reloadKey: 1,
-        }),
-      ),
-    )
+    await act(async () => {
+      retryBtn!.click()
+    })
+    expect(reloadCalls).toBe(1)
     const mountedWebView = dom.container.querySelector('[data-testid="mock-webview"]')
     expect(mountedWebView).toBeTruthy()
     expect(mountedWebView?.getAttribute('data-source')).toBe(`${liveUrl}/`)

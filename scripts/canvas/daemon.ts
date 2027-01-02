@@ -254,11 +254,13 @@ const DISPLAY_HOST_CLIP_EXPR = `(() => {
     right > innerWidth + 1 ||
     bottom > innerHeight + 1
   ) {
-    return null;
+    return { x: 0, y: 0, width: 0, height: 0, canvasReady: false };
   }
   const clampedW = Math.min(width, innerWidth - x);
   const clampedH = Math.min(height, innerHeight - y);
-  if (clampedW <= 0 || clampedH <= 0) return null;
+  if (clampedW <= 0 || clampedH <= 0) {
+    return { x: 0, y: 0, width: 0, height: 0, canvasReady: false };
+  }
   const hostCanvases = host.matches('canvas')
     ? [host]
     : Array.from(host.querySelectorAll('canvas'));
@@ -304,22 +306,27 @@ const WAIT_TWO_RAF_EXPR = `new Promise((resolve) => {
   }
 })`;
 
-export async function captureDisplayClip(
+export type DisplayHostProbe =
+  | { status: "ready"; clip: DisplayClip }
+  | { status: "unready" }
+  | { status: "absent" };
+
+export async function probeDisplayHost(
   page: { evaluate: (expr: string) => Promise<unknown> },
   slot: Pick<DeviceSlot, "ptW" | "ptH">,
-): Promise<DisplayClip | null> {
-  if (!(slot.ptW > 0 && slot.ptH > 0)) return null;
+): Promise<DisplayHostProbe> {
+  if (!(slot.ptW > 0 && slot.ptH > 0)) return { status: "absent" };
   let rect: unknown;
   try {
     rect = await page.evaluate(DISPLAY_HOST_CLIP_EXPR);
   } catch {
-    return null;
+    return { status: "absent" };
   }
-  if (!rect || typeof rect !== "object") return null;
+  if (!rect || typeof rect !== "object") return { status: "absent" };
   const { x, y, width, height, canvasReady } = rect as Partial<DisplayClip> & {
     canvasReady?: unknown;
   };
-  if (canvasReady === false) return null;
+  if (canvasReady === false) return { status: "unready" };
   if (
     typeof x !== "number" ||
     typeof y !== "number" ||
@@ -334,10 +341,18 @@ export async function captureDisplayClip(
     width <= 0 ||
     height <= 0
   ) {
-    return null;
+    return { status: "unready" };
   }
-  if (Math.abs((height * slot.ptW) / width - slot.ptH) > 4) return null;
-  return { x, y, width, height };
+  if (Math.abs((height * slot.ptW) / width - slot.ptH) > 4) return { status: "unready" };
+  return { status: "ready", clip: { x, y, width, height } };
+}
+
+export async function captureDisplayClip(
+  page: { evaluate: (expr: string) => Promise<unknown> },
+  slot: Pick<DeviceSlot, "ptW" | "ptH">,
+): Promise<DisplayClip | null> {
+  const probed = await probeDisplayHost(page, slot);
+  return probed.status === "ready" ? probed.clip : null;
 }
 
 export async function waitForDisplayReady(
@@ -406,7 +421,18 @@ export async function captureValidatedFrame(opts: {
     }
   };
 
-  const clip = page ? await captureDisplayClip(page, slot) : null;
+  const initialProbe: DisplayHostProbe = page
+    ? await probeDisplayHost(page, slot)
+    : { status: "absent" };
+  let clip: DisplayClip | null = initialProbe.status === "ready" ? initialProbe.clip : null;
+  let displayExplicitlyUnready = false;
+  if (initialProbe.status === "unready" && page) {
+    clip = await waitForDisplayReady(page, slot, opts.displayReadyTimeoutMs ?? 2000);
+    if (!clip) {
+      displayExplicitlyUnready = true;
+    }
+  }
+
   if (clip) {
     const clipped = await shotRaw(clip);
     if (clipped) {
@@ -433,13 +459,21 @@ export async function captureValidatedFrame(opts: {
     try {
       const simShot = await opts.captureSimScreenshot();
       if (simShot && simShot.byteLength > 1000) {
-        if (!bestTiny || simShot.byteLength >= bestTiny.byteLength) {
+        if (displayExplicitlyUnready) {
+          if (!isSuspiciouslyTinyFrame(simShot.byteLength, slot)) {
+            return simShot;
+          }
+        } else if (!bestTiny || simShot.byteLength >= bestTiny.byteLength) {
           return simShot;
         }
       }
     } catch {
       // Fall through to best available frame.
     }
+  }
+
+  if (displayExplicitlyUnready) {
+    return null;
   }
 
   if (bestTiny) return bestTiny;

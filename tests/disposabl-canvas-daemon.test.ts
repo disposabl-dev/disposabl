@@ -1322,6 +1322,24 @@ describe('disposabl-canvas cold-boot readiness, tiny-frame retry, and runtime er
       displayReadyTimeoutMs: 50,
     })
     expect(minimalRes?.byteLength).toBe(3200)
+
+    // 5. Explicitly unready display host (canvasReady: false) NEVER falls through to unclipped screenshot
+    let unclippedCalled = false
+    const unreadyRes = await captureValidatedFrame({
+      slot: androidSlot,
+      page: {
+        evaluate: async () => ({ x: 0, y: 0, width: 360, height: 808, canvasReady: false }),
+        screenshot: async (opts) => {
+          if (!opts.clip) unclippedCalled = true
+          return Buffer.alloc(4000, 6)
+        },
+      },
+      captureSimScreenshot: async () => null,
+      retryDelayMs: 5,
+      displayReadyTimeoutMs: 30,
+    })
+    expect(unreadyRes).toBeNull()
+    expect(unclippedCalled).toBe(false)
   })
 
   test('waitForTenantAppMount exits immediately when mounted and returns false cleanly on timeout', async () => {

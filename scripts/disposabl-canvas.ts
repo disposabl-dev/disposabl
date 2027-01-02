@@ -2008,11 +2008,13 @@ var DISPLAY_HOST_CLIP_EXPR = `(() => {
     right > innerWidth + 1 ||
     bottom > innerHeight + 1
   ) {
-    return null;
+    return { x: 0, y: 0, width: 0, height: 0, canvasReady: false };
   }
   const clampedW = Math.min(width, innerWidth - x);
   const clampedH = Math.min(height, innerHeight - y);
-  if (clampedW <= 0 || clampedH <= 0) return null;
+  if (clampedW <= 0 || clampedH <= 0) {
+    return { x: 0, y: 0, width: 0, height: 0, canvasReady: false };
+  }
   const hostCanvases = host.matches('canvas')
     ? [host]
     : Array.from(host.querySelectorAll('canvas'));
@@ -2056,26 +2058,30 @@ var WAIT_TWO_RAF_EXPR = `new Promise((resolve) => {
     finish();
   }
 })`;
-async function captureDisplayClip(page, slot) {
+async function probeDisplayHost(page, slot) {
   if (!(slot.ptW > 0 && slot.ptH > 0))
-    return null;
+    return { status: "absent" };
   let rect;
   try {
     rect = await page.evaluate(DISPLAY_HOST_CLIP_EXPR);
   } catch {
-    return null;
+    return { status: "absent" };
   }
   if (!rect || typeof rect !== "object")
-    return null;
+    return { status: "absent" };
   const { x, y, width, height, canvasReady } = rect;
   if (canvasReady === false)
-    return null;
+    return { status: "unready" };
   if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number" || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) || x < 0 || y < 0 || width <= 0 || height <= 0) {
-    return null;
+    return { status: "unready" };
   }
   if (Math.abs(height * slot.ptW / width - slot.ptH) > 4)
-    return null;
-  return { x, y, width, height };
+    return { status: "unready" };
+  return { status: "ready", clip: { x, y, width, height } };
+}
+async function captureDisplayClip(page, slot) {
+  const probed = await probeDisplayHost(page, slot);
+  return probed.status === "ready" ? probed.clip : null;
 }
 async function waitForDisplayReady(page, slot, timeoutMs = 4000, opts) {
   if (!(slot.ptW > 0 && slot.ptH > 0))
@@ -2122,7 +2128,15 @@ async function captureValidatedFrame(opts) {
       bestTiny = candidate;
     }
   };
-  const clip = page ? await captureDisplayClip(page, slot) : null;
+  const initialProbe = page ? await probeDisplayHost(page, slot) : { status: "absent" };
+  let clip = initialProbe.status === "ready" ? initialProbe.clip : null;
+  let displayExplicitlyUnready = false;
+  if (initialProbe.status === "unready" && page) {
+    clip = await waitForDisplayReady(page, slot, opts.displayReadyTimeoutMs ?? 2000);
+    if (!clip) {
+      displayExplicitlyUnready = true;
+    }
+  }
   if (clip) {
     const clipped = await shotRaw(clip);
     if (clipped) {
@@ -2145,11 +2159,18 @@ async function captureValidatedFrame(opts) {
     try {
       const simShot = await opts.captureSimScreenshot();
       if (simShot && simShot.byteLength > 1000) {
-        if (!bestTiny || simShot.byteLength >= bestTiny.byteLength) {
+        if (displayExplicitlyUnready) {
+          if (!isSuspiciouslyTinyFrame(simShot.byteLength, slot)) {
+            return simShot;
+          }
+        } else if (!bestTiny || simShot.byteLength >= bestTiny.byteLength) {
           return simShot;
         }
       }
     } catch {}
+  }
+  if (displayExplicitlyUnready) {
+    return null;
   }
   if (bestTiny)
     return bestTiny;
@@ -4263,6 +4284,7 @@ export {
   isSuspiciouslyTinyFrame,
   parseThemeArg,
   poolConcurrency,
+  probeDisplayHost,
   pushMjpegChunk,
   resolveDaemonChromiumBinary,
   resolveSlotSelection,
