@@ -242,6 +242,7 @@ function UserMessageRow({ msg, compact }: { msg: ChatMessageItem; compact: boole
 
 function ChatComposer(p: {
   compact: boolean
+  reserveBottomTabBar: boolean
   isFirstScreen: boolean
   showScrollBottom: boolean
   showMobileCanvasOverlay: boolean
@@ -401,6 +402,7 @@ function ChatComposer(p: {
           onError={(msg) => showToast(msg, 'error')}
         />
         <TextArea
+          render={platform === 'ios' ? <textarea /> : undefined}
           aria-label="Chat message"
           rows={expanded ? 3 : 1}
           placeholder={
@@ -458,7 +460,7 @@ function ChatComposer(p: {
             }, 160)
           }}
           className={cn(
-            'min-w-0 resize-none border-0 bg-transparent font-sans text-base text-ds-ink caret-ds-ink box-border focus:outline-none sm:text-[15.5px]',
+            'min-w-0 resize-none border-0 bg-transparent font-sans text-base text-ds-ink caret-ds-ink placeholder:text-ds-ink-muted placeholder:opacity-100 box-border focus:outline-none sm:text-[15.5px]',
             expanded
               ? 'order-1 h-auto max-h-[150px] min-h-[52px] w-full shrink-0 grow-0 basis-full px-1.5 pt-1 pb-0.5 leading-[1.45]'
               : 'order-2 h-11 max-h-11 min-h-11 flex-1 px-1 py-[10px] leading-6 sm:h-[34px] sm:max-h-[34px] sm:min-h-[34px] sm:px-0.5 sm:py-[7px] sm:leading-5',
@@ -552,7 +554,9 @@ function ChatComposer(p: {
       className={cn(
         'relative mx-auto w-full shrink-0 box-border',
         p.compact
-          ? 'max-w-full px-3 pt-2 pb-4'
+          ? p.reserveBottomTabBar
+            ? 'max-w-full px-3 pt-2 pb-[max(100px,calc(76px+env(safe-area-inset-bottom,0px)))]'
+            : 'max-w-full px-3 pt-2 pb-4'
           : platform === 'ios'
             ? 'max-w-[752px] px-4 pt-2 pb-[calc(76px+env(safe-area-inset-bottom,0px))]'
             : 'max-w-[752px] px-3 pt-1.5 pb-2.5 sm:px-4 sm:pt-2 sm:pb-3.5 md:px-5 md:pb-4',
@@ -653,9 +657,11 @@ function MentionedAppCard({ app, onOpen }: { app: AppItem; onOpen: () => void })
 
 export function ChatScreen({
   compact = false,
+  reserveBottomTabBar = false,
   showMobileCanvasOverlay = false,
 }: {
   compact?: boolean
+  reserveBottomTabBar?: boolean
   showMobileCanvasOverlay?: boolean
   onOpenSplit?: () => void
 }) {
@@ -1010,6 +1016,7 @@ export function ChatScreen({
       )}
       <ChatComposer
         compact={compact}
+        reserveBottomTabBar={reserveBottomTabBar}
         isFirstScreen={isFirstScreen}
         showScrollBottom={!isFirstScreen && showScrollBottom}
         showMobileCanvasOverlay={showMobileCanvasOverlay}

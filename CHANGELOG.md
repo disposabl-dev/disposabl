@@ -12,6 +12,11 @@ Connect PostHog with one-click OAuth and enable full-stack PostHog analytics on 
 - Added `disposabl analytics` commands for checking status, connecting PostHog, enabling or disabling analytics, listing projects, and syncing Convex streams, plus `disposabl telemetry` controls and `DO_NOT_TRACK` support.
 - Added privacy-safe PostHog analytics, crash diagnostics, feature flags, chat/attachment replay masking, and automatic PostHog LLM Analytics AI usage reporting across Disposabl web, Mac, mobile, CLI, and backend.
 
+### Smoother workspace resizing and mobile previews
+Platforms: Web, iOS, Android, Mac
+
+The workspace now updates when the layout changes as you resize a window. Plans and credits share a scrollable mobile view, and Canvas groups consecutive simulator actions to reduce waits between steps.
+
 ### iOS Smart App Banner on Disposabl and generated apps
 Platforms: Web, iOS
 

@@ -123,7 +123,7 @@ jobs:
         run: |
           ver="${PINNED_ONE_VERSION:-}"
           if [[ -z "$ver" ]]; then
-            ver=$(curl -fsSL --max-time 5 https://r2.rnxsim.com/one-cli/channels/latest | tr -d '[:space:]' || true)
+            ver=$(curl -fsSL --max-time 5 https://r2.peachsim.com/one-cli/channels/latest | tr -d '[:space:]' || true)
           fi
           echo "version=${ver:-latest}" >> "$GITHUB_OUTPUT"
       - &cache-one-cli

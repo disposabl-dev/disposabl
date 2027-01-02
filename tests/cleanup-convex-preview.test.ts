@@ -16,10 +16,10 @@ import {
   parseMaxAgeDays,
   parsePreviewDeployKey,
   validateConvexCloudOrigin,
-} from "../.github/scripts/cleanup-convex-preview.mjs";
+} from "@disposabl/kit/scripts/cleanup-convex-preview";
 
 const repoRoot = resolve(import.meta.dir, "..");
-const cleanupScriptPath = join(repoRoot, ".github/scripts/cleanup-convex-preview.mjs");
+const cleanupScriptPath = join(repoRoot, "node_modules/@disposabl/kit/scripts/cleanup-convex-preview.mjs");
 const cleanupWorkflowPath = join(repoRoot, ".github/workflows/cleanup-preview.yml");
 
 function pipelineShellPreviewNames(cases: Array<[string, number | string | undefined]>): string[] {
@@ -1582,8 +1582,11 @@ describe("cleanup-preview.yml workflow safety invariants", () => {
     );
     expect(checkoutStep?.with?.["persist-credentials"]).toBe(false);
 
+    const install = job?.steps?.find((s) => s.run === "bun install --frozen-lockfile --ignore-scripts");
+    expect(install).toBeDefined();
+    expect(install?.env).toBeUndefined();
     const runStep = job?.steps?.find((s) =>
-      s.run?.includes("node .github/scripts/cleanup-convex-preview.mjs"),
+      s.run?.includes("node node_modules/@disposabl/kit/scripts/cleanup-convex-preview.mjs"),
     );
     expect(runStep?.env?.SCHEDULED_CLEANUP).toBe(
       "${{ github.event_name == 'schedule' && 'true' || 'false' }}",

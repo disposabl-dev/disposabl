@@ -1,5 +1,6 @@
 import { useWindowValues } from 'one'
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useCurrent, useDerive } from 'one/values'
+import { useMemo, useState } from 'react'
 
 export type DuoPosture = 'single' | 'wide-split' | 'duo-book' | 'duo-tabletop'
 export type DuoLayoutState = {
@@ -17,23 +18,10 @@ export type DuoLayoutState = {
 }
 type Rect = { x: number; y: number; width: number; height: number }
 type Actions = Pick<DuoLayoutState, 'toggleSplit' | 'openSplit' | 'closeSplit'>
-const zero = () => 0
 
-export const useWidthAtLeast = (minWidth: number) => {
+export function useWidthAtLeast(minWidth: number) {
   const { width } = useWindowValues()
-  return useSyncExternalStore(
-    width.subscribe,
-    () => width.snapshot() >= minWidth,
-    () => false,
-  )
-}
-
-export function useWindowMetrics() {
-  const { width, height } = useWindowValues()
-  return {
-    width: useSyncExternalStore(width.subscribe, width.snapshot, zero),
-    height: useSyncExternalStore(height.subscribe, height.snapshot, zero),
-  }
+  return useCurrent(useDerive(() => width.get() >= minWidth, [width, minWidth]))
 }
 
 export function useSplitActions(initial = false) {

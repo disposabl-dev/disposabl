@@ -58,7 +58,7 @@ if [ -n "$SYNC_BIN" ]; then
   SANDBOX_USER="$SB_USER" SANDBOX_HOME="$SB_HOME" "$SYNC_BIN" --force --no-restart
 else
   mkdir -p /opt/disposabl/bin && chown root:root /opt/disposabl /opt/disposabl/bin && chmod 0755 /opt/disposabl /opt/disposabl/bin
-  origin="${ONE_CLI_ORIGIN:-https://r2.rnxsim.com/one-cli}"; target="${ONE_VERSION:-latest}"
+  origin="${ONE_CLI_ORIGIN:-https://r2.peachsim.com/one-cli}"; target="${ONE_VERSION:-latest}"
   [ "$target" = "latest" ] && target="$(curl -fsSL --max-time 15 "$origin/channels/latest" | tr -d '[:space:]')"
   case "$(uname -m)" in arm64|aarch64) arch="arm64" ;; x86_64|amd64) arch="x64" ;; *) echo "ERROR: unsupported arch $(uname -m)" >&2; exit 1 ;; esac
   tmp_dir="$(mktemp -d)"
@@ -113,12 +113,6 @@ for route in "${ROUTES[@]}"; do
 done
 EOF
 chmod 0755 /usr/local/bin/visual-capture && ln -sfn /usr/local/bin/visual-capture "$SB_HOME/.local/bin/visual-capture" && chown -h "$SB_USER:$SB_USER" "$SB_HOME/.local/bin/visual-capture"
-
-PW_BASE="$SB_HOME/.peach/playwright-core"
-if ! find "$PW_BASE" -maxdepth 4 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | grep -q .; then
-  PW_VER="${PLAYWRIGHT_CORE_VERSION:-1.66.1}"; PW_DIR="$PW_BASE/$PW_VER"; mkdir -p "$PW_DIR" && chown -R "$SB_USER:$SB_USER" "$PW_BASE"
-  as_sb bash -lc "cd '$PW_DIR' && npm init -y >/dev/null 2>&1 && npm install --no-audit --no-fund playwright-core@$PW_VER >/dev/null && ./node_modules/.bin/playwright-core install chromium >/dev/null"
-fi
 
 if [ -f "$DISPOSABL_CANVAS_SRC" ]; then install -m 0644 "$DISPOSABL_CANVAS_SRC" /usr/local/lib/disposabl-canvas.ts
 elif [ -n "${DISPOSABL_CANVAS_URL:-}" ]; then curl -fsSL "$DISPOSABL_CANVAS_URL" -o /usr/local/lib/disposabl-canvas.ts && chmod 0644 /usr/local/lib/disposabl-canvas.ts

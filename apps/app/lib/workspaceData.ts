@@ -18,7 +18,7 @@ import type {
   PlatformKey,
   SandboxCanvasState,
 } from './types'
-import { canUseLiveConvex, useCanUseLiveConvex } from './liveConvex'
+import { useCanUseLiveConvex } from './liveConvex'
 
 const NOW = 1_765_800_000_000
 const HISTORY_PAGE_SIZE = 20
@@ -568,7 +568,7 @@ export function useRefreshOnSpend(refresh: () => unknown, enabled = true) {
   )
 }
 
-export { canUseLiveConvex, hasStoredConvexSession, isSyntheticCanvasAccount, useCanUseLiveConvex }
+export { hasStoredConvexSession, isSyntheticCanvasAccount, useCanUseLiveConvex }
 
 const EMPTY_CONNECTIONS: ConnectionsState = {
   github: null,

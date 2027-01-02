@@ -1,14 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { PendingAttachment } from '../../lib/attachments'
-import { copyText } from '../../lib/native'
+import { LOCAL_DEV_PROMPT, useCopyLocalPrompt } from '../../lib/useCopyLocalPrompt'
 import { STORE_DOWNLOADS } from '../../lib/storeDownloads'
 import { SAMPLE_APPS } from '../../lib/workspaceData'
 import { DemoAppCanvas, initialDemoState, type DemoState } from '../apps/DemoAppCanvas'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { PromptComposer } from '../shared/PromptComposer'
 import { PublicHero, PublicPageShell } from './PublicPageShell'
-
-const AGENT_START_PROMPT = 'Follow https://disposabl.dev/start'
 
 const SHOWCASE_APPS = SAMPLE_APPS.filter(
   (a) => a.slug === 'snowglobe-3d' || a.slug === 'neon-drift',
@@ -60,25 +58,7 @@ export function LandingPage({
   const [slug, setSlug] = useState<'snowglobe-3d' | 'neon-drift'>('snowglobe-3d')
   const [device, setDevice] = useState<'ios' | 'web'>('ios')
   const [demoState, setDemoState] = useState<DemoState>(initialDemoState)
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  useEffect(
-    () => () => {
-      if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
-    },
-    [],
-  )
-
-  const handleCopyStartPrompt = () => {
-    void copyText(AGENT_START_PROMPT)
-      .catch(() => false)
-      .then((ok) => {
-        setCopyState(ok ? 'copied' : 'failed')
-        if (copyTimerRef.current !== undefined) clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = setTimeout(() => setCopyState('idle'), ok ? 1800 : 2800)
-      })
-  }
+  const { copyState, copyPrompt } = useCopyLocalPrompt()
 
   const showcaseApp =
     SHOWCASE_APPS.find((a) => a.slug === slug) ?? SHOWCASE_APPS[0] ?? SAMPLE_APPS[0]
@@ -120,13 +100,13 @@ export function LandingPage({
               Using Claude Code, Codex, or Cursor?
             </span>
             <code className="font-mono text-[12.5px] leading-[1.4] font-medium text-ds-ink wrap-anywhere select-all">
-              {AGENT_START_PROMPT}
+              {LOCAL_DEV_PROMPT}
             </code>
           </div>
           <div className="flex shrink-0 flex-row items-center gap-1.5">
             <button
               type="button"
-              onClick={handleCopyStartPrompt}
+              onClick={copyPrompt}
               className="inline-flex min-h-11 min-w-[74px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-ds-border-strong bg-ds-surface px-3 font-sans text-xs font-medium text-ds-ink transition-colors duration-[140ms] ease-ds hover:bg-ds-hover motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ds-focus sm:min-h-8 sm:px-2.5"
               aria-label={
                 copyState === 'copied'

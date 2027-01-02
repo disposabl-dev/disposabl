@@ -18,7 +18,7 @@ import {
   LOCAL_DEV_GUIDE_PATH,
   LOCAL_DEV_PROMPT,
   useCopyLocalPrompt,
-} from '../components/payments/LocalFreeCallout'
+} from '../lib/useCopyLocalPrompt'
 import { app, features } from '../lib/features'
 
 const PRICING_DESCRIPTION =
