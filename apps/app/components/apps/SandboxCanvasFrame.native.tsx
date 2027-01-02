@@ -204,7 +204,8 @@ export function SandboxCanvasFrame({
                 /(?:cancel(?:led|ed)|NSURLErrorDomain[^)]*-999\b|\berror\s+-999\b)/i.test(
                   description,
                 )
-              if (cancelled || hasLoadedRef.current) return
+              if (cancelled) return
+              hasLoadedRef.current = false
               setFailed(true)
             }}
             onProcessTerminate={() => {

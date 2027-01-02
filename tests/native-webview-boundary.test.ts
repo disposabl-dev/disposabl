@@ -462,7 +462,23 @@ describe('Native WebView ErrorBoundary fallback (Peach / iPhone Duo laptop postu
     })
     expect(dom.container.textContent).not.toContain('Loading Canvas')
 
-    // boardReady toggling true -> false -> true resets hasLoadedRef so new mount shows Loading Canvas
+    // Confirmed -999 cancel after load does not replace working Canvas with error screen
+    await act(async () => {
+      ;(lastWebViewProps?.onError as ((desc?: string) => void) | undefined)?.(
+        'The operation couldn’t be completed. (NSURLErrorDomain error -999.)',
+      )
+      ;(lastWebViewProps?.onLoadEnd as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).not.toContain('Could not load Disposabl Canvas')
+
+    // Real navigation failure after initial load still surfaces the Retry error screen
+    await act(async () => {
+      ;(lastWebViewProps?.onError as ((desc?: string) => void) | undefined)?.('Server unreachable')
+      ;(lastWebViewProps?.onLoadEnd as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).toContain('Could not load Disposabl Canvas')
+
+    // boardReady toggling true -> false -> true clears error and resets hasLoadedRef so new mount shows Loading Canvas
     // and surfaces real failures again instead of staying silently blank.
     await dom.rerender(
       createElement(SandboxCanvasFrame, {

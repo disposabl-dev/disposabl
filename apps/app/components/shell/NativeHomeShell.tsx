@@ -179,8 +179,7 @@ function ConnectedNativeHomeShell({
     pathname.startsWith('/apps/') ||
     pathname === '/guides' ||
     pathname.startsWith('/guides/')
-  const wantsDevStudio =
-    !signedIn && (demoParam || settingsParam || isStudioTabPath || demoChatTab)
+  const wantsDevStudio = !signedIn && (demoParam || settingsParam || isStudioTabPath || demoChatTab)
   const shouldProbeDevPreview = buildDevPreview && wantsDevStudio
   const devDemoStudio = shouldProbeDevPreview && backendDevPreview !== false
   const handleDevPreviewError = useCallback(() => setBackendDevPreview(false), [])
