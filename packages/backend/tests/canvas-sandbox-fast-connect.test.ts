@@ -171,7 +171,7 @@ function makeCubicleCanvasClient(
 }
 
 describe("Canvas daemon auto-upgrade capabilities & check script invariants", () => {
-  test("helper script and studio refresh preamble require canvasAuth and frameless capabilities and pass bash -n", () => {
+  test("helper script and studio refresh preamble require canvasAuth, frameless, and peachState capabilities and pass bash -n", () => {
     const helper = buildCanvasServiceHelperScript();
     const preamble = buildCanvasStudioRefreshPreamble();
 
@@ -180,6 +180,7 @@ describe("Canvas daemon auto-upgrade capabilities & check script invariants", ()
       '"stream":true',
       '"canvasAuth":true',
       '"frameless":true',
+      '"peachState":true',
     ]) {
       expect(helper).toContain(cap);
       expect(preamble).toContain(cap);
@@ -191,6 +192,7 @@ describe("Canvas daemon auto-upgrade capabilities & check script invariants", ()
       "canvasAuth: true",
       '"/api/canvas-auth"',
       "frameless: true",
+      "peachState: true",
     ]) {
       expect(helper).toContain(diskMarker);
     }
@@ -234,7 +236,7 @@ describe("Canvas daemon auto-upgrade capabilities & check script invariants", ()
     expect(cubicleScript).toContain(") </dev/null >/dev/null 2>&1 9>&- || true");
   });
 
-  test("health_has_route_cap rejects payloads missing canvasAuth or frameless, and runtime_matches_disk uses pure bash fast path", () => {
+  test("health_has_route_cap rejects payloads missing canvasAuth, frameless, or peachState, and runtime_matches_disk uses pure bash fast path", () => {
     const helper = buildCanvasServiceHelperScript();
     const runCapCheck = (payload: Record<string, unknown>) =>
       Bun.spawnSync(["bash", "-c", `${helper}\nhealth_has_route_cap "$1"`, "_", JSON.stringify(payload)])
@@ -244,21 +246,34 @@ describe("Canvas daemon auto-upgrade capabilities & check script invariants", ()
       runCapCheck({
         ok: true,
         apiSim: true,
-        capabilities: { canvasRoute: true, stream: true, canvasAuth: true, frameless: true },
+        capabilities: {
+          canvasRoute: true,
+          stream: true,
+          canvasAuth: true,
+          frameless: true,
+          peachState: true,
+        },
       }),
     ).toBe(0);
     expect(
       runCapCheck({
         ok: true,
         apiSim: true,
-        capabilities: { canvasRoute: true, stream: true, canvasAuth: true },
+        capabilities: { canvasRoute: true, stream: true, canvasAuth: true, frameless: true },
       }),
     ).not.toBe(0);
     expect(
       runCapCheck({
         ok: true,
         apiSim: true,
-        capabilities: { canvasRoute: true, stream: true, frameless: true },
+        capabilities: { canvasRoute: true, stream: true, canvasAuth: true, peachState: true },
+      }),
+    ).not.toBe(0);
+    expect(
+      runCapCheck({
+        ok: true,
+        apiSim: true,
+        capabilities: { canvasRoute: true, stream: true, frameless: true, peachState: true },
       }),
     ).not.toBe(0);
 
@@ -312,7 +327,13 @@ describe("statusCanvasSandbox direct attach credentials", () => {
     const fullHealth = JSON.stringify({
       ok: true,
       apiSim: true,
-      capabilities: { canvasRoute: true, stream: true, canvasAuth: true, frameless: true },
+      capabilities: {
+        canvasRoute: true,
+        stream: true,
+        canvasAuth: true,
+        frameless: true,
+        peachState: true,
+      },
       clients: 0,
       tunnels: [4321],
       items: [{ id: "ios-17-pro", name: "iPhone 17 Pro", platform: "ios", status: "ready" }],
@@ -373,7 +394,7 @@ describe("statusCanvasSandbox direct attach credentials", () => {
     });
   });
 
-  test("omits attach creds when running Cubicle daemon is stale (missing frameless or canvasAuth) or unready", async () => {
+  test("omits attach creds when running Cubicle daemon is stale (missing frameless, canvasAuth, or peachState) or unready", async () => {
     const runningBox = makeBox({ id: "box-stale", state: "running" });
     const { ctx } = makeFakeActionCtx();
 
@@ -381,7 +402,7 @@ describe("statusCanvasSandbox direct attach credentials", () => {
       JSON.stringify({
         ok: true,
         apiSim: true,
-        capabilities: { canvasRoute: true, stream: true, canvasAuth: true },
+        capabilities: { canvasRoute: true, stream: true, canvasAuth: true, frameless: true },
         clients: 0,
         tunnels: [],
         items: [],
@@ -389,7 +410,15 @@ describe("statusCanvasSandbox direct attach credentials", () => {
       JSON.stringify({
         ok: true,
         apiSim: true,
-        capabilities: { canvasRoute: true, stream: true, frameless: true },
+        capabilities: { canvasRoute: true, stream: true, canvasAuth: true, peachState: true },
+        clients: 0,
+        tunnels: [],
+        items: [],
+      }),
+      JSON.stringify({
+        ok: true,
+        apiSim: true,
+        capabilities: { canvasRoute: true, stream: true, frameless: true, peachState: true },
         clients: 0,
         tunnels: [],
         items: [],
@@ -397,7 +426,13 @@ describe("statusCanvasSandbox direct attach credentials", () => {
       JSON.stringify({
         ok: true,
         apiSim: false,
-        capabilities: { canvasRoute: true, stream: true, canvasAuth: true, frameless: true },
+        capabilities: {
+          canvasRoute: true,
+          stream: true,
+          canvasAuth: true,
+          frameless: true,
+          peachState: true,
+        },
         clients: 0,
         tunnels: [],
         items: [],
@@ -436,7 +471,13 @@ describe("statusCanvasSandbox direct attach credentials", () => {
     const fullHealth = JSON.stringify({
       ok: true,
       apiSim: true,
-      capabilities: { canvasRoute: true, stream: true, canvasAuth: true, frameless: true },
+      capabilities: {
+        canvasRoute: true,
+        stream: true,
+        canvasAuth: true,
+        frameless: true,
+        peachState: true,
+      },
       clients: 0,
       tunnels: [],
       items: [],
@@ -545,6 +586,7 @@ describe("statusCanvasSandbox direct attach credentials", () => {
                   stream: true,
                   canvasAuth: true,
                   frameless: true,
+                  peachState: true,
                 },
                 clients: 0,
                 tunnels: [],

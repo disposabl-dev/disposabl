@@ -1844,6 +1844,7 @@ import {
   statSync,
   writeFileSync
 } from "fs";
+import net from "net";
 import os2 from "os";
 import path from "path";
 var SLOTS = [
@@ -1962,11 +1963,38 @@ function selectEvictionVictims(slots, targetId, maxActive) {
     return [];
   return live.filter((s) => s.status !== "booting").sort((a, b) => Number(Boolean(a.appTarget)) - Number(Boolean(b.appTarget)) || a.lastUsedAt - b.lastUsedAt).slice(0, excess);
 }
+var MAX_LIVE_SIMS = 2;
+function laneIdForSlot(slot) {
+  return slot.platform === "android" ? "android-lane" : "ios-lane";
+}
 function viewportForSlot(slot, posture) {
   if (slot.foldable) {
-    return posture && posture !== "closed" ? { width: 951, height: 669 } : { width: 466, height: 678 };
+    if (!posture || posture === "closed")
+      return { width: 466, height: 678 };
+    if (posture === "laptop")
+      return { width: 669, height: 951 };
+    return { width: 951, height: 669 };
   }
   return { width: slot.ptW ?? 402, height: slot.ptH ?? 874 };
+}
+function resolveLocalDevPort(target) {
+  if (!target)
+    return null;
+  if (/^\d+$/.test(target)) {
+    const p = Number(target);
+    return Number.isInteger(p) && p >= 3000 && p <= 9999 ? p : null;
+  }
+  try {
+    const u = new URL(target);
+    if (u.protocol !== "http:" && u.protocol !== "https:")
+      return null;
+    if (u.hostname !== "127.0.0.1" && u.hostname !== "localhost" && u.hostname !== "[::1]" && u.hostname !== "::1")
+      return null;
+    const p = Number(u.port);
+    return Number.isInteger(p) && p >= 3000 && p <= 9999 ? p : null;
+  } catch {
+    return null;
+  }
 }
 function buildTargetUrl(meta, slot, posture, target, resolution = "medium") {
   const baseOrigin = `http://${Buffer.from(meta.activeRuntime).toString("hex")}.runtime.localhost:${meta.bridgePort}`;
@@ -1974,7 +2002,7 @@ function buildTargetUrl(meta, slot, posture, target, resolution = "medium") {
   const qs = new URLSearchParams({
     device: slot.device,
     renderResolution: resolution,
-    orientation: posture && posture !== "closed" ? "landscape" : "portrait",
+    orientation: posture && posture !== "closed" && posture !== "laptop" ? "landscape" : "portrait",
     landscapeSide: "left",
     frameless: "1",
     showFrame: "0",
@@ -1997,6 +2025,661 @@ function buildTargetUrl(meta, slot, posture, target, resolution = "medium") {
   const u = new URL(target);
   qs.set("bundle", u.pathname && u.pathname !== "/" ? target : `${target.replace(/\/+$/, "")}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`);
   return `${baseOrigin}${u.port ? `/rn/${u.port}` : "/rn"}?${qs}`;
+}
+var PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+function isPngBuffer(buf, minBytes = 1000) {
+  return Boolean(buf && buf.byteLength >= minBytes && buf.subarray(0, 8).equals(PNG_MAGIC));
+}
+function extractBalancedJsonObjects(raw) {
+  const out = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0;i < raw.length; i++) {
+    const ch = raw[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      if (depth > 0)
+        inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0)
+        start = i;
+      depth += 1;
+    } else if (ch === "}" && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        out.push(raw.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+  return out;
+}
+function parsePeachStateJson(rawStdout) {
+  if (typeof rawStdout !== "string" || !rawStdout.trim())
+    return null;
+  const candidates = extractBalancedJsonObjects(rawStdout);
+  let chosen = null;
+  for (const snippet of candidates) {
+    let parsed;
+    try {
+      parsed = JSON.parse(snippet);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      continue;
+    const obj = parsed;
+    if (typeof obj.screenshot === "string" || typeof obj.screenshotBase64 === "string" || typeof obj.pngBase64 === "string") {
+      chosen = obj;
+      break;
+    }
+    if (!chosen && (("tree" in obj) || ("capturedAt" in obj) || ("recentErrors" in obj))) {
+      chosen = obj;
+    }
+  }
+  if (!chosen)
+    return null;
+  const rawShot = typeof chosen.screenshot === "string" ? chosen.screenshot : typeof chosen.screenshotBase64 === "string" ? chosen.screenshotBase64 : typeof chosen.pngBase64 === "string" ? chosen.pngBase64 : "";
+  if (!rawShot)
+    return null;
+  const b64 = rawShot.replace(/^data:image\/png;base64,/i, "").trim();
+  if (!b64)
+    return null;
+  const png = Buffer.from(b64, "base64");
+  if (!isPngBuffer(png, 1000))
+    return null;
+  const tree = Array.isArray(chosen.tree) ? chosen.tree : chosen.tree && typeof chosen.tree === "object" ? [chosen.tree] : [];
+  const recentErrors = Array.isArray(chosen.recentErrors) ? chosen.recentErrors : [];
+  return {
+    png,
+    tree,
+    route: chosen.route ?? null,
+    recentErrors,
+    keyboard: chosen.keyboard && typeof chosen.keyboard === "object" ? chosen.keyboard : null
+  };
+}
+function formatPeachStateErrors(recentErrors) {
+  if (!Array.isArray(recentErrors) || recentErrors.length === 0)
+    return "no errors captured";
+  const blocks = [];
+  for (const item of recentErrors) {
+    if (typeof item === "string") {
+      const s = item.trim();
+      if (s)
+        blocks.push(s);
+    } else if (item && typeof item === "object") {
+      const obj = item;
+      const msg = typeof obj.message === "string" ? obj.message.trim() : typeof obj.error === "string" ? obj.error.trim() : typeof obj.text === "string" ? obj.text.trim() : JSON.stringify(obj);
+      const stack = typeof obj.stack === "string" ? obj.stack.trim() : "";
+      const combined = stack && !msg.includes(stack) ? `${msg}
+${stack}` : msg;
+      if (combined)
+        blocks.push(combined);
+    }
+  }
+  if (blocks.length === 0)
+    return "no errors captured";
+  return filterBenignRuntimeErrors(`${blocks.length} error(s):
+
+${blocks.join(`
+
+`)}`);
+}
+var GENERIC_CONTAINER_TAGS = new Set(["view", "scroll", "scrollview", "container", "group"]);
+function peachTreeToCanvasNodes(tree, opts) {
+  const roots = Array.isArray(tree) ? tree : tree && typeof tree === "object" ? [tree] : [];
+  if (roots.length === 0)
+    return [];
+  const vpW = typeof opts?.width === "number" && opts.width > 0 ? opts.width : 0;
+  const vpH = typeof opts?.height === "number" && opts.height > 0 ? opts.height : 0;
+  const maxNodes = Math.max(1, Math.min(400, Math.trunc(opts?.maxNodes ?? 400)));
+  const out = [];
+  const seen = new Set;
+  const stack = [];
+  for (let i = roots.length - 1;i >= 0; i--) {
+    stack.push({ node: roots[i], depth: 0 });
+  }
+  const cleanStr = (v) => typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "";
+  while (stack.length > 0 && out.length < maxNodes) {
+    const item = stack.pop();
+    if (item.depth > 64 || !item.node || typeof item.node !== "object")
+      continue;
+    const node = item.node;
+    if (node.visible === false || node.hidden === true || node.opacity === 0)
+      continue;
+    const testID = cleanStr(node.testID ?? node.testId);
+    if (testID.startsWith("sootsim-system-"))
+      continue;
+    if (Array.isArray(node.children)) {
+      for (let i = node.children.length - 1;i >= 0; i--) {
+        stack.push({ node: node.children[i], depth: item.depth + 1 });
+      }
+    }
+    const rawGeom = node.geometry ?? node.bounds ?? node.frame ?? node.rect;
+    if (!rawGeom || typeof rawGeom !== "object")
+      continue;
+    const rawX = Number(rawGeom.x);
+    const rawY = Number(rawGeom.y);
+    const rawW = Number(rawGeom.width ?? rawGeom.w);
+    const rawH = Number(rawGeom.height ?? rawGeom.h);
+    if (!Number.isFinite(rawX) || !Number.isFinite(rawY) || !Number.isFinite(rawW) || !Number.isFinite(rawH) || rawW <= 0 || rawH <= 0) {
+      continue;
+    }
+    let x0 = rawX;
+    let y0 = rawY;
+    let x1 = rawX + rawW;
+    let y1 = rawY + rawH;
+    if (vpW > 0) {
+      if (x1 <= 0 || x0 >= vpW)
+        continue;
+      x0 = Math.max(0, Math.min(vpW, x0));
+      x1 = Math.max(0, Math.min(vpW, x1));
+    }
+    if (vpH > 0) {
+      if (y1 <= 0 || y0 >= vpH)
+        continue;
+      y0 = Math.max(0, Math.min(vpH, y0));
+      y1 = Math.max(0, Math.min(vpH, y1));
+    }
+    const x = Math.round(x0);
+    const y = Math.round(y0);
+    const w = Math.round(x1 - x0);
+    const h = Math.round(y1 - y0);
+    if (w < 6 || h < 6)
+      continue;
+    const role = cleanStr(node.role).toLowerCase();
+    const rawType = cleanStr(node.type).toLowerCase();
+    const tag = role || rawType || "view";
+    const labelText = (cleanStr(node.label) || cleanStr(node.accessibilityLabel) || cleanStr(node.text) || cleanStr(node.placeholder) || cleanStr(node.value) || testID).slice(0, 80);
+    const isInteractive = Boolean(node.pressable || node.interactive || node.clickable);
+    if (GENERIC_CONTAINER_TAGS.has(tag) && !testID && !labelText && !role && !isInteractive) {
+      continue;
+    }
+    const key = `${x}:${y}:${w}:${h}`;
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    const selector = testID ? `[data-testid="${testID}"]` : role ? `${tag}[role="${role}"]` : typeof node.nodeId === "number" ? `${tag}[data-node-id="${node.nodeId}"]` : tag;
+    out.push({
+      tag,
+      selector,
+      label: labelText || null,
+      source: null,
+      rect: { x, y, w, h }
+    });
+  }
+  return out;
+}
+async function captureSlotWithPeachState(opts) {
+  if (opts.simId && opts.runPeachState) {
+    try {
+      const stateRes = await opts.runPeachState();
+      if (stateRes.ok) {
+        const parsed = parsePeachStateJson(stateRes.stdout);
+        if (parsed) {
+          return {
+            png: parsed.png,
+            nodes: peachTreeToCanvasNodes(parsed.tree, {
+              width: opts.slot.ptW,
+              height: opts.slot.ptH
+            }),
+            errors: formatPeachStateErrors(parsed.recentErrors),
+            route: parsed.route,
+            source: "peach-state"
+          };
+        }
+      }
+    } catch {}
+  }
+  if (opts.simId && opts.captureNoShellScreenshot) {
+    try {
+      const shot = await opts.captureNoShellScreenshot();
+      if (isPngBuffer(shot, 1000)) {
+        const errors = opts.includeErrors && opts.getErrors ? await opts.getErrors() : undefined;
+        return {
+          png: shot,
+          nodes: [],
+          ...errors !== undefined ? { errors } : {},
+          source: "peach-screenshot"
+        };
+      }
+    } catch {}
+  }
+  if (opts.captureCdpFallback) {
+    try {
+      const cdpShot = await opts.captureCdpFallback();
+      if (cdpShot && cdpShot.byteLength >= 1000) {
+        const errors = opts.includeErrors && opts.getErrors ? await opts.getErrors() : undefined;
+        return {
+          png: cdpShot,
+          nodes: [],
+          ...errors !== undefined ? { errors } : {},
+          source: "cdp"
+        };
+      }
+    } catch {}
+  }
+  return null;
+}
+function planLaneActivation(opts) {
+  const { lane, slot, target, forceReload } = opts;
+  const wantPosture = slot.foldable ? opts.wantPosture ?? slot.posture ?? "closed" : undefined;
+  const wantViewport = viewportForSlot(slot, wantPosture);
+  if (!lane.live || !lane.simId || forceReload || lane.appTarget !== target) {
+    return {
+      mode: "cold-boot",
+      needsDeviceSet: false,
+      needsPostureSet: Boolean(slot.foldable && wantPosture && wantPosture !== "closed"),
+      wantDevice: slot.device,
+      wantPosture,
+      wantViewport
+    };
+  }
+  const needsDeviceSet = lane.activeDevice !== slot.device;
+  const postureAfterDevice = needsDeviceSet ? slot.foldable ? "closed" : null : lane.activePosture;
+  const needsPostureSet = Boolean(slot.foldable && wantPosture && postureAfterDevice !== wantPosture);
+  const mode = !needsDeviceSet && !needsPostureSet && lane.activeSlotId === slot.id ? "noop" : "in-place";
+  return {
+    mode,
+    needsDeviceSet,
+    needsPostureSet,
+    wantDevice: slot.device,
+    wantPosture,
+    wantViewport
+  };
+}
+async function executeInPlaceLaneSwitch(opts) {
+  const { plan, slot, runSim } = opts;
+  const doSleep = opts.sleep ?? ((ms) => Bun.sleep(ms));
+  let simId = opts.simId;
+  let deviceReloaded = false;
+  if (plan.needsDeviceSet) {
+    const initialVp = plan.needsPostureSet ? viewportForSlot(slot, "closed") : plan.wantViewport;
+    await opts.setViewportSize?.(initialVp).catch(() => {});
+    const setRes = await runSim(simId, ["device", "set", plan.wantDevice], 15000);
+    if (!setRes.ok)
+      return { ok: false, reason: "device-set-failed" };
+    const waitArgs = opts.hasTarget ? ["wait", "ready", "--max-ms", "10000"] : ["do", "wait", "5"];
+    let readyRes = await runSim(simId, waitArgs, 13000);
+    const nextId = opts.refreshSimId ? await opts.refreshSimId().catch(() => null) : null;
+    if (nextId && nextId !== simId) {
+      simId = nextId;
+      if (!readyRes.ok) {
+        readyRes = await runSim(simId, waitArgs, 13000);
+      }
+    }
+    if (!readyRes.ok)
+      return { ok: false, reason: "wait-ready-failed" };
+    if (opts.hasTarget && opts.waitTenantMount) {
+      await opts.waitTenantMount(simId, 3000).catch(() => false);
+    }
+    deviceReloaded = true;
+  }
+  if (plan.needsPostureSet && plan.wantPosture) {
+    await opts.setViewportSize?.(plan.wantViewport).catch(() => {});
+    const postureRes = await runSim(simId, ["device", "posture", plan.wantPosture], 8000);
+    if (!postureRes.ok)
+      return { ok: false, reason: "posture-set-failed" };
+    await doSleep(220);
+  } else if (!plan.needsDeviceSet) {
+    await opts.setViewportSize?.(plan.wantViewport).catch(() => {});
+  }
+  return {
+    ok: true,
+    simId,
+    deviceReloaded,
+    activeDevice: plan.wantDevice,
+    activePosture: slot.foldable ? plan.wantPosture ?? "closed" : null
+  };
+}
+function detectLinuxNativeHost(opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const env = opts.env ?? process.env;
+  if (platform !== "linux" || arch !== "x64" && arch !== "x86_64") {
+    return { available: false, binaryPath: null, version: null };
+  }
+  if (env.DISPOSABL_PEACH_NATIVE_HOST === "0" || env.DISPOSABL_PEACH_NATIVE_HOST === "false") {
+    return { available: false, binaryPath: null, version: null };
+  }
+  const peachHome = opts.peachHome ?? env.PEACH_HOME ?? path.join(os2.homedir(), ".peach");
+  const isExecFile = (p) => {
+    try {
+      const st = statSync(p);
+      return st.isFile() && (st.mode & 73) !== 0;
+    } catch {
+      return false;
+    }
+  };
+  const pinned = env.PEACH_DESKTOP_VERSION?.trim();
+  if (pinned) {
+    for (const rootSub of ["desktop", "host"]) {
+      const candidate = path.join(peachHome, rootSub, "versions", pinned, "bin", "peach-host");
+      if (isExecFile(candidate)) {
+        return { available: true, binaryPath: candidate, version: pinned };
+      }
+    }
+  }
+  for (const rootSub of ["desktop", "host"]) {
+    const versionsDir = path.join(peachHome, rootSub, "versions");
+    if (existsSync2(versionsDir)) {
+      try {
+        const dirs = readdirSync2(versionsDir).filter((d) => !d.startsWith(".")).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        for (const ver of dirs) {
+          const direct = path.join(versionsDir, ver, "bin", "peach-host");
+          if (isExecFile(direct)) {
+            return { available: true, binaryPath: direct, version: ver };
+          }
+          const verPath = path.join(versionsDir, ver);
+          try {
+            for (const child of readdirSync2(verPath)) {
+              const nested = path.join(verPath, child, "bin", "peach-host");
+              if (isExecFile(nested)) {
+                return { available: true, binaryPath: nested, version: ver };
+              }
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+    for (const rel of [
+      path.join(peachHome, rootSub, "current", "bin", "peach-host"),
+      path.join(peachHome, rootSub, "bin", "peach-host")
+    ]) {
+      if (isExecFile(rel)) {
+        return { available: true, binaryPath: rel, version: null };
+      }
+    }
+  }
+  return { available: false, binaryPath: null, version: null };
+}
+function buildNativeHostOpenArgs(opts) {
+  if (opts.slot.platform === "android")
+    return null;
+  const vp = viewportForSlot(opts.slot, opts.posture);
+  const args = [
+    "open",
+    String(opts.localPort),
+    "--new",
+    "--ephemeral",
+    "--driver",
+    "playwright",
+    "--headless",
+    "--no-describe",
+    "--no-hmr",
+    "--no-stream",
+    "--cdp-port",
+    String(opts.cdpPort),
+    "--port",
+    String(opts.bridgePort),
+    "--device",
+    opts.slot.device,
+    "--render-resolution",
+    opts.resolution,
+    "--viewport",
+    `${vp.width}x${vp.height}`
+  ];
+  if (opts.slot.foldable && opts.posture) {
+    args.push("--posture", opts.posture);
+    if (opts.posture !== "closed" && opts.posture !== "laptop") {
+      args.push("--orientation", "landscape");
+    }
+  }
+  return args;
+}
+function pickFreeLoopbackPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => {
+        if (port > 0)
+          resolve(port);
+        else
+          reject(new Error("Failed to allocate free loopback port"));
+      });
+    });
+  });
+}
+function wrapCdpPage(context, page) {
+  return {
+    title: () => page.title(),
+    evaluate: (expr) => page.evaluate(expr),
+    setViewportSize: (vp) => page.setViewportSize(vp),
+    screenshot: (opts) => page.screenshot(opts),
+    bringToFront: () => page.bringToFront(),
+    newScreencastSession: async () => {
+      const session = await context.newCDPSession(page);
+      return {
+        send: (method, params) => session.send(method, params),
+        on: (event, fn) => session.on(event, fn),
+        detach: () => session.detach()
+      };
+    }
+  };
+}
+async function connectRemoteCdpPage(cdpPort, deviceScaleFactor, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  let targetWsUrl = null;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`, {
+        signal: AbortSignal.timeout(1500)
+      });
+      if (res.ok) {
+        const list = await res.json();
+        const hit = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl && /runtime\.localhost/i.test(t.url ?? "")) ?? list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+        if (hit?.webSocketDebuggerUrl) {
+          targetWsUrl = hit.webSocketDebuggerUrl;
+          break;
+        }
+      }
+    } catch {}
+    await Bun.sleep(150);
+  }
+  if (!targetWsUrl)
+    return null;
+  const ws = await new Promise((resolve) => {
+    let settled = false;
+    const sock = new WebSocket(targetWsUrl);
+    const timer = setTimeout(() => {
+      if (settled)
+        return;
+      settled = true;
+      try {
+        sock.close();
+      } catch {}
+      resolve(null);
+    }, Math.max(1000, deadline - Date.now()));
+    sock.addEventListener("open", () => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(sock);
+    }, { once: true });
+    sock.addEventListener("error", () => {
+      if (settled)
+        return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(null);
+    }, { once: true });
+  });
+  if (!ws)
+    return null;
+  let nextId = 0;
+  let connected = true;
+  const pending = new Map;
+  const eventListeners = new Map;
+  const disconnectHandlers = new Set;
+  const onClose = () => {
+    if (!connected)
+      return;
+    connected = false;
+    for (const [id, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error("Remote CDP WebSocket closed"));
+      pending.delete(id);
+    }
+    for (const fn of [...disconnectHandlers]) {
+      try {
+        fn();
+      } catch {}
+    }
+  };
+  ws.addEventListener("close", onClose);
+  ws.addEventListener("error", onClose);
+  ws.addEventListener("message", (ev) => {
+    let msg;
+    try {
+      const raw = typeof ev.data === "string" ? ev.data : Buffer.from(ev.data).toString("utf8");
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (typeof msg.id === "number") {
+      const entry = pending.get(msg.id);
+      if (!entry)
+        return;
+      pending.delete(msg.id);
+      clearTimeout(entry.timer);
+      if (msg.error) {
+        entry.reject(new Error(JSON.stringify(msg.error)));
+      } else {
+        entry.resolve(msg.result ?? {});
+      }
+      return;
+    }
+    if (typeof msg.method === "string") {
+      const set = eventListeners.get(msg.method);
+      if (set) {
+        const params = msg.params ?? {};
+        for (const fn of [...set]) {
+          try {
+            fn(params);
+          } catch {}
+        }
+      }
+    }
+  });
+  const send = (method, params = {}, callTimeoutMs = 15000) => {
+    if (!connected || ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`Remote CDP not connected (${method})`));
+    }
+    const id = ++nextId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (pending.delete(id))
+          reject(new Error(`Remote CDP ${method} timed out`));
+      }, callTimeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      try {
+        ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  };
+  await send("Page.enable", {}, 5000).catch(() => {});
+  await send("Runtime.enable", {}, 5000).catch(() => {});
+  const page = {
+    async title() {
+      const res = await send("Runtime.evaluate", {
+        expression: "document.title",
+        returnByValue: true
+      });
+      const val = res.result?.value;
+      return typeof val === "string" ? val : "";
+    },
+    async evaluate(expr) {
+      const res = await send("Runtime.evaluate", {
+        expression: expr,
+        returnByValue: true,
+        awaitPromise: true
+      });
+      if (res.exceptionDetails) {
+        throw new Error("Remote CDP Runtime.evaluate threw");
+      }
+      return res.result?.value;
+    },
+    async setViewportSize(vp) {
+      await send("Emulation.setDeviceMetricsOverride", {
+        width: vp.width,
+        height: vp.height,
+        deviceScaleFactor,
+        mobile: false
+      });
+    },
+    async screenshot(opts) {
+      const res = await send("Page.captureScreenshot", {
+        format: opts.type,
+        ...opts.type === "jpeg" && opts.quality !== undefined ? { quality: opts.quality } : {},
+        ...opts.clip ? { clip: { ...opts.clip, scale: 1 } } : {}
+      });
+      const data = typeof res.data === "string" ? res.data : "";
+      return Buffer.from(data, "base64");
+    },
+    async bringToFront() {
+      await send("Page.bringToFront", {}, 3000).catch(() => {});
+    },
+    async newScreencastSession() {
+      const localHandlers = [];
+      return {
+        send: (method, params) => send(method, params ?? {}),
+        on: (event, fn) => {
+          let set = eventListeners.get(event);
+          if (!set) {
+            set = new Set;
+            eventListeners.set(event, set);
+          }
+          set.add(fn);
+          localHandlers.push({ event, fn });
+        },
+        detach: async () => {
+          for (const { event, fn } of localHandlers) {
+            eventListeners.get(event)?.delete(fn);
+          }
+          localHandlers.length = 0;
+        }
+      };
+    }
+  };
+  return {
+    page,
+    isConnected: () => connected && ws.readyState === WebSocket.OPEN,
+    onDisconnected: (fn) => {
+      disconnectHandlers.add(fn);
+    },
+    close: async () => {
+      disconnectHandlers.clear();
+      try {
+        if (connected && ws.readyState === WebSocket.OPEN) {
+          await send("Page.stopScreencast", {}, 1000).catch(() => {});
+          ws.close();
+        }
+      } catch {}
+      onClose();
+    }
+  };
 }
 var DISPLAY_HOST_CLIP_EXPR = `(() => {
   const host = document.querySelector('#peach-display-host [data-sootsim-canvas-host="true"], [data-sootsim-canvas-host="true"]');
@@ -2773,7 +3456,10 @@ function groupSimCommands(steps) {
       groups.push({ args: [...args], count: 1, coalesceable });
     }
   }
-  return groups.map(({ args, count }) => ({ args, count }));
+  return groups.map(({ args, count }) => ({
+    args: count > 1 && !args.includes("--json") ? [...args, "--json"] : args,
+    count
+  }));
 }
 async function runGroupedSimBatch(steps, execStep, onFailedDoChain) {
   const results = [];
@@ -2825,6 +3511,7 @@ var RUNTIME_HOME = process.env.PEACH_HOME || path.join(HOME, ".peach");
 var RUNTIME_BIN = existsSync2(path.join(HOME, ".local/bin/peach")) ? path.join(HOME, ".local/bin/peach") : existsSync2("/usr/local/bin/peach") ? "/usr/local/bin/peach" : "peach";
 var ENV_WITH_PATH = {
   ...process.env,
+  CI: "1",
   PATH: `${path.join(HOME, ".bun/bin")}:${path.join(HOME, ".local/bin")}:/usr/local/bin:${process.env.PATH ?? ""}`
 };
 var getFlag = (argv, name) => {
@@ -2968,8 +3655,8 @@ function startCanvasServer(rawArgv) {
   const appName = getFlag(args, "--app-name") ?? null, canvasPort = Number(getFlag(args, "--port") ?? 7670), bridgePort = Number(getFlag(args, "--bridge-port") ?? 7668);
   const canvasHost = getFlag(args, "--host") ?? (process.platform === "linux" ? "0.0.0.0" : "127.0.0.1");
   const resolution = getFlag(args, "--resolution") ?? (process.platform === "linux" ? "low" : "medium");
-  const maxActive = Math.max(1, Math.min(SLOTS.length, Number(getFlag(args, "--max-active") ?? (os2.totalmem() >= 14 * 1024 ** 3 ? SLOTS.length : 4))));
-  const PRIMARY_HOT_IDS = new Set(["ios-17-pro", "and-pixel-10", "ios-duo-closed", "ios-duo-book"]);
+  const maxLiveSims = Math.max(1, Math.min(MAX_LIVE_SIMS, Number(getFlag(args, "--max-active") ?? MAX_LIVE_SIMS) || MAX_LIVE_SIMS));
+  const nativeHostInfo = detectLinuxNativeHost();
   const HOP_HEADERS = new Set([
     "host",
     "connection",
@@ -2984,6 +3671,25 @@ function startCanvasServer(rawArgv) {
     "content-encoding",
     "accept-encoding"
   ]);
+  const lanes = new Map(["ios-lane", "android-lane"].map((id) => [
+    id,
+    {
+      id,
+      simId: null,
+      activeSlotId: null,
+      activeDevice: null,
+      activePosture: null,
+      appTarget: null,
+      appLabel: null,
+      currentRoute: null,
+      currentTheme: null,
+      currentSessionId: null,
+      currentSessionTag: null,
+      lastUsedAt: 0,
+      cdpGen: 0,
+      busy: Promise.resolve()
+    }
+  ]));
   const slotStates = new Map(SLOTS.map((slot) => [
     slot.id,
     {
@@ -3005,11 +3711,15 @@ function startCanvasServer(rawArgv) {
       touched: false,
       loadGen: 0,
       streamClients: new Set,
-      cdpGen: 0,
-      lastJpegAt: 0,
-      busy: Promise.resolve()
+      lastJpegAt: 0
     }
   ]));
+  const laneForSlot = (st) => lanes.get(laneIdForSlot(st.slot));
+  const isLaneLive = (lane) => Boolean(lane.simId && lane.page && (lane.context || lane.nativeHost?.cdp.isConnected()));
+  const isSlotActiveOnLane = (st) => {
+    const lane = laneForSlot(st);
+    return isLaneLive(lane) && lane.activeSlotId === st.slot.id && st.simId === lane.simId && st.status === "ready";
+  };
   const tunnels = new Map;
   const handoffStore = new CanvasHandoffStore(1e4);
   let sharedBrowser = null, browserLaunchPromise = null, shuttingDown = false, activeRequests = 0, lastActivityAt = 0, contextGate = Promise.resolve();
@@ -3025,8 +3735,10 @@ function startCanvasServer(rawArgv) {
   };
   let bridgeMeta = null;
   const enqueueSlot = (id, fn) => {
-    const st = slotStates.get(id), next = st.busy.then(() => fn(st), () => fn(st));
-    st.busy = next.then(() => {
+    const st = slotStates.get(id);
+    const lane = laneForSlot(st);
+    const next = lane.busy.then(() => fn(st), () => fn(st));
+    lane.busy = next.then(() => {
       return;
     }, () => {
       return;
@@ -3034,14 +3746,26 @@ function startCanvasServer(rawArgv) {
     return next;
   };
   const runPool = async (slots, worker) => {
-    let i = 0;
-    const ordered = maxActive >= SLOTS.length ? slots : [
-      ...slots.filter((s) => !PRIMARY_HOT_IDS.has(s.slot.id)),
-      ...slots.filter((s) => PRIMARY_HOT_IDS.has(s.slot.id))
-    ];
-    await Promise.all(Array.from({ length: poolConcurrency(maxActive, SLOTS.length, ordered.length) }, async () => {
-      while (i < ordered.length)
-        await worker(ordered[i++]);
+    const byLane = new Map;
+    for (const st of slots) {
+      const lid = laneIdForSlot(st.slot);
+      const list = byLane.get(lid);
+      if (list)
+        list.push(st);
+      else
+        byLane.set(lid, [st]);
+    }
+    const groups = [...byLane.values()];
+    if (maxLiveSims <= 1) {
+      for (const group of groups) {
+        for (const st of group)
+          await worker(st);
+      }
+      return;
+    }
+    await Promise.all(groups.map(async (group) => {
+      for (const st of group)
+        await worker(st);
     }));
   };
   const resolveSlots = (sel) => resolveSlotSelection(SLOTS, sel).map((slot) => slotStates.get(slot.id));
@@ -3069,13 +3793,19 @@ function startCanvasServer(rawArgv) {
     await session.send("Page.stopScreencast").catch(() => {});
     await session.detach().catch(() => {});
   };
-  const stopScreencast = async (st) => {
-    st.cdpGen += 1;
-    const cdp = st.cdpSession;
-    st.cdpSession = undefined;
-    st.cdpStartPromise = undefined;
+  const stopLaneScreencast = async (lane) => {
+    lane.cdpGen += 1;
+    const cdp = lane.cdpSession;
+    lane.cdpSession = undefined;
+    lane.cdpStartPromise = undefined;
     if (cdp)
       await detachScreencast(cdp);
+  };
+  const stopScreencast = async (st) => {
+    const lane = laneForSlot(st);
+    if (lane.activeSlotId === st.slot.id) {
+      await stopLaneScreencast(lane);
+    }
   };
   const closeSlotStreams = async (st) => {
     const clients = [...st.streamClients];
@@ -3085,6 +3815,8 @@ function startCanvasServer(rawArgv) {
         ctrl.close();
       } catch {}
     }
+    st.lastJpeg = undefined;
+    st.lastJpegAt = 0;
     await stopScreencast(st);
   };
   const broadcastJpeg = (st, jpeg) => {
@@ -3097,30 +3829,33 @@ function startCanvasServer(rawArgv) {
       stopScreencast(st);
   };
   const ensureScreencast = async (st) => {
-    if (st.cdpSession)
+    const lane = laneForSlot(st);
+    if (lane.activeSlotId !== st.slot.id)
       return;
-    if (st.cdpStartPromise)
-      return st.cdpStartPromise;
-    if (!st.context || !st.page || st.streamClients.size === 0)
+    if (lane.cdpSession)
       return;
-    const myGen = ++st.cdpGen;
+    if (lane.cdpStartPromise)
+      return lane.cdpStartPromise;
+    if (!isLaneLive(lane) || !lane.page || st.streamClients.size === 0)
+      return;
+    const myGen = ++lane.cdpGen;
     let cdp;
     const myPromise = (async () => {
       try {
-        const ctx = st.context;
-        const page = st.page;
-        if (st.cdpGen !== myGen || !ctx || !page || st.streamClients.size === 0 || shuttingDown) {
+        const page = lane.page;
+        if (lane.cdpGen !== myGen || lane.activeSlotId !== st.slot.id || !page || st.streamClients.size === 0 || shuttingDown) {
           return;
         }
-        const session = await ctx.newCDPSession(page);
-        if (st.cdpGen !== myGen || st.streamClients.size === 0 || st.page !== page || shuttingDown) {
+        const session = await page.newScreencastSession();
+        if (lane.cdpGen !== myGen || lane.activeSlotId !== st.slot.id || st.streamClients.size === 0 || lane.page !== page || shuttingDown) {
           await detachScreencast(session);
           return;
         }
         cdp = session;
         const handler = (payload) => {
-          if (st.cdpGen !== myGen || st.cdpSession !== session)
+          if (lane.cdpGen !== myGen || lane.cdpSession !== session || lane.activeSlotId !== st.slot.id) {
             return;
+          }
           const sessionId = payload.sessionId;
           const data = payload.data;
           if (typeof sessionId === "number") {
@@ -3130,33 +3865,33 @@ function startCanvasServer(rawArgv) {
             broadcastJpeg(st, Buffer.from(data, "base64"));
           }
         };
-        st.cdpSession = session;
+        lane.cdpSession = session;
         session.on("Page.screencastFrame", handler);
         await session.send("Page.startScreencast", {
           format: "jpeg",
           quality: 80,
           everyNthFrame: 1
         });
-        if (st.cdpGen !== myGen || st.streamClients.size === 0 || st.page !== page || shuttingDown) {
-          if (st.cdpGen === myGen) {
-            await stopScreencast(st);
+        if (lane.cdpGen !== myGen || lane.activeSlotId !== st.slot.id || st.streamClients.size === 0 || lane.page !== page || shuttingDown) {
+          if (lane.cdpGen === myGen) {
+            await stopLaneScreencast(lane);
           } else {
             await detachScreencast(session);
           }
         }
       } catch {
-        if (st.cdpGen === myGen) {
-          await stopScreencast(st);
+        if (lane.cdpGen === myGen) {
+          await stopLaneScreencast(lane);
         } else if (cdp) {
           await detachScreencast(cdp);
         }
       } finally {
-        if (st.cdpGen === myGen) {
-          st.cdpStartPromise = undefined;
+        if (lane.cdpGen === myGen) {
+          lane.cdpStartPromise = undefined;
         }
       }
     })();
-    st.cdpStartPromise = myPromise;
+    lane.cdpStartPromise = myPromise;
     return myPromise;
   };
   const runSim = (simId, simArgs, timeoutMs = 25000) => runRuntime(["--sim", simId, "--port", String(bridgeMeta.bridgePort), ...simArgs], timeoutMs);
@@ -3198,29 +3933,11 @@ function startCanvasServer(rawArgv) {
     routerModuleCache.set(cacheKey, moduleId);
     return moduleId;
   }
-  function resolveLocalDevPort(target) {
-    if (!target)
-      return null;
-    if (/^\d+$/.test(target)) {
-      const p = Number(target);
-      return Number.isInteger(p) && p >= 3000 && p <= 9999 ? p : null;
-    }
-    try {
-      const u = new URL(target);
-      if (u.protocol !== "http:" && u.protocol !== "https:")
-        return null;
-      if (u.hostname !== "127.0.0.1" && u.hostname !== "localhost" && u.hostname !== "[::1]" && u.hostname !== "::1")
-        return null;
-      const p = Number(u.port);
-      return Number.isInteger(p) && p >= 3000 && p <= 9999 ? p : null;
-    } catch {
-      return null;
-    }
-  }
   async function navigateRoute(st, route, opts) {
     const cleanRoute = route;
     if (!st.simId)
       throw new Error("Native routes require a local One dev server.");
+    const lane = laneForSlot(st);
     const bridgeResult = await navigateViaCanvasBridge({
       route: cleanRoute,
       force: opts?.force,
@@ -3228,6 +3945,7 @@ function startCanvasServer(rawArgv) {
     });
     if (bridgeResult.supported) {
       st.currentRoute = cleanRoute;
+      syncLaneFromSlot(lane, st);
       if (!bridgeResult.skipped && !opts?.noCapture) {
         await Bun.sleep(120);
         await captureSlotFrame(st);
@@ -3266,6 +3984,7 @@ function startCanvasServer(rawArgv) {
         await Bun.sleep(100);
         if (matchesRoute(await read(href))) {
           st.currentRoute = cleanRoute;
+          syncLaneFromSlot(lane, st);
           if (!opts?.noCapture) {
             await Bun.sleep(120);
             await captureSlotFrame(st);
@@ -3276,6 +3995,7 @@ function startCanvasServer(rawArgv) {
       throw new Error(`Native app did not open ${cleanRoute}.`);
     }
     st.currentRoute = cleanRoute;
+    syncLaneFromSlot(lane, st);
     return { skipped: true };
   }
   function stopTunnel(port, optsStop) {
@@ -3366,25 +4086,104 @@ function startCanvasServer(rawArgv) {
     st.currentRoute = st.currentTheme = st.currentPosture = null;
     st.currentSessionId = st.currentSessionTag = null;
   }
+  function resetLaneCachedAppState(lane) {
+    lane.currentRoute = null;
+    lane.currentTheme = null;
+    lane.currentSessionId = null;
+    lane.currentSessionTag = null;
+  }
+  function syncSlotFromLane(st, lane) {
+    st.simId = lane.simId;
+    st.currentRoute = lane.currentRoute;
+    st.currentTheme = lane.currentTheme;
+    st.currentPosture = lane.activePosture;
+    st.currentSessionId = lane.currentSessionId;
+    st.currentSessionTag = lane.currentSessionTag;
+  }
+  function syncLaneFromSlot(lane, st) {
+    if (lane.activeSlotId !== st.slot.id)
+      return;
+    lane.currentRoute = st.currentRoute;
+    lane.currentTheme = st.currentTheme;
+    if (st.currentPosture && POSTURES.has(st.currentPosture)) {
+      lane.activePosture = st.currentPosture;
+    } else if (st.currentPosture === null) {
+      lane.activePosture = null;
+    }
+    lane.currentSessionId = st.currentSessionId;
+    lane.currentSessionTag = st.currentSessionTag;
+  }
+  async function parkActiveLaneSlot(lane, exceptSlotId) {
+    if (!lane.activeSlotId || lane.activeSlotId === exceptSlotId)
+      return;
+    const prev = slotStates.get(lane.activeSlotId);
+    if (prev) {
+      await closeSlotStreams(prev);
+      prev.simId = null;
+      if (prev.status === "ready") {
+        prev.status = "standby";
+      }
+    }
+    await stopLaneScreencast(lane);
+    lane.activeSlotId = null;
+  }
+  async function teardownLane(lane) {
+    await parkActiveLaneSlot(lane);
+    await stopLaneScreencast(lane);
+    const prevSimId = lane.simId;
+    const nativeHost = lane.nativeHost;
+    const ctx = lane.context;
+    lane.nativeHost = undefined;
+    lane.context = undefined;
+    lane.page = undefined;
+    lane.simId = null;
+    lane.activeDevice = null;
+    lane.activePosture = null;
+    lane.appTarget = null;
+    lane.appLabel = null;
+    resetLaneCachedAppState(lane);
+    if (nativeHost) {
+      await nativeHost.cdp.close().catch(() => {});
+      if (prevSimId && bridgeMeta) {
+        await runSim(prevSimId, ["close"], 4000).catch(() => {});
+      }
+      if (nativeHost.proc && nativeHost.proc.exitCode === null) {
+        try {
+          nativeHost.proc.kill("SIGTERM");
+        } catch {}
+      }
+    }
+    if (ctx) {
+      await withContextGate(async () => {
+        await ctx.close().catch(() => {});
+      });
+    }
+  }
+  async function ensureBridgeMeta() {
+    if (bridgeMeta)
+      return;
+    for (let i = 0;i < 40 && !bridgeMeta; i++) {
+      try {
+        const meta = readBridgeMetadata();
+        if (await fetch(`http://127.0.0.1:${meta.bridgePort}/`, {
+          signal: AbortSignal.timeout(1000)
+        }).catch(() => null)) {
+          bridgeMeta = meta;
+          break;
+        }
+      } catch {}
+      await Bun.sleep(500);
+    }
+    bridgeMeta ??= readBridgeMetadata();
+  }
   async function ensureSharedBrowser() {
+    await ensureBridgeMeta();
     if (sharedBrowser?.isConnected() && bridgeMeta)
       return;
     if (browserLaunchPromise)
       return browserLaunchPromise;
     browserLaunchPromise = (async () => {
-      for (let i = 0;i < 40 && !bridgeMeta; i++) {
-        try {
-          const meta = readBridgeMetadata();
-          if (await fetch(`http://127.0.0.1:${meta.bridgePort}/`, {
-            signal: AbortSignal.timeout(1000)
-          }).catch(() => null)) {
-            bridgeMeta = meta;
-            break;
-          }
-        } catch {}
-        await Bun.sleep(500);
-      }
-      bridgeMeta ??= readBridgeMetadata();
+      await ensureBridgeMeta();
       const binary = resolveDaemonChromiumBinary();
       const browser = await launchCdpBrowser({
         ...binary ? { executablePath: binary.executablePath, isHeadlessShell: binary.isHeadlessShell } : {},
@@ -3400,18 +4199,28 @@ function startCanvasServer(rawArgv) {
           return;
         sharedBrowser = null;
         browser.close().catch(() => {});
-        for (const st of slotStates.values()) {
-          closeSlotStreams(st);
-          if (st.context) {
-            st.context = st.page = undefined;
-            st.simId = null;
-            resetSlotState(st);
-            st.lastJpeg = undefined;
-            st.lastJpegAt = 0;
-            if (st.status === "ready") {
-              st.status = "standby";
+        for (const lane of lanes.values()) {
+          if (!lane.context)
+            continue;
+          const active = lane.activeSlotId ? slotStates.get(lane.activeSlotId) : undefined;
+          if (active) {
+            closeSlotStreams(active);
+            active.simId = null;
+            resetSlotState(active);
+            if (active.status === "ready") {
+              active.status = "standby";
             }
           }
+          stopLaneScreencast(lane);
+          lane.context = undefined;
+          lane.page = undefined;
+          lane.simId = null;
+          lane.activeSlotId = null;
+          lane.activeDevice = null;
+          lane.activePosture = null;
+          lane.appTarget = null;
+          lane.appLabel = null;
+          resetLaneCachedAppState(lane);
         }
       });
       sharedBrowser = browser;
@@ -3422,8 +4231,156 @@ function startCanvasServer(rawArgv) {
       browserLaunchPromise = null;
     }
   }
+  async function listConnectedSims() {
+    if (!bridgeMeta)
+      return [];
+    const res = await runRuntime(["list", "--json", "--port", String(bridgeMeta.bridgePort)], 6000);
+    if (!res.ok)
+      return [];
+    const out = [];
+    const parseEntries = (arr) => {
+      for (const item of arr) {
+        if (!item || typeof item !== "object")
+          continue;
+        const obj = item;
+        const id = typeof obj.id === "string" ? obj.id : typeof obj.simId === "string" ? obj.simId : null;
+        if (!id)
+          continue;
+        const meta = obj.meta && typeof obj.meta === "object" ? obj.meta : null;
+        const rawPort = meta?.peachCdpPort ?? obj.peachCdpPort ?? obj.cdpPort;
+        const cdpPort = typeof rawPort === "number" && rawPort > 0 ? rawPort : undefined;
+        const device = typeof obj.device === "string" ? obj.device : undefined;
+        out.push({ id, cdpPort, device });
+      }
+    };
+    try {
+      const parsed = JSON.parse(res.stdout);
+      if (Array.isArray(parsed))
+        parseEntries(parsed);
+      else if (parsed && typeof parsed === "object") {
+        const obj = parsed;
+        if (Array.isArray(obj.sims))
+          parseEntries(obj.sims);
+        else if (Array.isArray(obj.items))
+          parseEntries(obj.items);
+      }
+    } catch {
+      const trimmed = res.stdout.trim();
+      const idx = trimmed.indexOf("[");
+      const end = trimmed.lastIndexOf("]");
+      if (idx >= 0 && end > idx) {
+        try {
+          const parsed = JSON.parse(trimmed.slice(idx, end + 1));
+          if (Array.isArray(parsed))
+            parseEntries(parsed);
+        } catch {}
+      }
+    }
+    return out;
+  }
+  async function launchNativeHostLane(lane, st, localPort, posture) {
+    if (!nativeHostInfo.available || !bridgeMeta || st.slot.platform === "android")
+      return false;
+    let cdpPort;
+    try {
+      cdpPort = await pickFreeLoopbackPort();
+    } catch {
+      return false;
+    }
+    const openArgs = buildNativeHostOpenArgs({
+      slot: st.slot,
+      posture,
+      localPort,
+      bridgePort: bridgeMeta.bridgePort,
+      cdpPort,
+      resolution
+    });
+    if (!openArgs)
+      return false;
+    const beforeIds = new Set((await listConnectedSims()).map((s) => s.id));
+    const chromium = resolveDaemonChromiumBinary();
+    const spawnEnv = {
+      ...ENV_WITH_PATH,
+      ...chromium && !process.env.PEACH_CHROMIUM_EXECUTABLE ? { PEACH_CHROMIUM_EXECUTABLE: chromium.executablePath } : {}
+    };
+    const proc = Bun.spawn([RUNTIME_BIN, ...openArgs], {
+      env: spawnEnv,
+      stdout: "pipe",
+      stderr: "pipe"
+    });
+    let exitedCode = null;
+    proc.exited.then((code) => {
+      exitedCode = code;
+    });
+    let foundSimId = null;
+    let effectiveCdpPort = cdpPort;
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      if (exitedCode !== null && exitedCode !== 0)
+        break;
+      const sims = await listConnectedSims();
+      const matched = sims.find((s) => s.cdpPort === cdpPort) ?? sims.find((s) => !beforeIds.has(s.id));
+      if (matched) {
+        foundSimId = matched.id;
+        if (matched.cdpPort)
+          effectiveCdpPort = matched.cdpPort;
+        break;
+      }
+      await Bun.sleep(250);
+    }
+    const cdpHandle = exitedCode !== null && exitedCode !== 0 ? null : await connectRemoteCdpPage(effectiveCdpPort, resolution === "low" ? 1 : 2, 6000);
+    if (!cdpHandle) {
+      if (foundSimId)
+        await runSim(foundSimId, ["close"], 4000).catch(() => {});
+      if (proc.exitCode === null) {
+        try {
+          proc.kill("SIGTERM");
+        } catch {}
+      }
+      return false;
+    }
+    if (!foundSimId) {
+      foundSimId = await waitForSimId(cdpHandle.page, 6000);
+    }
+    if (!foundSimId) {
+      await cdpHandle.close().catch(() => {});
+      if (proc.exitCode === null) {
+        try {
+          proc.kill("SIGTERM");
+        } catch {}
+      }
+      return false;
+    }
+    cdpHandle.onDisconnected(() => {
+      if (lane.nativeHost?.cdp !== cdpHandle)
+        return;
+      const active = lane.activeSlotId ? slotStates.get(lane.activeSlotId) : undefined;
+      if (active) {
+        closeSlotStreams(active);
+        active.simId = null;
+        resetSlotState(active);
+        if (active.status === "ready")
+          active.status = "standby";
+      }
+      stopLaneScreencast(lane);
+      lane.nativeHost = undefined;
+      lane.page = undefined;
+      lane.simId = null;
+      lane.activeSlotId = null;
+      lane.activeDevice = null;
+      lane.activePosture = null;
+      lane.appTarget = null;
+      lane.appLabel = null;
+      resetLaneCachedAppState(lane);
+    });
+    lane.nativeHost = { proc, cdp: cdpHandle, cdpPort: effectiveCdpPort };
+    lane.page = cdpHandle.page;
+    lane.simId = foundSimId;
+    return true;
+  }
   const commitFrame = (st, bytes) => {
-    if (!st.context)
+    const lane = laneForSlot(st);
+    if (!isLaneLive(lane) || lane.activeSlotId !== st.slot.id)
       return bytes;
     const hash = Bun.hash(bytes);
     st.status = "ready";
@@ -3434,22 +4391,60 @@ function startCanvasServer(rawArgv) {
     }
     return bytes;
   };
-  async function captureSlotFrame(st) {
+  async function captureSlotState(st, opts) {
     if (!bridgeMeta)
       return null;
-    const bytes = await captureValidatedFrame({
+    const lane = laneForSlot(st);
+    const activePage = lane.activeSlotId === st.slot.id ? lane.page : undefined;
+    const captured = await captureSlotWithPeachState({
       slot: st,
-      page: st.page,
-      captureSimScreenshot: st.simId ? async () => {
-        const out = `/tmp/disposabl-canvas-${canvasPort}-${st.slot.id}.png`;
-        rmSync2(out, { force: true });
-        if ((await runSim(st.simId, ["screenshot", "--output", out], 12000)).ok && existsSync2(out)) {
-          return Buffer.from(await Bun.file(out).arrayBuffer());
+      simId: st.simId,
+      includeErrors: opts?.includeErrors,
+      runPeachState: st.simId ? () => runSim(st.simId, ["state", "--json"], 12000) : undefined,
+      captureNoShellScreenshot: st.simId ? async () => {
+        const out = `/tmp/disposabl-canvas-${canvasPort}-${st.slot.id}-${crypto.randomUUID().slice(0, 8)}.png`;
+        try {
+          const res = await runSim(st.simId, ["screenshot", "--no-shell", "--output", out], 12000);
+          if (res.ok && existsSync2(out)) {
+            return Buffer.from(await Bun.file(out).arrayBuffer());
+          }
+          return null;
+        } finally {
+          rmSync2(out, { force: true });
         }
-        return null;
+      } : undefined,
+      captureCdpFallback: () => captureValidatedFrame({
+        slot: st,
+        page: activePage,
+        captureSimScreenshot: st.simId ? async () => {
+          const out = `/tmp/disposabl-canvas-${canvasPort}-${st.slot.id}-${crypto.randomUUID().slice(0, 8)}.png`;
+          try {
+            if ((await runSim(st.simId, ["screenshot", "--output", out], 12000)).ok && existsSync2(out)) {
+              return Buffer.from(await Bun.file(out).arrayBuffer());
+            }
+            return null;
+          } finally {
+            rmSync2(out, { force: true });
+          }
+        } : undefined
+      }),
+      getErrors: st.simId ? async () => {
+        const err = await runSim(st.simId, ["get", "errors", "5"], 8000);
+        return filterBenignRuntimeErrors(err.stdout || err.stderr);
       } : undefined
     });
-    return bytes ? commitFrame(st, bytes) : null;
+    if (!captured)
+      return null;
+    commitFrame(st, captured.png);
+    st.lastNodes = captured.nodes;
+    if (captured.errors !== undefined) {
+      st.lastErrors = captured.errors;
+    }
+    return captured;
+  }
+  async function captureSlotFrame(st) {
+    const captured = await captureSlotState(st);
+    return captured ? captured.png : null;
   }
   async function waitForSimId(page, timeoutMs = 15000) {
     for (const deadline = Date.now() + timeoutMs;Date.now() < deadline; ) {
@@ -3462,143 +4457,217 @@ function startCanvasServer(rawArgv) {
     }
     return null;
   }
-  async function navigateSlot(st, target, label) {
-    await ensureSharedBrowser();
-    if (!sharedBrowser || !bridgeMeta)
+  async function navigateSlot(st, target, label, opts) {
+    await ensureBridgeMeta();
+    if (!bridgeMeta)
       return;
-    st.status = "booting";
+    const lane = laneForSlot(st);
+    const wantPosture = st.slot.foldable ? st.posture ?? st.slot.posture ?? "closed" : undefined;
+    const plan = planLaneActivation({
+      lane: {
+        live: isLaneLive(lane),
+        simId: lane.simId,
+        activeSlotId: lane.activeSlotId,
+        activeDevice: lane.activeDevice,
+        activePosture: lane.activePosture,
+        appTarget: lane.appTarget
+      },
+      slot: st.slot,
+      wantPosture,
+      target,
+      forceReload: opts?.forceReload
+    });
     st.error = undefined;
     st.appTarget = target;
     st.appLabel = target ? label || (/^\d+$/.test(target) ? `:${target}` : target) : null;
+    st.posture = wantPosture;
+    st.ptW = plan.wantViewport.width;
+    st.ptH = plan.wantViewport.height;
+    if (plan.mode !== "cold-boot" && lane.simId) {
+      st.status = "booting";
+      try {
+        if (lane.activeSlotId && lane.activeSlotId !== st.slot.id) {
+          await parkActiveLaneSlot(lane, st.slot.id);
+        }
+        if (plan.mode === "in-place") {
+          const switched = await executeInPlaceLaneSwitch({
+            plan,
+            simId: lane.simId,
+            slot: st.slot,
+            hasTarget: Boolean(target),
+            runSim,
+            setViewportSize: lane.page ? (vp) => lane.page.setViewportSize(vp) : undefined,
+            refreshSimId: lane.page ? () => waitForSimId(lane.page, 2000) : undefined,
+            waitTenantMount: (simId, timeoutMs) => waitForTenantAppMount((expr, evalMs) => evalTenantJs(simId, expr, evalMs), timeoutMs)
+          });
+          if (!switched.ok) {
+            throw new Error(`in-place switch failed (${switched.reason})`);
+          }
+          lane.simId = switched.simId;
+          lane.activeDevice = switched.activeDevice;
+          lane.activePosture = switched.activePosture;
+          if (switched.deviceReloaded) {
+            resetLaneCachedAppState(lane);
+          }
+        }
+        lane.activeSlotId = st.slot.id;
+        lane.appTarget = target;
+        lane.appLabel = st.appLabel;
+        lane.lastUsedAt = Date.now();
+        syncSlotFromLane(st, lane);
+        st.lastJpeg = undefined;
+        st.lastJpegAt = 0;
+        if (!opts?.skipCapture) {
+          const captured = await captureSlotState(st, { includeErrors: true });
+          if (!captured)
+            throw new Error("Failed to capture simulator screen after switch");
+        } else {
+          st.status = "ready";
+        }
+        if (st.streamClients.size > 0)
+          ensureScreencast(st);
+        st.lastUsedAt = Date.now();
+        return;
+      } catch {}
+    }
+    st.status = "booting";
     resetSlotState(st);
     try {
-      if (st.context) {
-        await closeSlotStreams(st);
-        await withContextGate(async () => {
-          const ctx = st.context;
-          st.context = st.page = undefined;
-          st.simId = null;
-          st.lastJpeg = undefined;
-          st.lastJpegAt = 0;
-          await ctx?.close().catch(() => {});
-        });
-      }
-      const acquireDeadline = Date.now() + 30000;
-      for (;; ) {
-        const acquired = await withContextGate(async () => {
-          if (maxActive < SLOTS.length) {
-            const liveCount = [...slotStates.values()].filter((s) => Boolean(s.context) && s.slot.id !== st.slot.id).length;
-            const victims = selectEvictionVictims(slotStates.values(), st.slot.id, maxActive);
-            for (const v of victims) {
-              await closeSlotStreams(v);
-              const ctx = v.context;
-              v.context = v.page = undefined;
-              v.simId = null;
-              resetSlotState(v);
-              v.lastJpeg = undefined;
-              v.lastJpegAt = 0;
-              if (v.status === "ready") {
-                v.status = "standby";
-              }
-              await ctx?.close().catch(() => {});
-            }
-            if (liveCount - victims.length >= maxActive)
-              return false;
+      await teardownLane(lane);
+      if (maxLiveSims < MAX_LIVE_SIMS) {
+        for (const other of lanes.values()) {
+          if (other.id !== lane.id && isLaneLive(other)) {
+            await teardownLane(other);
           }
-          st.context = await sharedBrowser.newContext({
-            viewport: viewportForSlot(st.slot, st.posture),
+        }
+      }
+      const localPort = resolveLocalDevPort(target);
+      let bootedViaNativeHost = false;
+      if (nativeHostInfo.available && st.slot.platform !== "android" && localPort !== null) {
+        bootedViaNativeHost = await launchNativeHostLane(lane, st, localPort, wantPosture);
+      }
+      if (!bootedViaNativeHost) {
+        await ensureSharedBrowser();
+        if (!sharedBrowser || !bridgeMeta) {
+          throw new Error("Shared CDP browser unavailable");
+        }
+        let rawCtx;
+        let rawPage;
+        await withContextGate(async () => {
+          rawCtx = await sharedBrowser.newContext({
+            viewport: plan.wantViewport,
             ignoreHTTPSErrors: true,
             deviceScaleFactor: resolution === "low" ? 1 : 2
           });
-          st.page = await st.context.newPage();
-          st.lastUsedAt = Date.now();
-          return true;
+          rawPage = await rawCtx.newPage();
+          lane.context = rawCtx;
+          lane.page = wrapCdpPage(rawCtx, rawPage);
+          lane.lastUsedAt = Date.now();
         });
-        if (acquired)
-          break;
-        if (Date.now() >= acquireDeadline)
-          throw new Error(`Timed out waiting for a free simulator slot (maxActive=${maxActive}).`);
-        await Bun.sleep(200);
+        await rawPage.bringToFront();
+        await rawPage.goto(buildTargetUrl(bridgeMeta, st.slot, wantPosture, target, resolution), {
+          waitUntil: "domcontentloaded",
+          timeout: 30000
+        });
+        lane.simId = await waitForSimId(lane.page, 18000);
       }
-      await st.page.bringToFront();
-      await st.page.goto(buildTargetUrl(bridgeMeta, st.slot, st.posture, target, resolution), {
-        waitUntil: "domcontentloaded",
-        timeout: 30000
-      });
-      st.simId = await waitForSimId(st.page, 18000);
-      if (st.simId && target) {
-        await Bun.sleep(600);
+      lane.activeSlotId = st.slot.id;
+      lane.activeDevice = st.slot.device;
+      lane.activePosture = st.slot.foldable ? "closed" : null;
+      lane.appTarget = target;
+      lane.appLabel = st.appLabel;
+      resetLaneCachedAppState(lane);
+      st.simId = lane.simId;
+      if (lane.simId && target) {
+        await Bun.sleep(bootedViaNativeHost ? 300 : 600);
         for (let a = 0;a < 2; a++) {
           const maxMs = a === 0 ? "8000" : "6000";
           const timeoutMs = a === 0 ? 11000 : 9000;
-          if ((await runSim(st.simId, ["wait", "ready", "--max-ms", maxMs], timeoutMs)).ok)
+          if ((await runSim(lane.simId, ["wait", "ready", "--max-ms", maxMs], timeoutMs)).ok)
             break;
-          const nextId = await waitForSimId(st.page, 3000);
-          if (nextId && nextId !== st.simId)
-            st.simId = nextId;
+          if (lane.page) {
+            const nextId = await waitForSimId(lane.page, 3000);
+            if (nextId && nextId !== lane.simId) {
+              lane.simId = nextId;
+              st.simId = nextId;
+            }
+          }
           await Bun.sleep(800);
         }
-        await waitForTenantAppMount((expr, timeoutMs) => evalTenantJs(st.simId, expr, timeoutMs), 4000);
-        if (st.slot.foldable && st.posture && st.posture !== "closed") {
-          const pr = await runSim(st.simId, ["device", "posture", st.posture], 8000);
+        await waitForTenantAppMount((expr, timeoutMs) => evalTenantJs(lane.simId, expr, timeoutMs), 4000);
+        if (st.slot.foldable && wantPosture && wantPosture !== "closed") {
+          await lane.page?.setViewportSize(plan.wantViewport).catch(() => {});
+          const pr = await runSim(lane.simId, ["device", "posture", wantPosture], 8000);
           if (pr.ok)
-            st.currentPosture = st.posture;
+            lane.activePosture = wantPosture;
           await Bun.sleep(260);
-        } else if (st.slot.foldable && st.posture) {
-          st.currentPosture = st.posture;
+        } else if (st.slot.foldable && wantPosture) {
+          lane.activePosture = wantPosture;
         }
-      } else
+      } else {
         await Bun.sleep(1800);
-      if (st.page)
-        await waitForDisplayReady(st.page, st, 3500);
-      const frame = await captureSlotFrame(st);
-      if (!frame)
+      }
+      syncSlotFromLane(st, lane);
+      if (lane.page)
+        await waitForDisplayReady(lane.page, st, 3500);
+      const captured = await captureSlotState(st, { includeErrors: true });
+      if (!captured)
         throw new Error("Failed to capture simulator screen");
-      if (st.simId) {
+      if (captured.errors === undefined && st.simId) {
         const err = await runSim(st.simId, ["get", "errors", "5"], 8000);
         st.lastErrors = filterBenignRuntimeErrors(err.stdout || err.stderr);
       }
       if (st.streamClients.size > 0)
         ensureScreencast(st);
-      st.lastUsedAt = Date.now();
+      lane.lastUsedAt = Date.now();
+      st.lastUsedAt = lane.lastUsedAt;
     } catch (err) {
       await closeSlotStreams(st);
-      if (st.context) {
-        await withContextGate(async () => {
-          const ctx = st.context;
-          st.context = st.page = undefined;
-          st.simId = null;
-          st.lastJpeg = undefined;
-          st.lastJpegAt = 0;
-          await ctx?.close().catch(() => {});
-        });
-      }
+      await teardownLane(lane);
       resetSlotState(st);
+      st.simId = null;
       st.status = "error";
       st.error = err instanceof Error ? err.message.slice(0, 140) : String(err);
     }
   }
-  const ensureSlotActive = async (st) => st.context && st.simId && st.status === "ready" ? (st.lastUsedAt = Date.now(), true) : (await navigateSlot(st, st.appTarget, st.appLabel), Boolean(st.simId));
+  const ensureSlotActive = async (st, opts) => {
+    if (isSlotActiveOnLane(st)) {
+      const now = Date.now();
+      laneForSlot(st).lastUsedAt = now;
+      st.lastUsedAt = now;
+      return true;
+    }
+    await navigateSlot(st, st.appTarget, st.appLabel, { skipCapture: opts?.skipCapture });
+    return isSlotActiveOnLane(st);
+  };
   async function applyPosture(s, posture, opts) {
-    if (!opts?.force && s.currentPosture === posture && s.context && s.simId && s.status === "ready") {
-      s.lastUsedAt = Date.now();
+    const lane = laneForSlot(s);
+    if (!opts?.force && s.currentPosture === posture && isSlotActiveOnLane(s)) {
+      const now = Date.now();
+      lane.lastUsedAt = now;
+      s.lastUsedAt = now;
       return { ok: true, output: "posture unchanged", skipped: true };
     }
+    const vp = viewportForSlot(s.slot, posture);
     s.posture = posture;
-    s.ptW = posture === "closed" ? 466 : 951;
-    s.ptH = posture === "closed" ? 678 : 669;
-    if (await ensureSlotActive(s) && s.simId && bridgeMeta) {
+    s.ptW = vp.width;
+    s.ptH = vp.height;
+    if (await ensureSlotActive(s, { skipCapture: opts?.noCapture }) && s.simId && bridgeMeta) {
       if (!opts?.force && s.currentPosture === posture) {
         return { ok: true, output: "posture unchanged", skipped: true };
       }
-      await s.page?.setViewportSize(viewportForSlot(s.slot, posture)).catch(() => {});
+      await lane.page?.setViewportSize(vp).catch(() => {});
       const res = await runSim(s.simId, ["device", "posture", posture]);
-      if (res.ok)
+      if (res.ok) {
         s.currentPosture = posture;
+        lane.activePosture = posture;
+        s.lastJpeg = undefined;
+        s.lastJpegAt = 0;
+      }
       if (!opts?.noCapture) {
         await Bun.sleep(260);
-        if (s.page)
-          await waitForDisplayReady(s.page, s, 2000);
+        if (lane.page)
+          await waitForDisplayReady(lane.page, s, 2000);
         await captureSlotFrame(s);
       }
       return { ok: res.ok, output: res.stdout || res.stderr };
@@ -3606,8 +4675,9 @@ function startCanvasServer(rawArgv) {
     return { ok: false, output: `slot '${s.slot.id}' failed to activate` };
   }
   async function executeSimStep(s, simArgs, opts) {
+    const lane = laneForSlot(s);
     if (simArgs[0] === "get" && simArgs[1] === "errors") {
-      if (s.simId && bridgeMeta) {
+      if (isSlotActiveOnLane(s) && s.simId && bridgeMeta) {
         const r = await runSim(s.simId, simArgs), out = filterBenignRuntimeErrors(r.stdout || r.stderr);
         s.lastErrors = out;
         return { id: s.slot.id, simId: s.simId, ok: r.ok, output: out };
@@ -3626,7 +4696,7 @@ function startCanvasServer(rawArgv) {
       });
       return { id: s.slot.id, simId: s.simId, ...result };
     }
-    if (!await ensureSlotActive(s) || !s.simId || !bridgeMeta) {
+    if (!await ensureSlotActive(s, { skipCapture: opts?.skipCapture }) || !s.simId || !bridgeMeta) {
       return {
         id: s.slot.id,
         simId: null,
@@ -3677,6 +4747,7 @@ function startCanvasServer(rawArgv) {
     const r = await runSim(s.simId, simArgs, opts?.timeoutMs);
     if (r.ok) {
       applySimCacheUpdates(s, simArgs);
+      syncLaneFromSlot(lane, s);
     }
     if (MUTATING_VERBS.has(simArgs[0]) && !opts?.skipCapture) {
       await Bun.sleep(150);
@@ -3696,6 +4767,9 @@ function startCanvasServer(rawArgv) {
     handoffStore.clear();
     for (const st of slotStates.values()) {
       await closeSlotStreams(st);
+    }
+    for (const lane of lanes.values()) {
+      await teardownLane(lane).catch(() => {});
     }
     try {
       server?.stop(true);
@@ -3732,6 +4806,7 @@ function startCanvasServer(rawArgv) {
       }
       if (p === "/health") {
         const clients = [...slotStates.values()].reduce((n, s) => n + s.streamClients.size, 0);
+        const liveSims = [...lanes.values()].filter((l) => isLaneLive(l)).length;
         return Response.json({
           ok: true,
           apiSim: true,
@@ -3743,15 +4818,20 @@ function startCanvasServer(rawArgv) {
             frameless: true,
             batch: true,
             stream: true,
-            skipCapture: true
+            skipCapture: true,
+            peachState: true,
+            sharedIosLane: true
           },
           canvasPort,
           bridgePort: bridgeMeta?.bridgePort ?? bridgePort,
           activeRuntime: bridgeMeta?.activeRuntime ?? null,
+          nativeHostAvailable: nativeHostInfo.available,
           busy: activeRequests > 0,
           idleSeconds: lastActivityAt ? Math.floor((Date.now() - lastActivityAt) / 1000) : null,
           total: SLOTS.length,
-          maxActive,
+          maxActive: maxLiveSims,
+          maxLiveSims,
+          liveSims,
           clients,
           tunnels: [...tunnels.keys()],
           items: [...slotStates.values()].map((s) => serializeSlot(s, false))
@@ -3805,19 +4885,21 @@ function startCanvasServer(rawArgv) {
             }
             st.streamClients.add(controller);
             try {
-              let activated = Boolean(st.context && st.page && st.simId && st.status === "ready");
+              const lane = laneForSlot(st);
+              let activated = isSlotActiveOnLane(st);
               if (!activated) {
                 activated = await enqueueSlot(st.slot.id, (s) => ensureSlotActive(s));
               }
-              if (cleaned || !controllerRef || !st.streamClients.has(controller) || req.signal.aborted || !activated || !st.page || st.status !== "ready") {
+              const activePage = lane.activeSlotId === st.slot.id ? lane.page : undefined;
+              if (cleaned || !controllerRef || !st.streamClients.has(controller) || req.signal.aborted || !activated || !activePage || st.status !== "ready") {
                 cleanup();
                 return;
               }
               let firstJpeg = st.lastJpeg && Date.now() - st.lastJpegAt < 2000 ? st.lastJpeg : null;
-              if (!firstJpeg && st.page) {
+              if (!firstJpeg && activePage) {
                 try {
-                  const clip = await captureDisplayClip(st.page, st);
-                  const shot = await st.page.screenshot({
+                  const clip = await captureDisplayClip(activePage, st);
+                  const shot = await activePage.screenshot({
                     type: "jpeg",
                     quality: 80,
                     ...clip ? { clip } : {}
@@ -3831,7 +4913,7 @@ function startCanvasServer(rawArgv) {
                   firstJpeg = null;
                 }
               }
-              if (cleaned || !controllerRef || !st.streamClients.has(controller) || req.signal.aborted || !st.page || st.status !== "ready") {
+              if (cleaned || !controllerRef || !st.streamClients.has(controller) || req.signal.aborted || lane.activeSlotId !== st.slot.id || !lane.page || st.status !== "ready") {
                 cleanup();
                 return;
               }
@@ -3843,7 +4925,7 @@ function startCanvasServer(rawArgv) {
                   return;
                 }
               }
-              if (!cleaned && controllerRef && st.streamClients.has(controller) && !req.signal.aborted && st.page && st.status === "ready") {
+              if (!cleaned && controllerRef && st.streamClients.has(controller) && !req.signal.aborted && lane.activeSlotId === st.slot.id && lane.page && st.status === "ready") {
                 ensureScreencast(st);
               }
             } catch {
@@ -3892,7 +4974,22 @@ function startCanvasServer(rawArgv) {
           if (!body.includeData)
             mkdirSync(dir, { recursive: true });
           await runPool(chosen, (st) => enqueueSlot(st.slot.id, async (s) => {
-            const bytes = s.context && s.simId ? await captureSlotFrame(s) : body.fresh || !s.frameBase64 ? await ensureSlotActive(s) ? await captureSlotFrame(s) : null : Buffer.from(s.frameBase64, "base64");
+            let bytes = null;
+            let nodes;
+            if (isSlotActiveOnLane(s)) {
+              const cap = await captureSlotState(s);
+              bytes = cap?.png ?? null;
+              nodes = cap?.nodes;
+            } else if (body.fresh || !s.frameBase64) {
+              if (await ensureSlotActive(s, { skipCapture: true })) {
+                const cap = await captureSlotState(s);
+                bytes = cap?.png ?? null;
+                nodes = cap?.nodes;
+              }
+            } else {
+              bytes = Buffer.from(s.frameBase64, "base64");
+              nodes = s.lastNodes;
+            }
             if (!bytes)
               return;
             const out = path.join(dir, `${s.slot.id}.png`);
@@ -3903,7 +5000,8 @@ function startCanvasServer(rawArgv) {
               name: s.slot.name,
               path: out,
               bytes: bytes.byteLength,
-              ...body.includeData ? { dataBase64: bytes.toString("base64") } : {}
+              ...body.includeData ? { dataBase64: bytes.toString("base64") } : {},
+              ...nodes ? { nodes } : {}
             });
           }));
           return Response.json({ ok: true, dir, files });
@@ -4001,8 +5099,11 @@ function startCanvasServer(rawArgv) {
             return errRes("Both accessToken and refreshToken are required for signed-in session.");
           }
           const result = await enqueueSlot(target.slot.id, async (s) => {
-            if (!body.force && s.currentSessionId === effectiveSessionId && s.currentSessionTag === requestedSessionTag && s.context && s.simId && s.status === "ready") {
-              s.lastUsedAt = Date.now();
+            const lane = laneForSlot(s);
+            if (!body.force && s.currentSessionId === effectiveSessionId && s.currentSessionTag === requestedSessionTag && isSlotActiveOnLane(s)) {
+              const now = Date.now();
+              lane.lastUsedAt = now;
+              s.lastUsedAt = now;
               return {
                 ok: true,
                 id: s.slot.id,
@@ -4014,7 +5115,7 @@ function startCanvasServer(rawArgv) {
                 skipped: true
               };
             }
-            if (!await ensureSlotActive(s) || !s.simId || !bridgeMeta) {
+            if (!await ensureSlotActive(s, { skipCapture: true }) || !s.simId || !bridgeMeta) {
               return {
                 ok: false,
                 id: s.slot.id,
@@ -4047,12 +5148,15 @@ function startCanvasServer(rawArgv) {
             s.currentSessionId = stateRef.currentSessionId;
             s.currentSessionTag = stateRef.currentSessionTag;
             s.currentRoute = stateRef.currentRoute;
+            syncLaneFromSlot(lane, s);
             if (out.ok && out.applied) {
               await Bun.sleep(350);
-              if (s.page)
-                await waitForDisplayReady(s.page, s, 1500);
+              if (lane.page)
+                await waitForDisplayReady(lane.page, s, 1500);
             }
-            s.lastUsedAt = Date.now();
+            const now = Date.now();
+            lane.lastUsedAt = now;
+            s.lastUsedAt = now;
             return out;
           });
           return Response.json(result, {
@@ -4079,30 +5183,44 @@ function startCanvasServer(rawArgv) {
           }
           let results = [];
           let frameBase64;
+          let nodes;
           let errors;
+          let slotState;
           await enqueueSlot(target.slot.id, async (s) => {
+            const lane = laneForSlot(s);
             results = await runGroupedSimBatch(validatedSteps, (args, count) => executeSimStep(s, args, {
               skipCapture: true,
               force: Boolean(body.force),
               timeoutMs: simBatchGroupTimeoutMs(count)
             }), () => {
               s.currentRoute = null;
+              syncLaneFromSlot(lane, s);
             });
-            if (body.includeErrors) {
+            if (body.capture) {
+              if (!isSlotActiveOnLane(s)) {
+                await ensureSlotActive(s, { skipCapture: true });
+              }
+              const cap = await captureSlotState(s, { includeErrors: Boolean(body.includeErrors) });
+              if (cap) {
+                frameBase64 = cap.png.toString("base64");
+                nodes = cap.nodes;
+                if (cap.errors !== undefined)
+                  errors = cap.errors;
+              }
+            }
+            if (body.includeErrors && errors === undefined) {
               const errStep = await executeSimStep(s, ["get", "errors", "5"], { skipCapture: true });
               errors = errStep.output;
             }
-            if (body.capture) {
-              const bytes = await captureSlotFrame(s);
-              if (bytes)
-                frameBase64 = bytes.toString("base64");
-            }
+            slotState = serializeSlot(s, false);
           });
           return Response.json({
             ok: results.every((r) => r.ok),
             results,
-            ...frameBase64 ? { frameBase64 } : {},
-            ...errors !== undefined ? { errors } : {}
+            ...frameBase64 ? { frameBase64, pngBase64: frameBase64 } : {},
+            ...nodes !== undefined ? { nodes } : {},
+            ...errors !== undefined ? { errors } : {},
+            ...slotState ? { slotState } : {}
           });
         }
         if (p === "/api/sim" && post) {
@@ -4232,7 +5350,7 @@ function startCanvasServer(rawArgv) {
       const appUp = await fetch(/^\d+$/.test(appTarget) ? `http://127.0.0.1:${appTarget}/` : appTarget, { signal: AbortSignal.timeout(1500) }).then((r) => r.status < 500, () => false);
       if (!appUp)
         return;
-      await ensureSharedBrowser();
+      await ensureBridgeMeta();
       await runPool([...slotStates.values()], (st) => enqueueSlot(st.slot.id, async (s) => {
         if (!s.touched)
           await navigateSlot(s, appTarget, appName);
@@ -4263,6 +5381,7 @@ if (import.meta.main) {
 export {
   CanvasHandoffStore,
   LARGE_VIEWPORT_AREA_PX,
+  MAX_LIVE_SIMS,
   POSTURES,
   ROUTE_INVALIDATING_VERBS,
   SESSION_INVALIDATING_VERBS,
@@ -4278,21 +5397,32 @@ export {
   buildCanvasAuthPollExpr,
   buildCanvasAuthStartExpr,
   buildChromiumLaunchArgs,
+  buildNativeHostOpenArgs,
   buildTargetUrl,
   captureDisplayClip,
+  captureSlotWithPeachState,
   captureValidatedFrame,
+  detectLinuxNativeHost,
+  executeInPlaceLaneSwitch,
   filterBenignRuntimeErrors,
   formatMjpegChunk,
+  formatPeachStateErrors,
   groupSimCommands,
   hasThemeFlag,
   isLoopbackAddress,
+  isPngBuffer,
   isSoleThemeSetting,
   isSuspiciouslyTinyFrame,
+  laneIdForSlot,
+  parsePeachStateJson,
   parseThemeArg,
+  peachTreeToCanvasNodes,
+  planLaneActivation,
   poolConcurrency,
   probeDisplayHost,
   pushMjpegChunk,
   resolveDaemonChromiumBinary,
+  resolveLocalDevPort,
   resolveSlotSelection,
   runGroupedSimBatch,
   selectEvictionVictims,

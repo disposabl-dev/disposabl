@@ -184,10 +184,11 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(viewportForSlot({ foldable: true }, 'closed')).toEqual({ width: 466, height: 678 })
     expect(viewportForSlot({ foldable: true }, 'book')).toEqual({ width: 951, height: 669 })
     expect(viewportForSlot({ foldable: true }, 'open')).toEqual({ width: 951, height: 669 })
+    expect(viewportForSlot({ foldable: true }, 'laptop')).toEqual({ width: 669, height: 951 })
   })
 
-  test('toolchainSync v13 runs Peach upgrade/install in non-interactive CI mode, detects stale runtime, and passes bash -n', () => {
-    expect(TOOLCHAIN_SYNC_VERSION).toBe('v13')
+  test('toolchainSync v14 runs Peach upgrade/install and Linux x64 native host install as peachd in CI mode, detects stale runtime, and passes bash -n', () => {
+    expect(TOOLCHAIN_SYNC_VERSION).toBe('v14')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('peach_runtime_stale')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('PEACH_PENDING_FILE=')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('reload_pending_peach')
@@ -195,6 +196,12 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('as_sb env CI=1 timeout 180 "$peach_bin" upgrade')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('grep -Eq "Sign-in needed|needs a Peach sign-in"')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY"')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('if [ "$(uname -m)" = "x86_64" ] && [ -n "$PEACH_KEY" ] && id peachd >/dev/null 2>&1; then')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('has_peach_native_host')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain(
+      'timeout 180 sudo -u peachd -g "$SB_USER" -H env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach desktop install --native --yes',
+    )
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('for sub in runtimes compilers kotlin cache desktop; do')
     const check = Bun.spawnSync(['bash', '-n'], {
       stdin: new TextEncoder().encode(SANDBOX_TOOLCHAIN_SYNC_SCRIPT),
     })
@@ -223,7 +230,7 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(fast).toContain("sudo '/usr/local/sbin/disposabl-toolchain-sync' --force --no-restart")
   })
 
-  test('canvas idle refresh preamble checks canvasRoute, stream, canvasAuth, and frameless capabilities, bounds curl, stages as user, and passes bash -n', () => {
+  test('canvas idle refresh preamble checks canvasRoute, stream, canvasAuth, frameless, and peachState capabilities, bounds curl, stages as user, and passes bash -n', () => {
     const helper = buildCanvasServiceHelperScript()
     const preamble = buildCanvasStudioRefreshPreamble()
     const checkScript = buildCanvasStartCheckScript({
@@ -235,10 +242,12 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(helper).toContain('"stream":true')
     expect(helper).toContain('"canvasAuth":true')
     expect(helper).toContain('"frameless":true')
+    expect(helper).toContain('"peachState":true')
     expect(helper).toContain('"/api/stream"')
     expect(helper).toContain('canvasAuth: true')
     expect(helper).toContain('"/api/canvas-auth"')
     expect(helper).toContain('frameless: true')
+    expect(helper).toContain('peachState: true')
     expect(helper).toContain('canvas-reload.pending')
     expect(helper).toContain('canvas_disk_has_route_cap')
     expect(helper).toContain('--retry 1 --connect-timeout 5 --max-time 8 --retry-max-time 10')
@@ -247,6 +256,7 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(preamble).toContain('/run/peachd/daemon.json')
     expect(preamble).toContain('"canvasAuth":true')
     expect(preamble).toContain('"frameless":true')
+    expect(preamble).toContain('"peachState":true')
     expect(preamble).toContain('nohup bash -c')
     expect(preamble).toContain(') >/dev/null 2>&1 || true')
     const checkHelper = Bun.spawnSync(['bash', '-n'], {
