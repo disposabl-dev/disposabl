@@ -5,7 +5,7 @@
     "check": { "dependsOn": ["^check"] },
     "lint": { "passThroughEnv": ["ALLOW_BREAKING_CHANGES", "DISPOSABL_ALLOW_BREAKING_CHANGES"] },
     "format": { "cache": false },
-    "dev": { "cache": false, "persistent": true, "env": ["VITE_CONVEX_URL", "CONVEX_DEPLOYMENT", "ONE_PUBLIC_POSTHOG_KEY", "ONE_PUBLIC_POSTHOG_HOST", "ONE_PUBLIC_POSTHOG_DISABLED"] },
-    "build": { "dependsOn": ["^build"], "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/**", "$TURBO_ROOT$/blog/**", "$TURBO_ROOT$/CHANGELOG.md", "$TURBO_ROOT$/packages/backend/convex/**", "$TURBO_ROOT$/packages/backend/platforms.generated.json", "$TURBO_ROOT$/packages/cli/package.json"], "outputs": ["dist/**"], "env": ["VITE_CONVEX_URL", "DISPOSABL_SITE_URL", "SITE_URL", "CONVEX_SITE_URL", "CONVEX_PREVIEW_NAME", "DISPOSABL_APPLE_APP_ID", "APPLE_APP_ID", "ONE_PUBLIC_POSTHOG_KEY", "ONE_PUBLIC_POSTHOG_HOST", "ONE_PUBLIC_POSTHOG_DISABLED"] }
+    "dev": { "cache": false, "persistent": true, "env": ["VITE_CONVEX_URL", "CONVEX_DEPLOYMENT", "ONE_PUBLIC_POSTHOG_KEY", "ONE_PUBLIC_POSTHOG_HOST"] },
+    "build": { "dependsOn": ["^build"], "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/**", "$TURBO_ROOT$/blog/**", "$TURBO_ROOT$/CHANGELOG.md", "$TURBO_ROOT$/packages/backend/convex/**", "$TURBO_ROOT$/packages/backend/platforms.generated.json", "$TURBO_ROOT$/packages/cli/package.json"], "outputs": ["dist/**"], "env": ["VITE_CONVEX_URL", "DISPOSABL_SITE_URL", "SITE_URL", "CONVEX_SITE_URL", "CONVEX_PREVIEW_NAME", "CONVEX_DEPLOYMENT", "DISPOSABL_ENV", "GITHUB_ACTIONS", "GITHUB_REF", "ONE_PUBLIC_DISPOSABL_CANVAS_DEV", "DISPOSABL_APPLE_APP_ID", "APPLE_APP_ID", "ONE_PUBLIC_POSTHOG_KEY", "ONE_PUBLIC_POSTHOG_HOST"] }
   }
 }

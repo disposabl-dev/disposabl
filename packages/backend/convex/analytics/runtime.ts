@@ -51,7 +51,6 @@ function isLoopbackServerUrl(raw?: string | null): boolean {
 
 export function isAnalyticsServerDisabled(
   source: {
-    readonly POSTHOG_DISABLED?: string | undefined;
     readonly CONVEX_PREVIEW_NAME?: string | undefined;
     readonly DISPOSABL_ENV?: string | undefined;
     readonly CONVEX_SITE_URL?: string | undefined;
@@ -59,8 +58,6 @@ export function isAnalyticsServerDisabled(
     readonly NODE_ENV?: string | undefined;
   } = env,
 ): boolean {
-  const disabled = (source.POSTHOG_DISABLED ?? "").trim().toLowerCase();
-  if (disabled === "1" || disabled === "true" || disabled === "yes") return true;
   if ((source.CONVEX_PREVIEW_NAME ?? "").trim()) return true;
   const disposablEnv = (source.DISPOSABL_ENV ?? "").trim().toLowerCase();
   if (disposablEnv && disposablEnv !== "production") return true;
@@ -74,7 +71,6 @@ export function resolveAnalyticsPublicConfig(
   source: {
     readonly POSTHOG_PROJECT_TOKEN?: string | undefined;
     readonly POSTHOG_HOST?: string | undefined;
-    readonly POSTHOG_DISABLED?: string | undefined;
     readonly CONVEX_PREVIEW_NAME?: string | undefined;
     readonly DISPOSABL_ENV?: string | undefined;
     readonly CONVEX_SITE_URL?: string | undefined;

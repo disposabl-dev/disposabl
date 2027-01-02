@@ -1342,7 +1342,7 @@ describe('disposabl analytics CLI command', () => {
     expect(
       resolveAnalyticsPublicConfig({
         POSTHOG_PROJECT_TOKEN: 'phc_prod_only',
-        POSTHOG_DISABLED: '1',
+        DISPOSABL_ENV: 'development',
       }).enabled,
     ).toBe(false)
     expect(
@@ -1351,5 +1351,88 @@ describe('disposabl analytics CLI command', () => {
         CONVEX_SITE_URL: 'https://www.disposabl.dev',
       }),
     ).toBe(false)
+
+    // Verify apps/app/one.config.ts propagates non-production environments via app.meta.environment
+    // and nativeCompiler.define without any PostHog-specific disable env var, while keeping
+    // production builds clean (even when One loads one.config.ts with NODE_ENV=development).
+    const { spawnSync } = await import('node:child_process')
+    const configPath = join(import.meta.dir, '..', 'apps', 'app', 'one.config.ts')
+    const evalOneConfig = (envOverrides: Record<string, string | undefined>, extraArgv: string[] = []) => {
+      const cleanEnv: Record<string, string> = {}
+      for (const [k, v] of Object.entries(process.env)) {
+        if (
+          v === undefined ||
+          [
+            'CONVEX_PREVIEW_NAME',
+            'DISPOSABL_ENV',
+            'CONVEX_DEPLOYMENT',
+            'NODE_ENV',
+            'GITHUB_ACTIONS',
+            'GITHUB_REF',
+            'ONE_PLATFORM',
+            'ONE_PUBLIC_DISPOSABL_CANVAS_DEV',
+            'ONE_PUBLIC_DEV_CANVAS_PREVIEW',
+          ].includes(k)
+        ) {
+          continue
+        }
+        cleanEnv[k] = v
+      }
+      for (const [k, v] of Object.entries(envOverrides)) {
+        if (v === undefined) delete cleanEnv[k]
+        else cleanEnv[k] = v
+      }
+      const res = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          `import cfg from ${JSON.stringify(configPath)}; console.log(JSON.stringify({ meta: cfg.app?.meta ?? null, define: cfg.nativeCompiler?.define ?? {} }));`,
+          ...extraArgv,
+        ],
+        { env: cleanEnv, encoding: 'utf8' },
+      )
+      expect(res.status).toBe(0)
+      return JSON.parse(res.stdout.trim()) as {
+        meta: Record<string, string> | null
+        define: Record<string, string>
+      }
+    }
+
+    const prod = evalOneConfig({ NODE_ENV: 'development' }, ['export'])
+    expect(prod.meta).toBeNull()
+    expect(prod.define['process.env.DISPOSABL_ENV']).toBeUndefined()
+    expect(Object.keys(prod.define).some((k) => /posthog/i.test(k))).toBe(false)
+
+    expect(
+      evalOneConfig({ GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/heads/main' }, ['export']).meta,
+    ).toBeNull()
+    expect(
+      evalOneConfig({ GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/tags/macos-v1.0.0' }, ['export'])
+        .meta,
+    ).toBeNull()
+    expect(
+      evalOneConfig({ GITHUB_ACTIONS: 'true', GITHUB_REF: 'refs/pull/250/merge' }, ['export']),
+    ).toMatchObject({
+      meta: { environment: 'preview' },
+      define: { 'process.env.DISPOSABL_ENV': '"preview"' },
+    })
+    expect(evalOneConfig({ CONVEX_PREVIEW_NAME: 'pr-250' }, ['export'])).toMatchObject({
+      meta: { environment: 'preview' },
+      define: { 'process.env.DISPOSABL_ENV': '"preview"' },
+    })
+    expect(evalOneConfig({ DISPOSABL_ENV: 'staging' }, ['export'])).toMatchObject({
+      meta: { environment: 'staging' },
+      define: { 'process.env.DISPOSABL_ENV': '"staging"' },
+    })
+    expect(
+      evalOneConfig({ CONVEX_DEPLOYMENT: 'dev:happy-otter-123' }, ['build', '--target', 'ios']),
+    ).toMatchObject({
+      meta: { environment: 'development' },
+      define: { 'process.env.DISPOSABL_ENV': '"development"' },
+    })
+    expect(evalOneConfig({}, ['build', '--target', 'ios-simulator'])).toMatchObject({
+      meta: { environment: 'development' },
+      define: { 'process.env.DISPOSABL_ENV': '"development"' },
+    })
   })
 })
