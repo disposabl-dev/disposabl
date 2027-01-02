@@ -1,3 +1,4 @@
+import { redactAnalyticsSecrets } from './privacy'
 import { ANALYTICS_LAST_CRASH_KEY, createSafeStorage, type KeyValueStorage } from './storage'
 import type { AnalyticsBreadcrumb } from './types'
 
@@ -16,7 +17,7 @@ function sanitizeData(
   for (const [k, v] of Object.entries(data)) {
     if (count >= MAX_DATA_KEYS) break
     if (typeof v === 'string') {
-      out[k] = v.slice(0, MAX_MESSAGE_LEN)
+      out[k] = redactAnalyticsSecrets(v).slice(0, MAX_MESSAGE_LEN)
       count++
     } else if (typeof v === 'number' && Number.isFinite(v)) {
       out[k] = v
@@ -34,9 +35,10 @@ export function addBreadcrumb(
   message: string,
   data?: Record<string, unknown>,
 ): void {
-  const cleanMessage = String(message ?? '')
-    .trim()
-    .slice(0, MAX_MESSAGE_LEN)
+  const cleanMessage = redactAnalyticsSecrets(String(message ?? '').trim()).slice(
+    0,
+    MAX_MESSAGE_LEN,
+  )
   if (!cleanMessage) return
   const sanitized = sanitizeData(data)
   buffer.push({

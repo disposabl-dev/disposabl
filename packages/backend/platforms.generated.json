@@ -1146,6 +1146,42 @@
       }
     },
     {
+      "path": "analytics/preference",
+      "name": "analytics_preference",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "Read the authenticated user's account-level analytics opt-out preference.",
+      "platforms": {
+        "api": true,
+        "mcp": false
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "optedOut": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "optedOut"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "analytics/status",
       "name": "analytics_status",
       "kind": "query",

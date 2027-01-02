@@ -75,6 +75,7 @@ export type AnalyticsAdapterOptions = {
   tracingHosts?: readonly string[]
   enableSessionReplay?: boolean
   enableConsoleLogs?: boolean
+  excludePaths?: readonly string[]
 }
 
 export type AnalyticsClient = {

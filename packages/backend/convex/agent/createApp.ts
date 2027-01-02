@@ -14,6 +14,7 @@ type CreateAppInput = {
 
 const ANALYTICS_SETTLE_TIMEOUT_MS = 12_000;
 export const POSTHOG_GATE_MARKER = "[[disposabl:connections:posthog]]";
+export const POSTHOG_RECONNECT_MARKER = "[[disposabl:connections:posthog:reconnect]]";
 
 export function createAppTool(
   ctx: Pick<ActionCtx, "runAction" | "runQuery">,
@@ -99,10 +100,13 @@ export function createAppTool(
             })
           : app;
 
-      const needsPostHogConnect =
-        analyticsStatus.status === "pending_connection" ||
-        analyticsStatus.error?.code === "posthog_not_connected" ||
-        analyticsStatus.error?.code === "posthog_auth_revoked";
+      const gateMarker =
+        analyticsStatus.error?.code === "posthog_auth_revoked"
+          ? POSTHOG_RECONNECT_MARKER
+          : analyticsStatus.status === "pending_connection" ||
+              analyticsStatus.error?.code === "posthog_not_connected"
+            ? POSTHOG_GATE_MARKER
+            : undefined;
       return {
         ...latestApp,
         analytics: {
@@ -112,7 +116,7 @@ export function createAppTool(
           ...(analyticsStatus.project ? { project: analyticsStatus.project } : {}),
           convexIntegrations: analyticsStatus.convexIntegrations,
           ...(analyticsStatus.error ? { error: analyticsStatus.error } : {}),
-          ...(needsPostHogConnect ? { gateMarker: POSTHOG_GATE_MARKER } : {}),
+          ...(gateMarker ? { gateMarker } : {}),
         },
       };
     },

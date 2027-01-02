@@ -18,7 +18,7 @@ import { runNotificationsCommand } from "./notifications.mjs";
 import { runPublishCommand } from "./publish.mjs";
 import {
   createCliTelemetry,
-  readSavedSessionUserId,
+  readSavedCliCredentials,
   runTelemetryCommand,
 } from "./telemetry.mjs";
 
@@ -117,17 +117,18 @@ let commandName = "unknown";
 let attachedCrashListeners = false;
 let resolvedOrigin = undefined;
 let resolvedScheme = "disposabl";
-let initialUserId = null;
+let resolvedBin = "disposabl";
 let skipDiscoveryFlag = true;
 const startedAt = Date.now();
 const syncPostCommandIdentity = () => {
   if (skipDiscoveryFlag || !telemetry) return;
-  const postUserId = readSavedSessionUserId(resolvedOrigin, resolvedScheme, process.env);
-  if (!postUserId) {
-    telemetry.resetIdentity();
-  } else if (postUserId !== initialUserId && telemetry.enabled) {
-    telemetry.identify(postUserId);
-  }
+  const postCreds = readSavedCliCredentials(
+    resolvedOrigin,
+    resolvedScheme,
+    process.env,
+    resolvedBin,
+  );
+  telemetry.syncAccount({ origin: resolvedOrigin, ...postCreds });
 };
 // Use uncaughtExceptionMonitor so Node's default crash logging and non-zero exit stay intact.
 const onUncaught = (err) => {
@@ -154,6 +155,7 @@ try {
   const { origin, cloudOrigin } = tryResolveCliOrigins(parsedFlags?.origin, manifest, pkg);
   resolvedOrigin = origin;
   resolvedScheme = manifest.scheme || manifest.bin;
+  resolvedBin = manifest.bin || "disposabl";
   const skipDiscovery = Boolean(
     parsedFlags &&
       (parsedFlags.version ||
@@ -163,24 +165,27 @@ try {
         parsedFlags.rest[0] === "telemetry"),
   );
   skipDiscoveryFlag = skipDiscovery;
+  const savedCreds = readSavedCliCredentials(origin, resolvedScheme, process.env, resolvedBin);
   telemetry = createCliTelemetry({
     scheme: manifest.scheme,
     bin: manifest.bin,
     version: pkg.version,
+    origin,
     cloudOrigin,
+    userId: savedCreds.userId,
+    apiKey: savedCreds.apiKey,
+    accessToken: savedCreds.accessToken,
     skipRemoteDiscovery: skipDiscovery,
     env: process.env,
   });
-  const savedUserId = readSavedSessionUserId(origin, resolvedScheme, process.env);
-  initialUserId = savedUserId;
   if (!skipDiscovery) {
-    if (savedUserId && telemetry.enabled) {
-      telemetry.identify(savedUserId);
-    } else if (!savedUserId) {
+    if (savedCreds.userId && telemetry.enabled) {
+      telemetry.identify(savedCreds.userId);
+    } else if (!savedCreds.hasAccountAuth) {
       telemetry.resetIdentity();
     }
   }
-  attachedCrashListeners = !skipDiscovery && telemetry.configured;
+  attachedCrashListeners = !skipDiscovery && telemetry.enabled;
   if (attachedCrashListeners) {
     process.on("uncaughtExceptionMonitor", onUncaught);
     process.on("unhandledRejection", onUnhandled);
@@ -231,6 +236,7 @@ try {
           tail,
           showHelp,
           output,
+          origin,
           cloudOrigin,
           env: process.env,
         }),

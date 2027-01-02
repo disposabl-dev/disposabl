@@ -1011,11 +1011,12 @@ export const disableOnProjectLimit = internalMutation({
     }
     const existing = await readAppConn(ctx, appId);
     const ph = existing?.posthog;
+    // Clear remote secrets/streams whenever the app is ready and either a PostHog project was ever
+    // checkpointed (even inactive, e.g. prior setup wrote Convex secrets before GitHub failed) or
+    // uncertain streams exist.
     const needsRemoteCleanup = Boolean(
       app.state.kind === "ready" &&
-        (ph?.active ||
-          ph?.convexLogsIntegrationId ||
-          ph?.convexErrorsIntegrationId ||
+        (ph ||
           existing?.posthogUncertainStreams?.logs ||
           existing?.posthogUncertainStreams?.errors),
     );
@@ -2697,6 +2698,22 @@ export const enable = platform.internalAction({
       ensureFeature: true,
       automatic: false,
     }),
+});
+
+export const preference = platform.internalQuery({
+  platforms: { api: true, mcp: false },
+  description: "Read the authenticated user's account-level analytics opt-out preference.",
+  args: { userId: v.id("users") },
+  returns: v.object({ optedOut: v.union(v.boolean(), v.null()) }),
+  handler: async (ctx, { userId }): Promise<{ optedOut: boolean | null }> => {
+    const row = await ctx.db
+      .query("connections")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    return {
+      optedOut: typeof row?.analyticsOptOut === "boolean" ? row.analyticsOptOut : null,
+    };
+  },
 });
 
 export const disable = platform.internalAction({

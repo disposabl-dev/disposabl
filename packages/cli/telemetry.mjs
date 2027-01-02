@@ -8,6 +8,7 @@ import {
   resolveTracesConfig,
   SyncSpanContextManager,
 } from "@posthog/core";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, homedir, platform, release } from "node:os";
 import { dirname, join } from "node:path";
@@ -58,6 +59,34 @@ function isHttpsOrigin(raw) {
   } catch {
     return false;
   }
+}
+
+function isAllowedPreferenceOrigin(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol === "https:") return true;
+    return (
+      u.protocol === "http:" &&
+      (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function envPrefixFor(bin = "disposabl") {
+  return String(bin || "disposabl")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+}
+
+function accountPrefKeyFor(userId, apiKey) {
+  if (typeof userId === "string" && userId.trim()) return `user:${userId.trim()}`;
+  if (typeof apiKey === "string" && apiKey.trim()) {
+    return `key:${createHash("sha256").update(apiKey.trim()).digest("hex").slice(0, 16)}`;
+  }
+  return null;
 }
 
 function unrefDelay(ms) {
@@ -142,7 +171,10 @@ export function getCliTelemetryStatus({
   bin = "disposabl",
   projectToken,
   host,
+  origin,
   cloudOrigin,
+  userId,
+  apiKey,
   env = process.env,
 } = {}) {
   const resolvedScheme = scheme || bin || "disposabl";
@@ -153,10 +185,18 @@ export function getCliTelemetryStatus({
     isTruthyFlag(env.DISPOSABL_TELEMETRY_DISABLED) ||
     isTruthyFlag(env.ONE_PUBLIC_POSTHOG_DISABLED);
   const fileOptOut = state.telemetryDisabled === true;
-  const optedOut = envOptOut || fileOptOut;
 
   const depKey = deploymentKeyFor(cloudOrigin);
   const bucket = getDeploymentBucket(state, depKey);
+  const savedCreds =
+    userId !== undefined || apiKey !== undefined
+      ? { userId: userId ?? null, apiKey: apiKey ?? null }
+      : readSavedCliCredentials(origin, resolvedScheme, env, bin);
+  const prefKey = accountPrefKeyFor(savedCreds.userId, savedCreds.apiKey);
+  const accountOptOut = Boolean(
+    prefKey && bucket.accountPreferences?.[prefKey]?.optedOut === true,
+  );
+  const optedOut = envOptOut || fileOptOut || accountOptOut;
   const cached =
     bucket.remoteConfig && typeof bucket.remoteConfig === "object"
       ? bucket.remoteConfig
@@ -186,25 +226,138 @@ export function getCliTelemetryStatus({
   return {
     enabled: Boolean(configuredToken) && !optedOut,
     optedOut,
-    optedOutBy: envOptOut ? "environment" : fileOptOut ? "config" : null,
+    optedOutBy: envOptOut
+      ? "environment"
+      : fileOptOut
+        ? "config"
+        : accountOptOut
+          ? "account"
+          : null,
     configured: Boolean(configuredToken),
     host: configuredToken ? resolvedHost : null,
     statePath,
   };
 }
 
-export function readSavedSessionUserId(origin, scheme = "disposabl", env = process.env) {
-  if (!origin) return null;
+export function readSavedCliCredentials(
+  origin,
+  scheme = "disposabl",
+  env = process.env,
+  bin = "disposabl",
+) {
+  const envApiKey = String(
+    env[`${envPrefixFor(bin)}_API_KEY`] || env.DISPOSABL_API_KEY || "",
+  ).trim();
+  if (envApiKey) {
+    return {
+      userId: null,
+      accessToken: null,
+      apiKey: envApiKey,
+      hasAccountAuth: true,
+    };
+  }
+  if (!origin) {
+    return { userId: null, accessToken: null, apiKey: null, hasAccountAuth: false };
+  }
   try {
     const base = env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config");
     const safe = String(scheme || "disposabl").replace(/[^a-z0-9._-]/gi, "-");
     const sessionPath = join(base, safe, `session-${Buffer.from(origin).toString("hex")}.json`);
-    if (!existsSync(sessionPath)) return null;
+    if (!existsSync(sessionPath)) {
+      return { userId: null, accessToken: null, apiKey: null, hasAccountAuth: false };
+    }
     const parsed = JSON.parse(readFileSync(sessionPath, "utf8"));
-    return typeof parsed?.userId === "string" && parsed.userId.trim() ? parsed.userId.trim() : null;
+    const userId =
+      typeof parsed?.userId === "string" && parsed.userId.trim() ? parsed.userId.trim() : null;
+    const accessToken =
+      typeof parsed?.accessToken === "string" && parsed.accessToken.trim()
+        ? parsed.accessToken.trim()
+        : null;
+    const apiKey =
+      typeof parsed?.apiKey === "string" && parsed.apiKey.trim() ? parsed.apiKey.trim() : null;
+    return {
+      userId,
+      accessToken,
+      apiKey,
+      hasAccountAuth: Boolean(userId || accessToken || apiKey),
+    };
   } catch {
-    return null;
+    return { userId: null, accessToken: null, apiKey: null, hasAccountAuth: false };
   }
+}
+
+export function readSavedSessionUserId(origin, scheme = "disposabl", env = process.env) {
+  return readSavedCliCredentials(origin, scheme, env).userId;
+}
+
+export async function fetchAccountAnalyticsPreference({
+  origin,
+  cloudOrigin,
+  apiKey,
+  accessToken,
+  fetchImpl = fetch,
+  signal,
+} = {}) {
+  const combine = () => {
+    const timeoutSignal = AbortSignal.timeout(REMOTE_CONFIG_TIMEOUT_MS);
+    return signal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([signal, timeoutSignal])
+      : signal ?? timeoutSignal;
+  };
+
+  const cleanOrigin = String(origin ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (cleanOrigin && apiKey && isAllowedPreferenceOrigin(cleanOrigin)) {
+    try {
+      const res = await fetchImpl(`${cleanOrigin}/api/analytics/preference`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "X-Disposabl-Telemetry": "off",
+          Accept: "application/json",
+        },
+        signal: combine(),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const val = json?.data ?? json;
+        if (val && typeof val === "object" && "optedOut" in val) {
+          return { optedOut: typeof val.optedOut === "boolean" ? val.optedOut : null };
+        }
+      }
+    } catch {
+      /* fall through to Convex query fallback */
+    }
+  }
+
+  const cleanCloud = String(cloudOrigin ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (cleanCloud && accessToken && isAllowedPreferenceOrigin(cleanCloud)) {
+    try {
+      const res = await fetchImpl(`${cleanCloud}/api/query`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ path: "analytics/index:preference", args: {} }),
+        signal: combine(),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const val = json?.status === "success" ? json.value : json;
+        if (val && typeof val === "object" && "optedOut" in val) {
+          return { optedOut: typeof val.optedOut === "boolean" ? val.optedOut : null };
+        }
+      }
+    } catch {
+      /* return null -> fail closed for authenticated accounts */
+    }
+  }
+
+  return null;
 }
 
 export async function fetchRemoteAnalyticsConfig(cloudOrigin, fetchImpl = fetch, signal) {
@@ -543,7 +696,11 @@ export function createCliTelemetry({
   version = "0.0.0",
   projectToken,
   host,
+  origin,
   cloudOrigin,
+  userId = null,
+  apiKey = null,
+  accessToken = null,
   skipRemoteDiscovery = false,
   env = process.env,
   fetchImpl = fetch,
@@ -578,8 +735,25 @@ export function createCliTelemetry({
   const initialHost =
     (explicitHost || cachedHost || DEFAULT_HOST).replace(/\/+$/, "") || DEFAULT_HOST;
 
+  let currentOrigin = origin || null;
+  let currentUserId = userId || null;
+  let currentApiKey = apiKey || null;
+  let currentAccessToken = accessToken || null;
+  let currentPrefKey = accountPrefKeyFor(currentUserId, currentApiKey);
+  let hasAccountAuth = Boolean(currentUserId || currentApiKey || currentAccessToken);
+  let accountOptedOut = Boolean(
+    currentPrefKey && depBucket.accountPreferences?.[currentPrefKey]?.optedOut === true,
+  );
+  // Hold emission/identification until the signed-in user's account-level `analyticsOptOut`
+  // preference is verified, failing closed if it cannot be confirmed.
+  let accountPrefResolved = !hasAccountAuth || skipRemoteDiscovery;
+  let accountPrefSeq = 0;
+
   const isCurrentlyOptedOut = () =>
-    optedOut || isCliTelemetryOptedOut(env, readStateFile(statePath));
+    optedOut ||
+    accountOptedOut ||
+    !accountPrefResolved ||
+    isCliTelemetryOptedOut(env, readStateFile(statePath));
 
   let activeToken = !optedOut && initialToken ? initialToken : null;
   let activeHost = !optedOut && initialToken ? initialHost : null;
@@ -587,9 +761,12 @@ export function createCliTelemetry({
   let shutdownPromise = null;
   let discoveryController = null;
   let lastIdentify = null;
+  const pendingOps = [];
+  let remoteRefreshPromise = null;
+  let accountPrefPromise = null;
 
   let client =
-    !optedOut && initialToken
+    !optedOut && !accountOptedOut && accountPrefResolved && initialToken
       ? new DisposablCliPostHog(
           initialToken,
           initialHost,
@@ -605,8 +782,119 @@ export function createCliTelemetry({
         )
       : null;
 
-  const pendingOps = [];
-  let remoteRefreshPromise = null;
+  const dropPendingAndDetach = () => {
+    client?.detach();
+    client = null;
+    lastIdentify = null;
+    pendingOps.length = 0;
+  };
+
+  const activateClientIfReady = () => {
+    if (
+      closed ||
+      optedOut ||
+      accountOptedOut ||
+      !accountPrefResolved ||
+      !activeToken ||
+      isCliTelemetryOptedOut(env, readStateFile(statePath))
+    ) {
+      return;
+    }
+    if (!client) {
+      const freshBucket = getDeploymentBucket(readStateFile(statePath), depKey);
+      client = new DisposablCliPostHog(
+        activeToken,
+        activeHost || DEFAULT_HOST,
+        statePath,
+        depKey,
+        freshBucket.sdkState,
+        {
+          bin,
+          version,
+          isCi: isTruthyFlag(env.CI),
+        },
+        isCurrentlyOptedOut,
+      );
+    }
+    if (lastIdentify) {
+      try {
+        client.identifyUser(lastIdentify.distinctId, lastIdentify.properties);
+      } catch {}
+    }
+    for (const op of pendingOps.splice(0, pendingOps.length)) {
+      try {
+        op(client);
+      } catch {}
+    }
+  };
+
+  const startAccountPrefCheck = (creds) => {
+    const seq = ++accountPrefSeq;
+    const prefKey = accountPrefKeyFor(creds.userId, creds.apiKey);
+    accountPrefResolved = false;
+    accountOptedOut = false;
+    if (!creds.apiKey && !creds.accessToken) {
+      accountOptedOut = true;
+      accountPrefResolved = true;
+      dropPendingAndDetach();
+      return;
+    }
+    if (!discoveryController) discoveryController = new AbortController();
+    accountPrefPromise = fetchAccountAnalyticsPreference({
+      origin: creds.origin,
+      cloudOrigin,
+      apiKey: creds.apiKey,
+      accessToken: creds.accessToken,
+      fetchImpl,
+      signal: discoveryController.signal,
+    })
+      .then((pref) => {
+        if (closed || seq !== accountPrefSeq) return;
+        if (!pref) {
+          accountOptedOut = true;
+          accountPrefResolved = true;
+          dropPendingAndDetach();
+          return;
+        }
+        if (prefKey) {
+          mergeDeploymentBucket(statePath, depKey, (bucket) => ({
+            ...bucket,
+            accountPreferences: {
+              ...(bucket.accountPreferences && typeof bucket.accountPreferences === "object"
+                ? bucket.accountPreferences
+                : {}),
+              [prefKey]: { optedOut: pref.optedOut, fetchedAt: Date.now() },
+            },
+          }));
+        }
+        accountPrefResolved = true;
+        if (pref.optedOut === true) {
+          accountOptedOut = true;
+          dropPendingAndDetach();
+          return;
+        }
+        accountOptedOut = false;
+        activateClientIfReady();
+      })
+      .catch(() => {
+        if (closed || seq !== accountPrefSeq) return;
+        accountOptedOut = true;
+        accountPrefResolved = true;
+        dropPendingAndDetach();
+      })
+      .finally(() => {
+        if (seq === accountPrefSeq) accountPrefPromise = null;
+      });
+  };
+
+  if (hasAccountAuth && !skipRemoteDiscovery && !optedOut) {
+    startAccountPrefCheck({
+      origin: currentOrigin,
+      userId: currentUserId,
+      apiKey: currentApiKey,
+      accessToken: currentAccessToken,
+    });
+  }
 
   const shouldRefreshRemote =
     !optedOut &&
@@ -619,7 +907,7 @@ export function createCliTelemetry({
       Date.now() - cached.fetchedAt > REMOTE_CONFIG_TTL_MS);
 
   if (shouldRefreshRemote) {
-    discoveryController = new AbortController();
+    if (!discoveryController) discoveryController = new AbortController();
     remoteRefreshPromise = fetchRemoteAnalyticsConfig(
       cloudOrigin,
       fetchImpl,
@@ -637,20 +925,21 @@ export function createCliTelemetry({
           !remote.enabled ||
           !remote.projectToken
         ) {
-          client?.detach();
-          client = null;
           activeToken = null;
           activeHost = null;
-          pendingOps.length = 0;
+          dropPendingAndDetach();
           return;
         }
         const configChanged =
-          !client || activeToken !== remote.projectToken || activeHost !== remote.host;
-        if (configChanged) {
+          activeToken !== remote.projectToken || activeHost !== remote.host;
+        activeToken = remote.projectToken;
+        activeHost = remote.host;
+        if (!accountPrefResolved || accountOptedOut) {
+          return;
+        }
+        if (!client || configChanged) {
           const previousClient = client;
           const freshBucket = getDeploymentBucket(latest, depKey);
-          activeToken = remote.projectToken;
-          activeHost = remote.host;
           client = new DisposablCliPostHog(
             remote.projectToken,
             remote.host,
@@ -667,16 +956,7 @@ export function createCliTelemetry({
           // Detach the replaced client locally without calling optOut() so we never persist
           // opted_out: true into the shared deployment sdkState bucket on disk.
           previousClient?.detach();
-          if (lastIdentify) {
-            try {
-              client.identifyUser(lastIdentify.distinctId, lastIdentify.properties);
-            } catch {}
-          }
-          for (const op of pendingOps.splice(0, pendingOps.length)) {
-            try {
-              op(client);
-            } catch {}
-          }
+          activateClientIfReady();
         }
       })
       .catch(() => {})
@@ -686,24 +966,32 @@ export function createCliTelemetry({
   }
 
   const runOrQueue = (fn) => {
-    if (optedOut || closed) return;
-    if (client) {
+    if (optedOut || accountOptedOut || closed) return;
+    if (client && accountPrefResolved) {
       try {
         fn(client);
       } catch {}
       return;
     }
-    if (remoteRefreshPromise && pendingOps.length < 32) pendingOps.push(fn);
+    if ((remoteRefreshPromise || accountPrefPromise) && pendingOps.length < 32) {
+      pendingOps.push(fn);
+    }
   };
 
   return {
     get enabled() {
-      return !optedOut && (Boolean(client) || Boolean(remoteRefreshPromise));
+      return (
+        !optedOut &&
+        !accountOptedOut &&
+        (Boolean(client) || Boolean(remoteRefreshPromise) || Boolean(accountPrefPromise))
+      );
     },
     get configured() {
-      return !optedOut && Boolean(client);
+      return !optedOut && !accountOptedOut && Boolean(client);
     },
-    optedOut,
+    get optedOut() {
+      return optedOut || accountOptedOut;
+    },
     capture: (event, properties) => runOrQueue((c) => c.capture(event, properties)),
     captureException: (err, properties) =>
       runOrQueue((c) => {
@@ -713,12 +1001,81 @@ export function createCliTelemetry({
         });
       }),
     identify: (distinctId, properties) => {
-      if (!distinctId) return;
+      if (!distinctId || optedOut || accountOptedOut || closed) return;
       const token = { distinctId, properties };
       lastIdentify = token;
       runOrQueue((c) => {
         if (lastIdentify === token) c.identifyUser(distinctId, properties);
       });
+    },
+    syncAccount: (nextCreds = {}) => {
+      if (optedOut || closed) return;
+      const nextOrigin = nextCreds.origin ?? currentOrigin;
+      const nextUserId = nextCreds.userId ?? null;
+      const nextApiKey = nextCreds.apiKey ?? null;
+      const nextAccessToken = nextCreds.accessToken ?? null;
+      const nextHasAuth = Boolean(nextUserId || nextApiKey || nextAccessToken);
+      const nextPrefKey = accountPrefKeyFor(nextUserId, nextApiKey);
+      if (!nextHasAuth) {
+        currentOrigin = nextOrigin;
+        currentUserId = null;
+        currentApiKey = null;
+        currentAccessToken = null;
+        currentPrefKey = null;
+        hasAccountAuth = false;
+        accountOptedOut = false;
+        accountPrefResolved = true;
+        accountPrefSeq += 1;
+        accountPrefPromise = null;
+        lastIdentify = null;
+        if (client) {
+          try {
+            client.resetIfIdentified();
+          } catch {}
+        } else {
+          const latest = readStateFile(statePath);
+          if (!isCliTelemetryOptedOut(env, latest)) {
+            const bucket = getDeploymentBucket(latest, depKey);
+            if (isIdentifiedSdkState(bucket.sdkState)) {
+              mergeDeploymentBucket(statePath, depKey, (curr) =>
+                isIdentifiedSdkState(curr.sdkState)
+                  ? { ...curr, sdkState: scrubIdentifiedSdkState(curr.sdkState) }
+                  : curr,
+              );
+            }
+          }
+        }
+        return;
+      }
+      if (nextPrefKey === currentPrefKey && hasAccountAuth) {
+        if (nextUserId && !accountOptedOut) {
+          const token = { distinctId: nextUserId, properties: undefined };
+          lastIdentify = token;
+          runOrQueue((c) => {
+            if (lastIdentify === token) c.identifyUser(nextUserId);
+          });
+        }
+        return;
+      }
+      // Account changed during the command (e.g. `disposabl login`): pause emission and verify
+      // the new account's `analyticsOptOut` preference before identifying or flushing.
+      client?.detach();
+      client = null;
+      currentOrigin = nextOrigin;
+      currentUserId = nextUserId;
+      currentApiKey = nextApiKey;
+      currentAccessToken = nextAccessToken;
+      currentPrefKey = nextPrefKey;
+      hasAccountAuth = true;
+      lastIdentify = nextUserId ? { distinctId: nextUserId, properties: undefined } : null;
+      if (!skipRemoteDiscovery) {
+        startAccountPrefCheck({
+          origin: currentOrigin,
+          userId: currentUserId,
+          apiKey: currentApiKey,
+          accessToken: currentAccessToken,
+        });
+      }
     },
     resetIdentity: () => {
       lastIdentify = null;
@@ -744,23 +1101,51 @@ export function createCliTelemetry({
     count: (name, value = 1, attributes) => runOrQueue((c) => c.count(name, value, attributes)),
     histogram: (name, value, attributes) =>
       runOrQueue((c) => c.histogram(name, value, attributes)),
-    startSpan: (name, options) => (!optedOut && client ? client.startSpan(name, options) : null),
+    startSpan: (name, options) => {
+      if (optedOut || accountOptedOut || closed) return null;
+      if (client && accountPrefResolved) return client.startSpan(name, options);
+      if (!remoteRefreshPromise && !accountPrefPromise) return null;
+      const spanStarted = Date.now();
+      let spanErr = null;
+      return {
+        recordException(err) {
+          spanErr = err;
+        },
+        end() {
+          const durationMs = Math.max(0, Date.now() - spanStarted);
+          runOrQueue((c) => {
+            c.histogram(`span.${name}.duration_ms`, durationMs, options?.attributes);
+            if (spanErr) {
+              c.log("error", spanErr instanceof Error ? spanErr.message : String(spanErr), {
+                span: name,
+              });
+            }
+          });
+        },
+      };
+    },
     shutdown(timeoutMs = 800) {
       if (optedOut) return Promise.resolve();
       if (shutdownPromise) return shutdownPromise;
       shutdownPromise = (async () => {
         const deadline = Date.now() + timeoutMs;
-        if (remoteRefreshPromise) {
+        const pendingDiscovery = [remoteRefreshPromise, accountPrefPromise].filter(Boolean);
+        if (pendingDiscovery.length) {
           const remainingBudget = deadline - Date.now();
-          const discoveryWait = client
-            ? Math.max(50, Math.min(200, remainingBudget))
-            : Math.max(50, remainingBudget - 250);
-          await Promise.race([remoteRefreshPromise, unrefDelay(discoveryWait)]);
+          const discoveryWait =
+            client && accountPrefResolved
+              ? Math.max(50, Math.min(200, remainingBudget))
+              : Math.max(50, remainingBudget - 250);
+          await Promise.race([Promise.allSettled(pendingDiscovery), unrefDelay(discoveryWait)]);
         }
         closed = true;
         discoveryController?.abort();
         pendingOps.length = 0;
-        if (!client) return;
+        if (!client || accountOptedOut || !accountPrefResolved || isCurrentlyOptedOut()) {
+          client?.detach();
+          client = null;
+          return;
+        }
         const remaining = Math.max(50, deadline - Date.now());
         try {
           await client.flushAll(remaining);
@@ -780,7 +1165,9 @@ export async function runTelemetryCommand({
   env = process.env,
   projectToken,
   host,
+  origin,
   cloudOrigin,
+  fetchImpl = fetch,
 }) {
   if (showHelp) {
     return console.log(
@@ -802,20 +1189,68 @@ export async function runTelemetryCommand({
   if (args.length > 1) throw new Error(`Unexpected argument "${args[1]}".`);
   const resolvedScheme = scheme || bin || "disposabl";
   if (sub === "status") {
+    const creds = readSavedCliCredentials(origin, resolvedScheme, env, bin);
+    if (creds.hasAccountAuth && (creds.apiKey || creds.accessToken)) {
+      const pref = await fetchAccountAnalyticsPreference({
+        origin,
+        cloudOrigin,
+        apiKey: creds.apiKey,
+        accessToken: creds.accessToken,
+        fetchImpl,
+      });
+      const prefKey = accountPrefKeyFor(creds.userId, creds.apiKey);
+      if (pref && prefKey) {
+        const statePath = getCliAnalyticsStatePath(resolvedScheme, env);
+        const depKey = deploymentKeyFor(cloudOrigin);
+        mergeDeploymentBucket(statePath, depKey, (bucket) => ({
+          ...bucket,
+          accountPreferences: {
+            ...(bucket.accountPreferences && typeof bucket.accountPreferences === "object"
+              ? bucket.accountPreferences
+              : {}),
+            [prefKey]: { optedOut: pref.optedOut, fetchedAt: Date.now() },
+          },
+        }));
+      }
+    }
     return output(
-      getCliTelemetryStatus({ scheme: resolvedScheme, bin, projectToken, host, cloudOrigin, env }),
+      getCliTelemetryStatus({
+        scheme: resolvedScheme,
+        bin,
+        projectToken,
+        host,
+        origin,
+        cloudOrigin,
+        env,
+      }),
     );
   }
   if (sub === "off" || sub === "disable") {
     setCliTelemetryOptOut(resolvedScheme, true, env);
     return output(
-      getCliTelemetryStatus({ scheme: resolvedScheme, bin, projectToken, host, cloudOrigin, env }),
+      getCliTelemetryStatus({
+        scheme: resolvedScheme,
+        bin,
+        projectToken,
+        host,
+        origin,
+        cloudOrigin,
+        env,
+      }),
     );
   }
   if (sub === "on" || sub === "enable") {
     setCliTelemetryOptOut(resolvedScheme, false, env);
     return output(
-      getCliTelemetryStatus({ scheme: resolvedScheme, bin, projectToken, host, cloudOrigin, env }),
+      getCliTelemetryStatus({
+        scheme: resolvedScheme,
+        bin,
+        projectToken,
+        host,
+        origin,
+        cloudOrigin,
+        env,
+      }),
     );
   }
   throw new Error(`Unknown telemetry subcommand "${sub}". Choose status, on or off.`);

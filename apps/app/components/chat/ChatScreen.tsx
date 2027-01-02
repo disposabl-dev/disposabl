@@ -768,22 +768,7 @@ export function ChatScreen({
           </div>
         )
       const gate = parseChatGate(msg.text)
-      if (gate.kind) {
-        if (gate.kind === 'posthog') {
-          const cleanedText = stripPostHogGateMarker(msg.text)
-          return (
-            <div className={wrapClass}>
-              <article data-ph-mask className="flex min-w-0 flex-col gap-2.5 self-stretch">
-                {cleanedText ? (
-                  <div className="max-w-full wrap-anywhere text-[15px] leading-[1.6] text-ds-ink sm:text-sm">
-                    <MessageMarkdown text={cleanedText} />
-                  </div>
-                ) : null}
-                <ChatPostHogCard reconnect={gate.reconnectProvider === 'posthog'} />
-              </article>
-            </div>
-          )
-        }
+      if (gate.kind === 'billing' || gate.kind === 'connections') {
         return (
           <div className={wrapClass}>
             <article className="flex min-w-0 flex-col gap-2 self-stretch">
@@ -805,10 +790,12 @@ export function ChatScreen({
         )
       }
 
+      const showPostHogCard = gate.kind === 'posthog'
+      const displayText = showPostHogCard ? stripPostHogGateMarker(msg.text) : msg.text
       const mentionedApp =
-        !msg.working && msg.toolSteps.length > 0 && BUILD_RESULT_RE.test(msg.text)
+        !msg.working && msg.toolSteps.length > 0 && BUILD_RESULT_RE.test(displayText)
           ? (appMatchers.find(
-              ({ slugRe, nameRe }) => slugRe?.test(msg.text) || nameRe?.test(msg.text),
+              ({ slugRe, nameRe }) => slugRe?.test(displayText) || nameRe?.test(displayText),
             )?.app ?? null)
           : null
       const workedSec = workedSecondsById.get(msg.id)
@@ -826,9 +813,12 @@ export function ChatScreen({
             </StatusDivider>
           ) : null}
           <ToolStepsDisclosure steps={msg.toolSteps} />
-          <div className="min-w-0 max-w-full wrap-anywhere text-[15px] leading-[1.6] text-ds-ink sm:text-sm">
-            <MessageMarkdown text={msg.text} streaming={msg.working} />
-          </div>
+          {displayText ? (
+            <div className="min-w-0 max-w-full wrap-anywhere text-[15px] leading-[1.6] text-ds-ink sm:text-sm">
+              <MessageMarkdown text={displayText} streaming={msg.working} />
+            </div>
+          ) : null}
+          {showPostHogCard && <ChatPostHogCard reconnect={gate.reconnectProvider === 'posthog'} />}
           {mentionedApp && (
             <MentionedAppCard app={mentionedApp} onOpen={() => selectApp(mentionedApp._id, true)} />
           )}
@@ -838,7 +828,7 @@ export function ChatScreen({
                 type="button"
                 className={MINI_BTN}
                 aria-label="Copy response"
-                onClick={() => void handleCopy(msg.id, msg.text)}
+                onClick={() => void handleCopy(msg.id, displayText)}
               >
                 <Glyph
                   name={copiedId === msg.id ? 'check' : 'copy'}
@@ -851,7 +841,7 @@ export function ChatScreen({
                 className={MINI_BTN}
                 aria-label="Report response"
                 disabled={isReported}
-                onClick={() => void handleReport(msg.id, msg.text)}
+                onClick={() => void handleReport(msg.id, displayText)}
               >
                 <Glyph name={isReported ? 'check' : 'flag'} size={13.5} />
               </button>
@@ -868,7 +858,7 @@ export function ChatScreen({
               <ContextMenu.Popup className="z-[70] min-w-[200px] rounded-xl border border-ds-border-strong bg-ds-elevated p-1 shadow-ds-md">
                 <ContextMenu.Item
                   className={MENU_ITEM}
-                  onClick={() => void handleCopy(msg.id, msg.text)}
+                  onClick={() => void handleCopy(msg.id, displayText)}
                 >
                   <ContextMenu.ItemIcon ios={{ name: 'doc.on.doc' }}>
                     <Glyph name="copy" size={14} />
@@ -878,7 +868,7 @@ export function ChatScreen({
                 <ContextMenu.Item
                   className={MENU_ITEM}
                   disabled={isReported}
-                  onClick={() => void handleReport(msg.id, msg.text)}
+                  onClick={() => void handleReport(msg.id, displayText)}
                 >
                   <ContextMenu.ItemIcon ios={{ name: 'flag' }}>
                     <Glyph name="flag" size={13.5} />

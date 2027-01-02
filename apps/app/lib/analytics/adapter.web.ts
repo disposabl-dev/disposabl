@@ -5,6 +5,14 @@ import {
   getBreadcrumbs,
 } from './breadcrumbs'
 import {
+  isSensitiveAnalyticsPath,
+  redactAnalyticsSecrets,
+  sanitizeAnalyticsUrl,
+  sanitizeAnalyticsValue,
+  sanitizePostHogEvent,
+  SENSITIVE_URL_QUERY_KEYS,
+} from './privacy'
+import {
   createNoopAnalyticsClient,
   derivePostHogUiHost,
   normalizePostHogHost,
@@ -38,21 +46,27 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
   const enableReplay = options.enableSessionReplay !== false
   const enableConsole = options.enableConsoleLogs !== false
   const environment = options.environment || process.env.NODE_ENV || 'production'
+  const excludePaths = options.excludePaths
   let isOptedOut = options.optedOut
   let destroyed = false
   let crashRecoveryChecked = false
+  const currentBrowserPathname = () =>
+    typeof window !== 'undefined' ? window.location?.pathname : undefined
+  const isOnSensitivePath = () => isSensitiveAnalyticsPath(currentBrowserPathname(), excludePaths)
   const emitPriorCrashIfAny = (ph: Pick<PostHog, 'capture'>) => {
-    if (crashRecoveryChecked || destroyed || isOptedOut) return
+    if (crashRecoveryChecked || destroyed || isOptedOut || isOnSensitivePath()) return
     crashRecoveryChecked = true
     const priorCrash = consumeCrashMarker()
     if (priorCrash) {
       ph.capture('$app_crash_recovery', {
         crash_timestamp: priorCrash.timestamp,
-        crash_route: priorCrash.route,
+        crash_route: sanitizeAnalyticsUrl(priorCrash.route, excludePaths),
         crash_app_version: priorCrash.appVersion,
         crash_platform: priorCrash.platform,
         crash_error_name: priorCrash.errorName,
-        crash_error_message: priorCrash.errorMessage,
+        crash_error_message: priorCrash.errorMessage
+          ? redactAnalyticsSecrets(priorCrash.errorMessage)
+          : undefined,
         crash_breadcrumbs: priorCrash.breadcrumbs,
       })
     }
@@ -113,6 +127,14 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       ui_host: uiHost,
       defaults: 'latest',
       person_profiles: 'always',
+      get_current_url: (url) => sanitizeAnalyticsUrl(url, excludePaths) ?? url,
+      disable_capture_url_hashes: true,
+      mask_personal_data_properties: true,
+      custom_personal_data_properties: [...SENSITIVE_URL_QUERY_KEYS],
+      before_send: (event) => {
+        if (destroyed || isOptedOut) return null
+        return sanitizePostHogEvent(event, currentBrowserPathname(), excludePaths)
+      },
       autocapture: {
         css_selector_ignorelist: [
           '.ph-no-autocapture',
@@ -146,13 +168,22 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         ],
       },
       capture_webmcp: true,
-      disable_session_recording: !enableReplay,
-      enable_recording_console_log: enableConsole,
+      disable_session_recording: !enableReplay || isOnSensitivePath(),
+      // Console logs are captured through `logs.captureConsoleLogs` with `logs.beforeSend` secret
+      // redaction; keep rrweb's unredacted replay console plugin disabled.
+      enable_recording_console_log: false,
       session_recording: {
         maskAllInputs: true,
         maskTextSelector: '[data-ph-mask]',
         blockSelector:
           '[data-ph-block], input[type="file"], img[data-ph-mask], video[data-ph-mask], canvas[data-ph-mask], [data-ph-mask] img, [data-ph-mask] video, [data-ph-mask] canvas',
+        maskCapturedNetworkRequestFn: (req) => {
+          if (destroyed || isOptedOut || isOnSensitivePath()) return null
+          return {
+            ...req,
+            name: sanitizeAnalyticsUrl(req.name, excludePaths) ?? req.name,
+          }
+        },
         maskAttributeFn: (name, value, element) => {
           if (!value || !element || typeof element.closest !== 'function') return value
           if (!element.closest('[data-ph-mask], [data-ph-block]')) return value
@@ -187,7 +218,26 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         captureConsoleLogs: enableConsole,
         serviceName: options.appName,
         environment,
-        beforeSend: (record) => (destroyed || isOptedOut ? null : record),
+        beforeSend: (record) => {
+          if (destroyed || isOptedOut || isOnSensitivePath()) return null
+          const scrubbedBody =
+            typeof record.body === 'string' ? redactAnalyticsSecrets(record.body) : record.body
+          const scrubbedAttrs = record.attributes
+            ? (sanitizeAnalyticsValue(record.attributes, excludePaths) as typeof record.attributes)
+            : undefined
+          const safeUrl =
+            typeof window !== 'undefined'
+              ? sanitizeAnalyticsUrl(window.location?.href, excludePaths)
+              : undefined
+          return {
+            ...record,
+            body: scrubbedBody,
+            attributes: {
+              ...(scrubbedAttrs ?? {}),
+              ...(safeUrl ? { 'url.full': safeUrl } : {}),
+            },
+          }
+        },
         ...(options.appVersion ? { serviceVersion: options.appVersion } : {}),
       },
       metrics: {
@@ -216,7 +266,8 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
             posthogInst.stopSessionRecording()
           } else {
             posthogInst.opt_in_capturing({ captureEventName: null })
-            if (enableReplay) posthogInst.startSessionRecording()
+            if (enableReplay && !isOnSensitivePath()) posthogInst.startSessionRecording()
+            else posthogInst.stopSessionRecording()
           }
         } catch {
           /* ignore */
@@ -243,12 +294,19 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     message: string,
     attributes?: AnalyticsLogAttributes,
   ) => {
-    if (destroyed || isOptedOut) return
+    if (destroyed || isOptedOut || isOnSensitivePath()) return
     try {
       instance.captureLog({
-        body: message,
+        body: redactAnalyticsSecrets(message),
         level,
-        ...(attributes ? { attributes } : {}),
+        ...(attributes
+          ? {
+              attributes: sanitizeAnalyticsValue(
+                attributes,
+                excludePaths,
+              ) as AnalyticsLogAttributes,
+            }
+          : {}),
       })
     } catch {
       /* ignore log capture errors */
@@ -369,7 +427,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     } else {
       instance.opt_in_capturing({ captureEventName: null })
       emitPriorCrashIfAny(instance)
-      if (enableReplay) {
+      if (enableReplay && !isOnSensitivePath()) {
         try {
           instance.startSessionRecording()
         } catch {
@@ -385,13 +443,22 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       return isOptedOut
     },
     capture(event, properties) {
-      if (destroyed || isOptedOut) return
+      if (destroyed || isOptedOut || isOnSensitivePath()) return
       instance.capture(event, properties)
     },
     screen(name, properties) {
-      if (destroyed || isOptedOut) return
+      if (
+        destroyed ||
+        isOptedOut ||
+        isOnSensitivePath() ||
+        isSensitiveAnalyticsPath(name, excludePaths)
+      ) {
+        return
+      }
       const currentUrl =
-        typeof window !== 'undefined' && window.location?.href ? window.location.href : undefined
+        typeof window !== 'undefined' && window.location?.href
+          ? sanitizeAnalyticsUrl(window.location.href, excludePaths)
+          : undefined
       instance.capture('$pageview', {
         ...(currentUrl ? { $current_url: currentUrl } : {}),
         $screen_name: name,
@@ -409,11 +476,11 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       applyConsent(isOptedOut)
     },
     group(type, key, properties) {
-      if (destroyed || isOptedOut) return
+      if (destroyed || isOptedOut || isOnSensitivePath()) return
       instance.group(type, key, properties)
     },
     captureException(error, properties) {
-      if (destroyed || isOptedOut) return
+      if (destroyed || isOptedOut || isOnSensitivePath()) return
       const breadcrumbs = getBreadcrumbs()
       instance.captureException(error, {
         ...(breadcrumbs.length ? { $breadcrumbs: breadcrumbs } : {}),
@@ -428,10 +495,14 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       message: string,
       data?: Record<string, unknown>,
     ) {
-      if (destroyed || isOptedOut) return
-      recordBreadcrumb(category, message, data)
+      if (destroyed || isOptedOut || isOnSensitivePath()) return
+      const redactedMessage = redactAnalyticsSecrets(message)
+      const redactedData = data
+        ? (sanitizeAnalyticsValue(data, excludePaths) as Record<string, unknown>)
+        : undefined
+      recordBreadcrumb(category, redactedMessage, redactedData)
       try {
-        instance.addExceptionStep(`[${category}] ${message}`, data)
+        instance.addExceptionStep(`[${category}] ${redactedMessage}`, redactedData)
       } catch {
         /* ignore */
       }

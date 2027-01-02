@@ -22,6 +22,12 @@ import {
   getBreadcrumbs,
   persistCrashMarker,
 } from './breadcrumbs'
+import {
+  isSensitiveAnalyticsPath,
+  redactAnalyticsSecrets,
+  sanitizeAnalyticsUrl,
+  sanitizeAnalyticsValue,
+} from './privacy'
 import { createSafeStorage, type KeyValueStorage } from './storage'
 import {
   createNoopAnalyticsClient,
@@ -203,20 +209,26 @@ class OnePostHogClient extends PostHogCore {
       const errProps = this.errorBuilder.buildFromUnknown(error, {
         mechanism: { handled: true, type: 'generic' },
       })
+      const sanitizedErrProps = sanitizeAnalyticsValue(errProps) as Record<string, unknown>
+      const sanitizedExtra = additionalProperties
+        ? (sanitizeAnalyticsValue(additionalProperties) as Record<string, unknown>)
+        : undefined
       this.capture('$exception', {
-        ...errProps,
-        ...additionalProperties,
+        ...sanitizedErrProps,
+        ...sanitizedExtra,
       } as Properties)
     } catch {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = redactAnalyticsSecrets(error instanceof Error ? error.message : String(error))
       const name = error instanceof Error ? error.name : 'Error'
       this.capture('$exception', {
         $exception_message: message,
         $exception_type: name,
         ...(error instanceof Error && error.stack
-          ? { $exception_stack_trace_raw: error.stack }
+          ? { $exception_stack_trace_raw: redactAnalyticsSecrets(error.stack) }
           : {}),
-        ...additionalProperties,
+        ...(additionalProperties
+          ? (sanitizeAnalyticsValue(additionalProperties) as Record<string, unknown>)
+          : {}),
       } as Properties)
     }
   }
@@ -244,6 +256,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
   const storage = createSafeStorage()
   const baseProps = readOneContext(options.appName, options.appVersion)
   const environment = options.environment || process.env.NODE_ENV || 'production'
+  const excludePaths = options.excludePaths
   let isOptedOut = options.optedOut
   let destroyed = false
   let currentScreen: string | undefined
@@ -299,7 +312,23 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     rateCapWindowMs: 60_000,
     backgroundFlushBudgetMs: 3_000,
     terminationFlushBudgetMs: 1_000,
-    beforeSend: [],
+    beforeSend: [
+      (record) => {
+        if (destroyed || isOptedOut) return null
+        return {
+          ...record,
+          body: typeof record.body === 'string' ? redactAnalyticsSecrets(record.body) : record.body,
+          ...(record.attributes
+            ? {
+                attributes: sanitizeAnalyticsValue(
+                  record.attributes,
+                  excludePaths,
+                ) as typeof record.attributes,
+              }
+            : {}),
+        }
+      },
+    ],
   }
 
   const logsEngine = new PostHogLogs(
@@ -447,17 +476,17 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     if (properties?.$exception_handled === false) {
       persistCrashMarker({
         timestamp: Date.now(),
-        route: currentScreen,
+        route: sanitizeAnalyticsUrl(currentScreen, excludePaths),
         appVersion: options.appVersion,
         platform: String(baseProps.platform ?? 'native'),
         errorName: errorObj?.name ?? 'Error',
-        errorMessage: errorObj?.message ?? String(error),
+        errorMessage: redactAnalyticsSecrets(errorObj?.message ?? String(error)).slice(0, 500),
         breadcrumbs,
       })
     }
     client.captureStructuredException(error, {
       ...(breadcrumbs.length ? { $breadcrumbs: breadcrumbs } : {}),
-      ...(currentScreen ? { route: currentScreen } : {}),
+      ...(currentScreen ? { route: sanitizeAnalyticsUrl(currentScreen, excludePaths) } : {}),
       ...properties,
     })
   }
@@ -610,7 +639,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
         if (inHook || destroyed || isOptedOut) return
         inHook = true
         try {
-          const text = args
+          const raw = args
             .map((a) =>
               typeof a === 'string'
                 ? a
@@ -619,7 +648,8 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
                   : String(a),
             )
             .join(' ')
-            .slice(0, 500)
+          // Redact sensitive values BEFORE truncating so secrets cannot be partially preserved.
+          const text = redactAnalyticsSecrets(raw).slice(0, 500)
           if (text) {
             recordBreadcrumb('console', text, { level })
             emitLog(level, text, { source: 'console' })
@@ -670,6 +700,10 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
       client.capture(event, properties as Properties)
     },
     screen(name, properties) {
+      if (isSensitiveAnalyticsPath(name, excludePaths)) {
+        currentScreen = undefined
+        return
+      }
       currentScreen = name
       if (destroyed || isOptedOut) return
       client.capture('$screen', { $screen_name: name, ...properties } as Properties)

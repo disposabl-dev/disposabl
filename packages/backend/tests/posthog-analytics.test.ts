@@ -2421,6 +2421,99 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       expect(deletedStreamIds.sort()).toEqual(["old_errs_44", "old_logs_44"]);
       const switchRow = await t.run((ctx) => ctx.db.get("apps", activeOrgSwitchAppId));
       expect(switchRow?.features).not.toContain("analytics");
+
+      // 3. Inactive checkpointed project (no stream IDs, e.g. prior Convex secret write before GitHub failure)
+      //    hitting project limit on another org -> still runs remote cleanup and clears old Convex token!
+      let clearedTokenOnInactive = false;
+      const inactivePartialAppId = await t.run(async (ctx) => {
+        const id = await ctx.db.insert("apps", {
+          userId,
+          idempotencyKey: "k-inactive-partial",
+          name: "Inactive Partial App",
+          platforms: ["web"],
+          features: ["analytics"],
+          visibility: "private",
+          analyticsConfigSeq: 2,
+          state: {
+            kind: "ready",
+            slug: "inactive-partial",
+            github: { owner: "acme", installationId: "", repoName: "inactive-partial", repositoryId: 503 },
+            convex: {
+              teamId: 1,
+              projectId: 2,
+              deploymentName: "inactive-partial-123",
+              siteUrl: "https://inactive-partial-123.convex.site",
+            },
+            readyAt: Date.now(),
+          },
+        });
+        await ctx.db.insert("appSecrets", {
+          appId: id,
+          name: "CONVEX_DEPLOY_KEY",
+          value: await sealSecret(
+            userId,
+            SCOPES.appSecret(id, "CONVEX_DEPLOY_KEY"),
+            "prod:inactive-partial-123|deploy_tok",
+          ),
+          target: "github",
+        });
+        await ctx.db.insert("appConnections", {
+          appId: id,
+          posthog: {
+            active: false,
+            region: "us",
+            organizationId: "org-old",
+            projectId: 77,
+            projectName: "Partial Old Project",
+            projectToken: await sealSecret(userId, SCOPES.appPostHogToken(id), "phc_old_partial_77"),
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            provisionedAt: Date.now() - 10_000,
+            convexIntegrationsStatus: "skipped",
+          },
+        });
+        return id;
+      });
+
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/update_environment_variables") && url.includes("inactive-partial-123")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            changes?: Array<{ name: string; value: string | null }>;
+          };
+          if (body.changes?.some((c) => c.name === "POSTHOG_PROJECT_TOKEN" && c.value === null)) {
+            clearedTokenOnInactive = true;
+          }
+          return new Response(null, { status: 200 });
+        }
+        return prevFetch(input, init);
+      }) as typeof fetch;
+
+      const inactiveRes = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId: inactivePartialAppId,
+      });
+      expect(inactiveRes.enabled).toBe(false);
+      expect(inactiveRes.featureEnabled).toBe(false);
+      expect(inactiveRes.status).toBe("disabled");
+      expect(inactiveRes.error?.code).toBe("posthog_project_limit");
+      expect(clearedTokenOnInactive).toBe(true);
+
+      // 4. Account-level preference query (for CLI / API) accurately reflects connections.analyticsOptOut
+      expect(await t.query(internal.analytics.internal.preference, { userId })).toEqual({
+        optedOut: null,
+      });
+      await t.run(async (ctx) => {
+        const conn = await ctx.db
+          .query("connections")
+          .withIndex("by_userId", (q) => q.eq("userId", userId))
+          .unique();
+        if (conn) await ctx.db.patch("connections", conn._id, { analyticsOptOut: true });
+      });
+      expect(await t.query(internal.analytics.internal.preference, { userId })).toEqual({
+        optedOut: true,
+      });
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;

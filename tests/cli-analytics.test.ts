@@ -642,10 +642,13 @@ describe('disposabl analytics CLI command', () => {
     }
   })
 
-  test('chatGate detects PostHog onboarding cards without interfering with GitHub, Convex, or billing gates', async () => {
-    const { parseChatGate, POSTHOG_GATE_MARKER, stripPostHogGateMarker } = await import(
-      '../apps/app/lib/chatGate.ts'
-    )
+  test('chatGate detects PostHog connect and reconnect markers without interfering with GitHub, Convex, or billing gates', async () => {
+    const {
+      parseChatGate,
+      POSTHOG_GATE_MARKER,
+      POSTHOG_RECONNECT_MARKER,
+      stripPostHogGateMarker,
+    } = await import('../apps/app/lib/chatGate.ts')
     expect(parseChatGate('Built your app cleanly with no analytics.')).toEqual({
       kind: null,
       checkoutUrls: {},
@@ -659,11 +662,14 @@ describe('disposabl analytics CLI command', () => {
       checkoutUrls: {},
       reconnectProvider: 'convex',
     })
-    expect(
-      parseChatGate(`Your app is ready.\n\n${POSTHOG_GATE_MARKER}`),
-    ).toEqual({
+    expect(parseChatGate(`Your app is ready.\n\n${POSTHOG_GATE_MARKER}`)).toEqual({
       kind: 'posthog',
       checkoutUrls: {},
+    })
+    expect(parseChatGate(`Your app is ready.\n\n${POSTHOG_RECONNECT_MARKER}`)).toEqual({
+      kind: 'posthog',
+      checkoutUrls: {},
+      reconnectProvider: 'posthog',
     })
     expect(parseChatGate('Reconnect PostHog to continue.')).toEqual({
       kind: 'posthog',
@@ -673,5 +679,219 @@ describe('disposabl analytics CLI command', () => {
     expect(
       stripPostHogGateMarker(`Your app is ready!\n\n${POSTHOG_GATE_MARKER}\n\nNext steps.`),
     ).toBe('Your app is ready!\n\nNext steps.')
+    expect(
+      stripPostHogGateMarker(`Your app is ready!\n\n${POSTHOG_RECONNECT_MARKER}\n\nNext steps.`),
+    ).toBe('Your app is ready!\n\nNext steps.')
+  })
+
+  test('CLI respects signed-in account analyticsOptOut preference and fails closed if preference lookup fails', async () => {
+    const { createCliTelemetry, getCliTelemetryStatus, runTelemetryCommand } = await import(
+      '../packages/cli/telemetry.mjs'
+    )
+    const { createServer } = await import('node:http')
+    const { gunzipSync } = await import('node:zlib')
+    const tmpHome = mkdtempSync(join(tmpdir(), 'disposabl-cli-acct-pref-'))
+    const env = { XDG_CONFIG_HOME: tmpHome }
+    const capturedEvents: Array<{ event?: string; distinct_id?: string }> = []
+    const prefHeaders: Array<string | undefined> = []
+    let prefMode: 'opted_out' | 'opted_in' | 'error' | 'fallback_query' = 'opted_out'
+
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = []
+      for await (const c of req) chunks.push(Buffer.from(c))
+      const rawBuf = Buffer.concat(chunks)
+      const body =
+        req.headers['content-encoding'] === 'gzip'
+          ? gunzipSync(rawBuf).toString('utf8')
+          : rawBuf.toString('utf8')
+      if (req.url === '/api/analytics/preference') {
+        prefHeaders.push(req.headers['x-disposabl-telemetry'] as string | undefined)
+        if (prefMode === 'error') {
+          res.writeHead(500)
+          res.end('Internal Error')
+          return
+        }
+        if (prefMode === 'fallback_query') {
+          res.writeHead(404)
+          res.end('Not Found')
+          return
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ optedOut: prefMode === 'opted_out' }))
+        return
+      }
+      if (req.url === '/api/query') {
+        const parsed = JSON.parse(body || '{}') as { path?: string }
+        if (parsed.path === 'analytics/index:preference') {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ status: 'success', value: { optedOut: true } }))
+          return
+        }
+      }
+      if (req.url?.startsWith('/batch')) {
+        try {
+          const parsed = JSON.parse(body) as {
+            batch?: Array<{ event?: string; distinct_id?: string }>
+          }
+          if (Array.isArray(parsed.batch)) capturedEvents.push(...parsed.batch)
+        } catch {}
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ status: 1 }))
+    })
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as import('node:net').AddressInfo).port
+    const baseUrl = `http://127.0.0.1:${port}`
+    try {
+      // 1. Account opted out via /api/analytics/preference -> 0 events, 0 identify, sends X-Disposabl-Telemetry: off
+      prefMode = 'opted_out'
+      const optedOutTel = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        projectToken: 'phc_acct_pref_test',
+        host: baseUrl,
+        origin: baseUrl,
+        cloudOrigin: baseUrl,
+        userId: 'user_opted_out',
+        apiKey: 'dsk_live_test_1',
+        env,
+      })
+      optedOutTel.identify('user_opted_out')
+      optedOutTel.capture('cli_command_succeeded', { cli_command: 'apps list' })
+      await optedOutTel.shutdown(500)
+      expect(capturedEvents).toHaveLength(0)
+      expect(prefHeaders[0]).toBe('off')
+      expect(
+        getCliTelemetryStatus({
+          scheme: 'disposabl',
+          bin: 'disposabl',
+          projectToken: 'phc_acct_pref_test',
+          origin: baseUrl,
+          cloudOrigin: baseUrl,
+          userId: 'user_opted_out',
+          apiKey: 'dsk_live_test_1',
+          env,
+        }),
+      ).toMatchObject({ enabled: false, optedOut: true, optedOutBy: 'account' })
+
+      // 2. Fallback to Convex /api/query (analytics/index:preference) when /api/analytics/preference returns 404
+      prefMode = 'fallback_query'
+      const fallbackTel = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        projectToken: 'phc_acct_pref_test',
+        host: baseUrl,
+        origin: baseUrl,
+        cloudOrigin: baseUrl,
+        userId: 'user_fallback',
+        apiKey: 'dsk_live_test_fb',
+        accessToken: 'jwt_access_tok',
+        env,
+      })
+      fallbackTel.identify('user_fallback')
+      fallbackTel.capture('cli_command_succeeded', { cli_command: 'apps list' })
+      await fallbackTel.shutdown(500)
+      expect(capturedEvents).toHaveLength(0)
+
+      // 3. Preference lookup error fails closed (0 events / 0 identify for signed-in user)
+      prefMode = 'error'
+      const failedPrefTel = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        projectToken: 'phc_acct_pref_test',
+        host: baseUrl,
+        origin: baseUrl,
+        cloudOrigin: baseUrl,
+        userId: 'user_err',
+        apiKey: 'dsk_live_test_err',
+        env,
+      })
+      failedPrefTel.identify('user_err')
+      failedPrefTel.capture('cli_command_succeeded', { cli_command: 'apps list' })
+      await failedPrefTel.shutdown(500)
+      expect(capturedEvents).toHaveLength(0)
+
+      // 4. Account explicitly opted in -> releases queued identify + capture cleanly
+      prefMode = 'opted_in'
+      const optedInTel = createCliTelemetry({
+        scheme: 'disposabl',
+        bin: 'disposabl',
+        version: '6.0.0',
+        projectToken: 'phc_acct_pref_test',
+        host: baseUrl,
+        origin: baseUrl,
+        cloudOrigin: baseUrl,
+        userId: 'user_opted_in',
+        apiKey: 'dsk_live_test_ok',
+        env,
+      })
+      optedInTel.identify('user_opted_in')
+      optedInTel.capture('cli_command_succeeded', { cli_command: 'apps list' })
+      await optedInTel.shutdown(500)
+      expect(capturedEvents.some((e) => e.event === 'cli_command_succeeded' && e.distinct_id === 'user_opted_in')).toBe(true)
+
+      // 5. `telemetry status` refreshes and reports account opt-out accurately
+      prefMode = 'opted_out'
+      const statusOut: unknown[] = []
+      await runTelemetryCommand({
+        bin: 'disposabl',
+        scheme: 'disposabl',
+        tail: ['status', '--json'],
+        output: (v) => statusOut.push(v),
+        projectToken: 'phc_acct_pref_test',
+        origin: baseUrl,
+        cloudOrigin: baseUrl,
+        env: { ...env, DISPOSABL_API_KEY: 'dsk_live_status_check' },
+      })
+      expect(statusOut[0]).toMatchObject({ enabled: false, optedOut: true, optedOutBy: 'account' })
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  test('app analytics privacy helpers suppress auth routes, scrub OAuth query params, and redact secrets before truncation', async () => {
+    const {
+      isSensitiveAnalyticsPath,
+      redactAnalyticsSecrets,
+      sanitizeAnalyticsUrl,
+      sanitizePostHogEvent,
+    } = await import('../apps/app/lib/analytics/privacy.ts')
+    expect(isSensitiveAnalyticsPath('/device?request=r1&code=ABCD-1234')).toBe(true)
+    expect(isSensitiveAnalyticsPath('/connect?request=mcp_1')).toBe(true)
+    expect(isSensitiveAnalyticsPath('/login?redirectTo=%2Fconnect%3Frequest%3D1')).toBe(true)
+    expect(isSensitiveAnalyticsPath('/validate-email')).toBe(true)
+    expect(isSensitiveAnalyticsPath('/')).toBe(false)
+    expect(isSensitiveAnalyticsPath('/apps')).toBe(false)
+
+    expect(
+      sanitizeAnalyticsUrl(
+        'https://www.disposabl.dev/?code=OAUTH_SECRET&state=CSRF&tab=apps&utm_source=x#access_token=tok',
+      ),
+    ).toBe('https://www.disposabl.dev/?tab=apps&utm_source=x')
+    expect(sanitizeAnalyticsUrl('https://www.disposabl.dev/device?request=r1&code=ABCD')).toBe(
+      'https://www.disposabl.dev/device',
+    )
+
+    const longLog = `${'x'.repeat(480)} Authorization: Bearer super_secret_tok_999 phx_personal_key_123456789012`
+    const scrubbed = redactAnalyticsSecrets(longLog)
+    expect(scrubbed).not.toContain('super_secret_tok_999')
+    expect(scrubbed).not.toContain('phx_personal_key_123456789012')
+    expect(scrubbed).toContain('Bearer [redacted]')
+
+    expect(
+      sanitizePostHogEvent(
+        {
+          uuid: '1',
+          event: '$pageleave',
+          properties: { $current_url: 'https://www.disposabl.dev/device?code=1234' },
+        },
+        '/device',
+      ),
+    ).toBeNull()
   })
 })
