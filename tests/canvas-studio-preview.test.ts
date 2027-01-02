@@ -32,6 +32,7 @@ import {
   SANDBOX_TOOLCHAIN_SYNC_SCRIPT,
   TOOLCHAIN_SYNC_VERSION,
 } from '../packages/backend/convex/agent/toolchainSync'
+import { buildTemplateSyncCommand } from '../packages/backend/convex/agent/sandbox'
 import { SLOTS, viewportForSlot } from '../scripts/disposabl-canvas'
 
 function pickPort(start = 8700): Promise<number> {
@@ -185,16 +186,41 @@ describe('Preview liveUrl & 30/70 split layout helpers', () => {
     expect(viewportForSlot({ foldable: true }, 'open')).toEqual({ width: 951, height: 669 })
   })
 
-  test('toolchainSync v12 detects stale live Peach runtime vs disk active and passes bash -n', () => {
-    expect(TOOLCHAIN_SYNC_VERSION).toBe('v12')
+  test('toolchainSync v13 runs Peach upgrade/install in non-interactive CI mode, detects stale runtime, and passes bash -n', () => {
+    expect(TOOLCHAIN_SYNC_VERSION).toBe('v13')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('peach_runtime_stale')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('PEACH_PENDING_FILE=')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('reload_pending_peach')
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('if [ "$bridge_ok" -eq 1 ] && peach_runtime_current')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('as_sb env CI=1 timeout 180 "$peach_bin" upgrade')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('grep -Eq "Sign-in needed|needs a Peach sign-in"')
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY"')
     const check = Bun.spawnSync(['bash', '-n'], {
       stdin: new TextEncoder().encode(SANDBOX_TOOLCHAIN_SYNC_SCRIPT),
     })
     expect(check.exitCode).toBe(0)
+    const setupCheck = Bun.spawnSync(['bash', '-n', 'scripts/sandbox/setup-disposabl-sandbox.sh'])
+    expect(setupCheck.exitCode).toBe(0)
+  })
+
+  test('buildTemplateSyncCommand avoids duplicate toolchain-sync when needsFullSetup delegates to setup script', () => {
+    const full = buildTemplateSyncCommand({
+      user: 'cubicle',
+      needsFullSetup: true,
+      setupSha: 'abc123',
+      hasPeachKey: true,
+    })
+    expect(full).toContain('bash /tmp/setup-disposabl-sandbox.sh')
+    expect(full).not.toContain("sudo '/usr/local/sbin/disposabl-toolchain-sync' --force --no-restart")
+
+    const fast = buildTemplateSyncCommand({
+      user: 'cubicle',
+      needsFullSetup: false,
+      setupSha: 'abc123',
+      hasPeachKey: true,
+    })
+    expect(fast).not.toContain('bash /tmp/setup-disposabl-sandbox.sh')
+    expect(fast).toContain("sudo '/usr/local/sbin/disposabl-toolchain-sync' --force --no-restart")
   })
 
   test('canvas idle refresh preamble checks canvasRoute, stream, canvasAuth, and frameless capabilities, bounds curl, stages as user, and passes bash -n', () => {

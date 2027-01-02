@@ -75,14 +75,14 @@ else
     curl -fsSL https://peachsim.com/install.sh -o /tmp/peach-install.sh && as_sb env PEACH_HOME="$SB_HOME/.peach" PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 sh /tmp/peach-install.sh >/dev/null && rm -f /tmp/peach-install.sh
   else
     plog="$(mktemp /tmp/peach-upgrade.XXXXXX)"
-    if ! as_sb timeout 180 env PEACH_HOME="$SB_HOME/.peach" "$SB_HOME/.local/bin/peach" upgrade >"$plog" 2>&1; then grep -Fq "Sign-in needed" "$plog" 2>/dev/null || { tail -n 30 "$plog" >&2 || true; rm -f "$plog"; exit 1; }; fi
+    if ! as_sb env CI=1 PEACH_HOME="$SB_HOME/.peach" timeout 180 "$SB_HOME/.local/bin/peach" upgrade >"$plog" 2>&1; then grep -Eq "Sign-in needed|needs a Peach sign-in" "$plog" 2>/dev/null || { tail -n 30 "$plog" >&2 || true; rm -f "$plog"; exit 1; }; fi
     rm -f "$plog"
   fi
   ln -sfn "$SB_HOME/.local/bin/peach" /usr/local/bin/peach
   for sub in runtimes compilers kotlin cache; do [ -L "/var/lib/peachd/.peach/$sub" ] || { rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub"; }; done
   if [ -n "$PEACH_KEY" ]; then
     chown -R "peachd:$SB_USER" "$SB_HOME/.peach"/{runtimes,cache} && chmod -R g+rX "$SB_HOME/.peach"/{runtimes,cache}
-    timeout 240 sudo -u peachd -g "$SB_USER" -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/peach runtime install >/tmp/peach-runtime.log 2>&1 || { tail -n 30 /tmp/peach-runtime.log >&2 || true; exit 1; }
+    timeout 240 sudo -u peachd -g "$SB_USER" -H env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/peach runtime install >/tmp/peach-runtime.log 2>&1 || { tail -n 30 /tmp/peach-runtime.log >&2 || true; exit 1; }
     rm -f /tmp/peach-runtime.log && chown -R "peachd:$SB_USER" "$SB_HOME/.peach"/{runtimes,cache} && chmod -R ug+rwX,o+rX "$SB_HOME/.peach"/{runtimes,cache}
     find "$SB_HOME/.peach"/{runtimes,cache} -type d -exec chmod g+s {} + 2>/dev/null || true
     [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active"
