@@ -31,14 +31,66 @@ export const analyticsPublicConfigValidator = v.object({
   host: v.string(),
 });
 
+function isLoopbackServerUrl(raw?: string | null): boolean {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return false;
+  try {
+    const host = new URL(trimmed).hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "0.0.0.0" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isAnalyticsServerDisabled(
+  source: {
+    readonly POSTHOG_DISABLED?: string | undefined;
+    readonly CONVEX_PREVIEW_NAME?: string | undefined;
+    readonly DISPOSABL_ENV?: string | undefined;
+    readonly CONVEX_SITE_URL?: string | undefined;
+    readonly CONVEX_CLOUD_URL?: string | undefined;
+    readonly NODE_ENV?: string | undefined;
+  } = env,
+): boolean {
+  const disabled = (source.POSTHOG_DISABLED ?? "").trim().toLowerCase();
+  if (disabled === "1" || disabled === "true" || disabled === "yes") return true;
+  if ((source.CONVEX_PREVIEW_NAME ?? "").trim()) return true;
+  const disposablEnv = (source.DISPOSABL_ENV ?? "").trim().toLowerCase();
+  if (disposablEnv && disposablEnv !== "production") return true;
+  if ((source.NODE_ENV ?? "").trim().toLowerCase() === "development") return true;
+  if (isLoopbackServerUrl(source.CONVEX_SITE_URL)) return true;
+  if (isLoopbackServerUrl(source.CONVEX_CLOUD_URL)) return true;
+  return false;
+}
+
 export function resolveAnalyticsPublicConfig(
   source: {
     readonly POSTHOG_PROJECT_TOKEN?: string | undefined;
     readonly POSTHOG_HOST?: string | undefined;
+    readonly POSTHOG_DISABLED?: string | undefined;
+    readonly CONVEX_PREVIEW_NAME?: string | undefined;
+    readonly DISPOSABL_ENV?: string | undefined;
+    readonly CONVEX_SITE_URL?: string | undefined;
+    readonly CONVEX_CLOUD_URL?: string | undefined;
+    readonly NODE_ENV?: string | undefined;
   } = env,
 ): AnalyticsPublicConfig {
-  const token = (source.POSTHOG_PROJECT_TOKEN ?? "").trim();
   const host = normalizePostHogHost(source.POSTHOG_HOST);
+  if (isAnalyticsServerDisabled(source)) {
+    return {
+      enabled: false,
+      projectToken: null,
+      host,
+    };
+  }
+  const token = (source.POSTHOG_PROJECT_TOKEN ?? "").trim();
   return {
     enabled: token.length > 0,
     projectToken: token.length > 0 ? token : null,
@@ -153,7 +205,7 @@ type SchedulerCtx = Parameters<PostHog["capture"]>[0];
 
 class DisposablBackendAnalytics extends PostHog {
   get enabled(): boolean {
-    return Boolean((env.POSTHOG_PROJECT_TOKEN ?? "").trim());
+    return !isAnalyticsServerDisabled(env) && Boolean((env.POSTHOG_PROJECT_TOKEN ?? "").trim());
   }
 
   override async capture(

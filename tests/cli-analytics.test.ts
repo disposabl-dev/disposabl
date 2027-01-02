@@ -768,6 +768,7 @@ describe('disposabl analytics CLI command', () => {
           scheme: 'disposabl',
           bin: 'disposabl',
           projectToken: 'phc_acct_pref_test',
+          host: baseUrl,
           origin: baseUrl,
           cloudOrigin: baseUrl,
           userId: 'user_opted_out',
@@ -881,6 +882,7 @@ describe('disposabl analytics CLI command', () => {
         tail: ['status', '--json'],
         output: (v) => statusOut.push(v),
         projectToken: 'phc_acct_pref_test',
+        host: baseUrl,
         origin: baseUrl,
         cloudOrigin: baseUrl,
         env: { ...env, DISPOSABL_API_KEY: 'dsk_live_status_check' },
@@ -895,6 +897,7 @@ describe('disposabl analytics CLI command', () => {
         tail: ['status', '--json'],
         output: (v) => unverifiedOut.push(v),
         projectToken: 'phc_acct_pref_test',
+        host: baseUrl,
         origin: baseUrl,
         cloudOrigin: baseUrl,
         env: { ...env, DISPOSABL_API_KEY: 'dsk_live_unverified_key' },
@@ -1264,5 +1267,89 @@ describe('disposabl analytics CLI command', () => {
       platform: 'web',
       app_version: '1.2.3',
     })
+  })
+
+  test('PostHog is strictly production-only across Disposabl CLI, client, and backend runtime', async () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), 'disposabl-prod-only-'))
+    try {
+      const baseEnv = { XDG_CONFIG_HOME: tmpHome }
+      expect(
+        createCliTelemetry({
+          bin: 'disposabl',
+          scheme: 'disposabl',
+          version: '6.0.0',
+          projectToken: 'phc_prod_only',
+          host: 'https://us.i.posthog.com',
+          env: { ...baseEnv, NODE_ENV: 'development' },
+        }).enabled,
+      ).toBe(false)
+      expect(
+        createCliTelemetry({
+          bin: 'disposabl',
+          scheme: 'disposabl',
+          version: '6.0.0',
+          projectToken: 'phc_prod_only',
+          host: 'https://us.i.posthog.com',
+          env: { ...baseEnv, CONVEX_PREVIEW_NAME: 'pr-238' },
+        }).enabled,
+      ).toBe(false)
+      expect(
+        createCliTelemetry({
+          bin: 'disposabl',
+          scheme: 'disposabl',
+          version: '6.0.0',
+          projectToken: 'phc_prod_only',
+          host: 'https://us.i.posthog.com',
+          origin: 'http://localhost:8081',
+          env: baseEnv,
+        }).enabled,
+      ).toBe(false)
+      expect(
+        getCliTelemetryStatus({
+          bin: 'disposabl',
+          scheme: 'disposabl',
+          projectToken: 'phc_prod_only',
+          host: 'https://us.i.posthog.com',
+          origin: 'http://localhost:8081',
+          env: baseEnv,
+        }),
+      ).toMatchObject({ enabled: false, optedOut: true, optedOutBy: 'environment' })
+    } finally {
+      rmSync(tmpHome, { recursive: true, force: true })
+    }
+
+    const { resolveAnalyticsPublicConfig, isAnalyticsServerDisabled } = await import(
+      '../packages/backend/convex/analytics/runtime.ts'
+    )
+    expect(
+      resolveAnalyticsPublicConfig({
+        POSTHOG_PROJECT_TOKEN: 'phc_prod_only',
+        NODE_ENV: 'development',
+      }).enabled,
+    ).toBe(false)
+    expect(
+      resolveAnalyticsPublicConfig({
+        POSTHOG_PROJECT_TOKEN: 'phc_prod_only',
+        CONVEX_PREVIEW_NAME: 'pr-238',
+      }).enabled,
+    ).toBe(false)
+    expect(
+      resolveAnalyticsPublicConfig({
+        POSTHOG_PROJECT_TOKEN: 'phc_prod_only',
+        CONVEX_SITE_URL: 'http://127.0.0.1:3211',
+      }).enabled,
+    ).toBe(false)
+    expect(
+      resolveAnalyticsPublicConfig({
+        POSTHOG_PROJECT_TOKEN: 'phc_prod_only',
+        POSTHOG_DISABLED: '1',
+      }).enabled,
+    ).toBe(false)
+    expect(
+      isAnalyticsServerDisabled({
+        NODE_ENV: 'production',
+        CONVEX_SITE_URL: 'https://www.disposabl.dev',
+      }),
+    ).toBe(false)
   })
 })
