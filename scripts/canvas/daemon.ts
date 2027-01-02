@@ -4575,17 +4575,21 @@ function startCanvasServer(rawArgv: string[]) {
           st.loadGen++;
         }
         const reloadedLanes = new Set<LaneId>();
-        const loadTasks = chosen.map((st) => {
-          const laneId = laneIdForSlot(st.slot);
-          const forceReload = isLoad && !reloadedLanes.has(laneId);
-          if (forceReload) reloadedLanes.add(laneId);
-          return { st, forceReload };
-        });
-        await runPool(loadTasks, ({ st, forceReload }) =>
+        const forceReloadSlotIds = new Set<string>();
+        if (isLoad) {
+          for (const st of chosen) {
+            const laneId = laneIdForSlot(st.slot);
+            if (!reloadedLanes.has(laneId)) {
+              reloadedLanes.add(laneId);
+              forceReloadSlotIds.add(st.slot.id);
+            }
+          }
+        }
+        await runPool(chosen, (st) =>
           enqueueSlot(st.slot.id, (s) =>
             navigateSlot(s, target ?? null, isLoad ? body.appName : null, {
               explicitLoad: isLoad,
-              forceReload,
+              forceReload: forceReloadSlotIds.has(st.slot.id),
             }),
           ),
         );
