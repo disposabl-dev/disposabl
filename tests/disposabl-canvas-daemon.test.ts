@@ -385,15 +385,67 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
       await page.goto(
         'data:text/html,' +
           encodeURIComponent(
-            '<!doctype html><style>html,body{margin:0;padding:0;overflow:hidden;}[data-sootsim-canvas-host="true"]{position:absolute;left:0;top:0;width:402.4px;height:874.4px;background:#fff;}</style><div data-sootsim-canvas-host="true"></div>',
+            '<!doctype html><style>html,body{margin:0;padding:0;overflow:hidden;background:#f8f6f2;}[data-sootsim-canvas-host="true"]{position:absolute;left:0;top:0;width:402.4px;height:874.4px;background:#fff;}</style><div data-sootsim-canvas-host="true">live</div>',
           ),
       )
-      expect(await captureDisplayClip(page, { ptW: 402, ptH: 874 })).toEqual({
+      const framelessClip = await captureDisplayClip(page, { ptW: 402, ptH: 874 })
+      expect(framelessClip).toEqual({
         x: 0,
         y: 0,
         width: 402,
         height: 874,
       })
+
+      // Compare clipped firstJpeg, saved PNG capture, and a real CDP Page.startScreencast JPEG at 402x874
+      const readJpegSize = (buf: Buffer) => {
+        let i = 2
+        while (i + 9 < buf.byteLength) {
+          if (buf[i] !== 0xff) {
+            i += 1
+            continue
+          }
+          const marker = buf[i + 1]!
+          if (marker === 0xc0 || marker === 0xc2) {
+            return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) }
+          }
+          const len = buf.readUInt16BE(i + 2)
+          if (len < 2) break
+          i += 2 + len
+        }
+        return null
+      }
+      const firstJpeg = await page.screenshot({
+        type: 'jpeg',
+        quality: 80,
+        clip: framelessClip!,
+      })
+      const savedFramelessPng = await page.screenshot({
+        type: 'png',
+        clip: framelessClip!,
+      })
+      const cdp = await ctx.newCDPSession(page)
+      const screencastJpeg = await new Promise<Buffer>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for screencast frame')), 5000)
+        cdp.on('Page.screencastFrame', async (params: { data: string; sessionId: number }) => {
+          clearTimeout(timer)
+          await cdp.send('Page.screencastFrameAck', { sessionId: params.sessionId }).catch(() => {})
+          resolve(Buffer.from(params.data, 'base64'))
+        })
+        void cdp
+          .send('Page.startScreencast', {
+            format: 'jpeg',
+            quality: 80,
+            maxWidth: 402,
+            maxHeight: 874,
+            everyNthFrame: 1,
+          })
+          .catch(reject)
+      })
+      await cdp.send('Page.stopScreencast').catch(() => {})
+      expect(readJpegSize(firstJpeg)).toEqual({ width: 402, height: 874 })
+      expect(readJpegSize(screencastJpeg)).toEqual({ width: 402, height: 874 })
+      expect(savedFramelessPng.readUInt32BE(16)).toBe(402)
+      expect(savedFramelessPng.readUInt32BE(20)).toBe(874)
 
       // Host clipped well outside viewport bounds (> 1px) still returns null
       await page.goto(
@@ -404,7 +456,6 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
       )
       expect(await captureDisplayClip(page, { ptW: 402, ptH: 874 })).toBeNull()
 
-      const cdp = await ctx.newCDPSession(page)
       await cdp.detach()
       await ctx.close()
     } finally {
