@@ -55,7 +55,7 @@ _(Fallback without Bun: `npx disposabl whoami` inside the project, or `npx --yes
 
 If not signed in, choose whichever option is smoother for the user:
 
-- **Sign in right inside Disposabl Canvas (recommended for local dev):** Running `bun run dev` starts the app and opens **Disposabl Canvas** in the browser, where users can sign in to Disposabl right from the Canvas UI (which saves the shared session and authenticates the CLI too) — and run, interact with, leave pinned comments on, and visually verify their app across Web, iOS, Android, and macOS. *(For coding agents: never run `bun run dev` as a blocking foreground command — either invite the user to run `bun run dev` in their terminal, or start Canvas detached with `bunx disposabl-kit canvas open --no-open --detach` and share its local URL.)*
+- **Sign in right inside Disposabl Canvas (recommended for local dev):** Running `bun run dev` starts the app and opens **Disposabl Canvas** in the browser, where users can sign in to Disposabl right from the Canvas UI (which saves the shared session and authenticates the CLI too) — and run, interact with, leave pinned comments on, and visually verify their app across Web, iOS, Android, and macOS. _(For coding agents: never run `bun run dev` as a blocking foreground command — either invite the user to run `bun run dev` in their terminal, or start Canvas detached with `bunx disposabl-kit canvas open --no-open --detach` and share its local URL.)_
 - **Sign in via the CLI (any device, one-click approval):** Start any-device login **non-blocking** in a private temporary directory so you immediately get the one-click approval URL without hanging the shell:
 
 ```sh
