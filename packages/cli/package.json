@@ -27,7 +27,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@disposabl/kit": "^1.42.1",
+    "@disposabl/kit": "^1.42.2",
     "@posthog/core": "^1.75.0"
   },
   "scripts": {
