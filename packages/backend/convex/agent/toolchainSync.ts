@@ -1,6 +1,6 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
-export const TOOLCHAIN_SYNC_VERSION = "v12";
+export const TOOLCHAIN_SYNC_VERSION = "v13";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -223,8 +223,8 @@ sync_peach() {
     if curl -fsSL --retry 2 --connect-timeout 15 https://peachsim.com/install.sh -o "$install_sh" && chmod 0644 "$install_sh" && as_sb timeout 180 env PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 sh "$install_sh" >"$peach_log" 2>&1; then log "peach: installed CLI into $peach_bin"
     else log_tail "peach: CLI install failed" "$peach_log"; ok=0; fi
     rm -f "$install_sh"
-  elif ! as_sb timeout 180 "$peach_bin" upgrade >"$peach_log" 2>&1; then
-    grep -Fq "Sign-in needed" "$peach_log" 2>/dev/null || { log_tail "peach: CLI upgrade failed" "$peach_log"; ok=0; }
+  elif ! as_sb env CI=1 timeout 180 "$peach_bin" upgrade >"$peach_log" 2>&1; then
+    grep -Eq "Sign-in needed|needs a Peach sign-in" "$peach_log" 2>/dev/null || { log_tail "peach: CLI upgrade failed" "$peach_log"; ok=0; }
   fi
   rm -f "$peach_log"; [ -x "$peach_bin" ] || return 1
   ln -sfn "$peach_bin" /usr/local/bin/peach
@@ -234,7 +234,7 @@ sync_peach() {
   id peachd >/dev/null 2>&1 && fix_peach_perms
   if [ -n "$PEACH_KEY" ] && id peachd >/dev/null 2>&1; then
     rt_log="$(mktemp /tmp/peach-runtime.XXXXXX)"
-    timeout 180 sudo -u peachd -g "$SB_USER" -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1 || { log_tail "peach: runtime install failed" "$rt_log"; ok=0; }
+    timeout 180 sudo -u peachd -g "$SB_USER" -H env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1 || { log_tail "peach: runtime install failed" "$rt_log"; ok=0; }
     rm -f "$rt_log"; fix_peach_perms; [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active" 2>/dev/null || true
   fi
   after="$(as_sb "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"

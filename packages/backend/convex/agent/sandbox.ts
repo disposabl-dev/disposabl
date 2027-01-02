@@ -647,8 +647,7 @@ export function buildTemplateSyncCommand(opts: {
           "chmod 0755 /tmp/setup-disposabl-sandbox.sh",
           `sudo env SANDBOX_USER=${opts.user} DISPOSABL_CANVAS_SRC=/tmp/disposabl-canvas.ts bash /tmp/setup-disposabl-sandbox.sh`,
         ]
-      : []),
-    `sudo '${TOOLCHAIN_SYNC_PATH}' --force --no-restart`,
+      : [`sudo '${TOOLCHAIN_SYNC_PATH}' --force --no-restart`]),
     `sudo mkdir -p /var/lib/disposabl && printf '%s\\n' '${opts.setupSha}' | sudo tee '${SETUP_SHA_FILE}' >/dev/null`,
   ].join("\n");
 }
