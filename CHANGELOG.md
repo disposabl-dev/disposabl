@@ -2,6 +2,16 @@
 
 ## 2027-01-02
 
+### Mobile Settings on Canvas, smoother macOS Canvas previews, and live Local Peach fixes
+Platforms: Web, iOS, Android, Mac, CLI
+
+Disposabl Canvas now previews the native Settings screen across iPhone, iPhone Duo, Android, and macOS, keeps the macOS app's embedded Canvas toolbar clear when switching platforms, and fixes live Local Peach simulator launches.
+
+- Adds the native Settings screen (`/?settings=1`) to iPhone, iPhone Duo, Android, and macOS Canvas captures in both signed-out and signed-in views without duplicating Web Settings.
+- Guards embedded WebView mounts inside Peach's hosted simulator so foldable iPhone Duo open and laptop workspaces never crash with a missing WebView host adapter error.
+- Prevents the macOS app's embedded Canvas from leaving the "Loading Canvas" badge stuck over Comments and Refresh after platform tab switches while keeping real navigation errors recoverable.
+- Syncs `@disposabl/kit@^1.43.1` to fix live Local Peach iframes stalling on self-signed fetch proxies, prevent modal badge truncation, and support platform-scoped `canvas.routes`.
+
 ### Faster Canvas sandbox connect, cleaner mobile simulator captures, and resilient Duo previews
 Platforms: Web, iOS, Android, Mac, CLI
 

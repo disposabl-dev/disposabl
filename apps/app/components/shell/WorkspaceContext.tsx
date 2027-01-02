@@ -211,6 +211,7 @@ type ProviderShellProps = {
   actions?: ReactNode
   signedIn?: boolean
   demoMode?: boolean
+  settingsRequested?: boolean
   userLabel?: string
   onOpenSettings?: () => void
   onOpenLogin?: () => void
@@ -257,11 +258,22 @@ function WorkspaceProviderInner(
   const storyClosedAtRef = useRef(0)
   const didInitRef = useRef(false)
 
-  const [overlays, setOverlays] = useState<OverlayState>(INITIAL_OVERLAYS)
+  const [overlays, setOverlays] = useState<OverlayState>(() => ({
+    ...INITIAL_OVERLAYS,
+    settingsPageOpen: Boolean(p.settingsRequested),
+  }))
   const patchOverlays = useCallback(
     (patch: Partial<OverlayState>) => setOverlays((s) => ({ ...s, ...patch })),
     [],
   )
+  const prevSettingsRequestedRef = useRef(Boolean(p.settingsRequested))
+  useEffect(() => {
+    const next = Boolean(p.settingsRequested)
+    if (next !== prevSettingsRequestedRef.current) {
+      prevSettingsRequestedRef.current = next
+      patchOverlays({ settingsPageOpen: next })
+    }
+  }, [p.settingsRequested, patchOverlays])
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null)
   const [demoWorkspaceOpen, setDemoWorkspaceOpen] = useState(false)
   const [appSection, setAppSection] = useState<AppSection>('details')
@@ -435,6 +447,8 @@ function WorkspaceProviderInner(
     if (openAppsTab) {
       setActiveTabState('apps')
       p.onNavigateTab?.('apps')
+    } else if (p.settingsRequested) {
+      p.onNavigateTab?.(effectiveTab)
     }
     queueMicrotask(() =>
       syncRouteUrl(openAppsTab ? 'apps' : effectiveTab, key, openAppsTab ? 'details' : appSection),
@@ -459,6 +473,8 @@ function WorkspaceProviderInner(
     if (!p.isSplit) {
       setActiveTabState('apps')
       p.onNavigateTab?.('apps')
+    } else if (p.settingsRequested) {
+      p.onNavigateTab?.(effectiveTab)
     }
     queueMicrotask(() => syncRouteUrl('apps', routeKey, allowed))
   }
@@ -548,7 +564,10 @@ function WorkspaceProviderInner(
     openAppSettingsSheet: (req) => openAppSection(req.app, 'settings'),
     openShareSheet: (shareSheet) => patchOverlays({ shareSheet }),
     openConnectionsModal,
-    setSettingsPageOpen: (settingsPageOpen) => patchOverlays({ settingsPageOpen }),
+    setSettingsPageOpen: (settingsPageOpen) => {
+      patchOverlays({ settingsPageOpen })
+      if (!settingsPageOpen && p.settingsRequested) p.onNavigateTab?.(effectiveTab)
+    },
     openNearbySheet: (nearbySheet) => patchOverlays({ nearbySheet }),
     patchOverlays,
     openAppPlatform: (app, target, opts) => {

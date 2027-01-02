@@ -1,5 +1,17 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 
+/**
+ * Peach's hosted Wasm simulator (`?host=peach`) exposes `__peach_kit_modules` /
+ * `__onePeachHostModules` and does not implement the native `webView` host operation
+ * (calling `__peachCall("webView", ...)` inside One's deferred `requestAnimationFrame`
+ * throws asynchronously outside React's error boundary). Real Apple and Android native
+ * binaries never define these globals.
+ */
+export function isPeachHostedRuntime(): boolean {
+  const g = globalThis as { __peach_kit_modules?: unknown; __onePeachHostModules?: unknown }
+  return Boolean(g.__peach_kit_modules || g.__onePeachHostModules)
+}
+
 export type NativeWebViewBoundaryProps = {
   resetKey?: string | number
   fallback: ReactNode | ((error: Error, reset: () => void) => ReactNode)

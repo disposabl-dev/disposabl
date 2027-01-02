@@ -12,6 +12,7 @@ const { createRoot } = appRequire(
 
 let webViewBehavior: 'throw' | 'render' = 'throw'
 let webViewRenderCount = 0
+let lastWebViewProps: Record<string, unknown> | null = null
 const openedExternalUrls: string[] = []
 
 mock.module('one', () => ({
@@ -76,16 +77,17 @@ mock.module('one/ui', () => ({
     ),
   Input: (props: Record<string, unknown>) => createElement('input', props),
   Spinner: () => createElement('span', { 'data-testid': 'spinner' }),
-  WebView: ({ source }: { source: string }) => {
+  WebView: (props: { source: string; [key: string]: unknown }) => {
     webViewRenderCount += 1
+    lastWebViewProps = props
     if (webViewBehavior === 'throw') {
       throw new Error('core operation webView requires a Peach host adapter')
     }
-    return createElement('div', { 'data-testid': 'mock-webview', 'data-source': source })
+    return createElement('div', { 'data-testid': 'mock-webview', 'data-source': props.source })
   },
 }))
 
-const { NativeWebViewBoundary } = await import(
+const { isPeachHostedRuntime, NativeWebViewBoundary } = await import(
   '../apps/app/components/apps/NativeWebViewBoundary'
 )
 const { SandboxCanvasFrame } = await import(
@@ -169,7 +171,10 @@ async function mountInDom(initialNode: React.ReactNode): Promise<MountedDom> {
 afterEach(async () => {
   webViewBehavior = 'throw'
   webViewRenderCount = 0
+  lastWebViewProps = null
   openedExternalUrls.length = 0
+  delete (globalThis as Record<string, unknown>).__peach_kit_modules
+  delete (globalThis as Record<string, unknown>).__onePeachHostModules
   while (activeCleanups.length > 0) {
     await activeCleanups.pop()!()
   }
@@ -356,5 +361,150 @@ describe('Native WebView ErrorBoundary fallback (Peach / iPhone Duo laptop postu
     const mountedWebView = dom.container.querySelector('[data-testid="mock-webview"]')
     expect(mountedWebView).toBeTruthy()
     expect(mountedWebView?.getAttribute('data-source')).toBe(`${liveUrl}/`)
+  })
+
+  test('Peach hosted simulator (__peach_kit_modules or __onePeachHostModules) skips mounting WebView completely to prevent uncaught rAF host-adapter throws on Duo', async () => {
+    expect(isPeachHostedRuntime()).toBe(false)
+    ;(globalThis as Record<string, unknown>).__onePeachHostModules = {}
+    expect(isPeachHostedRuntime()).toBe(true)
+    delete (globalThis as Record<string, unknown>).__onePeachHostModules
+    expect(isPeachHostedRuntime()).toBe(false)
+    ;(globalThis as Record<string, unknown>).__peach_kit_modules = {}
+    expect(isPeachHostedRuntime()).toBe(true)
+
+    webViewBehavior = 'render'
+    const app = {
+      _id: 'app_duo',
+      name: 'SnowGlobe 3D',
+      slug: 'snowglobe-3d',
+      access: 'owner' as const,
+      deployments: [],
+    }
+    const dom = await mountInDom(
+      createElement(
+        'div',
+        null,
+        createElement(LivePreview, {
+          app: app as Parameters<typeof LivePreview>[0]['app'],
+          url: 'https://snowglobe.disposabl.dev',
+          reloadKey: 0,
+        }),
+        createElement(SandboxCanvasFrame, {
+          url: 'https://canvas.example.disposabl.dev/session/duo',
+          appId: 'app_duo',
+          boardReady: true,
+          boardStarting: false,
+          reloadKey: 0,
+        }),
+      ),
+    )
+
+    expect(webViewRenderCount).toBe(0)
+    expect(dom.container.textContent).toContain('Embedded preview unavailable')
+    expect(dom.container.textContent).toContain('Embedded Canvas unavailable')
+    expect(dom.container.textContent).not.toContain('Loading Canvas')
+  })
+
+  test('SandboxCanvasFrame.native handles pre-load -999 cancels, boardReady/reloadKey resets, and WKWebView SPA history.replaceState onLoadStart cleanly', async () => {
+    webViewBehavior = 'render'
+    const canvasUrl = 'http://127.0.0.1:9138/'
+    const dom = await mountInDom(
+      createElement(SandboxCanvasFrame, {
+        url: canvasUrl,
+        appId: 'Disposabl',
+        boardReady: true,
+        boardStarting: false,
+        reloadKey: 0,
+      }),
+    )
+
+    expect(dom.container.textContent).toContain('Loading Canvas')
+
+    // Pre-load -999 cancel followed synchronously by onLoadEnd (matching One's dispatchWebViewEvent)
+    // must NOT mark hasLoadedRef or suppress a subsequent real connection failure.
+    await act(async () => {
+      ;(lastWebViewProps?.onError as ((desc?: string) => void) | undefined)?.(
+        'The operation couldn’t be completed. (NSURLErrorDomain error -999.)',
+      )
+      ;(lastWebViewProps?.onLoadEnd as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).not.toContain('Could not load Disposabl Canvas')
+
+    // Real error containing a `-999` URL slug must NOT be misclassified as a cancel.
+    await act(async () => {
+      ;(lastWebViewProps?.onError as ((desc?: string) => void) | undefined)?.(
+        'Could not connect to https://sandbox-999.disposabl.dev',
+      )
+      ;(lastWebViewProps?.onLoadEnd as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).toContain('Could not load Disposabl Canvas')
+
+    // reloadKey increment clears failure, resets hasLoadedRef, and recovers on genuine onLoadEnd.
+    await dom.rerender(
+      createElement(SandboxCanvasFrame, {
+        url: canvasUrl,
+        appId: 'Disposabl',
+        boardReady: true,
+        boardStarting: false,
+        reloadKey: 1,
+      }),
+    )
+    expect(dom.container.textContent).not.toContain('Could not load Disposabl Canvas')
+    expect(dom.container.textContent).toContain('Loading Canvas')
+    await act(async () => {
+      ;(lastWebViewProps?.onLoadEnd as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).not.toContain('Loading Canvas')
+
+    // Simulated WKWebView SPA history.replaceState firing onLoadStart without a matching onLoadEnd
+    await act(async () => {
+      ;(lastWebViewProps?.onLoadStart as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).not.toContain('Loading Canvas')
+
+    // Confirmed -999 cancel after load does not replace working Canvas with error screen
+    await act(async () => {
+      ;(lastWebViewProps?.onError as ((desc?: string) => void) | undefined)?.(
+        'The operation couldn’t be completed. (NSURLErrorDomain error -999.)',
+      )
+      ;(lastWebViewProps?.onLoadEnd as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).not.toContain('Could not load Disposabl Canvas')
+
+    // Real navigation failure after initial load still surfaces the Retry error screen
+    await act(async () => {
+      ;(lastWebViewProps?.onError as ((desc?: string) => void) | undefined)?.('Server unreachable')
+      ;(lastWebViewProps?.onLoadEnd as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).toContain('Could not load Disposabl Canvas')
+
+    // boardReady toggling true -> false -> true clears error and resets hasLoadedRef so new mount shows Loading Canvas
+    // and surfaces real failures again instead of staying silently blank.
+    await dom.rerender(
+      createElement(SandboxCanvasFrame, {
+        url: canvasUrl,
+        appId: 'Disposabl',
+        boardReady: false,
+        boardStarting: true,
+        reloadKey: 1,
+      }),
+    )
+    expect(dom.container.textContent).toContain('Starting Disposabl Canvas')
+
+    await dom.rerender(
+      createElement(SandboxCanvasFrame, {
+        url: canvasUrl,
+        appId: 'Disposabl',
+        boardReady: true,
+        boardStarting: false,
+        reloadKey: 1,
+      }),
+    )
+    expect(dom.container.textContent).toContain('Loading Canvas')
+    await act(async () => {
+      ;(lastWebViewProps?.onError as ((desc?: string) => void) | undefined)?.('Connection refused')
+      ;(lastWebViewProps?.onLoadEnd as (() => void) | undefined)?.()
+    })
+    expect(dom.container.textContent).toContain('Could not load Disposabl Canvas')
   })
 })

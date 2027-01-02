@@ -13,9 +13,9 @@ import {
 import type { FeedbackApi } from '@disposabl/kit/client/feedback'
 import { FeedbackDialog } from '@disposabl/kit/client/feedback/ui'
 import { useQuery } from 'convex/react'
-import { One, usePathname, useSearchParams } from 'one'
+import { One, usePathname, useRouter, useSearchParams } from 'one'
 import { SafeArea } from 'one/ui'
-import { Component, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { app, paymentsEnabled } from '../../lib/features'
 import { readStorage, writeStorage } from '../../lib/native'
@@ -76,15 +76,29 @@ function MobileShellChrome(p: {
   site?: string
   signedIn?: boolean
   demoMode?: boolean
+  settingsRequested?: boolean
+  onClearSettingsParam?: () => void
   userLabel?: string
   onOpenLogin?: () => void
   onKeepDemoChat?: () => void
 }) {
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(() => Boolean(p.settingsRequested))
   const [plansOpen, setPlansOpen] = useState(false)
+  const prevSettingsRequestedRef = useRef(Boolean(p.settingsRequested))
   useEffect(() => {
-    if (p.signedIn) setSettingsOpen(false)
-  }, [p.signedIn])
+    const next = Boolean(p.settingsRequested)
+    if (next !== prevSettingsRequestedRef.current) {
+      prevSettingsRequestedRef.current = next
+      setSettingsOpen(next)
+    }
+  }, [p.settingsRequested])
+  const prevSignedInRef = useRef(Boolean(p.signedIn))
+  useEffect(() => {
+    const next = Boolean(p.signedIn)
+    const transitioned = !prevSignedInRef.current && next
+    prevSignedInRef.current = next
+    if (transitioned && !p.settingsRequested) setSettingsOpen(false)
+  }, [p.signedIn, p.settingsRequested])
   const trigger = (fn: () => void) => () => {
     if (p.haptics) One.Haptics.selection()
     fn()
@@ -107,7 +121,10 @@ function MobileShellChrome(p: {
       />
       <MobileSettingsSheet
         open={settingsOpen}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={(next) => {
+          setSettingsOpen(next)
+          if (!next && p.settingsRequested) p.onClearSettingsParam?.()
+        }}
         api={p.api}
         feedback={p.feedback}
         site={p.site}
@@ -146,6 +163,7 @@ function ConnectedNativeHomeShell({
   } = useNativeAuthState(authApi)
   const scheme = useAppScheme()
   const pathname = usePathname()
+  const router = useRouter()
   const searchParams = useSearchParams({ global: true })
   const buildDevPreview = process.env.ONE_PUBLIC_DEV_CANVAS_PREVIEW === '1'
   const [backendDevPreview, setBackendDevPreview] = useState<boolean | null>(null)
@@ -154,16 +172,22 @@ function ConnectedNativeHomeShell({
     if (signedIn || pathname !== '/') setDemoChatTab(false)
   }, [pathname, signedIn])
   const demoParam = searchParams.get('demo') === '1' || searchParams.get('demo') === 'true'
+  const settingsParam =
+    searchParams.get('settings') === '1' || searchParams.get('settings') === 'true'
   const isStudioTabPath =
     pathname === '/apps' ||
     pathname.startsWith('/apps/') ||
     pathname === '/guides' ||
     pathname.startsWith('/guides/')
-  const wantsDevStudio = !signedIn && (demoParam || isStudioTabPath || demoChatTab)
+  const wantsDevStudio = !signedIn && (demoParam || settingsParam || isStudioTabPath || demoChatTab)
   const shouldProbeDevPreview = buildDevPreview && wantsDevStudio
   const devDemoStudio = shouldProbeDevPreview && backendDevPreview !== false
   const handleDevPreviewError = useCallback(() => setBackendDevPreview(false), [])
   const handleKeepDemoChat = useCallback(() => setDemoChatTab(true), [])
+  const handleClearSettingsParam = useCallback(() => {
+    if (devDemoStudio) setDemoChatTab(true)
+    router.replace(devDemoStudio ? { pathname: '/', params: { demo: '1' } } : '/')
+  }, [devDemoStudio, router])
   const devProbeNode = shouldProbeDevPreview ? (
     <DevPreviewQueryBoundary onError={handleDevPreviewError}>
       <DevPreviewProbe onResult={setBackendDevPreview} />
@@ -246,6 +270,8 @@ function ConnectedNativeHomeShell({
         site={site}
         signedIn={mobileSignedIn}
         demoMode={devDemoStudio}
+        settingsRequested={settingsParam}
+        onClearSettingsParam={handleClearSettingsParam}
         onKeepDemoChat={devDemoStudio ? handleKeepDemoChat : undefined}
         userLabel={account?.label}
         onOpenLogin={openLogin}
@@ -291,6 +317,7 @@ function ConnectedNativeHomeShell({
     <NativeTabsLayoutShell
       signedIn={signedIn}
       demoMode={devDemoStudio}
+      settingsRequested={settingsParam}
       onKeepDemoChat={devDemoStudio ? handleKeepDemoChat : undefined}
       userLabel={account?.label}
       onOpenLogin={() => setOpen(true)}
@@ -318,6 +345,11 @@ function ConnectedNativeHomeShell({
 
 function OfflineNativeHomeShell({ feedback }: { feedback?: FeedbackApi }) {
   const scheme = useAppScheme()
+  const router = useRouter()
+  const searchParams = useSearchParams({ global: true })
+  const settingsParam =
+    searchParams.get('settings') === '1' || searchParams.get('settings') === 'true'
+  const clearSettingsParam = useCallback(() => router.replace('/'), [router])
   const [haptics, setHaptics] = useHapticsPref()
   const [feedbackOpen, setFeedbackOpen] = useState(false)
   if (isMobilePlatform)
@@ -326,12 +358,17 @@ function OfflineNativeHomeShell({ feedback }: { feedback?: FeedbackApi }) {
         scheme={scheme.value}
         haptics={haptics}
         onHapticsChange={setHaptics}
+        settingsRequested={settingsParam}
+        onClearSettingsParam={clearSettingsParam}
         feedback={feedback}
       />
     )
   return (
     <>
-      <NativeTabsLayoutShell onOpenSettings={feedback ? () => setFeedbackOpen(true) : undefined} />
+      <NativeTabsLayoutShell
+        settingsRequested={settingsParam}
+        onOpenSettings={feedback ? () => setFeedbackOpen(true) : undefined}
+      />
       {feedback && (
         <FeedbackDialog api={feedback} open={feedbackOpen} onOpenChange={setFeedbackOpen} />
       )}

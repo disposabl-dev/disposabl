@@ -751,6 +751,7 @@ type LayoutShellProps = {
   onKeepDemoChat?: () => void
   signedIn?: boolean
   demoMode?: boolean
+  settingsRequested?: boolean
   userLabel?: string
   scheme?: string
 }
@@ -767,20 +768,25 @@ function RoutedWorkspaceHost({
   const handleNavigateTab = useCallback(
     (tab: TabId) => {
       const keepDemo = Boolean(props.demoMode) || readInitialRoute().demoRequested
-      if (tab === 'apps' && (pathname === '/apps' || pathname.startsWith('/apps/'))) return
+      if (
+        tab === 'apps' &&
+        !props.settingsRequested &&
+        (pathname === '/apps' || pathname.startsWith('/apps/'))
+      )
+        return
       if (tab === 'chat') {
         if (keepDemo) onKeepDemoChat?.()
-        if (pathname !== '/') {
+        if (pathname !== '/' || props.settingsRequested) {
           router.replace(keepDemo ? { pathname: '/', params: { demo: '1' } } : '/')
         }
         return
       }
       const target = `/${tab}` as '/apps' | '/guides'
-      if (target !== pathname) {
+      if (target !== pathname || props.settingsRequested) {
         router.replace(keepDemo ? { pathname: target, params: { demo: '1' } } : target)
       }
     },
-    [onKeepDemoChat, pathname, props.demoMode, router],
+    [onKeepDemoChat, pathname, props.demoMode, props.settingsRequested, router],
   )
   return (
     <DuoStateContext.Provider value={duo}>
