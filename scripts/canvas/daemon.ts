@@ -751,8 +751,10 @@ export function attachBrowserExitCleanup(browser: ManagedCdpBrowser): () => void
   return detach;
 }
 
-// Allowlist verified `peach do --then` batchable actions (excludes reload, wait, tap-best,
-// scan, keycode, dispatch, gesture, stop-animation) and exclude chain-scoped flags.
+// Allowlist verified short-lived `peach do --then` batchable actions (excludes unbatchable
+// actions and long-running `sleep`/`settle` waits) and exclude chain-scoped flags.
+const MAX_COALESCED_DO_GROUP = 4;
+const DEFAULT_SIM_STEP_TIMEOUT_MS = 25_000;
 const BATCHABLE_DO_ACTIONS = new Set([
   "tap",
   "double-tap",
@@ -772,9 +774,12 @@ const BATCHABLE_DO_ACTIONS = new Set([
   "decrement",
   "touch",
   "pinch",
-  "settle",
-  "sleep",
 ]);
+
+export function simBatchGroupTimeoutMs(count: number): number {
+  const steps = Math.max(1, Math.min(MAX_COALESCED_DO_GROUP, Math.trunc(Number(count) || 1)));
+  return steps * DEFAULT_SIM_STEP_TIMEOUT_MS;
+}
 
 const isChainScopedDoFlag = (arg: string) =>
   /^--(?:then|json|no-wait|strict|help)$|^-h$|^--(?:timeout|frames|duration|output|testid|text)(?:=|$)/.test(
@@ -797,7 +802,7 @@ export function groupSimCommands(steps: string[][]) {
   for (const args of steps) {
     const coalesceable = canCoalesceDoStep(args);
     const previous = groups.at(-1);
-    if (coalesceable && previous?.coalesceable && previous.count < 8) {
+    if (coalesceable && previous?.coalesceable && previous.count < MAX_COALESCED_DO_GROUP) {
       previous.args.push("--then", ...args.slice(1));
       previous.count++;
     } else {
@@ -820,13 +825,13 @@ export type SimBatchStepResult = {
 
 export async function runGroupedSimBatch(
   steps: string[][],
-  execStep: (args: string[]) => Promise<SimBatchStepResult>,
+  execStep: (args: string[], count: number) => Promise<SimBatchStepResult>,
   onFailedDoChain?: () => void,
 ): Promise<SimBatchStepResult[]> {
   const results: SimBatchStepResult[] = [];
   let completedSteps = 0;
   for (const { args, count } of groupSimCommands(steps)) {
-    const result = await execStep(args);
+    const result = await execStep(args, count);
     if (result.ok) {
       for (let i = 0; i < count; i++) results.push(result);
       completedSteps += count;
@@ -1890,7 +1895,7 @@ function startCanvasServer(rawArgv: string[]) {
   async function executeSimStep(
     s: SlotState,
     simArgs: string[],
-    opts?: { skipCapture?: boolean; force?: boolean },
+    opts?: { skipCapture?: boolean; force?: boolean; timeoutMs?: number },
   ): Promise<{ id: string; simId: string | null; ok: boolean; output: string; skipped?: boolean }> {
     if (simArgs[0] === "get" && simArgs[1] === "errors") {
       if (s.simId && bridgeMeta) {
@@ -1972,7 +1977,7 @@ function startCanvasServer(rawArgv: string[]) {
         skipped: true,
       };
     }
-    const r = await runSim(s.simId, simArgs);
+    const r = await runSim(s.simId, simArgs, opts?.timeoutMs);
     if (r.ok) {
       applySimCacheUpdates(s, simArgs);
     }
@@ -2530,10 +2535,11 @@ function startCanvasServer(rawArgv: string[]) {
         await enqueueSlot(target.slot.id, async (s) => {
           results = await runGroupedSimBatch(
             validatedSteps,
-            (args) =>
+            (args, count) =>
               executeSimStep(s, args, {
                 skipCapture: true,
                 force: Boolean(body.force),
+                timeoutMs: simBatchGroupTimeoutMs(count),
               }),
             () => {
               // A failed chain can still have changed the foreground route.

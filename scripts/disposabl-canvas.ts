@@ -2417,6 +2417,8 @@ function attachBrowserExitCleanup(browser) {
   };
   return detach;
 }
+var MAX_COALESCED_DO_GROUP = 4;
+var DEFAULT_SIM_STEP_TIMEOUT_MS = 25000;
 var BATCHABLE_DO_ACTIONS = new Set([
   "tap",
   "double-tap",
@@ -2435,10 +2437,12 @@ var BATCHABLE_DO_ACTIONS = new Set([
   "increment",
   "decrement",
   "touch",
-  "pinch",
-  "settle",
-  "sleep"
+  "pinch"
 ]);
+function simBatchGroupTimeoutMs(count) {
+  const steps = Math.max(1, Math.min(MAX_COALESCED_DO_GROUP, Math.trunc(Number(count) || 1)));
+  return steps * DEFAULT_SIM_STEP_TIMEOUT_MS;
+}
 var isChainScopedDoFlag = (arg) => /^--(?:then|json|no-wait|strict|help)$|^-h$|^--(?:timeout|frames|duration|output|testid|text)(?:=|$)/.test(arg);
 function canCoalesceDoStep(args) {
   return args[0] === "do" && args.length > 1 && BATCHABLE_DO_ACTIONS.has(args[1]) && !args.some(isChainScopedDoFlag);
@@ -2448,7 +2452,7 @@ function groupSimCommands(steps) {
   for (const args of steps) {
     const coalesceable = canCoalesceDoStep(args);
     const previous = groups.at(-1);
-    if (coalesceable && previous?.coalesceable && previous.count < 8) {
+    if (coalesceable && previous?.coalesceable && previous.count < MAX_COALESCED_DO_GROUP) {
       previous.args.push("--then", ...args.slice(1));
       previous.count++;
     } else {
@@ -2461,7 +2465,7 @@ async function runGroupedSimBatch(steps, execStep, onFailedDoChain) {
   const results = [];
   let completedSteps = 0;
   for (const { args, count } of groupSimCommands(steps)) {
-    const result = await execStep(args);
+    const result = await execStep(args, count);
     if (result.ok) {
       for (let i = 0;i < count; i++)
         results.push(result);
@@ -3384,7 +3388,7 @@ function startCanvasServer(rawArgv) {
         skipped: true
       };
     }
-    const r = await runSim(s.simId, simArgs);
+    const r = await runSim(s.simId, simArgs, opts?.timeoutMs);
     if (r.ok) {
       applySimCacheUpdates(s, simArgs);
     }
@@ -3780,9 +3784,10 @@ function startCanvasServer(rawArgv) {
           let frameBase64;
           let errors;
           await enqueueSlot(target.slot.id, async (s) => {
-            results = await runGroupedSimBatch(validatedSteps, (args) => executeSimStep(s, args, {
+            results = await runGroupedSimBatch(validatedSteps, (args, count) => executeSimStep(s, args, {
               skipCapture: true,
-              force: Boolean(body.force)
+              force: Boolean(body.force),
+              timeoutMs: simBatchGroupTimeoutMs(count)
             }), () => {
               s.currentRoute = null;
             });
@@ -3986,6 +3991,7 @@ export {
   runGroupedSimBatch,
   selectEvictionVictims,
   shouldSkipThemeSetting,
+  simBatchGroupTimeoutMs,
   validateSimArgs,
   viewportForSlot
 };

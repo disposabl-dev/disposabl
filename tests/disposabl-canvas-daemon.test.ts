@@ -28,6 +28,7 @@ import {
   pushMjpegChunk,
   resolveDaemonChromiumBinary,
   runGroupedSimBatch,
+  simBatchGroupTimeoutMs,
   SLOTS,
 } from '../scripts/canvas/daemon'
 
@@ -46,10 +47,11 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
       { args: ['do', 'key', 'return'], count: 1 },
     ])
     expect(commands[0]).toHaveLength(4)
-    expect(groupSimCommands(Array(9).fill(['do', 'tap', 'foo'])).map(g => g.count)).toEqual([8, 1])
+    expect(groupSimCommands(Array(9).fill(['do', 'tap', 'foo'])).map(g => g.count)).toEqual([4, 4, 1])
+    expect([1, 2, 3, 4].map(simBatchGroupTimeoutMs)).toEqual([25_000, 50_000, 75_000, 100_000])
 
-    // Unbatchable peach do subcommands and chain-scoped flags stay isolated
-    for (const unbatchable of ['reload', 'wait', 'tap-best', 'scan', 'keycode', 'dispatch', 'gesture', 'stop-animation']) {
+    // Unbatchable peach do subcommands, long-running waits (sleep/settle), and chain-scoped flags stay isolated
+    for (const unbatchable of ['reload', 'wait', 'tap-best', 'scan', 'keycode', 'dispatch', 'gesture', 'stop-animation', 'sleep', 'settle']) {
       expect(groupSimCommands([['do', unbatchable, 'arg'], ['do', 'tap', '1', '2']])).toEqual([
         { args: ['do', unbatchable, 'arg'], count: 1 },
         { args: ['do', 'tap', '1', '2'], count: 1 },
@@ -81,7 +83,7 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
   })
 
   test('runGroupedSimBatch emits one marked grouped failure instead of duplicating failure across unrun actions', async () => {
-    const executed: string[][] = []
+    const executed: Array<{ args: string[]; count: number; timeoutMs: number }> = []
     let clearedRoute = false
     const res = await runGroupedSimBatch(
       [
@@ -91,8 +93,8 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
         ['do', 'key', 'return'],
         ['get', 'errors'],
       ],
-      async (args) => {
-        executed.push(args)
+      async (args, count) => {
+        executed.push({ args, count, timeoutMs: simBatchGroupTimeoutMs(count) })
         if (args[0] === 'get') return { id: 'ios-17-pro', simId: 'sim-1', ok: true, output: 'none' }
         return { id: 'ios-17-pro', simId: 'sim-1', ok: false, output: 'tap-text failed' }
       },
@@ -101,8 +103,12 @@ describe('disposabl-canvas direct CDP & binary discovery', () => {
       },
     )
     expect(executed).toEqual([
-      ['get', 'errors'],
-      ['do', 'tap', '1', '2', '--then', 'tap-text', 'Missing', '--then', 'key', 'return'],
+      { args: ['get', 'errors'], count: 1, timeoutMs: 25_000 },
+      {
+        args: ['do', 'tap', '1', '2', '--then', 'tap-text', 'Missing', '--then', 'key', 'return'],
+        count: 3,
+        timeoutMs: 75_000,
+      },
     ])
     expect(clearedRoute).toBe(true)
     expect(res).toEqual([
