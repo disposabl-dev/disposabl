@@ -1,7 +1,7 @@
 import { encodeUtf8Base64 } from "../lib/core";
 
 export const CANVAS_STUDIO_PROXY_PORT = 7672;
-export const CANVAS_STUDIO_PROXY_VERSION = "v4";
+export const CANVAS_STUDIO_PROXY_VERSION = "v5";
 export const CANVAS_STUDIO_PROXY_MARKER = `# disposabl-canvas-studio-proxy ${CANVAS_STUDIO_PROXY_VERSION}`;
 export const CANVAS_STUDIO_PROXY_PATH = "/tmp/disposabl-canvas-studio-proxy.mjs";
 export const CANVAS_STUDIO_PROXY_PID_FILE = "/tmp/disposabl-canvas-studio-proxy.pid";
@@ -460,6 +460,9 @@ function proxyToUpstream(req, res, { port, pathAndQuery, extraHeaders = {}, tran
         if (
           HOP_HEADERS.has(lk) ||
           lk === "x-frame-options" ||
+          lk === "cross-origin-opener-policy" ||
+          lk === "cross-origin-embedder-policy" ||
+          lk === "cross-origin-resource-policy" ||
           lk === "set-cookie" ||
           lk === "content-security-policy" ||
           lk === "content-length"

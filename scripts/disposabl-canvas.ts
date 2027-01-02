@@ -1957,10 +1957,82 @@ function selectEvictionVictims(slots, targetId, maxActive) {
   return live.filter((s) => s.status !== "booting").sort((a, b) => Number(Boolean(a.appTarget)) - Number(Boolean(b.appTarget)) || a.lastUsedAt - b.lastUsedAt).slice(0, excess);
 }
 function viewportForSlot(slot, posture) {
-  if (slot.foldable && posture && posture !== "closed") {
-    return { width: 1120, height: 900 };
+  if (slot.foldable) {
+    return posture && posture !== "closed" ? { width: 951, height: 669 } : { width: 466, height: 678 };
   }
-  return { width: 520, height: 960 };
+  return { width: slot.ptW ?? 402, height: slot.ptH ?? 874 };
+}
+function buildTargetUrl(meta, slot, posture, target, resolution = "medium") {
+  const baseOrigin = `http://${Buffer.from(meta.activeRuntime).toString("hex")}.runtime.localhost:${meta.bridgePort}`;
+  const bundlePlatform = slot.platform === "android" ? "android" : "ios";
+  const qs = new URLSearchParams({
+    device: slot.device,
+    renderResolution: resolution,
+    orientation: posture && posture !== "closed" ? "landscape" : "portrait",
+    landscapeSide: "left",
+    frameless: "1",
+    showFrame: "0",
+    showMenuBar: "0",
+    showRail: "0",
+    transparentStage: "1"
+  });
+  if (posture) {
+    qs.set("posture", posture);
+    qs.set("rest", posture);
+  }
+  if (meta.fetchProxyPort)
+    qs.set("fetchProxyOrigin", `https://127.0.0.1:${meta.fetchProxyPort}`);
+  if (!target)
+    return `${baseOrigin}/?${qs}`;
+  if (/^\d+$/.test(target)) {
+    qs.set("bundle", `http://127.0.0.1:${target}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`);
+    return `${baseOrigin}/rn/${target}?${qs}`;
+  }
+  const u = new URL(target);
+  qs.set("bundle", u.pathname && u.pathname !== "/" ? target : `${target.replace(/\/+$/, "")}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`);
+  return `${baseOrigin}${u.port ? `/rn/${u.port}` : "/rn"}?${qs}`;
+}
+var DISPLAY_HOST_CLIP_EXPR = `(() => {
+  const host = document.querySelector('#peach-display-host [data-sootsim-canvas-host="true"], [data-sootsim-canvas-host="true"]');
+  if (!host) return null;
+  const { x, y, width, height, right, bottom } = host.getBoundingClientRect();
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    x < 0 ||
+    y < 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    right > innerWidth + 1 ||
+    bottom > innerHeight + 1
+  ) {
+    return null;
+  }
+  const clampedW = Math.min(width, innerWidth - x);
+  const clampedH = Math.min(height, innerHeight - y);
+  if (clampedW <= 0 || clampedH <= 0) return null;
+  return { x: x + scrollX, y: y + scrollY, width: clampedW, height: clampedH };
+})()`;
+async function captureDisplayClip(page, slot) {
+  if (!(slot.ptW > 0 && slot.ptH > 0))
+    return null;
+  let rect;
+  try {
+    rect = await page.evaluate(DISPLAY_HOST_CLIP_EXPR);
+  } catch {
+    return null;
+  }
+  if (!rect || typeof rect !== "object")
+    return null;
+  const { x, y, width, height } = rect;
+  if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number" || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) || x < 0 || y < 0 || width <= 0 || height <= 0) {
+    return null;
+  }
+  if (Math.abs(height * slot.ptW / width - slot.ptH) > 4)
+    return null;
+  return { x, y, width, height };
 }
 function buildChromiumLaunchArgs(platform, spki) {
   return [
@@ -3048,31 +3120,6 @@ function startCanvasServer(rawArgv) {
     ])?.data;
     return { bridgePort: resolvedPort, activeRuntime, spki: ft?.spki, fetchProxyPort: ft?.port };
   }
-  function buildTargetUrl(meta, slot, posture, target) {
-    const baseOrigin = `http://${Buffer.from(meta.activeRuntime).toString("hex")}.runtime.localhost:${meta.bridgePort}`;
-    const bundlePlatform = slot.platform === "android" ? "android" : "ios";
-    const qs = new URLSearchParams({
-      device: slot.device,
-      renderResolution: resolution,
-      orientation: posture && posture !== "closed" ? "landscape" : "portrait",
-      landscapeSide: "left"
-    });
-    if (posture) {
-      qs.set("posture", posture);
-      qs.set("rest", posture);
-    }
-    if (meta.fetchProxyPort)
-      qs.set("fetchProxyOrigin", `https://127.0.0.1:${meta.fetchProxyPort}`);
-    if (!target)
-      return `${baseOrigin}/?${qs}`;
-    if (/^\d+$/.test(target)) {
-      qs.set("bundle", `http://127.0.0.1:${target}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`);
-      return `${baseOrigin}/rn/${target}?${qs}`;
-    }
-    const u = new URL(target);
-    qs.set("bundle", u.pathname && u.pathname !== "/" ? target : `${target.replace(/\/+$/, "")}/native.bundle?host=peach&hot=false&platform=${bundlePlatform}`);
-    return `${baseOrigin}${u.port ? `/rn/${u.port}` : "/rn"}?${qs}`;
-  }
   function resetSlotState(st) {
     st.currentRoute = st.currentTheme = st.currentPosture = null;
     st.currentSessionId = st.currentSessionTag = null;
@@ -3148,19 +3195,22 @@ function startCanvasServer(rawArgv) {
   async function captureSlotFrame(st) {
     if (!bridgeMeta)
       return null;
-    const shotPage = async () => {
+    const shotPage = async (clip) => {
       if (!st.page)
         return null;
       try {
-        const b = await st.page.screenshot({ type: "png" });
+        const b = await st.page.screenshot(clip ? { type: "png", clip } : { type: "png" });
         return b.byteLength > 1000 ? commitFrame(st, b) : null;
       } catch {
         return null;
       }
     };
-    const shot = await shotPage();
-    if (shot)
-      return shot;
+    const clip = st.page ? await captureDisplayClip(st.page, st) : null;
+    if (clip) {
+      const clipped = await shotPage(clip);
+      if (clipped)
+        return clipped;
+    }
     if (st.simId) {
       const out = `/tmp/disposabl-canvas-${canvasPort}-${st.slot.id}.png`;
       rmSync2(out, { force: true });
@@ -3169,6 +3219,11 @@ function startCanvasServer(rawArgv) {
         if (b.byteLength > 1000)
           return commitFrame(st, b);
       }
+    }
+    if (!clip) {
+      const unclipped = await shotPage(null);
+      if (unclipped)
+        return unclipped;
     }
     return null;
   }
@@ -3242,7 +3297,7 @@ function startCanvasServer(rawArgv) {
         await Bun.sleep(200);
       }
       await st.page.bringToFront();
-      await st.page.goto(buildTargetUrl(bridgeMeta, st.slot, st.posture, target), {
+      await st.page.goto(buildTargetUrl(bridgeMeta, st.slot, st.posture, target, resolution), {
         waitUntil: "domcontentloaded",
         timeout: 30000
       });
@@ -3529,7 +3584,12 @@ function startCanvasServer(rawArgv) {
               let firstJpeg = st.lastJpeg && Date.now() - st.lastJpegAt < 2000 ? st.lastJpeg : null;
               if (!firstJpeg && st.page) {
                 try {
-                  const shot = await st.page.screenshot({ type: "jpeg", quality: 80 });
+                  const clip = await captureDisplayClip(st.page, st);
+                  const shot = await st.page.screenshot({
+                    type: "jpeg",
+                    quality: 80,
+                    ...clip ? { clip } : {}
+                  });
                   if (shot.byteLength > 0) {
                     firstJpeg = shot;
                     st.lastJpeg = shot;
@@ -3978,6 +4038,8 @@ export {
   buildCanvasAuthPollExpr,
   buildCanvasAuthStartExpr,
   buildChromiumLaunchArgs,
+  buildTargetUrl,
+  captureDisplayClip,
   formatMjpegChunk,
   groupSimCommands,
   hasThemeFlag,

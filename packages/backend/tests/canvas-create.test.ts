@@ -12,7 +12,11 @@ import {
 } from "../convex/agent/canvasStudioProxy";
 import { createAppTool } from "../convex/agent/createApp";
 import { studioPreviewReady } from "../convex/agent/sandboxCore";
-import { journalDropsCheckpoint, journalTail, journalWriteKey } from "../convex/components/agent/journal";
+import {
+  journalDropsCheckpoint,
+  journalTail,
+  journalWriteKey,
+} from "../convex/components/agent/journal";
 
 test("studio requires a ready board through the authenticated guest route", async () => {
   const preview = { url: "https://preview.example/", token: "test-token" };
@@ -65,7 +69,12 @@ test("new app retries reuse the request key and cannot override the signed-in ac
   expect(calls[2]).toMatchObject({ idempotencyKey: "chat:msg2:orbit" });
   // Steered follow-up message advances the dynamic message id so a later same-name request gets a distinct key
   let activeMsg = "msg-steered-1";
-  const dynamicTool = createAppTool(ctx, "owner" as Id<"users">, () => activeMsg, async () => false);
+  const dynamicTool = createAppTool(
+    ctx,
+    "owner" as Id<"users">,
+    () => activeMsg,
+    async () => false,
+  );
   await dynamicTool.execute(input, context);
   activeMsg = "msg-steered-2";
   await dynamicTool.execute(input, context);
@@ -104,9 +113,9 @@ async function pickFreePort(): Promise<number> {
   return port;
 }
 
-test("canvasStudioProxy v4 caches board health, switches preferred workspace, and unbuffers streams", async () => {
-  expect(CANVAS_STUDIO_PROXY_VERSION).toBe("v4");
-  expect(CANVAS_STUDIO_PROXY_MARKER).toContain("v4");
+test("canvasStudioProxy v5 caches board health, switches preferred workspace, and unbuffers streams", async () => {
+  expect(CANVAS_STUDIO_PROXY_VERSION).toBe("v5");
+  expect(CANVAS_STUDIO_PROXY_MARKER).toContain("v5");
 
   const tmpHome = mkdtempSync(join(tmpdir(), "dsp-studio-proxy-v4-"));
   const oldBoardPort = 8910 + Math.floor(Math.random() * 200);
@@ -165,7 +174,10 @@ test("canvasStudioProxy v4 caches board health, switches preferred workspace, an
   const newKitDir = join(newWsDir, "node_modules", "@disposabl", "kit", "canvas");
   mkdirSync(newKitDir, { recursive: true });
   const startedMarker = join(tmpHome, "new-app-started.txt");
-  writeFileSync(join(newWsDir, "disposabl.json"), JSON.stringify({ slug: "new-app", name: "New App" }));
+  writeFileSync(
+    join(newWsDir, "disposabl.json"),
+    JSON.stringify({ slug: "new-app", name: "New App" }),
+  );
   writeFileSync(
     join(newKitDir, "index.mjs"),
     `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(startedMarker)}, "started");`,
@@ -190,7 +202,7 @@ test("canvasStudioProxy v4 caches board health, switches preferred workspace, an
       }
       await new Promise((r) => setTimeout(r, 40));
     }
-    expect(h).toMatchObject({ ok: true, version: "v4", boardReady: true, appId: "old-app" });
+    expect(h).toMatchObject({ ok: true, version: "v5", boardReady: true, appId: "old-app" });
 
     // Requests within 3s reuse cached board instead of re-probing /api/health
     const hitsAfterBoot = healthHits;
@@ -223,7 +235,7 @@ test("canvasStudioProxy v4 caches board health, switches preferred workspace, an
     expect(selRes.status).toBe(200);
     expect(await selRes.json()).toMatchObject({
       ok: true,
-      version: "v4",
+      version: "v5",
       boardReady: false,
       boardStarting: true,
       appId: null,
