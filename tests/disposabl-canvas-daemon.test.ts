@@ -21,6 +21,7 @@ import {
   applyCanvasAuthHandoff,
   applySimCacheUpdates,
   attachBrowserExitCleanup,
+  attachChildExitCleanup,
   buildChromiumLaunchArgs,
   buildNativeHostOpenArgs,
   buildTargetUrl,
@@ -31,18 +32,25 @@ import {
   detectLinuxNativeHost,
   executeInPlaceLaneSwitch,
   filterBenignRuntimeErrors,
+  formatCaptureFileEntry,
   formatPeachStateErrors,
   groupSimCommands,
+  isFrameAspectRatioMatch,
   isLoopbackAddress,
   isSuspiciouslyTinyFrame,
   laneIdForSlot,
   MAX_LIVE_SIMS,
+  parsePeachDoChainResult,
   parsePeachStateJson,
   peachTreeToCanvasNodes,
   planLaneActivation,
   pushMjpegChunk,
+  readPngDimensions,
+  resetSharedLaneOnExplicitLoad,
   resolveDaemonChromiumBinary,
+  resolveLocalDevPort,
   runGroupedSimBatch,
+  shouldUseLinuxNativeHost,
   simBatchGroupTimeoutMs,
   SLOTS,
   viewportForSlot,
@@ -1088,6 +1096,7 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
       }
       expect(health).toMatchObject({
         ok: true,
+        maxActive: 1,
         maxLiveSims: 2,
         liveSims: 0,
         capabilities: {
@@ -1729,7 +1738,14 @@ describe('isEmbeddedFrame() loopback dev Canvas allowlist', () => {
 
 describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Linux native host', () => {
   const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-  const makeFakePng = (size = 2048) => Buffer.concat([PNG_HEADER, Buffer.alloc(Math.max(0, size - 8), 0x42)])
+  const makeFakePng = (size = 6144, width = 804, height = 1748) => {
+    const ihdr = Buffer.alloc(16)
+    ihdr.writeUInt32BE(13, 0)
+    ihdr.write('IHDR', 4, 'ascii')
+    ihdr.writeUInt32BE(width, 8)
+    ihdr.writeUInt32BE(height, 12)
+    return Buffer.concat([PNG_HEADER, ihdr, Buffer.alloc(Math.max(0, size - 24), 0x42)])
+  }
 
   test('maps all 3 iOS/Duo slots onto shared ios-lane and Pixel 10 onto android-lane with MAX_LIVE_SIMS = 2', () => {
     expect(MAX_LIVE_SIMS).toBe(2)
@@ -1771,6 +1787,8 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
       mode: 'in-place',
       needsDeviceSet: true,
       needsPostureSet: false,
+      needsSessionReset: false,
+      needsRouteReset: false,
       wantDevice: 'iphone-duo',
       wantPosture: 'closed',
       wantViewport: { width: 466, height: 678 },
@@ -1820,6 +1838,8 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
       mode: 'in-place',
       needsDeviceSet: false,
       needsPostureSet: true,
+      needsSessionReset: false,
+      needsRouteReset: false,
       wantDevice: 'iphone-duo',
       wantPosture: 'book',
       wantViewport: { width: 951, height: 669 },
@@ -1884,9 +1904,244 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
     const diffTargetPlan = planLaneActivation({ lane, slot: iosSlot, target: '4399' })
     expect(diffTargetPlan.mode).toBe('cold-boot')
 
-    // 5. Same slot + same device + same posture + same target is a noop
+    // 5. Internal ensureSlotActive on same slot + same device + same posture + same target is a noop
     const noopPlan = planLaneActivation({ lane, slot: duoBookSlot, wantPosture: 'book', target: '4320' })
     expect(noopPlan.mode).toBe('noop')
+
+    // 6. Explicit POST /api/load on the SAME active slot + same target MUST cold-boot/reload edited bundle (never noop!)
+    const explicitSameSlot = planLaneActivation({
+      lane,
+      slot: duoBookSlot,
+      wantPosture: 'book',
+      target: '4320',
+      explicitLoad: true,
+    })
+    expect(explicitSameSlot.mode).toBe('cold-boot')
+
+    // 7. Explicit POST /api/load switching logical slots on ios-lane requires auth session clear & route reset
+    const explicitPostureSwitch = planLaneActivation({
+      lane,
+      slot: duoClosedSlot,
+      wantPosture: 'closed',
+      target: '4320',
+      explicitLoad: true,
+    })
+    expect(explicitPostureSwitch).toMatchObject({
+      mode: 'in-place',
+      needsDeviceSet: false,
+      needsPostureSet: true,
+      needsSessionReset: true,
+      needsRouteReset: true,
+    })
+
+    const explicitDeviceSwitch = planLaneActivation({
+      lane,
+      slot: iosSlot,
+      target: '4320',
+      explicitLoad: true,
+    })
+    expect(explicitDeviceSwitch).toMatchObject({
+      mode: 'in-place',
+      needsDeviceSet: true,
+      needsSessionReset: true,
+      needsRouteReset: true,
+    })
+  })
+
+  test('resetSharedLaneOnExplicitLoad clears signed-in sessions and resets route to /, failing closed to cold-boot on error', async () => {
+    // 1. Posture-only switch (ios-duo-closed -> ios-duo-book) after signed-in + deep route clears session AND navigates to /
+    let cleared = 0
+    let navigatedHome = 0
+    const postureReset = await resetSharedLaneOnExplicitLoad({
+      priorSessionId: 'signed-in',
+      deviceReloaded: false,
+      needsSessionReset: true,
+      needsRouteReset: true,
+      clearSession: async () => {
+        cleared += 1
+        return { ok: true, supported: true, applied: true }
+      },
+      navigateHome: async () => {
+        navigatedHome += 1
+        return { ok: true }
+      },
+    })
+    expect(postureReset).toEqual({
+      ok: true,
+      sessionCleared: true,
+      routeReset: true,
+      sessionId: 'signed-out',
+    })
+    expect(cleared).toBe(1)
+    expect(navigatedHome).toBe(1)
+
+    // 2. Device switch (ios-17-pro -> ios-duo-closed) STILL clears persisted signed-in storage and verifies route /
+    cleared = 0
+    navigatedHome = 0
+    const deviceReset = await resetSharedLaneOnExplicitLoad({
+      priorSessionId: 'signed-in',
+      deviceReloaded: true,
+      needsSessionReset: true,
+      needsRouteReset: true,
+      clearSession: async () => {
+        cleared += 1
+        return { ok: true, supported: true, applied: true }
+      },
+      navigateHome: async () => {
+        navigatedHome += 1
+        return { ok: true }
+      },
+    })
+    expect(deviceReset.ok).toBe(true)
+    expect(cleared).toBe(1)
+    expect(navigatedHome).toBe(1)
+
+    // 3. Previously signed-in app without auth bridge fails closed to cold-boot (fresh CdpContext!)
+    const unsupportedWhileSignedIn = await resetSharedLaneOnExplicitLoad({
+      priorSessionId: 'signed-in',
+      deviceReloaded: false,
+      needsSessionReset: true,
+      needsRouteReset: true,
+      clearSession: async () => ({ ok: true, supported: false }),
+      navigateHome: async () => ({ ok: true }),
+    })
+    expect(unsupportedWhileSignedIn).toEqual({
+      ok: false,
+      fallbackToColdBoot: true,
+      reason: 'session-clear-unsupported',
+    })
+
+    // 4. Failed route reset fails closed to cold-boot
+    const failedNav = await resetSharedLaneOnExplicitLoad({
+      priorSessionId: 'signed-out',
+      deviceReloaded: false,
+      needsSessionReset: true,
+      needsRouteReset: true,
+      clearSession: async () => ({ ok: true, supported: true }),
+      navigateHome: async () => ({ ok: false }),
+    })
+    expect(failedNav).toEqual({
+      ok: false,
+      fallbackToColdBoot: true,
+      reason: 'route-reset-failed',
+    })
+  })
+
+  test('parsePeachDoChainResult fails closed when exit code is 0 but JSON reports ok:false or a failed step, and maps per-step outputs', async () => {
+    // 1. Exit 0 with top-level ok:false -> fails
+    expect(
+      parsePeachDoChainResult(JSON.stringify({ ok: false, error: 'element not visible' }), 2, true),
+    ).toEqual({
+      ok: false,
+      errorOutput: 'element not visible',
+    })
+
+    // 2. Exit 0 with step 1 ok and step 2 ok:false -> fails at index 1 with exact error
+    const midFail = parsePeachDoChainResult(
+      `→ daemon :7668\n${JSON.stringify({
+        ok: true,
+        steps: [
+          { ok: true, output: 'tapped email' },
+          { ok: false, error: 'selector submit not found' },
+          { ok: true, output: 'not reached' },
+        ],
+      })}`,
+      3,
+      true,
+    )
+    expect(midFail.ok).toBe(false)
+    expect(midFail.failedIndex).toBe(1)
+    expect(midFail.errorOutput).toBe('selector submit not found')
+
+    // 3. Truncated results array (fewer steps returned than requested) -> fails
+    const truncated = parsePeachDoChainResult(
+      JSON.stringify({ ok: true, results: [{ ok: true, output: 'step 1' }] }),
+      2,
+      true,
+    )
+    expect(truncated.ok).toBe(false)
+    expect(truncated.failedIndex).toBe(1)
+
+    // 4. Clean success maps per-step outputs cleanly inside runGroupedSimBatch
+    const mapped = await runGroupedSimBatch(
+      [
+        ['do', 'tap', 'email'],
+        ['do', 'type', 'hi@example.com'],
+      ],
+      async (args, count) => {
+        const parsed = parsePeachDoChainResult(
+          JSON.stringify({
+            ok: true,
+            steps: [
+              { ok: true, output: 'tapped email' },
+              { ok: true, output: 'typed hi@example.com' },
+            ],
+          }),
+          count,
+          true,
+        )
+        return {
+          id: 'ios-17-pro',
+          simId: 'sim-1',
+          ok: parsed.ok,
+          output: args.join(' '),
+          stepOutputs: parsed.stepOutputs,
+        }
+      },
+    )
+    expect(mapped).toEqual([
+      { id: 'ios-17-pro', simId: 'sim-1', ok: true, output: 'tapped email' },
+      { id: 'ios-17-pro', simId: 'sim-1', ok: true, output: 'typed hi@example.com' },
+    ])
+
+    // 5. Failed coalesced chain reports exact batch-relative failedIndex and sets grouped: true
+    let routeInvalidated = false
+    const failedBatch = await runGroupedSimBatch(
+      [
+        ['get', 'errors'],
+        ['do', 'tap', 'email'],
+        ['do', 'tap-text', 'Missing'],
+        ['do', 'key', 'return'],
+      ],
+      async (args, count) => {
+        if (args[0] === 'get') return { id: 'ios-17-pro', simId: 'sim-1', ok: true, output: 'none' }
+        const parsed = parsePeachDoChainResult(
+          JSON.stringify({
+            ok: true,
+            steps: [
+              { ok: true, output: 'tapped email' },
+              { ok: false, error: 'Missing not found' },
+            ],
+          }),
+          count,
+          true,
+        )
+        return {
+          id: 'ios-17-pro',
+          simId: 'sim-1',
+          ok: parsed.ok,
+          output: parsed.errorOutput ?? '',
+          failedIndex: parsed.failedIndex,
+        }
+      },
+      () => {
+        routeInvalidated = true
+      },
+    )
+    expect(routeInvalidated).toBe(true)
+    expect(failedBatch).toEqual([
+      { id: 'ios-17-pro', simId: 'sim-1', ok: true, output: 'none' },
+      {
+        id: 'ios-17-pro',
+        simId: 'sim-1',
+        ok: false,
+        output: 'Missing not found',
+        grouped: true,
+        stepCount: 3,
+        startIndex: 1,
+        failedIndex: 2,
+      },
+    ])
   })
 
   test('parsePeachStateJson extracts balanced JSON amidst CLI noise, validates PNG magic header + >=1000 bytes, and extracts all fields', () => {
@@ -1920,6 +2175,20 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
     expect(
       formatPeachStateErrors([{ message: 'ResizeObserver loop limit exceeded' }]),
     ).toBe('no errors captured')
+
+    // Fast-path clean JSON works directly without scanning
+    const cleanParsed = parsePeachStateJson(JSON.stringify(payload))
+    expect(cleanParsed?.png.equals(validPng)).toBe(true)
+
+    // Unbalanced `{` in leading CLI log noise does NOT break valid trailing JSON
+    const unbalancedLead = [
+      '[peach] warn: unmatched { brace in log output',
+      JSON.stringify(payload),
+      '[peach] trailing } brace',
+    ].join('\n')
+    const unbalancedParsed = parsePeachStateJson(unbalancedLead)
+    expect(unbalancedParsed).not.toBeNull()
+    expect(unbalancedParsed!.png.equals(validPng)).toBe(true)
 
     // Raw base64 (without data: URI prefix) also works
     const rawB64Parsed = parsePeachStateJson(
@@ -2023,11 +2292,16 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
     expect(capped).toHaveLength(400)
   })
 
-  test('captureSlotWithPeachState uses peach state --json first and falls back to screenshot --no-shell then CDP only on failure', async () => {
+  test('captureSlotWithPeachState validates size & PNG aspect ratio, retries tiny/mismatched frames, and falls back to screenshot --no-shell then CDP', async () => {
     const slot = { ptW: 402, ptH: 874 }
-    const statePng = makeFakePng(3000)
-    const noShellPng = makeFakePng(3500)
-    const cdpPng = makeFakePng(4000)
+    const statePng = makeFakePng(7000, 804, 1748)
+    const noShellPng = makeFakePng(7500, 804, 1748)
+    const cdpPng = makeFakePng(8000, 804, 1748)
+
+    expect(readPngDimensions(statePng)).toEqual({ width: 804, height: 1748 })
+    expect(isFrameAspectRatioMatch(statePng, slot)).toBe(true)
+    // Stale closed-Duo portrait frame (932x1356) fails aspect match for book-Duo (951x669)
+    expect(isFrameAspectRatioMatch(makeFakePng(9000, 932, 1356), { ptW: 951, ptH: 669 })).toBe(false)
 
     // Tier 1: peach state --json hot path returns PNG + nodes + errors without invoking fallbacks or get errors
     let noShellCalls = 0
@@ -2037,6 +2311,8 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
       slot,
       simId: 'sim-1',
       includeErrors: true,
+      retryDelayMs: 1,
+      sleep: async () => {},
       runPeachState: async () => ({
         ok: true,
         stdout: JSON.stringify({
@@ -2067,14 +2343,45 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
     expect(cdpCalls).toBe(0)
     expect(errCalls).toBe(0)
 
-    // Tier 2: peach state --json returns tiny PNG -> falls back to screenshot --no-shell + get errors
+    // Tier 1b: suspiciously tiny frame retries once and recovers on 2nd peach state --json call
+    let stateAttempt = 0
+    const tinyPng = makeFakePng(2500, 804, 1748)
+    const recovered = await captureSlotWithPeachState({
+      slot,
+      simId: 'sim-1',
+      includeErrors: true,
+      retryDelayMs: 1,
+      sleep: async () => {},
+      runPeachState: async () => {
+        stateAttempt += 1
+        const buf = stateAttempt === 1 ? tinyPng : statePng
+        return {
+          ok: true,
+          stdout: JSON.stringify({ screenshot: `data:image/png;base64,${buf.toString('base64')}`, tree: [] }),
+          stderr: '',
+        }
+      },
+      captureNoShellScreenshot: async () => {
+        noShellCalls += 1
+        return noShellPng
+      },
+    })
+    expect(stateAttempt).toBe(2)
+    expect(recovered?.source).toBe('peach-state')
+    expect(recovered?.png.equals(statePng)).toBe(true)
+    expect(noShellCalls).toBe(0)
+
+    // Tier 2: peach state --json returns persistently tiny or aspect-mismatched PNG -> falls back to screenshot --no-shell + get errors
+    const wrongAspectPng = makeFakePng(9000, 1902, 1338)
     const tier2 = await captureSlotWithPeachState({
       slot,
       simId: 'sim-1',
       includeErrors: true,
+      retryDelayMs: 1,
+      sleep: async () => {},
       runPeachState: async () => ({
         ok: true,
-        stdout: JSON.stringify({ screenshot: makeFakePng(200).toString('base64'), tree: [] }),
+        stdout: JSON.stringify({ screenshot: wrongAspectPng.toString('base64'), tree: [] }),
         stderr: '',
       }),
       captureNoShellScreenshot: async () => {
@@ -2097,13 +2404,19 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
     expect(cdpCalls).toBe(0)
     expect(errCalls).toBe(1)
 
-    // Tier 3: both peach state --json and screenshot --no-shell fail -> falls back to CDP
+    // Tier 3: both peach state --json AND screenshot --no-shell return aspect-mismatched / tiny frames -> falls back to CDP
     const tier3 = await captureSlotWithPeachState({
       slot,
       simId: 'sim-1',
       includeErrors: true,
-      runPeachState: async () => ({ ok: false, stdout: '', stderr: 'state unsupported' }),
-      captureNoShellScreenshot: async () => null,
+      retryDelayMs: 1,
+      sleep: async () => {},
+      runPeachState: async () => ({
+        ok: true,
+        stdout: JSON.stringify({ screenshot: wrongAspectPng.toString('base64'), tree: [] }),
+        stderr: '',
+      }),
+      captureNoShellScreenshot: async () => wrongAspectPng,
       captureCdpFallback: async () => {
         cdpCalls += 1
         return cdpPng
@@ -2117,6 +2430,22 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
     expect(tier3?.png.equals(cdpPng)).toBe(true)
     expect(cdpCalls).toBe(1)
     expect(errCalls).toBe(2)
+
+    // Aspect-mismatched frames NEVER leak through even when CDP returns null
+    const rejectedOnly = await captureSlotWithPeachState({
+      slot,
+      simId: 'sim-1',
+      retryDelayMs: 1,
+      sleep: async () => {},
+      runPeachState: async () => ({
+        ok: true,
+        stdout: JSON.stringify({ screenshot: wrongAspectPng.toString('base64'), tree: [] }),
+        stderr: '',
+      }),
+      captureNoShellScreenshot: async () => wrongAspectPng,
+      captureCdpFallback: async () => null,
+    })
+    expect(rejectedOnly).toBeNull()
   })
 
   test('detectLinuxNativeHost and buildNativeHostOpenArgs gate cleanly on Linux x64 and keep Android on direct CDP', () => {
@@ -2217,6 +2546,93 @@ describe('Peach v2 2-sim shared iOS/Duo lane, peach state --json capture, and Li
       expect(duoArgs).toContain('--orientation')
       expect(duoArgs).toContain('landscape')
       expect(duoArgs).not.toContain('--stream')
+
+      // shouldUseLinuxNativeHost gates unauthenticated $SB_USER sandboxes + circuit breaker + Android
+      const availableHost = { available: true, binaryPath: bin2, version: '8611.1' }
+      expect(
+        shouldUseLinuxNativeHost({
+          nativeHostInfo: availableHost,
+          slot: iosSlot,
+          localPort: 4320,
+          env: {},
+        }),
+      ).toBe(false)
+      expect(
+        shouldUseLinuxNativeHost({
+          nativeHostInfo: availableHost,
+          slot: iosSlot,
+          localPort: 4320,
+          env: { DISPOSABL_CANVAS_NATIVE_HOST: '1' },
+        }),
+      ).toBe(true)
+      expect(
+        shouldUseLinuxNativeHost({
+          nativeHostInfo: availableHost,
+          slot: iosSlot,
+          localPort: 4320,
+          disabledReason: 'native-host-cdp-connect-failed',
+          env: { DISPOSABL_CANVAS_NATIVE_HOST: '1' },
+        }),
+      ).toBe(false)
+      expect(
+        shouldUseLinuxNativeHost({
+          nativeHostInfo: availableHost,
+          slot: androidSlot,
+          localPort: 4320,
+          env: { DISPOSABL_CANVAS_NATIVE_HOST: '1' },
+        }),
+      ).toBe(false)
+
+      // resolveLocalDevPort accepts port / root loopback URL and rejects non-root custom paths
+      expect(resolveLocalDevPort('4320')).toBe(4320)
+      expect(resolveLocalDevPort('http://127.0.0.1:4320/')).toBe(4320)
+      expect(resolveLocalDevPort('http://127.0.0.1:4320/custom.bundle')).toBeNull()
+
+      // attachChildExitCleanup registers and detaches exit listener cleanly
+      const beforeExitListeners = process.listenerCount('exit')
+      const detach = attachChildExitCleanup({ pid: 0, exitCode: 0, kill: () => true })
+      expect(process.listenerCount('exit')).toBe(beforeExitListeners + 1)
+      detach()
+      expect(process.listenerCount('exit')).toBe(beforeExitListeners)
+
+      // formatCaptureFileEntry returns ptW, ptH, nodes, errors, and optional dataBase64 for /api/capture
+      const fakePng = makeFakePng(7000, 1902, 1338)
+      const capEntry = formatCaptureFileEntry({
+        slot: duoBookSlot,
+        posture: 'laptop',
+        outPath: '/tmp/ios-duo-book.png',
+        bytes: fakePng,
+        includeData: true,
+        nodes: [
+          {
+            tag: 'button',
+            selector: '[data-testid="save"]',
+            label: 'Save',
+            source: null,
+            rect: { x: 10, y: 20, w: 100, h: 44 },
+          },
+        ],
+        errors: 'no errors captured',
+      })
+      expect(capEntry).toEqual({
+        id: 'ios-duo-book',
+        name: 'iPhone Duo (Book)',
+        path: '/tmp/ios-duo-book.png',
+        bytes: 7000,
+        ptW: 669,
+        ptH: 951,
+        dataBase64: fakePng.toString('base64'),
+        nodes: [
+          {
+            tag: 'button',
+            selector: '[data-testid="save"]',
+            label: 'Save',
+            source: null,
+            rect: { x: 10, y: 20, w: 100, h: 44 },
+          },
+        ],
+        errors: 'no errors captured',
+      })
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

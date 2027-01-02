@@ -69,8 +69,12 @@ else
   install -m 0755 -o root -g root "$tmp_dir/one" /opt/disposabl/bin/one && rm -rf "$tmp_dir"
   ln -sfn /opt/disposabl/bin/one /usr/local/bin/one && ln -sfn /opt/disposabl/bin/one "$SB_HOME/.local/bin/one" && chown -h "$SB_USER:$SB_USER" "$SB_HOME/.local/bin/one"
   id peachd >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/peachd --shell /usr/sbin/nologin peachd
-  usermod -aG "$SB_USER" peachd && mkdir -p /var/lib/peachd/.peach "$SB_HOME/.peach"/{runtimes,compilers,kotlin,cache,desktop}
-  chown -R peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd && chown -R "$SB_USER:$SB_USER" "$SB_HOME/.peach"
+  usermod -aG "$SB_USER" peachd && mkdir -p /var/lib/peachd/.peach "$SB_HOME/.peach"
+  for sub in runtimes compilers kotlin cache desktop host; do
+    [ -L "$SB_HOME/.peach/$sub" ] && rm -f "$SB_HOME/.peach/$sub"
+    mkdir -p "$SB_HOME/.peach/$sub"
+  done
+  chown -R peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd && chown -hR "$SB_USER:$SB_USER" "$SB_HOME/.peach"
   if [ ! -x "$SB_HOME/.local/bin/peach" ]; then
     curl -fsSL https://peachsim.com/install.sh -o /tmp/peach-install.sh && as_sb env PEACH_HOME="$SB_HOME/.peach" PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 sh /tmp/peach-install.sh >/dev/null && rm -f /tmp/peach-install.sh
   else
@@ -79,13 +83,23 @@ else
     rm -f "$plog"
   fi
   ln -sfn "$SB_HOME/.local/bin/peach" /usr/local/bin/peach
-  for sub in runtimes compilers kotlin cache desktop; do [ -L "/var/lib/peachd/.peach/$sub" ] || { rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub"; }; done
+  for sub in runtimes compilers kotlin cache desktop host; do [ -d "$SB_HOME/.peach/$sub" ] && [ ! -L "$SB_HOME/.peach/$sub" ] && { [ -L "/var/lib/peachd/.peach/$sub" ] || { rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub"; }; }; done
   if [ -n "$PEACH_KEY" ]; then
-    chown -R "peachd:$SB_USER" "$SB_HOME/.peach"/{runtimes,cache,desktop} && chmod -R g+rX "$SB_HOME/.peach"/{runtimes,cache,desktop}
+    PEACH_SHARED_DIRS=()
+    for d in "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do
+      [ -d "$d" ] && [ ! -L "$d" ] && PEACH_SHARED_DIRS+=("$d")
+    done
+    [ "${#PEACH_SHARED_DIRS[@]}" -gt 0 ] && chown -hR "peachd:$SB_USER" "${PEACH_SHARED_DIRS[@]}" && chmod -R g+rX "${PEACH_SHARED_DIRS[@]}"
     timeout 240 sudo -u peachd -g "$SB_USER" -H env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/peach runtime install >/tmp/peach-runtime.log 2>&1 || { tail -n 30 /tmp/peach-runtime.log >&2 || true; exit 1; }
     rm -f /tmp/peach-runtime.log
     if [ "$(uname -m)" = "x86_64" ]; then
-      if ! find "$SB_HOME/.peach/desktop" -maxdepth 5 -type f -path '*/bin/peach-host' 2>/dev/null | grep -q .; then
+      PEACH_HOST_FOUND=""
+      for d in "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        PEACH_HOST_FOUND="$(find "$d" -maxdepth 5 -type f -path '*/bin/peach-host' -print -quit 2>/dev/null || true)"
+        [ -n "$PEACH_HOST_FOUND" ] && break
+      done
+      if [ -z "$PEACH_HOST_FOUND" ]; then
         if timeout 180 sudo -u peachd -g "$SB_USER" -H env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/peach desktop install --native --yes >/tmp/peach-native-host.log 2>&1; then
           echo "[disposabl-setup] installed Peach Linux x64 native headless host"
         else
@@ -94,16 +108,19 @@ else
         fi
         rm -f /tmp/peach-native-host.log
       fi
-      if [ -d /var/lib/peachd/.peach/host ] && [ ! -L /var/lib/peachd/.peach/host ]; then
+      if [ -d /var/lib/peachd/.peach/host ] && [ ! -L /var/lib/peachd/.peach/host ] && [ ! -L "$SB_HOME/.peach/host" ]; then
         mkdir -p "$SB_HOME/.peach/host"
-        cp -a /var/lib/peachd/.peach/host/. "$SB_HOME/.peach/host/" 2>/dev/null || true
-        rm -rf /var/lib/peachd/.peach/host && ln -sfn "$SB_HOME/.peach/host" /var/lib/peachd/.peach/host && chown -h peachd:peachd /var/lib/peachd/.peach/host
+        if cp -a /var/lib/peachd/.peach/host/. "$SB_HOME/.peach/host/" 2>/dev/null; then
+          rm -rf /var/lib/peachd/.peach/host && ln -sfn "$SB_HOME/.peach/host" /var/lib/peachd/.peach/host && chown -h peachd:peachd /var/lib/peachd/.peach/host
+        fi
       fi
     fi
-    PEACH_SHARED_DIRS=("$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" "$SB_HOME/.peach/desktop")
-    [ -d "$SB_HOME/.peach/host" ] && PEACH_SHARED_DIRS+=("$SB_HOME/.peach/host")
-    chown -R "peachd:$SB_USER" "${PEACH_SHARED_DIRS[@]}" && chmod -R ug+rwX,o+rX "${PEACH_SHARED_DIRS[@]}"
-    find "${PEACH_SHARED_DIRS[@]}" -type d -exec chmod g+s {} + 2>/dev/null || true
+    PEACH_SHARED_DIRS=()
+    for d in "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do
+      [ -d "$d" ] && [ ! -L "$d" ] && PEACH_SHARED_DIRS+=("$d")
+    done
+    [ "${#PEACH_SHARED_DIRS[@]}" -gt 0 ] && chown -hR "peachd:$SB_USER" "${PEACH_SHARED_DIRS[@]}" && chmod -R ug+rwX,o+rX "${PEACH_SHARED_DIRS[@]}"
+    [ "${#PEACH_SHARED_DIRS[@]}" -gt 0 ] && find "${PEACH_SHARED_DIRS[@]}" -type d -exec chmod g+s {} + 2>/dev/null || true
     [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active"
   fi
 fi

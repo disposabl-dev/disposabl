@@ -35,18 +35,22 @@ link_one() {
   chown -h "$SB_USER:$SB_USER" "$SB_HOME/.local/bin/one" 2>/dev/null || true
 }
 fix_peach_perms() {
-  mkdir -p "$SB_HOME/.peach"/{runtimes,cache,desktop}
-  local dirs=("$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" "$SB_HOME/.peach/desktop")
-  [ -d "$SB_HOME/.peach/host" ] && dirs+=("$SB_HOME/.peach/host")
-  chown -R "peachd:$SB_USER" "\${dirs[@]}" 2>/dev/null || true
+  local d dirs=()
+  for d in "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do
+    [ -L "$d" ] && continue
+    mkdir -p "$d"
+    [ -d "$d" ] && [ ! -L "$d" ] && dirs+=("$d")
+  done
+  [ "\${#dirs[@]}" -eq 0 ] && return 0
+  chown -hR "peachd:$SB_USER" "\${dirs[@]}" 2>/dev/null || true
   chmod -R ug+rwX,o+rX "\${dirs[@]}" 2>/dev/null || true
   find "\${dirs[@]}" -type d -exec chmod g+s {} + 2>/dev/null || true
 }
 has_peach_native_host() {
   local d
   for d in "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do
-    [ -d "$d" ] || continue
-    [ -n "$(find "$d" -maxdepth 5 -type f -path '*/bin/peach-host' 2>/dev/null | head -n 1)" ] && return 0
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    [ -n "$(find "$d" -maxdepth 5 -type f -path '*/bin/peach-host' -print -quit 2>/dev/null || true)" ] && return 0
   done
   return 1
 }
@@ -224,7 +228,11 @@ sync_peach() {
   local peach_bin="$SB_HOME/.local/bin/peach" before="none" after rt_before="" rt_after="" peach_log rt_log host_log ok=1
   id peachd >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/peachd --shell /usr/sbin/nologin peachd 2>/dev/null || true
   id peachd >/dev/null 2>&1 && { usermod -aG "$SB_USER" peachd 2>/dev/null || true; mkdir -p /var/lib/peachd/.peach && chown -R peachd:peachd /var/lib/peachd 2>/dev/null || true && chmod 0700 /var/lib/peachd 2>/dev/null || true; }
-  mkdir -p "$SB_HOME/.local/bin" "$SB_HOME/.peach"/{runtimes,compilers,kotlin,cache,desktop}
+  mkdir -p "$SB_HOME/.local/bin" "$SB_HOME/.peach"
+  for sub in runtimes compilers kotlin cache desktop host; do
+    [ -L "$SB_HOME/.peach/$sub" ] && rm -f "$SB_HOME/.peach/$sub"
+    mkdir -p "$SB_HOME/.peach/$sub"
+  done
   chown "$SB_USER:$SB_USER" "$SB_HOME/.local" "$SB_HOME/.local/bin" "$SB_HOME/.peach" "$SB_HOME/.peach"/{compilers,kotlin} 2>/dev/null || true
   [ -x "$peach_bin" ] && before="$(as_sb "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
   [ -r "$SB_HOME/.peach/runtimes/active" ] && rt_before="$(tr -d '[:space:]' < "$SB_HOME/.peach/runtimes/active" 2>/dev/null || true)"
@@ -240,7 +248,7 @@ sync_peach() {
   rm -f "$peach_log"; [ -x "$peach_bin" ] || return 1
   ln -sfn "$peach_bin" /usr/local/bin/peach
   if [ -d /var/lib/peachd/.peach ]; then
-    for sub in runtimes compilers kotlin cache desktop; do [ -d "$SB_HOME/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ] && rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub" 2>/dev/null || true; done
+    for sub in runtimes compilers kotlin cache desktop host; do [ -d "$SB_HOME/.peach/$sub" ] && [ ! -L "$SB_HOME/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ] && rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub" 2>/dev/null || true; done
   fi
   id peachd >/dev/null 2>&1 && fix_peach_perms
   if [ -n "$PEACH_KEY" ] && id peachd >/dev/null 2>&1; then
@@ -259,10 +267,11 @@ sync_peach() {
         log_tail "peach: warning: Linux x64 native headless host install failed (keeping Chromium fallback)" "$host_log"
       fi
       rm -f "$host_log"
-      if [ -d /var/lib/peachd/.peach/host ] && [ ! -L /var/lib/peachd/.peach/host ]; then
+      if [ -d /var/lib/peachd/.peach/host ] && [ ! -L /var/lib/peachd/.peach/host ] && [ ! -L "$SB_HOME/.peach/host" ]; then
         mkdir -p "$SB_HOME/.peach/host"
-        cp -a /var/lib/peachd/.peach/host/. "$SB_HOME/.peach/host/" 2>/dev/null || true
-        rm -rf /var/lib/peachd/.peach/host && ln -sfn "$SB_HOME/.peach/host" /var/lib/peachd/.peach/host && chown -h peachd:peachd /var/lib/peachd/.peach/host 2>/dev/null || true
+        if cp -a /var/lib/peachd/.peach/host/. "$SB_HOME/.peach/host/" 2>/dev/null; then
+          rm -rf /var/lib/peachd/.peach/host && ln -sfn "$SB_HOME/.peach/host" /var/lib/peachd/.peach/host && chown -h peachd:peachd /var/lib/peachd/.peach/host 2>/dev/null || true
+        fi
       fi
       fix_peach_perms
     fi
