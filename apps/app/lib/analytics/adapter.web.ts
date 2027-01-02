@@ -509,11 +509,49 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     },
     identify(distinctId, properties) {
       if (destroyed || isOptedOut || !distinctId.trim()) return
-      instance.identify(distinctId, properties)
+      const cleanId = distinctId.trim()
+      try {
+        const userState = instance.get_property?.('$user_state')
+        const currentId = instance.get_distinct_id?.()
+        if (
+          userState === 'identified' &&
+          typeof currentId === 'string' &&
+          currentId &&
+          currentId !== cleanId
+        ) {
+          instance.reset()
+          seedSanitizedInitialPersonInfo(instance)
+          applyConsent(isOptedOut)
+        }
+      } catch {
+        /* ignore */
+      }
+      instance.identify(cleanId, properties)
     },
     reset() {
       if (destroyed) return
       // PostHog resets consent to `opt_out_capturing_by_default`, so always re-apply current consent right after reset.
+      instance.reset()
+      seedSanitizedInitialPersonInfo(instance)
+      applyConsent(isOptedOut)
+    },
+    resetIfIdentified() {
+      if (destroyed) return
+      try {
+        const userState = instance.get_property?.('$user_state')
+        const distinctId = instance.get_distinct_id?.()
+        const deviceId = instance.get_property?.('$device_id')
+        const isIdentified =
+          userState === 'identified' ||
+          (typeof distinctId === 'string' &&
+            typeof deviceId === 'string' &&
+            Boolean(distinctId) &&
+            Boolean(deviceId) &&
+            distinctId !== deviceId)
+        if (!isIdentified) return
+      } catch {
+        return
+      }
       instance.reset()
       seedSanitizedInitialPersonInfo(instance)
       applyConsent(isOptedOut)

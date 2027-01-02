@@ -19,6 +19,48 @@ const REMOTE_CONFIG_TIMEOUT_MS = 1_500;
 const DEFAULT_DEPLOYMENT_KEY = "__default__";
 const RESET_KEEP_KEYS = new Set(["queue", "ai_queue", "ai_capture_queue", "logs_queue"]);
 
+export function redactCliSecrets(text) {
+  if (typeof text !== "string" || !text) return "";
+  return text
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+      "[redacted]",
+    )
+    .replace(/(https?:\/\/)([^/\s:@"'`]+:[^/\s@"'`]+)@/gi, "$1[redacted]@")
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, (match) =>
+      match.toLowerCase().startsWith("basic") ? "Basic [redacted]" : "Bearer [redacted]",
+    )
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[redacted]")
+    .replace(
+      /\b(?:phx_[A-Za-z0-9_-]{12,}|phs_[A-Za-z0-9_-]{12,}|mcp_(?:sk|at|rt|ac)_[A-Za-z0-9_-]{12,}|am_sk_(?:test|live)_[A-Za-z0-9_-]+|sk_(?:test|live)_[A-Za-z0-9_-]+|whsec_[A-Za-z0-9_-]{12,}|dsp_(?:(?:publish|feedback|api)_)?[A-Za-z0-9_-]{12,}|dsk_(?:(?:live|test)_)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|(?:prod|preview|dev):[a-z0-9:_-]+\|[A-Za-z0-9+/=_-]{16,})\b/g,
+      "[redacted]",
+    )
+    .replace(
+      /([?&](?:token|access_token|refresh_token|id_token|key|api_key|apikey|secret|client_secret|password|passwd|pwd|code|state|request|session|session_id|sig|signature|redirectTo|redirect_to|returnTo|return_to|callback|callbackUrl|callback_url|auth|authorization|nonce|verifier|code_verifier|otp|pin|ticket|jwt)=)[^&#\s"'`]+/gi,
+      "$1[redacted]",
+    )
+    .replace(
+      /(\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|authorization|cookie|set-cookie)["']?\s*[:=]\s*["']?)(?!Bearer \[redacted\]|Basic \[redacted\]|\[redacted\])([^\s,"'&;}\]]+)/gi,
+      "$1[redacted]",
+    )
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[redacted-email]")
+    .replace(/\/(?:Users|home)\/[^/\s"'`]+/g, "/[redacted]");
+}
+
+function sanitizeCliValue(value, depth = 0) {
+  if (depth > 8) return value;
+  if (typeof value === "string") return redactCliSecrets(value);
+  if (Array.isArray(value)) return value.map((item) => sanitizeCliValue(item, depth + 1));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = sanitizeCliValue(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 function isIdentifiedSdkState(sdkState) {
   if (!sdkState || typeof sdkState !== "object") return false;
   if (sdkState.person_mode === "identified") return true;
@@ -461,7 +503,16 @@ class DisposablCliPostHog extends PostHogCore {
       rateCapWindowMs: 60_000,
       backgroundFlushBudgetMs: 1_000,
       terminationFlushBudgetMs: 800,
-      beforeSend: [],
+      beforeSend: [
+        (record) => {
+          if (this._detached || this._isOptedOutFn()) return null;
+          return {
+            ...record,
+            body: typeof record.body === "string" ? redactCliSecrets(record.body) : record.body,
+            ...(record.attributes ? { attributes: sanitizeCliValue(record.attributes) } : {}),
+          };
+        },
+      ],
     };
     this._logs = new PostHogLogs(
       this,
@@ -632,17 +683,20 @@ class DisposablCliPostHog extends PostHogCore {
   }
 
   captureCliException(err, extra = {}) {
+    const safeExtra = sanitizeCliValue(extra);
     try {
       const built = this._errorBuilder.buildFromUnknown(err, {
         mechanism: { handled: false, type: "cli" },
       });
-      this.capture("$exception", { ...built, ...extra });
+      this.capture("$exception", { ...sanitizeCliValue(built), ...safeExtra });
     } catch {
       this.capture("$exception", {
         $exception_type: err instanceof Error ? err.name : "Error",
-        $exception_message: err instanceof Error ? err.message : String(err),
-        ...(err instanceof Error && err.stack ? { $exception_stack_trace_raw: err.stack } : {}),
-        ...extra,
+        $exception_message: redactCliSecrets(err instanceof Error ? err.message : String(err)),
+        ...(err instanceof Error && err.stack
+          ? { $exception_stack_trace_raw: redactCliSecrets(err.stack) }
+          : {}),
+        ...safeExtra,
       });
     }
   }
@@ -650,9 +704,9 @@ class DisposablCliPostHog extends PostHogCore {
   log(level, message, attributes) {
     try {
       this._logs?.captureLog({
-        body: message,
+        body: redactCliSecrets(typeof message === "string" ? message : String(message ?? "")),
         level,
-        ...(attributes ? { attributes } : {}),
+        ...(attributes ? { attributes: sanitizeCliValue(attributes) } : {}),
       });
     } catch {}
   }
@@ -1029,7 +1083,7 @@ export function createCliTelemetry({
     captureException: (err, properties) =>
       runOrQueue((c) => {
         c.captureCliException(err, properties);
-        c.log("error", err instanceof Error ? err.message : String(err), {
+        c.log("error", redactCliSecrets(err instanceof Error ? err.message : String(err)), {
           cli_command: String(properties?.cli_command ?? "unknown"),
         });
       }),

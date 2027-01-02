@@ -85,6 +85,7 @@ export type AnalyticsClient = {
   screen: (name: string, properties?: Record<string, unknown>) => void
   identify: (distinctId: string, properties?: Record<string, unknown>) => void
   reset: () => void
+  resetIfIdentified: () => void
   group: (type: string, key: string, properties?: Record<string, unknown>) => void
   captureException: (error: unknown, properties?: Record<string, unknown>) => void
   addBreadcrumb: (
@@ -173,6 +174,7 @@ export function createNoopAnalyticsClient(optedOut = false): AnalyticsClient {
     screen: () => {},
     identify: () => {},
     reset: () => {},
+    resetIfIdentified: () => {},
     group: () => {},
     captureException: () => {},
     addBreadcrumb: () => {},

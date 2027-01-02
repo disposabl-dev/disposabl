@@ -717,10 +717,29 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     },
     identify(distinctId, properties) {
       if (destroyed || isOptedOut || !distinctId.trim()) return
-      client.identify(distinctId, properties as Properties)
+      const cleanId = distinctId.trim()
+      const currentId = client.getDistinctId()
+      const anonId = client.getAnonymousId()
+      if (currentId && anonId && currentId !== anonId && currentId !== cleanId) {
+        client.reset()
+        logsEngine.reset()
+        if (isOptedOut) void client.optOut()
+        else void client.optIn()
+      }
+      client.identify(cleanId, properties as Properties)
     },
     reset() {
       if (destroyed) return
+      client.reset()
+      logsEngine.reset()
+      if (isOptedOut) void client.optOut()
+      else void client.optIn()
+    },
+    resetIfIdentified() {
+      if (destroyed) return
+      const currentId = client.getDistinctId()
+      const anonId = client.getAnonymousId()
+      if (!currentId || !anonId || currentId === anonId) return
       client.reset()
       logsEngine.reset()
       if (isOptedOut) void client.optOut()

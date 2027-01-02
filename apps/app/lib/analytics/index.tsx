@@ -130,10 +130,12 @@ function ConvexAnalyticsIdentitySync({
   client,
   optedOut,
   accountQuery,
+  onAuthSettled,
 }: {
   client: AnalyticsClient
   optedOut: boolean
   accountQuery?: Parameters<typeof useQuery>[0]
+  onAuthSettled: (settled: boolean) => void
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth()
   const account = useQuery(
@@ -153,17 +155,29 @@ function ConvexAnalyticsIdentitySync({
   const lastIdentifiedRef = useRef<{ client: AnalyticsClient; id: string } | null>(null)
 
   useEffect(() => {
-    if (!client.enabled || isLoading) return
+    if (isLoading || (isAuthenticated && account === undefined)) {
+      onAuthSettled(false)
+      return
+    }
+    if (!client.enabled) {
+      onAuthSettled(true)
+      return
+    }
     if (!isAuthenticated) {
       if (lastIdentifiedRef.current?.client === client) {
         lastIdentifiedRef.current = null
         client.reset()
       } else {
         lastIdentifiedRef.current = null
+        client.resetIfIdentified()
       }
+      onAuthSettled(true)
       return
     }
-    if (optedOut || client.optedOut) return
+    if (optedOut || client.optedOut) {
+      onAuthSettled(true)
+      return
+    }
     const id = account?.userId || account?.id || account?._id
     if (
       id &&
@@ -176,7 +190,8 @@ function ConvexAnalyticsIdentitySync({
         ...(account?.label ? { name: account.label } : {}),
       })
     }
-  }, [client, optedOut, isAuthenticated, isLoading, account])
+    onAuthSettled(true)
+  }, [client, optedOut, isAuthenticated, isLoading, account, onAuthSettled])
 
   return null
 }
@@ -436,6 +451,7 @@ function ExplicitAnalyticsIdentitySync({
         client.reset()
       } else {
         prevExplicitRef.current = null
+        client.resetIfIdentified()
       }
       return
     }
@@ -540,6 +556,8 @@ export function AnalyticsProvider({
   const [remoteConfig, setRemoteConfig] = useState<AnalyticsPublicConfig | undefined>(undefined)
   const needsAccountConsent = Boolean(convexAvailable && preferenceQuery && setPreferenceMutation)
   const [accountConsentResolved, setAccountConsentResolved] = useState(false)
+  const needsAuthSettlement = Boolean(convexAvailable && accountQuery && distinctId === undefined)
+  const [authSettled, setAuthSettled] = useState(!needsAuthSettlement)
   const optedOut = useSyncExternalStore(
     subscribeAnalyticsOptOut,
     () => (isClient ? readAnalyticsOptOut() : false),
@@ -691,6 +709,7 @@ export function AnalyticsProvider({
           client={client}
           optedOut={effectiveOptedOut}
           accountQuery={accountQuery}
+          onAuthSettled={setAuthSettled}
         />
       )}
       <ExplicitAnalyticsIdentitySync
@@ -699,7 +718,7 @@ export function AnalyticsProvider({
         distinctId={distinctId}
         userProperties={userProperties}
       />
-      {isClient && client.enabled && !onSensitiveRoute && (
+      {isClient && client.enabled && !onSensitiveRoute && (!needsAuthSettlement || authSettled) && (
         <AnalyticsRouteTracker
           client={client}
           optedOut={effectiveOptedOut}

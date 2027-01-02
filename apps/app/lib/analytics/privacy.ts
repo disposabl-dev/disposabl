@@ -180,6 +180,7 @@ export function sanitizeAnalyticsUrl(
   if (!raw || typeof raw !== 'string') return undefined
   const trimmed = raw.trim()
   if (!trimmed) return undefined
+  if (trimmed === '$direct') return '$direct'
   const isRelative = !/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
   try {
     const parsed = new URL(trimmed, 'https://invalid.disposabl.local')

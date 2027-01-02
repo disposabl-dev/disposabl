@@ -924,6 +924,7 @@ describe('disposabl analytics CLI command', () => {
     expect(isSensitiveAnalyticsPath('/')).toBe(false)
     expect(isSensitiveAnalyticsPath('/apps')).toBe(false)
 
+    expect(sanitizeAnalyticsUrl('$direct')).toBe('$direct')
     expect(
       sanitizeAnalyticsUrl(
         'https://www.disposabl.dev/?code=OAUTH_SECRET&state=CSRF&tab=apps&utm_source=x#access_token=tok',
@@ -932,6 +933,16 @@ describe('disposabl analytics CLI command', () => {
     expect(sanitizeAnalyticsUrl('https://www.disposabl.dev/device?request=r1&code=ABCD')).toBe(
       'https://www.disposabl.dev/device',
     )
+
+    const { redactCliSecrets } = await import('../packages/cli/telemetry.mjs')
+    const cliRedacted = redactCliSecrets(
+      'Failed login alice@example.com Bearer cli_tok_12345678 {"password":"pw_secret"} mcp_sk_secret12345678 /Users/alice/app',
+    )
+    expect(cliRedacted).not.toContain('alice@example.com')
+    expect(cliRedacted).not.toContain('cli_tok_12345678')
+    expect(cliRedacted).not.toContain('pw_secret')
+    expect(cliRedacted).not.toContain('mcp_sk_secret12345678')
+    expect(cliRedacted).not.toContain('/Users/alice')
 
     const longLog = `${'x'.repeat(480)} Authorization: Bearer super_secret_tok_999 phx_personal_key_123456789012 mcp_sk_secret12345678 mcp_at_token12345678 dsp_baresecret12345 dsk_baresecret12345 {"token":"json_tok_99","password":"json_pw_88"}`
     const scrubbed = redactAnalyticsSecrets(longLog)
