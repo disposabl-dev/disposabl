@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { findWhoamiOperation, runCli, WHOAMI_OPERATION_PATHS } from '@disposabl/kit/cli/commands'
@@ -777,35 +777,76 @@ describe('Bundled CLI startup and self-update contracts', () => {
       expect(helpRun.stdout).toContain('Disposabl CLI')
       expect(readdirSync(emptyDir)).toEqual([])
 
-      const updateRun = await runNode(['whoami', '--origin', origin], {
-        CI: '',
-        DISPOSABL_NO_AUTO_UPDATE: '',
-        DISPOSABL_UPDATED: '',
-        DISPOSABL_API_KEY: 'dsp_test_key',
-        DISPOSABL_FORCE_AUTO_UPDATE: '1',
-        DISPOSABL_UPDATE_REGISTRY: origin,
-        DISPOSABL_UPDATE_COMMAND: JSON.stringify(['node', '-e', 'process.exit(0)']),
-      })
-      expect(updateRun.exitCode).toBe(0)
-      expect(updateRun.stderr).toContain(`Updating @disposabl/cli ${cliPkg.version} -> 99.0.0`)
-      expect(JSON.parse(updateRun.stdout)).toEqual(profile)
-      expect(latestHits).toBe(1)
+      const bgCacheHome = mkdtempSync(join(tmpdir(), 'dsp-cli-bg-cache-'))
+      const ttlCacheHome = mkdtempSync(join(tmpdir(), 'dsp-cli-ttl-cache-'))
+      const markerFile = join(bgCacheHome, 'updated.txt')
+      const regHash = createHash('sha256').update(origin).digest('hex').slice(0, 12)
+      const bgLockPath = join(bgCacheHome, 'disposabl/cli', `_disposabl_cli-${regHash}`, 'update.lock')
+      const ttlStatePath = join(ttlCacheHome, 'disposabl/cli', `_disposabl_cli-${regHash}`, 'update-state.json')
+      const ttlLockPath = join(ttlCacheHome, 'disposabl/cli', `_disposabl_cli-${regHash}`, 'update.lock')
+      try {
+        const bgEnv = {
+          CI: '',
+          XDG_CACHE_HOME: bgCacheHome,
+          DISPOSABL_NO_AUTO_UPDATE: '',
+          DISPOSABL_UPDATED: '',
+          DISPOSABL_API_KEY: 'dsp_test_key',
+          DISPOSABL_FORCE_AUTO_UPDATE: '1',
+          DISPOSABL_UPDATE_REGISTRY: origin,
+          DISPOSABL_UPDATE_COMMAND: JSON.stringify([
+            'node',
+            '-e',
+            `require("node:fs").writeFileSync(${JSON.stringify(markerFile)}, process.argv[1] || "ok")`,
+          ]),
+        }
+        // Foreground CLI command returns immediately with zero stderr noise and runs update check in background
+        const updateRun = await runNode(['whoami', '--origin', origin], bgEnv)
+        expect(updateRun.exitCode).toBe(0)
+        expect(updateRun.stderr).toBe('')
+        expect(JSON.parse(updateRun.stdout)).toEqual(profile)
 
-      // Second consecutive run checks npm again (every-run self-update, no 12h TTL cache)
-      latestVersion = cliPkg.version
-      const currentRun = await runNode(['whoami', '--origin', origin], {
-        CI: '',
-        DISPOSABL_NO_AUTO_UPDATE: '',
-        DISPOSABL_UPDATED: '',
-        DISPOSABL_API_KEY: 'dsp_test_key',
-        DISPOSABL_FORCE_AUTO_UPDATE: '1',
-        DISPOSABL_UPDATE_REGISTRY: origin,
-      })
-      expect(currentRun.exitCode).toBe(0)
-      expect(currentRun.stderr).toBe('')
-      expect(JSON.parse(currentRun.stdout)).toEqual(profile)
-      expect(latestHits).toBe(2)
-      expect(readdirSync(emptyDir)).toEqual([])
+        const bgDeadline = Date.now() + 5000
+        while ((!existsSync(markerFile) || existsSync(bgLockPath)) && Date.now() < bgDeadline) {
+          await Bun.sleep(40)
+        }
+        expect(existsSync(markerFile)).toBe(true)
+        expect(readFileSync(markerFile, 'utf8')).toBe('@disposabl/cli@99.0.0')
+        expect(latestHits).toBe(1)
+
+        // When already up to date, Run 1 records fresh state in background and Run 2 within TTL makes 0 extra requests
+        latestVersion = cliPkg.version
+        const ttlEnv = {
+          CI: '',
+          XDG_CACHE_HOME: ttlCacheHome,
+          DISPOSABL_NO_AUTO_UPDATE: '',
+          DISPOSABL_UPDATED: '',
+          DISPOSABL_API_KEY: 'dsp_test_key',
+          DISPOSABL_FORCE_AUTO_UPDATE: '1',
+          DISPOSABL_UPDATE_REGISTRY: origin,
+        }
+        const currentRun1 = await runNode(['whoami', '--origin', origin], ttlEnv)
+        expect(currentRun1.exitCode).toBe(0)
+        expect(currentRun1.stderr).toBe('')
+        expect(JSON.parse(currentRun1.stdout)).toEqual(profile)
+
+        const ttlDeadline = Date.now() + 5000
+        while ((!existsSync(ttlStatePath) || existsSync(ttlLockPath)) && Date.now() < ttlDeadline) {
+          await Bun.sleep(40)
+        }
+        expect(existsSync(ttlStatePath)).toBe(true)
+        expect(latestHits).toBe(2)
+
+        const currentRun2 = await runNode(['whoami', '--origin', origin], ttlEnv)
+        expect(currentRun2.exitCode).toBe(0)
+        expect(currentRun2.stderr).toBe('')
+        expect(JSON.parse(currentRun2.stdout)).toEqual(profile)
+        await Bun.sleep(150)
+        expect(latestHits).toBe(2)
+        expect(readdirSync(emptyDir)).toEqual([])
+      } finally {
+        rmSync(bgCacheHome, { recursive: true, force: true })
+        rmSync(ttlCacheHome, { recursive: true, force: true })
+      }
 
       // Project-local node_modules/@disposabl/cli delegates --version, --help, and help
       // to a newer managed-cache version via cacheOnly with zero registry requests.

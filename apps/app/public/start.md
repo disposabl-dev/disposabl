@@ -41,37 +41,40 @@ export PATH="$HOME/.local/bin:$PATH"
 (cd apps/app && one check)
 ```
 
-## 4. Sign In via the Disposabl CLI (Any Device, One-Click Approval)
+## 4. Sign In to Disposabl (Disposabl Canvas or CLI)
 
 Use the project-local CLI (`bunx disposabl`, falling back to `npx disposabl` inside the project, `npx --yes @disposabl/cli` outside, or `curl -fsSL https://www.disposabl.dev/install.sh | sh` if missing).
 
 Check whether you are already signed in:
 
 ```sh
-bunx disposabl whoami --no-update
+bunx disposabl whoami
 ```
 
-_(Fallback without Bun: `npx disposabl whoami --no-update` inside the project, or `npx --yes @disposabl/cli whoami --no-update`. On CLI builds that support `login status`, `whoami --no-update` works across all builds.)_
+_(Fallback without Bun: `npx disposabl whoami` inside the project, or `npx --yes @disposabl/cli whoami`. `whoami` works across all CLI builds, including ones that also support `login status`.)_
 
-If not signed in, start any-device login **non-blocking** in a private temporary directory so you immediately get the one-click approval URL without hanging the shell:
+If not signed in, choose whichever option is smoother for the user:
+
+- **Sign in right inside Disposabl Canvas (recommended for local dev):** Running `bun run dev` starts the app and opens **Disposabl Canvas** in the browser, where users can sign in to Disposabl right from the Canvas UI (which saves the shared session and authenticates the CLI too) — and run, interact with, leave pinned comments on, and visually verify their app across Web, iOS, Android, and macOS. *(For coding agents: never run `bun run dev` as a blocking foreground command — either invite the user to run `bun run dev` in their terminal, or start Canvas detached with `bunx disposabl-kit canvas open --no-open --detach` and share its local URL.)*
+- **Sign in via the CLI (any device, one-click approval):** Start any-device login **non-blocking** in a private temporary directory so you immediately get the one-click approval URL without hanging the shell:
 
 ```sh
 LOGIN_DIR="$(mktemp -d)"
-nohup bunx disposabl login --no-browser --no-update >"$LOGIN_DIR/out" 2>"$LOGIN_DIR/err" </dev/null &
+nohup bunx disposabl login --no-browser >"$LOGIN_DIR/out" 2>"$LOGIN_DIR/err" </dev/null &
 sleep 2
 cat "$LOGIN_DIR/err" "$LOGIN_DIR/out"
 ```
 
 _(Replace `bunx disposabl` with `npx disposabl` or `npx --yes @disposabl/cli` if `bun` is absent.)_
 
-Share the printed approval link (and confirmation code) with the user — it works on their phone, laptop, or any browser with one click — and wait for them to confirm sign-in, then re-run `bunx disposabl whoami --no-update`. **Do not skip to local-only** unless the user explicitly asks to stay offline or local-only.
+Share the printed approval link (and confirmation code) with the user — it works on their phone, laptop, or any browser with one click — or let them sign in from Disposabl Canvas. Once they confirm sign-in, re-run `bunx disposabl whoami`. **Do not skip to local-only** unless the user explicitly asks to stay offline or local-only.
 
 ## 5. Provision Before Writing Backend or UI Code
 
 First lock the app's real `name`, lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, `platforms`, and `features` in `disposabl.json`. Then provision the hosted app, GitHub repo, and Convex deployment immediately — passing both `--platforms` and `--features` matching `disposabl.json` so requested capabilities (such as `authentication`, `payments`, or `notifications`) are provisioned right away:
 
 ```sh
-bunx disposabl apps create --name "<App Name>" --platforms <platforms> --features <features> --no-update --wait
+bunx disposabl apps create --name "<App Name>" --platforms <platforms> --features <features> --wait
 ```
 
 _(Use `npx disposabl` or `npx --yes @disposabl/cli` if `bun` is absent. Match `--platforms` and `--features` to `disposabl.json`, e.g. `--platforms web,ios,android,macos --features authentication`; omit `--features` or pass `--features ""` if `features` is empty.)_
@@ -79,11 +82,11 @@ _(Use `npx disposabl` or `npx --yes @disposabl/cli` if `bun` is absent. Match `-
 If GitHub or Convex is not connected on the user's account yet, start the connection flow(s), share the returned URL(s) with the user to approve in their browser, and then re-run `apps create`:
 
 ```sh
-bunx disposabl connections start-flow --provider github --no-update
-bunx disposabl connections start-flow --provider convex --no-update
+bunx disposabl connections start-flow --provider github
+bunx disposabl connections start-flow --provider convex
 ```
 
-## 6. Build Using the Installed Kit Docs
+## 6. Build and Verify with Disposabl Canvas & Kit Docs
 
 Before designing or writing app code, read the local docs installed inside the scaffolded repo:
 
@@ -92,4 +95,4 @@ Before designing or writing app code, read the local docs installed inside the s
 - `node_modules/@disposabl/kit/docs/get-started.md`
 - `apps/app/.one/docs/README.md`
 
-Follow `get-started.md`, `design-craft.md`, `verify-and-ship.md`, and `workflow.md` to build the full app, verify visually on Disposabl Canvas, and ship.
+For local development, running `bun run dev` launches your app alongside **Disposabl Canvas**, where you can run, interact with, comment on, and visually verify every screen across Web, iOS, Android, and macOS (and sign in to Disposabl right from the Canvas UI if you haven't already). Follow `get-started.md`, `design-craft.md`, `verify-and-ship.md`, and `workflow.md` to build the full app, verify visually on Disposabl Canvas, and ship.

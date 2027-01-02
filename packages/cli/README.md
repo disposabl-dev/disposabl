@@ -129,4 +129,4 @@ disposabl feedback report \
 
 ## Automatic updates
 
-Published CLIs check npm for a newer version when run and self-update automatically. Pass `--no-update` or set `DISPOSABL_NO_AUTO_UPDATE=1` to skip the check, or run `update` manually.
+Published CLIs check npm for newer versions in the background and apply updates automatically on the next run without slowing down commands. Run `disposabl update` to update immediately, or pass `--no-update` / set `DISPOSABL_NO_AUTO_UPDATE=1` if you want to disable automatic updates.
