@@ -8,6 +8,7 @@ import { PlatformIcon } from '../design/Icons'
 import { MaterialSurface } from '../design/MaterialSurface'
 import { IconBtn } from '../shared/SettingRow'
 import { DemoAppCanvas } from './DemoAppCanvas'
+import { NativeWebViewBoundary } from './NativeWebViewBoundary'
 import { normalizePreviewUrl, previewFrameWidth, type LivePreviewProps } from './previewAnnotation'
 
 export function LivePreview(p: LivePreviewProps) {
@@ -60,20 +61,41 @@ export function LivePreview(p: LivePreviewProps) {
       : flush
         ? 360
         : 340
-  const stage = safeUrl ? (
-    <WebView
-      key={safeUrl}
-      ref={ref}
-      source={safeUrl}
-      script={isMac ? script : undefined}
-      onLoadStart={() => setLoading(true)}
-      onLoadEnd={onLoadEnd}
-      onError={() => setLoading(false)}
-      onProcessTerminate={() => setLoading(false)}
-      style={isMac ? { flex: 1, width: '100%', height: wvH } : { width: '100%', height: wvH }}
-    />
-  ) : (
+  const demoFallback = (
     <DemoAppCanvas app={p.app} url={safeUrl} compact={!isMac || compact || mob} />
+  )
+  const webViewFallback = isMac ? (
+    demoFallback
+  ) : (
+    <div
+      className={cn(
+        'flex w-full flex-1 flex-col overflow-hidden bg-ds-screen',
+        compact ? 'min-h-[240px]' : 'min-h-[280px]',
+      )}
+    >
+      {demoFallback}
+    </div>
+  )
+  const stage = safeUrl ? (
+    <NativeWebViewBoundary
+      resetKey={`${safeUrl}-${reloadKey}`}
+      onError={() => setLoading(false)}
+      fallback={webViewFallback}
+    >
+      <WebView
+        key={safeUrl}
+        ref={ref}
+        source={safeUrl}
+        script={isMac ? script : undefined}
+        onLoadStart={() => setLoading(true)}
+        onLoadEnd={onLoadEnd}
+        onError={() => setLoading(false)}
+        onProcessTerminate={() => setLoading(false)}
+        style={isMac ? { flex: 1, width: '100%', height: wvH } : { width: '100%', height: wvH }}
+      />
+    </NativeWebViewBoundary>
+  ) : (
+    demoFallback
   )
 
   if (isMac)
