@@ -184,6 +184,7 @@ export function createAnalyticsAdapter(options: AnalyticsAdapterOptions): Analyt
     try {
       const userState = ph.get_property?.('$user_state')
       if (userState === 'identified') return true
+      if (userState === 'anonymous') return false
       const distinctId = ph.get_distinct_id?.()
       const deviceId = ph.get_property?.('$device_id')
       return (

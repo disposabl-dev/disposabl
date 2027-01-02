@@ -112,20 +112,6 @@ function extractConvexTracingHosts(): string[] {
   return hosts
 }
 
-function ConvexAnalyticsConfigSync({
-  configQuery,
-  onConfig,
-}: {
-  configQuery: AnalyticsConfigQuery
-  onConfig: (config: AnalyticsPublicConfig | undefined) => void
-}) {
-  const remote = useQuery(configQuery, {})
-  useEffect(() => {
-    onConfig(remote)
-  }, [remote, onConfig])
-  return null
-}
-
 type AnalyticsAuthState = {
   settled: boolean
   /** `null` = signed out, string = signed-in user id, `undefined` = unmanaged / no identity source. */
@@ -140,57 +126,6 @@ function safeAnalyticsPropsKey(props?: Record<string, unknown>): string {
   } catch {
     return Object.keys(props).sort().join(',')
   }
-}
-
-function ConvexAnalyticsAuthBridge({
-  accountQuery,
-  onAuthState,
-}: {
-  accountQuery?: Parameters<typeof useQuery>[0]
-  onAuthState: (next: AnalyticsAuthState) => void
-}) {
-  const { isAuthenticated, isLoading } = useConvexAuth()
-  const account = useQuery(
-    (accountQuery ?? (null as never)) as never,
-    accountQuery && isAuthenticated ? ({} as never) : 'skip',
-  ) as
-    | {
-        userId?: string
-        id?: string
-        _id?: string
-        email?: string | null
-        username?: string | null
-        label?: string
-      }
-    | null
-    | undefined
-  const prevKeyRef = useRef<string | null>(null)
-
-  useEffect(() => {
-    let next: AnalyticsAuthState
-    if (isLoading || (isAuthenticated && account === undefined)) {
-      next = { settled: false, distinctId: undefined }
-    } else if (!isAuthenticated) {
-      next = { settled: true, distinctId: null }
-    } else {
-      const id = account?.userId || account?.id || account?._id || null
-      const userProperties = id
-        ? {
-            ...(account?.email ? { email: account.email } : {}),
-            ...(account?.username ? { username: account.username } : {}),
-            ...(account?.label ? { name: account.label } : {}),
-          }
-        : undefined
-      next = { settled: true, distinctId: id, userProperties }
-    }
-    const key = `${next.settled}|${next.distinctId === undefined ? 'u' : next.distinctId === null ? 'n' : `s:${next.distinctId}`}|${safeAnalyticsPropsKey(next.userProperties)}`
-    if (prevKeyRef.current !== key) {
-      prevKeyRef.current = key
-      onAuthState(next)
-    }
-  }, [isAuthenticated, isLoading, account, onAuthState])
-
-  return null
 }
 
 function AnalyticsLifecycleSync({
@@ -269,16 +204,68 @@ function AnalyticsLifecycleSync({
   return null
 }
 
-function ConvexAnalyticsPreferenceSync({
+function ConvexConfigLayer({
+  configQuery,
+  render,
+}: {
+  configQuery: AnalyticsConfigQuery
+  render: (remoteConfig: AnalyticsPublicConfig | undefined) => ReactNode
+}) {
+  const remoteConfig = useQuery(configQuery, {})
+  return <>{render(remoteConfig)}</>
+}
+
+function ConvexAuthLayer({
+  accountQuery,
+  render,
+}: {
+  accountQuery: Parameters<typeof useQuery>[0]
+  render: (authState: AnalyticsAuthState) => ReactNode
+}) {
+  const { isAuthenticated, isLoading } = useConvexAuth()
+  const account = useQuery(accountQuery as never, isAuthenticated ? ({} as never) : 'skip') as
+    | {
+        userId?: string
+        id?: string
+        _id?: string
+        email?: string | null
+        username?: string | null
+        label?: string
+      }
+    | null
+    | undefined
+
+  const authState = useMemo<AnalyticsAuthState>(() => {
+    if (isLoading || (isAuthenticated && account === undefined)) {
+      return { settled: false, distinctId: undefined }
+    }
+    if (!isAuthenticated) {
+      return { settled: true, distinctId: null }
+    }
+    const id = account?.userId || account?.id || account?._id || null
+    const userProperties = id
+      ? {
+          ...(account?.email ? { email: account.email } : {}),
+          ...(account?.username ? { username: account.username } : {}),
+          ...(account?.label ? { name: account.label } : {}),
+        }
+      : undefined
+    return { settled: true, distinctId: id, userProperties }
+  }, [isAuthenticated, isLoading, account])
+
+  return <>{render(authState)}</>
+}
+
+function ConvexPreferenceLayer({
   optedOut,
   preferenceQuery,
   setPreferenceMutation,
-  onResolved,
+  render,
 }: {
   optedOut: boolean
   preferenceQuery: Parameters<typeof useQuery>[0]
   setPreferenceMutation: Parameters<typeof useMutation>[0]
-  onResolved: (resolved: boolean) => void
+  render: (state: { accountConsentResolved: boolean; remoteForcesOptOut: boolean }) => ReactNode
 }) {
   const { isAuthenticated, isLoading } = useConvexAuth()
   const remotePref = useQuery(
@@ -299,6 +286,9 @@ function ConvexAnalyticsPreferenceSync({
   const retryAttemptRef = useRef(0)
   const retryPendingRef = useRef(false)
   const [retryTick, setRetryTick] = useState(0)
+  const [pendingLocalOptIn, setPendingLocalOptIn] = useState(false)
+  const latestRemoteOptedOutRef = useRef<boolean | null>(null)
+  latestRemoteOptedOutRef.current = remotePref?.optedOut ?? null
 
   const clearRetryTimer = useCallback(() => {
     if (retryTimerRef.current !== null) {
@@ -335,6 +325,7 @@ function ConvexAnalyticsPreferenceSync({
       clearRetryTimer()
       retryPendingRef.current = false
       desiredPersistRef.current = next
+      setPendingLocalOptIn(next === false)
       const seq = ++persistSeqRef.current
       inFlightCountRef.current += 1
       let request: Promise<unknown>
@@ -373,6 +364,14 @@ function ConvexAnalyticsPreferenceSync({
           if (
             mountedRef.current &&
             inFlightCountRef.current === 0 &&
+            desiredPersistRef.current === null &&
+            latestRemoteOptedOutRef.current !== true
+          ) {
+            setPendingLocalOptIn(false)
+          }
+          if (
+            mountedRef.current &&
+            inFlightCountRef.current === 0 &&
             desiredPersistRef.current !== null &&
             retryPendingRef.current
           ) {
@@ -390,7 +389,6 @@ function ConvexAnalyticsPreferenceSync({
         retryAttemptRef.current = 0
         retryPendingRef.current = true
       }
-      onResolved(false)
       return
     }
     if (!isAuthenticated) {
@@ -403,7 +401,7 @@ function ConvexAnalyticsPreferenceSync({
       desiredPersistRef.current = null
       retryAttemptRef.current = 0
       retryPendingRef.current = false
-      onResolved(true)
+      setPendingLocalOptIn(false)
       return
     }
     if (remotePref === undefined || remotePref === null) {
@@ -412,7 +410,6 @@ function ConvexAnalyticsPreferenceSync({
         retryAttemptRef.current = 0
         retryPendingRef.current = true
       }
-      onResolved(false)
       return
     }
 
@@ -423,7 +420,6 @@ function ConvexAnalyticsPreferenceSync({
       if (remote === true && !optedOut) {
         prevLocalRef.current = true
         writeAnalyticsOptOut(true)
-        onResolved(true)
         return
       }
       prevLocalRef.current = optedOut
@@ -432,7 +428,6 @@ function ConvexAnalyticsPreferenceSync({
         retryAttemptRef.current = 0
         sendPersist(true)
       }
-      onResolved(true)
       return
     }
 
@@ -445,7 +440,6 @@ function ConvexAnalyticsPreferenceSync({
       // Always persist every local toggle so rapid true -> false -> true transitions never drop
       // the latest choice while an earlier mutation's query echo is still in flight.
       sendPersist(optedOut)
-      onResolved(true)
       return
     }
     if (desiredPersistRef.current !== null) {
@@ -455,12 +449,15 @@ function ConvexAnalyticsPreferenceSync({
         desiredPersistRef.current = null
         retryAttemptRef.current = 0
         retryPendingRef.current = false
+        setPendingLocalOptIn(false)
       } else if (retryPendingRef.current && inFlightCountRef.current === 0) {
         retryPendingRef.current = false
         sendPersist(desiredPersistRef.current)
       }
-      onResolved(true)
       return
+    }
+    if (remote !== true && desiredPersistRef.current === null && inFlightCountRef.current === 0) {
+      setPendingLocalOptIn(false)
     }
     if (remoteChanged) {
       prevRemoteRef.current = remote
@@ -469,28 +466,26 @@ function ConvexAnalyticsPreferenceSync({
         writeAnalyticsOptOut(remote)
       }
     }
-    onResolved(true)
-  }, [
-    isAuthenticated,
-    isLoading,
-    optedOut,
-    remotePref,
-    retryTick,
-    sendPersist,
-    clearRetryTimer,
-    onResolved,
-  ])
+  }, [isAuthenticated, isLoading, optedOut, remotePref, retryTick, sendPersist, clearRetryTimer])
 
-  return null
+  const accountConsentResolved =
+    !isLoading && (!isAuthenticated || (remotePref !== undefined && remotePref !== null))
+  const remoteForcesOptOut = Boolean(
+    isAuthenticated && remotePref?.optedOut === true && !pendingLocalOptIn,
+  )
+
+  return <>{render({ accountConsentResolved, remoteForcesOptOut })}</>
 }
 
 function AnalyticsRouteTracker({
   client,
   optedOut,
+  authSettled,
   excludePaths,
 }: {
   client: AnalyticsClient
   optedOut: boolean
+  authSettled: boolean
   excludePaths?: readonly string[]
 }) {
   const pathname = usePathname()
@@ -499,12 +494,12 @@ function AnalyticsRouteTracker({
   useEffect(() => {
     const cleanPath = pathname || '/'
     if (isSensitiveAnalyticsPath(cleanPath, excludePaths)) return
+    if (!authSettled || optedOut || client.optedOut) return
     if (prevRef.current?.client === client && prevRef.current.path === cleanPath) return
-    if (optedOut || client.optedOut) return
     prevRef.current = { client, path: cleanPath }
     client.addBreadcrumb('navigation', `Route -> ${cleanPath}`)
     client.screen(cleanPath)
-  }, [client, optedOut, pathname, excludePaths])
+  }, [client, optedOut, authSettled, pathname, excludePaths])
 
   return null
 }
@@ -552,7 +547,17 @@ function useIsClient(): boolean {
   )
 }
 
-export function AnalyticsProvider({
+type AnalyticsProviderCoreProps = AnalyticsProviderProps & {
+  isClient: boolean
+  optedOut: boolean
+  convexAvailable: boolean
+  remoteConfig: AnalyticsPublicConfig | undefined
+  convexAuthState: AnalyticsAuthState | undefined
+  accountConsentResolved: boolean
+  remoteForcesOptOut: boolean
+}
+
+function AnalyticsProviderCore({
   configQuery,
   accountQuery,
   preferenceQuery,
@@ -569,33 +574,27 @@ export function AnalyticsProvider({
   excludePaths,
   errorBoundary = true,
   children,
-}: AnalyticsProviderProps) {
-  const isClient = useIsClient()
+  isClient,
+  optedOut,
+  convexAvailable,
+  remoteConfig,
+  convexAuthState,
+  accountConsentResolved,
+  remoteForcesOptOut,
+}: AnalyticsProviderCoreProps) {
   const pathname = usePathname()
-  const convexAvailable = useConvexAvailable()
-  const [remoteConfig, setRemoteConfig] = useState<AnalyticsPublicConfig | undefined>(undefined)
   const needsAccountConsent = Boolean(convexAvailable && preferenceQuery && setPreferenceMutation)
-  const [accountConsentResolved, setAccountConsentResolved] = useState(false)
   const needsAuthSettlement = Boolean(convexAvailable && accountQuery && distinctId === undefined)
-  const [convexAuthState, setConvexAuthState] = useState<AnalyticsAuthState>(() => ({
-    settled: !needsAuthSettlement,
-    distinctId: undefined,
-  }))
   const authState = useMemo<AnalyticsAuthState>(() => {
     if (distinctId !== undefined) {
       const cleanId = typeof distinctId === 'string' ? distinctId.trim() || null : null
       return { settled: true, distinctId: cleanId, userProperties }
     }
-    if (needsAuthSettlement) return convexAuthState
-    return { settled: true, distinctId: undefined }
+    if (needsAuthSettlement && convexAuthState) return convexAuthState
+    return { settled: !needsAuthSettlement, distinctId: undefined }
   }, [distinctId, userProperties, needsAuthSettlement, convexAuthState])
   const authStateRef = useRef(authState)
   authStateRef.current = authState
-  const optedOut = useSyncExternalStore(
-    subscribeAnalyticsOptOut,
-    () => (isClient ? readAnalyticsOptOut() : false),
-    () => false,
-  )
   const excludePathsKey = excludePaths?.join('\0') ?? ''
   const stableExcludePaths = useMemo<readonly string[] | undefined>(
     () => (excludePathsKey ? excludePathsKey.split('\0') : undefined),
@@ -608,9 +607,10 @@ export function AnalyticsProvider({
   const onSensitiveRoute =
     isSensitiveAnalyticsPath(pathname, stableExcludePaths) ||
     isSensitiveAnalyticsPath(browserPathname, stableExcludePaths)
-  // Hold capture & identification opted-out until signed-in account consent loads so a user who
-  // opted out on another device never has replay/events/identity emitted during boot.
-  const effectiveOptedOut = optedOut || (needsAccountConsent && !accountConsentResolved)
+  // Hold capture & identification opted-out synchronously until signed-in account consent loads
+  // (or while remote account preference forces opt-out) so simultaneous auth+route changes never leak.
+  const effectiveOptedOut =
+    optedOut || remoteForcesOptOut || (needsAccountConsent && !accountConsentResolved)
   const effectiveOptedOutRef = useRef(effectiveOptedOut)
   effectiveOptedOutRef.current = effectiveOptedOut
 
@@ -723,12 +723,15 @@ export function AnalyticsProvider({
       }
       if (client.enabled) {
         if (next) client.optOut()
-        else if ((!needsAccountConsent || accountConsentResolved) && authState.settled) {
+        else if (
+          (!needsAccountConsent || (accountConsentResolved && !remoteForcesOptOut)) &&
+          authState.settled
+        ) {
           client.optIn()
         }
       }
     },
-    [client, needsAccountConsent, accountConsentResolved, authState.settled],
+    [client, needsAccountConsent, accountConsentResolved, remoteForcesOptOut, authState.settled],
   )
 
   const ctxValue = useMemo<AnalyticsContextValue>(
@@ -751,31 +754,90 @@ export function AnalyticsProvider({
 
   return (
     <AnalyticsContext.Provider value={ctxValue}>
-      {convexAvailable && configQuery && (
-        <ConvexAnalyticsConfigSync configQuery={configQuery} onConfig={setRemoteConfig} />
-      )}
-      {needsAccountConsent && preferenceQuery && setPreferenceMutation && (
-        <ConvexAnalyticsPreferenceSync
-          optedOut={optedOut}
-          preferenceQuery={preferenceQuery}
-          setPreferenceMutation={setPreferenceMutation}
-          onResolved={setAccountConsentResolved}
-        />
-      )}
-      {needsAuthSettlement && (
-        <ConvexAnalyticsAuthBridge accountQuery={accountQuery} onAuthState={setConvexAuthState} />
-      )}
       <AnalyticsLifecycleSync client={client} optedOut={effectiveOptedOut} authState={authState} />
-      {isClient && client.enabled && !onSensitiveRoute && authState.settled && (
+      {isClient && client.enabled && !onSensitiveRoute && (
         <AnalyticsRouteTracker
           client={client}
           optedOut={effectiveOptedOut}
+          authSettled={authState.settled}
           excludePaths={stableExcludePaths}
         />
       )}
       {content}
     </AnalyticsContext.Provider>
   )
+}
+
+export function AnalyticsProvider(props: AnalyticsProviderProps) {
+  const isClient = useIsClient()
+  const convexAvailable = useConvexAvailable()
+  const optedOut = useSyncExternalStore(
+    subscribeAnalyticsOptOut,
+    () => (isClient ? readAnalyticsOptOut() : false),
+    () => false,
+  )
+
+  const renderWithAuthAndPref = (
+    remoteConfig: AnalyticsPublicConfig | undefined,
+    convexAuthState: AnalyticsAuthState | undefined,
+  ) => {
+    if (convexAvailable && props.preferenceQuery && props.setPreferenceMutation) {
+      return (
+        <ConvexPreferenceLayer
+          optedOut={optedOut}
+          preferenceQuery={props.preferenceQuery}
+          setPreferenceMutation={props.setPreferenceMutation}
+          render={({ accountConsentResolved, remoteForcesOptOut }) => (
+            <AnalyticsProviderCore
+              {...props}
+              isClient={isClient}
+              optedOut={optedOut}
+              convexAvailable={convexAvailable}
+              remoteConfig={remoteConfig}
+              convexAuthState={convexAuthState}
+              accountConsentResolved={accountConsentResolved}
+              remoteForcesOptOut={remoteForcesOptOut}
+            />
+          )}
+        />
+      )
+    }
+    return (
+      <AnalyticsProviderCore
+        {...props}
+        isClient={isClient}
+        optedOut={optedOut}
+        convexAvailable={convexAvailable}
+        remoteConfig={remoteConfig}
+        convexAuthState={convexAuthState}
+        accountConsentResolved={true}
+        remoteForcesOptOut={false}
+      />
+    )
+  }
+
+  const renderWithAuth = (remoteConfig: AnalyticsPublicConfig | undefined) => {
+    if (convexAvailable && props.accountQuery && props.distinctId === undefined) {
+      return (
+        <ConvexAuthLayer
+          accountQuery={props.accountQuery}
+          render={(convexAuthState) => renderWithAuthAndPref(remoteConfig, convexAuthState)}
+        />
+      )
+    }
+    return renderWithAuthAndPref(remoteConfig, undefined)
+  }
+
+  if (convexAvailable && props.configQuery) {
+    return (
+      <ConvexConfigLayer
+        configQuery={props.configQuery}
+        render={(remoteConfig) => renderWithAuth(remoteConfig)}
+      />
+    )
+  }
+
+  return renderWithAuth(undefined)
 }
 
 export function useAnalytics(): AnalyticsClient {

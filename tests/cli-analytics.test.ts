@@ -1039,7 +1039,7 @@ describe('disposabl analytics CLI command', () => {
         env: { XDG_CONFIG_HOME: tmpHome },
       })
       const span = tel.startSpan('cli.secret.cmd?code=SPAN_SECRET_999', {
-        detail: 'alice@example.com Bearer tok_trace_1234567890',
+        attributes: { detail: 'alice@example.com Bearer tok_trace_1234567890' },
       })
       const err = new Error(
         'Trace boom alice@example.com Bearer tok_err_9876543210 phx_personal_99999999999999 mcp_sk_secret1234567890 dsk_secret1234567890 {"password":"pw_trace_secret"} https://www.disposabl.dev/device?code=CODE_TRACE_777 /Users/alice/dev/app.ts',
@@ -1050,6 +1050,8 @@ describe('disposabl analytics CLI command', () => {
 
       expect(tracePayloads.length).toBeGreaterThan(0)
       const joinedTraces = tracePayloads.join('\n')
+      expect(joinedTraces).toContain('"detail"')
+      expect(joinedTraces).toContain('[redacted]')
       for (const secret of [
         'alice@example.com',
         'tok_trace_1234567890',
@@ -1160,16 +1162,32 @@ describe('disposabl analytics CLI command', () => {
       });
       session2.capture('after_signed_out_relaunch');
       const anonAfterRelaunch = session2.getDistinctId();
-      await new Promise((r) => setTimeout(r, 80));
-
-      // Account switch bob -> carol must keep super props (app_name, platform, app_version)
-      session2.identify('user_bob');
-      session2.identify('user_carol');
-      session2.capture('after_account_switch');
-      session2.reset();
-      session2.capture('after_explicit_reset');
+      // Calling resetIfIdentified() again on a post-reset anonymous session must NOT churn the anonymous ID.
+      session2.resetIfIdentified();
+      const anonAfterSecondCheck = session2.getDistinctId();
       await new Promise((r) => setTimeout(r, 80));
       session2.destroy();
+
+      // Reload 3 while still signed out must preserve the exact anonymous ID without churning,
+      // and subsequent first login ("user_bob") must alias the anonymous ID rather than resetting before login.
+      const session3 = createAnalyticsAdapter({
+        projectToken: 'phc_relaunch_test',
+        host: 'https://us.i.posthog.com',
+        appName: 'Disposabl',
+        appVersion: '1.2.3',
+        optedOut: false,
+        initialDistinctId: null,
+        enableSessionReplay: false,
+        enableConsoleLogs: false,
+      });
+      const anonAfterReload3 = session3.getDistinctId();
+      session3.identify('user_bob');
+      session3.identify('user_carol');
+      session3.capture('after_account_switch');
+      session3.reset();
+      session3.capture('after_explicit_reset');
+      await new Promise((r) => setTimeout(r, 80));
+      session3.destroy();
 
       const parsedEvents = [];
       for (const req of sent) {
@@ -1184,11 +1202,15 @@ describe('disposabl analytics CLI command', () => {
       const aliceLeaks = sent.filter((r) => r.body.includes('user_alice'));
       const crashEv = parsedEvents.find((e) => e.event === '$app_crash_recovery');
       const relaunchEv = parsedEvents.find((e) => e.event === 'after_signed_out_relaunch');
+      const bobIdentifyEv = parsedEvents.find((e) => e.event === '$identify' && (e.properties?.distinct_id === 'user_bob' || e.distinct_id === 'user_bob'));
       const switchEv = parsedEvents.find((e) => e.event === 'after_account_switch');
       const resetEv = parsedEvents.find((e) => e.event === 'after_explicit_reset');
       console.log(JSON.stringify({
         aliceLeakCount: aliceLeaks.length,
         anonAfterRelaunch,
+        anonAfterSecondCheck,
+        anonAfterReload3,
+        bobAliasedAnonId: bobIdentifyEv?.properties?.$anon_distinct_id,
         crashDistinctId: crashEv?.properties?.distinct_id ?? crashEv?.distinct_id,
         relaunchProps: {
           app_name: relaunchEv?.properties?.app_name,
@@ -1222,6 +1244,9 @@ describe('disposabl analytics CLI command', () => {
     expect(wire.aliceLeakCount).toBe(0)
     expect(wire.anonAfterRelaunch).toBeTruthy()
     expect(wire.anonAfterRelaunch).not.toBe('user_alice')
+    expect(wire.anonAfterSecondCheck).toBe(wire.anonAfterRelaunch)
+    expect(wire.anonAfterReload3).toBe(wire.anonAfterRelaunch)
+    expect(wire.bobAliasedAnonId).toBe(wire.anonAfterRelaunch)
     expect(wire.crashDistinctId).toBe(wire.anonAfterRelaunch)
     expect(wire.relaunchProps).toEqual({
       app_name: 'Disposabl',
