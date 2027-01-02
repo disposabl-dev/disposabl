@@ -42,7 +42,9 @@ describe('public site', () => {
     const startMdText = await startMd.text()
     expect(startMdText).toContain('create-disposabl-app@latest')
     expect(startMdText).toContain('npx --yes create-disposabl-app@latest')
-    expect(startMdText).toContain('disposabl whoami --no-update')
+    expect(startMdText).toContain('disposabl whoami')
+    expect(startMdText).not.toContain('--no-update')
+    expect(startMdText).toContain('Disposabl Canvas')
 
     const startHtml = await request.get('/start', {
       headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },

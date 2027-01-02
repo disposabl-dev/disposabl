@@ -25,6 +25,9 @@ import {
 const entryPath = fileURLToPath(import.meta.url);
 const selfDir = dirname(entryPath);
 const pkgDir = existsSync(join(selfDir, "package.json")) ? selfDir : resolve(selfDir, "..");
+const argv = process.argv.slice(2);
+const isBgUpdate =
+  argv[0] === "--__disposabl-bg-update" && process.env.DISPOSABL_BG_UPDATE === "1";
 
 function tryResolveCliOrigins(flagOrigin, manifest, pkg) {
   try {
@@ -144,8 +147,25 @@ let span = null;
 
 try {
   const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
+  if (isBgUpdate) {
+    let bin = "disposabl";
+    try {
+      bin = loadManifest(pkgDir).bin || bin;
+    } catch {
+      /* ignore transient manifest read failures during global in-place updates */
+    }
+    const update = await maybeSelfUpdate({
+      pkg,
+      pkgDir,
+      entryPath,
+      bin,
+      argv,
+      flags: {},
+      cacheOnly: false,
+    });
+    process.exit(update.updated ? (update.exitCode ?? 0) : 0);
+  }
   const manifest = loadManifest(pkgDir);
-  const argv = process.argv.slice(2);
   let parsedFlags = null;
   try {
     parsedFlags = extractGlobalFlags(argv);
@@ -244,7 +264,6 @@ try {
         }),
     },
   };
-
   const flags = extractGlobalFlags(argv);
   commandName = resolveCliCommandName(flags, manifest, cliCommands);
   const shouldTrackCommand =
@@ -298,6 +317,7 @@ try {
   }
   span?.end();
 } catch (err) {
+  if (isBgUpdate) process.exit(0);
   const durationMs = Date.now() - startedAt;
   syncPostCommandIdentity();
   if (!skipDiscoveryFlag && telemetry?.enabled) {

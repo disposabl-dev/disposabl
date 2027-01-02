@@ -2,6 +2,15 @@
 
 ## 2027-01-02
 
+### Instant background CLI updates, local Canvas sign-in, and cloud mobile simulators
+Platforms: Web, iOS, Android, Mac, CLI
+
+Disposabl command-line tools now check for and stage updates quietly in the background so commands run with zero startup delay, and local Canvas sessions include built-in Disposabl sign-in, frameless cloud mobile simulators, a locked topbar, and persistent stacked or grouped multi-state views.
+
+- Runs CLI update checks and staging in a background process and activates new releases on the next run, removing extra update flags from onboarding and workflow commands.
+- Adds one-click Disposabl sign-in directly inside local Canvas so signed-out users can authenticate the CLI and unlock cloud mobile simulators without leaving the browser.
+- Routes local mobile simulators to Disposabl's cloud sandbox by default with cache-first loading, frameless edge-to-edge captures, signed-in mobile screen previews during local development, a fixed two-tier topbar, and persistent Stack and Group state views.
+
 ### PostHog analytics connections, auto-provisioning, telemetry, and AI usage tracking
 Platforms: Web, Mac, iOS, Android, CLI, API, MCP
 

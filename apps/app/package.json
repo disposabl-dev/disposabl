@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@convex-dev/auth": "2.1.0",
-    "@disposabl/kit": "^1.39.1",
+    "@disposabl/kit": "^1.41.0",
     "@disposabl/store-clients": "workspace:*",
     "@posthog/core": "^1.75.0",
     "@tailwindcss/postcss": "^4.3.5",
