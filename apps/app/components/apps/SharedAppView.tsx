@@ -3,7 +3,7 @@ import { Link } from 'one'
 import { Button } from 'one/ui'
 import { useMemo } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
-import type { AppItem, PlatformKey } from '../../lib/types'
+import type { AppFeatureKey, AppItem, PlatformKey } from '../../lib/types'
 import { useCanUseLiveConvex } from '../../lib/workspaceData'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
@@ -34,7 +34,10 @@ function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedde
       ...(app.iconUrl ? { iconUrl: app.iconUrl } : {}),
       ...(app.url ? { url: app.url } : {}),
       platforms: app.platforms as PlatformKey[],
-      features: app.features.filter((f): f is 'authentication' => f === 'authentication'),
+      features: app.features.filter(
+        (f): f is AppFeatureKey =>
+          f === 'authentication' || f === 'payments' || f === 'notifications' || f === 'analytics',
+      ),
       visibility: app.visibility,
       access: app.access,
       _creationTime: app.createdAt,

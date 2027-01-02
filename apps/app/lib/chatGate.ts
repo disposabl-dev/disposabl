@@ -1,10 +1,22 @@
 import { plans, topups, type Product } from '../../../payments'
 
-export type ChatGateKind = 'billing' | 'connections' | null
-export type ReconnectProvider = 'github' | 'convex'
+export type ChatGateKind = 'billing' | 'connections' | 'posthog' | null
+export type ReconnectProvider = 'github' | 'convex' | 'posthog'
+export const POSTHOG_GATE_MARKER = '[[disposabl:connections:posthog]]'
+export const POSTHOG_RECONNECT_MARKER = '[[disposabl:connections:posthog:reconnect]]'
 
 const RECONNECT_GATE_RE = /\breconnect\s+(github|convex)\s+to\s+continue\b/i
 const CONNECT_GATE_RE = /\bconnect\s+(?:github|convex)\s+to\s+continue\b/i
+const POSTHOG_RECONNECT_RE = /\breconnect\s+posthog\s+to\s+continue\b/i
+const POSTHOG_CONNECT_RE = /\bconnect\s+posthog\s+to\s+continue\b/i
+
+export function stripPostHogGateMarker(text: string): string {
+  return text
+    .replaceAll(POSTHOG_RECONNECT_MARKER, '')
+    .replaceAll(POSTHOG_GATE_MARKER, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
 
 export function parseChatGate(text: string): {
   kind: ChatGateKind
@@ -37,11 +49,27 @@ export function parseChatGate(text: string): {
       reconnectProvider: provider,
     }
   }
+  if (text.includes('[[disposabl:connections]]') || CONNECT_GATE_RE.test(text)) {
+    return {
+      kind: 'connections',
+      checkoutUrls: {},
+    }
+  }
+  if (text.includes(POSTHOG_RECONNECT_MARKER) || POSTHOG_RECONNECT_RE.test(text)) {
+    return {
+      kind: 'posthog',
+      checkoutUrls: {},
+      reconnectProvider: 'posthog',
+    }
+  }
+  if (text.includes(POSTHOG_GATE_MARKER) || POSTHOG_CONNECT_RE.test(text)) {
+    return {
+      kind: 'posthog',
+      checkoutUrls: {},
+    }
+  }
   return {
-    kind:
-      text.includes('[[disposabl:connections]]') || CONNECT_GATE_RE.test(text)
-        ? 'connections'
-        : null,
+    kind: null,
     checkoutUrls: {},
   }
 }

@@ -17,12 +17,61 @@ export const oauthProvider = v.union(
   v.literal("convex"),
   v.literal("cloudflare"),
   v.literal("googleCloud"),
+  v.literal("posthog"),
 );
+export const posthogRegion = v.union(v.literal("us"), v.literal("eu"));
+export const posthogIntegrationsStatus = v.union(
+  v.literal("active"),
+  v.literal("pro_plan_required"),
+  v.literal("skipped"),
+  v.literal("failed"),
+);
+export const posthogProjectChoice = v.object({
+  id: v.number(),
+  name: v.string(),
+});
+export const analyticsErrorCode = v.union(
+  v.literal("posthog_not_connected"),
+  v.literal("posthog_project_limit"),
+  v.literal("posthog_auth_revoked"),
+  v.literal("posthog_permission_denied"),
+  v.literal("posthog_error"),
+  v.literal("cleanup_failed"),
+  v.literal("app_not_ready"),
+);
+export const analyticsErrorView = v.object({
+  code: analyticsErrorCode,
+  title: v.string(),
+  message: v.string(),
+  action: v.union(
+    v.literal("connect_posthog"),
+    v.literal("upgrade_or_link_project"),
+    v.literal("retry"),
+    v.literal("retry_cleanup"),
+  ),
+  connectUrl: v.optional(v.string()),
+  connectUrlError: v.optional(v.string()),
+  billingUrl: v.optional(v.string()),
+  limitTier: v.optional(v.union(v.literal("free"), v.literal("pay_as_you_go"), v.literal("other"))),
+  projectLimit: v.optional(v.number()),
+  existingProjects: v.optional(v.array(posthogProjectChoice)),
+  cliCommand: v.optional(v.string()),
+});
 export const deploymentType = v.union(v.literal("ota"), v.literal("native"));
 
 export const connectionFlowState = v.union(
-  v.object({ kind: v.literal("pending"), stateHash: v.string(), expiresAt: v.number() }),
-  v.object({ kind: v.literal("claimed"), claimedAt: v.number(), expiresAt: v.number() }),
+  v.object({
+    kind: v.literal("pending"),
+    stateHash: v.string(),
+    codeVerifier: v.optional(v.string()),
+    expiresAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("claimed"),
+    codeVerifier: v.optional(v.string()),
+    claimedAt: v.number(),
+    expiresAt: v.number(),
+  }),
   v.object({ kind: v.literal("completed"), completedAt: v.number() }),
   v.object({ kind: v.literal("superseded") }),
   v.object({ kind: v.literal("expired") }),
@@ -50,6 +99,7 @@ export const appFeature = v.union(
   v.literal("authentication"),
   v.literal("payments"),
   v.literal("notifications"),
+  v.literal("analytics"),
 );
 export const appVisibility = v.union(
   v.literal("private"),

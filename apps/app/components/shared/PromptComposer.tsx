@@ -123,10 +123,16 @@ export function PromptComposer(p: Props) {
         )}
       >
         {files.length > 0 ? (
-          <div className={cn('flex flex-wrap gap-2', landing && 'pb-2')}>
+          <div
+            data-ph-block=""
+            data-ph-mask=""
+            className={cn('flex flex-wrap gap-2', landing && 'pb-2')}
+          >
             {files.map((a) => (
               <div
                 key={a.id}
+                data-ph-block=""
+                data-ph-mask=""
                 className={cn(
                   'relative inline-flex items-center gap-1.5 rounded-xl border border-ds-border bg-ds-surface-2',
                   a.kind === 'image' ? 'p-0' : 'px-2.5 py-1.5',

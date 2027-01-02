@@ -4,6 +4,7 @@ import { result as pushResult } from "@disposabl/kit/server/notifications/schema
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
+  analyticsErrorView,
   appFeature,
   appMemberRole,
   appState,
@@ -15,6 +16,8 @@ import {
   notificationProviderState,
   oauthProvider,
   platform,
+  posthogIntegrationsStatus,
+  posthogRegion,
   previewState,
   publishChangeOp,
   publishDraftState,
@@ -83,6 +86,49 @@ export const googleCloudConnection = v.object({
   scopes: v.array(v.string()),
   connectedAt: v.number(),
 });
+export const posthogConnection = v.object({
+  region: posthogRegion,
+  apiHost: v.string(),
+  ingestHost: v.string(),
+  organizationId: v.string(),
+  organizationName: v.string(),
+  email: v.optional(v.string()),
+  accessToken: sealed,
+  refreshToken: v.optional(sealed),
+  expiresAt: v.optional(v.number()),
+  scopes: v.array(v.string()),
+  connectedAt: v.number(),
+});
+export const posthogAppConnection = v.object({
+  active: v.boolean(),
+  projectId: v.number(),
+  projectName: v.string(),
+  organizationId: v.string(),
+  region: posthogRegion,
+  apiHost: v.string(),
+  ingestHost: v.string(),
+  projectToken: sealed,
+  personalApiKey: v.optional(sealed),
+  convexLogsIntegrationId: v.optional(v.string()),
+  convexErrorsIntegrationId: v.optional(v.string()),
+  convexIntegrationsStatus: v.optional(posthogIntegrationsStatus),
+  convexIntegrationsNote: v.optional(v.string()),
+  provisionedAt: v.number(),
+});
+export const posthogPendingConfig = v.object({
+  projectId: v.optional(v.number()),
+  personalApiKey: v.optional(v.union(sealed, v.null())),
+  requestedAt: v.number(),
+});
+export const posthogCreatingLease = v.object({
+  configSeq: v.number(),
+  expiresAt: v.number(),
+  waitingConfigSeq: v.optional(v.number()),
+});
+export const posthogProvisioningMarker = v.object({
+  configSeq: v.number(),
+  expiresAt: v.number(),
+});
 export const apnsKey = v.object({ keyId: v.string(), privateKey: sealed });
 export const apnsConnection = v.object({
   teamId: v.string(),
@@ -132,6 +178,8 @@ export default defineSchema({
     visibility: appVisibility,
     // eslint-disable-next-line machines/no-optional-on-machine-tables -- monotonic notification config sequence is optional in every app state
     notificationConfigSeq: v.optional(v.number()),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- monotonic analytics config sequence is optional in every app state
+    analyticsConfigSeq: v.optional(v.number()),
     state: appState,
   })
     .index("by_userId_and_state", ["userId", "state.kind"])
@@ -163,7 +211,9 @@ export default defineSchema({
     apple: v.optional(appleConnection),
     play: v.optional(playConnection),
     googleCloud: v.optional(googleCloudConnection),
+    posthog: v.optional(posthogConnection),
     apns: v.optional(apnsConnection),
+    analyticsOptOut: v.optional(v.boolean()),
   }).index("by_userId", ["userId"]),
 
   appConnections: defineTable({
@@ -177,6 +227,22 @@ export default defineSchema({
     applePush: v.optional(applePushConnection),
     appleStore: v.optional(appleStoreAppConnection),
     playStore: v.optional(playStoreAppConnection),
+    posthog: v.optional(posthogAppConnection),
+    posthogPending: v.optional(posthogPendingConfig),
+    posthogError: v.optional(analyticsErrorView),
+    posthogCreatingLease: v.optional(posthogCreatingLease),
+    posthogProvisioning: v.optional(posthogProvisioningMarker),
+    posthogRemoteDirtyCount: v.optional(v.number()),
+    posthogUncertainStreams: v.optional(
+      v.object({
+        logs: v.optional(v.boolean()),
+        logsRev: v.optional(v.string()),
+        errors: v.optional(v.boolean()),
+        errorsRev: v.optional(v.string()),
+        logsTokens: v.optional(v.array(sealed)),
+        errorsTokens: v.optional(v.array(sealed)),
+      }),
+    ),
     notificationPlatforms: v.optional(v.array(platform)),
   })
     .index("by_appId", ["appId"])

@@ -3,7 +3,8 @@ import { internal } from "../_generated/api";
 import { env, httpAction } from "../_generated/server";
 import { verifyCloudflareCode } from "../lib/cloudflare";
 import { verifyTeam } from "../lib/convex";
-import { ensure, hashState, HttpError, providers, type Provider } from "../lib/core";
+import { ensure, hashState, HttpError, providers, unsealSecret, type Provider } from "../lib/core";
+import { SCOPES } from "../lib/crypto";
 import {
   githubAuthorizationUrl,
   githubInstallationUrl,
@@ -12,6 +13,7 @@ import {
   type EligibleInstallation,
 } from "../lib/github";
 import { verifyGoogleCloudCode } from "../lib/googleCloud";
+import { verifyPostHogCode } from "../lib/posthog";
 import { EXPIRED_MSG } from "./internal";
 
 const headers = {
@@ -101,10 +103,19 @@ export function callback(provider: Provider) {
               headers: { ...headers, Location: githubInstallationUrl(state) },
             });
       }
-      const { flowId, userId } = await ctx.runMutation(internal.connections.internal.claimFlow, {
-        provider,
-        stateHash,
-      });
+      const { flowId, userId, codeVerifier } = await ctx.runMutation(
+        internal.connections.internal.claimFlow,
+        {
+          provider,
+          stateHash,
+        },
+      );
+      const plainCodeVerifier = codeVerifier
+        ? await unsealSecret(userId, SCOPES.posthogPkce, codeVerifier)
+        : null;
+      if (provider === "posthog") {
+        ensure(plainCodeVerifier, EXPIRED_MSG);
+      }
       const connection =
         provider === "github"
           ? { github: await verifyInstallation(code, userId, id) }
@@ -112,7 +123,9 @@ export function callback(provider: Provider) {
             ? { convex: await verifyTeam(code, userId) }
             : provider === "cloudflare"
               ? { cloudflare: await verifyCloudflareCode(code, userId) }
-              : { googleCloud: await verifyGoogleCloudCode(code, userId) };
+              : provider === "googleCloud"
+                ? { googleCloud: await verifyGoogleCloudCode(code, userId) }
+                : { posthog: await verifyPostHogCode(code, userId, plainCodeVerifier ?? undefined) };
       await ctx.runMutation(internal.connections.internal.saveFlow, { flowId, connection });
       return text(`${name} connected. You may close this window.`);
     } catch (e) {

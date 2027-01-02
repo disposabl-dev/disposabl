@@ -14,10 +14,36 @@ if (
   process.env.ONE_PUBLIC_DEV_CANVAS_PREVIEW = '1'
 }
 
+const posthogDisabled =
+  process.env.ONE_PUBLIC_POSTHOG_DISABLED === '1' ||
+  process.env.ONE_PUBLIC_DISPOSABL_CANVAS_DEV === '1' ||
+  Boolean(process.env.CONVEX_PREVIEW_NAME) ||
+  Boolean(disposablEnv && disposablEnv !== 'production') ||
+  /^(dev|local):[a-zA-Z0-9._-]+$/.test(convexDeployment)
+if (posthogDisabled) {
+  process.env.ONE_PUBLIC_POSTHOG_DISABLED = '1'
+}
+
 const { options } = resolveApp(app, configurePayments(app, import.meta))
 
 export default {
   ...options,
+  nativeCompiler: {
+    ...options.nativeCompiler,
+    define: {
+      ...options.nativeCompiler.define,
+      ...(posthogDisabled
+        ? { 'process.env.ONE_PUBLIC_POSTHOG_DISABLED': JSON.stringify('1') }
+        : {}),
+    },
+  },
+  build: {
+    ...options.build,
+    securityScan: {
+      level: 'error',
+      safePatterns: ['ONE_PUBLIC_', 'phc_'],
+    },
+  },
   native: options.native
     ? {
         ...options.native,

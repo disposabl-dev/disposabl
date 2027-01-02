@@ -2,6 +2,16 @@
 
 ## 2027-01-02
 
+### PostHog analytics connections, auto-provisioning, telemetry, and AI usage tracking
+Platforms: Web, Mac, iOS, Android, CLI, API, MCP
+
+Connect PostHog with one-click OAuth and enable full-stack PostHog analytics on new or already-live apps, with automatic project creation and Convex Pro log/error stream setup during app creation, automatic disable when PostHog plan limits are reached, privacy-safe replay masking, and built-in opt-out controls everywhere.
+
+- Added one-click PostHog OAuth (US & EU Cloud) in Account Connections, inline inside the New App Analytics toggle, and in Chat so new users can connect PostHog seamlessly and auto-provision during app creation.
+- Automatically disables analytics cleanly if PostHog rejects project creation due to the Free (1 project) or Pay-as-you-go (6 projects) limit, while keeping billing upgrade and existing project picker controls available in App Settings.
+- Added `disposabl analytics` commands for checking status, connecting PostHog, enabling or disabling analytics, listing projects, and syncing Convex streams, plus `disposabl telemetry` controls and `DO_NOT_TRACK` support.
+- Added privacy-safe PostHog analytics, crash diagnostics, feature flags, chat/attachment replay masking, and automatic PostHog LLM Analytics AI usage reporting across Disposabl web, Mac, mobile, CLI, and backend.
+
 ### Smoother workspace resizing and mobile previews
 Platforms: Web, iOS, Android, Mac
 
