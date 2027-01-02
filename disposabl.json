@@ -52,7 +52,16 @@
   },
   "canvas": {
     "routes": [
-      "/?demo=1"
+      "/?demo=1",
+      {
+        "route": "/?settings=1",
+        "label": "Settings",
+        "platforms": [
+          "ios",
+          "android",
+          "macos"
+        ]
+      }
     ],
     "exclude": [
       "/docs/agent",

@@ -71,9 +71,19 @@ describe("Canvas auth hydration & synthetic session helpers", () => {
   test("disposabl.json canvas config schedules only real native routes on macOS/mobile", () => {
     const root = join(import.meta.dir, "..");
     const manifest = JSON.parse(readFileSync(join(root, "disposabl.json"), "utf8")) as {
-      canvas?: { routes?: string[]; exclude?: string[] };
+      canvas?: {
+        routes?: Array<string | { route: string; label?: string; platforms?: string[] }>;
+        exclude?: string[];
+      };
     };
-    expect(manifest.canvas?.routes).toEqual(["/?demo=1"]);
+    expect(manifest.canvas?.routes).toEqual([
+      "/?demo=1",
+      {
+        route: "/?settings=1",
+        label: "Settings",
+        platforms: ["ios", "android", "macos"],
+      },
+    ]);
     expect(manifest.canvas?.exclude).toEqual(
       expect.arrayContaining(["/docs/agent", "/docs/agent/*"]),
     );
@@ -90,6 +100,21 @@ describe("Canvas auth hydration & synthetic session helpers", () => {
         .filter((j) => nativeTargets.has(j.target))
         .map((j) => j.route),
     );
-    expect([...nativeRoutes].sort()).toEqual(["/", "/?demo=1", "/apps", "/guides"]);
+    expect([...nativeRoutes].sort()).toEqual([
+      "/",
+      "/?demo=1",
+      "/?settings=1",
+      "/apps",
+      "/guides",
+    ]);
+    const webTargets = new Set(["web-desktop", "web-mobile"]);
+    const webHasNativeSettings = (plan.jobs as Array<{ target: string; route: string }>).some(
+      (j) => webTargets.has(j.target) && j.route === "/?settings=1",
+    );
+    expect(webHasNativeSettings).toBe(false);
+    const settingsScreen = (plan.screens as Array<{ route: string; label: string }>).find(
+      (s) => s.route === "/?settings=1",
+    );
+    expect(settingsScreen?.label).toBe("Settings");
   });
 });

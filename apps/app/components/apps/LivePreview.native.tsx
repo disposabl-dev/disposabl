@@ -8,7 +8,7 @@ import { Glyph, PlatformIcon } from '../design/Icons'
 import { MaterialSurface } from '../design/MaterialSurface'
 import { ActionBtn, IconBtn } from '../shared/SettingRow'
 import { DemoAppCanvas } from './DemoAppCanvas'
-import { NativeWebViewBoundary } from './NativeWebViewBoundary'
+import { isPeachHostedRuntime, NativeWebViewBoundary } from './NativeWebViewBoundary'
 import { normalizePreviewUrl, previewFrameWidth, type LivePreviewProps } from './previewAnnotation'
 
 export function LivePreview(p: LivePreviewProps) {
@@ -70,66 +70,72 @@ export function LivePreview(p: LivePreviewProps) {
       ? 'min-h-11 sm:min-h-11'
       : 'min-h-11 sm:min-h-9'
   const browserLabel = platform === 'ios' ? 'Safari' : 'browser'
-  const stage = safeUrl ? (
-    <NativeWebViewBoundary
-      resetKey={`${safeUrl}-${reloadKey}`}
-      onError={() => setLoading(false)}
-      fallback={(_error, reset) => (
-        <div
-          role="status"
-          className={cn(
-            'flex w-full flex-1 flex-col items-center justify-center gap-3 bg-ds-canvas p-6 text-center',
-            !isMac && (compact ? 'min-h-[240px]' : 'min-h-[280px]'),
-          )}
-        >
-          <Glyph name="globe" size={24} color="var(--ds-ink-muted)" />
-          <div className="flex flex-col items-center gap-1">
-            <p className="m-0 text-sm font-semibold text-ds-ink">Embedded preview unavailable</p>
-            <p className="m-0 max-w-[300px] text-[13px] leading-relaxed text-ds-ink-muted">
-              Inline web previews aren’t supported in this runtime. Open {p.app.name} in{' '}
-              {browserLabel} to inspect the live deployment.
-            </p>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-            <ActionBtn
-              variant="default"
-              icon="external"
-              className={cn('px-4', actionHeightCls)}
-              onClick={() => {
-                hapticSelection()
-                void openExternalUrl(safeUrl)
-              }}
-            >
-              Open in {browserLabel}
-            </ActionBtn>
-            <ActionBtn
-              variant="outline"
-              icon="refresh"
-              className={cn('border-ds-border-strong px-4', actionHeightCls)}
-              onClick={() => {
-                hapticSelection()
-                reset()
-                p.onReload?.()
-              }}
-            >
-              Retry
-            </ActionBtn>
-          </div>
-        </div>
+  const renderUnavailable = (reset?: () => void) => (
+    <div
+      role="status"
+      className={cn(
+        'flex w-full flex-1 flex-col items-center justify-center gap-3 bg-ds-canvas p-6 text-center',
+        !isMac && (compact ? 'min-h-[240px]' : 'min-h-[280px]'),
       )}
     >
-      <WebView
-        key={safeUrl}
-        ref={ref}
-        source={safeUrl}
-        script={isMac ? script : undefined}
-        onLoadStart={() => setLoading(true)}
-        onLoadEnd={onLoadEnd}
+      <Glyph name="globe" size={24} color="var(--ds-ink-muted)" />
+      <div className="flex flex-col items-center gap-1">
+        <p className="m-0 text-sm font-semibold text-ds-ink">Embedded preview unavailable</p>
+        <p className="m-0 max-w-[300px] text-[13px] leading-relaxed text-ds-ink-muted">
+          Inline web previews aren’t supported in this runtime. Open {p.app.name} in {browserLabel}{' '}
+          to inspect the live deployment.
+        </p>
+      </div>
+      <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+        <ActionBtn
+          variant="default"
+          icon="external"
+          className={cn('px-4', actionHeightCls)}
+          onClick={() => {
+            hapticSelection()
+            void openExternalUrl(safeUrl!)
+          }}
+        >
+          Open in {browserLabel}
+        </ActionBtn>
+        <ActionBtn
+          variant="outline"
+          icon="refresh"
+          className={cn('border-ds-border-strong px-4', actionHeightCls)}
+          onClick={() => {
+            hapticSelection()
+            reset?.()
+            p.onReload?.()
+          }}
+        >
+          Retry
+        </ActionBtn>
+      </div>
+    </div>
+  )
+  const webViewUnsupported = isPeachHostedRuntime()
+  const stage = safeUrl ? (
+    webViewUnsupported ? (
+      renderUnavailable()
+    ) : (
+      <NativeWebViewBoundary
+        resetKey={`${safeUrl}-${reloadKey}`}
         onError={() => setLoading(false)}
-        onProcessTerminate={() => setLoading(false)}
-        style={isMac ? { flex: 1, width: '100%', height: wvH } : { width: '100%', height: wvH }}
-      />
-    </NativeWebViewBoundary>
+        fallback={(_error, reset) => renderUnavailable(reset)}
+      >
+        <WebView
+          key={safeUrl}
+          ref={ref}
+          source={safeUrl}
+          script={isMac ? script : undefined}
+          onLoadStart={() => setLoading(true)}
+          onLoadEnd={onLoadEnd}
+          onError={() => setLoading(false)}
+          onProcessTerminate={() => setLoading(false)}
+          style={isMac ? { flex: 1, width: '100%', height: wvH } : { width: '100%', height: wvH }}
+        />
+      </NativeWebViewBoundary>
+    )
   ) : (
     demoFallback
   )
