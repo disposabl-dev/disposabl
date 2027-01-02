@@ -802,7 +802,8 @@ async function probeCanvasHealth(adapter: SandboxAdapter): Promise<CanvasHealthP
       caps?.canvasRoute === true &&
       caps?.stream === true &&
       caps?.canvasAuth === true &&
-      caps?.frameless === true;
+      caps?.frameless === true &&
+      caps?.peachState === true;
     const validClients =
         typeof p.clients === "number" && Number.isFinite(p.clients) && p.clients >= 0,
       clients = validClients ? Math.floor(p.clients as number) : 0;
@@ -846,7 +847,7 @@ export function buildCanvasServiceHelperScript(scriptUrl = DISPOSABL_CANVAS_URL)
   const safeUrl = scriptUrl.replace(/'/g, "'\\''");
   return [
     `is_ready() { curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
-    `health_has_route_cap() { printf '%s' "$1" | grep -Fq '"canvasRoute":true' && printf '%s' "$1" | grep -Fq '"stream":true' && printf '%s' "$1" | grep -Fq '"canvasAuth":true' && printf '%s' "$1" | grep -Fq '"frameless":true'; }`,
+    `health_has_route_cap() { printf '%s' "$1" | grep -Fq '"canvasRoute":true' && printf '%s' "$1" | grep -Fq '"stream":true' && printf '%s' "$1" | grep -Fq '"canvasAuth":true' && printf '%s' "$1" | grep -Fq '"frameless":true' && printf '%s' "$1" | grep -Fq '"peachState":true'; }`,
     `canvas_has_route_cap() { local h; h="$(curl -sf --max-time 2 http://127.0.0.1:7670/health 2>/dev/null)" || return 1; health_has_route_cap "$h"; }`,
     `canvas_is_idle() {`,
     `  local health=""`,
@@ -861,7 +862,7 @@ export function buildCanvasServiceHelperScript(scriptUrl = DISPOSABL_CANVAS_URL)
     `if isinstance(items, list) and any(isinstance(i, dict) and i.get("status") == "booting" for i in items): sys.exit(1)` +
       `' >/dev/null 2>&1`,
     `}`,
-    `canvas_disk_has_route_cap() { grep -Fq 'canvasRoute: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"canvas-route"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"/api/stream"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq 'canvasAuth: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"/api/canvas-auth"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq 'frameless: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; }`,
+    `canvas_disk_has_route_cap() { grep -Fq 'canvasRoute: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"canvas-route"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"/api/stream"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq 'canvasAuth: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq '"/api/canvas-auth"' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq 'frameless: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null && grep -Fq 'peachState: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; }`,
     `canvas_script_stale_and_idle() {`,
     `  { [ -f /var/lib/disposabl/canvas-reload.pending ] || ! canvas_has_route_cap; } && canvas_is_idle`,
     `}`,
@@ -904,7 +905,7 @@ export function buildCanvasStudioRefreshPreamble(scriptUrl = DISPOSABL_CANVAS_UR
   return [
     `(`,
     `[ -r /run/peachd/daemon.json ] || exit 0`,
-    `if [ -f /var/lib/disposabl/canvas-reload.pending ] || ! { h="$(curl -sf --max-time 1 http://127.0.0.1:7670/health 2>/dev/null)" && printf '%s' "$h" | grep -Fq '"canvasRoute":true' && printf '%s' "$h" | grep -Fq '"stream":true' && printf '%s' "$h" | grep -Fq '"canvasAuth":true' && printf '%s' "$h" | grep -Fq '"frameless":true'; }; then`,
+    `if [ -f /var/lib/disposabl/canvas-reload.pending ] || ! { h="$(curl -sf --max-time 1 http://127.0.0.1:7670/health 2>/dev/null)" && printf '%s' "$h" | grep -Fq '"canvasRoute":true' && printf '%s' "$h" | grep -Fq '"stream":true' && printf '%s' "$h" | grep -Fq '"canvasAuth":true' && printf '%s' "$h" | grep -Fq '"frameless":true' && printf '%s' "$h" | grep -Fq '"peachState":true'; }; then`,
     `  nohup bash -c 'printf %s "$1" | base64 -d | bash' _ '${bgB64}' >/dev/null 2>&1 </dev/null &`,
     `fi`,
     `) >/dev/null 2>&1 || true`,

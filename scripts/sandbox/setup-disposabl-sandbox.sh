@@ -11,7 +11,7 @@ else echo "ERROR: could not detect sandbox user (set SANDBOX_USER)." >&2; exit 1
 SB_HOME="${SANDBOX_HOME:-$(getent passwd "$SB_USER" | cut -d: -f6)}"; [ -n "$SB_HOME" ] || SB_HOME="/home/$SB_USER"
 
 PEACH_KEY="${PEACH_API_KEY:-}"; unset PEACH_API_KEY
-cleanup() { unset PEACH_KEY; rm -f /var/lib/peachd/.init.key /run/disposabl-toolchain-sync.key /tmp/chrome.deb /tmp/peach-install.sh /tmp/peach-runtime.log; }
+cleanup() { unset PEACH_KEY; rm -f /var/lib/peachd/.init.key /run/disposabl-toolchain-sync.key /tmp/chrome.deb /tmp/peach-install.sh /tmp/peach-runtime.log /tmp/peach-native-host.log; }
 trap cleanup EXIT
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -69,8 +69,12 @@ else
   install -m 0755 -o root -g root "$tmp_dir/one" /opt/disposabl/bin/one && rm -rf "$tmp_dir"
   ln -sfn /opt/disposabl/bin/one /usr/local/bin/one && ln -sfn /opt/disposabl/bin/one "$SB_HOME/.local/bin/one" && chown -h "$SB_USER:$SB_USER" "$SB_HOME/.local/bin/one"
   id peachd >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/peachd --shell /usr/sbin/nologin peachd
-  usermod -aG "$SB_USER" peachd && mkdir -p /var/lib/peachd/.peach "$SB_HOME/.peach"/{runtimes,compilers,kotlin,cache}
-  chown -R peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd && chown -R "$SB_USER:$SB_USER" "$SB_HOME/.peach"
+  usermod -aG "$SB_USER" peachd && mkdir -p /var/lib/peachd/.peach "$SB_HOME/.peach"
+  for sub in runtimes compilers kotlin cache desktop host; do
+    [ -L "$SB_HOME/.peach/$sub" ] && rm -f "$SB_HOME/.peach/$sub"
+    mkdir -p "$SB_HOME/.peach/$sub"
+  done
+  chown -R peachd:peachd /var/lib/peachd && chmod 0700 /var/lib/peachd && chown -hR "$SB_USER:$SB_USER" "$SB_HOME/.peach"
   if [ ! -x "$SB_HOME/.local/bin/peach" ]; then
     curl -fsSL https://peachsim.com/install.sh -o /tmp/peach-install.sh && as_sb env PEACH_HOME="$SB_HOME/.peach" PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 sh /tmp/peach-install.sh >/dev/null && rm -f /tmp/peach-install.sh
   else
@@ -79,12 +83,46 @@ else
     rm -f "$plog"
   fi
   ln -sfn "$SB_HOME/.local/bin/peach" /usr/local/bin/peach
-  for sub in runtimes compilers kotlin cache; do [ -L "/var/lib/peachd/.peach/$sub" ] || { rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub"; }; done
+  for sub in runtimes compilers kotlin cache desktop host; do [ -d "$SB_HOME/.peach/$sub" ] && [ ! -L "$SB_HOME/.peach/$sub" ] && { [ -L "/var/lib/peachd/.peach/$sub" ] || { rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub"; }; }; done
   if [ -n "$PEACH_KEY" ]; then
-    chown -R "peachd:$SB_USER" "$SB_HOME/.peach"/{runtimes,cache} && chmod -R g+rX "$SB_HOME/.peach"/{runtimes,cache}
+    PEACH_SHARED_DIRS=()
+    for d in "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do
+      [ -d "$d" ] && [ ! -L "$d" ] && PEACH_SHARED_DIRS+=("$d")
+    done
+    [ "${#PEACH_SHARED_DIRS[@]}" -gt 0 ] && chown -hR "peachd:$SB_USER" "${PEACH_SHARED_DIRS[@]}" && chmod -R g+rX "${PEACH_SHARED_DIRS[@]}"
     timeout 240 sudo -u peachd -g "$SB_USER" -H env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/peach runtime install >/tmp/peach-runtime.log 2>&1 || { tail -n 30 /tmp/peach-runtime.log >&2 || true; exit 1; }
-    rm -f /tmp/peach-runtime.log && chown -R "peachd:$SB_USER" "$SB_HOME/.peach"/{runtimes,cache} && chmod -R ug+rwX,o+rX "$SB_HOME/.peach"/{runtimes,cache}
-    find "$SB_HOME/.peach"/{runtimes,cache} -type d -exec chmod g+s {} + 2>/dev/null || true
+    rm -f /tmp/peach-runtime.log
+    if [ "$(uname -m)" = "x86_64" ]; then
+      PEACH_HOST_FOUND=""
+      for d in "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        PEACH_HOST_FOUND="$(find "$d" -maxdepth 5 -type f -path '*/bin/peach-host' -print -quit 2>/dev/null || true)"
+        [ -n "$PEACH_HOST_FOUND" ] && break
+      done
+      if [ -z "$PEACH_HOST_FOUND" ]; then
+        if timeout 180 sudo -u peachd -g "$SB_USER" -H env CI=1 HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/peach desktop install --native --yes >/tmp/peach-native-host.log 2>&1; then
+          echo "[disposabl-setup] installed Peach Linux x64 native headless host"
+        else
+          echo "[disposabl-setup] WARNING: Peach Linux x64 native headless host install failed (continuing with Chromium fallback)" >&2
+          tail -n 15 /tmp/peach-native-host.log >&2 || true
+        fi
+        rm -f /tmp/peach-native-host.log
+      fi
+      for sub in desktop host; do
+        if [ -d "/var/lib/peachd/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ] && [ ! -L "$SB_HOME/.peach/$sub" ]; then
+          mkdir -p "$SB_HOME/.peach/$sub"
+          if cp -a "/var/lib/peachd/.peach/$sub/." "$SB_HOME/.peach/$sub/" 2>/dev/null; then
+            rm -rf "/var/lib/peachd/.peach/$sub" && ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub" && chown -h peachd:peachd "/var/lib/peachd/.peach/$sub"
+          fi
+        fi
+      done
+    fi
+    PEACH_SHARED_DIRS=()
+    for d in "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" "$SB_HOME/.peach/desktop" "$SB_HOME/.peach/host"; do
+      [ -d "$d" ] && [ ! -L "$d" ] && PEACH_SHARED_DIRS+=("$d")
+    done
+    [ "${#PEACH_SHARED_DIRS[@]}" -gt 0 ] && chown -hR "peachd:$SB_USER" "${PEACH_SHARED_DIRS[@]}" && chmod -R ug+rwX,o+rX "${PEACH_SHARED_DIRS[@]}"
+    [ "${#PEACH_SHARED_DIRS[@]}" -gt 0 ] && find "${PEACH_SHARED_DIRS[@]}" -type d -exec chmod g+s {} + 2>/dev/null || true
     [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active"
   fi
 fi
