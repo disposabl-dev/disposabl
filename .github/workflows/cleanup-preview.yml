@@ -49,6 +49,9 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Install locked kit without lifecycle scripts
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Clean up Convex PR preview deployment
         env:
           CONVEX_DEPLOY_KEY_PREVIEW: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
@@ -65,4 +68,4 @@ jobs:
           PRUNE_CLOSED_PRS: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.prune_closed_prs == true)) && 'true' || 'false' }}
           PREVIEW_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_name || '' }}
           MAX_PREVIEW_AGE_DAYS: ${{ github.event_name == 'schedule' && '7' || (github.event_name == 'workflow_dispatch' && (inputs.prune_closed_prs == true || inputs.preview_name == '') && inputs.max_age_days || '') }}
-        run: node .github/scripts/cleanup-convex-preview.mjs
+        run: node node_modules/@disposabl/kit/scripts/cleanup-convex-preview.mjs

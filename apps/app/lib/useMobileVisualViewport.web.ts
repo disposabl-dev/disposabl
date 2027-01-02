@@ -5,24 +5,6 @@ import {
   type MobileVisualViewportState,
 } from './mobileVisualViewportMath'
 
-export {
-  computeMobileVisualViewport,
-  INACTIVE_MOBILE_VIEWPORT,
-  MOBILE_KEYBOARD_THRESHOLD_PX,
-  type MobileVisualViewportState,
-} from './mobileVisualViewportMath'
-
-function readViewportState(): MobileVisualViewportState {
-  if (typeof window === 'undefined' || !window.visualViewport) return INACTIVE_MOBILE_VIEWPORT
-  const vv = window.visualViewport
-  return computeMobileVisualViewport({
-    innerHeight: window.innerHeight,
-    viewportHeight: vv.height,
-    offsetTop: vv.offsetTop,
-    scale: vv.scale,
-  })
-}
-
 export function useMobileVisualViewport(enabled: boolean): MobileVisualViewportState {
   const [state, setState] = useState<MobileVisualViewportState>(INACTIVE_MOBILE_VIEWPORT)
 
@@ -33,7 +15,12 @@ export function useMobileVisualViewport(enabled: boolean): MobileVisualViewportS
     }
     const vv = window.visualViewport
     const sync = () => {
-      const next = readViewportState()
+      const next = computeMobileVisualViewport({
+        innerHeight: window.innerHeight,
+        viewportHeight: vv.height,
+        offsetTop: vv.offsetTop,
+        scale: vv.scale,
+      })
       setState((prev) => {
         if (
           prev.keyboardOpen === next.keyboardOpen &&

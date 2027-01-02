@@ -3,7 +3,7 @@ import { parseChatGate } from '../apps/app/lib/chatGate'
 import {
   computeMobileVisualViewport,
   INACTIVE_MOBILE_VIEWPORT,
-} from '../apps/app/lib/useMobileVisualViewport'
+} from '../apps/app/lib/mobileVisualViewportMath'
 
 describe('computeMobileVisualViewport', () => {
   test('stays inactive when no soft keyboard is open or only Safari URL bar changes', () => {

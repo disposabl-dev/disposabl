@@ -574,8 +574,7 @@ export const TEMPLATE_PEACH_KEY_FILE = "/tmp/.peach-template.key";
 const TEMPLATE_PROBE_CMD = [
   `echo "ONE=$(command -v one >/dev/null 2>&1 && one version 2>/dev/null || echo none)"`,
   `echo "PEACH=$(command -v peach >/dev/null 2>&1 && peach --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || echo none)"`,
-  `PW_PATH="$(find /home/cubicle/.peach/playwright-core /home/user/.peach/playwright-core -maxdepth 4 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | head -n 1 || true)"`,
-  `echo "PW=\${PW_PATH:-none}"`,
+  `echo "CHROME=$(command -v google-chrome || echo none)"`,
   `echo "SYNC=$(grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null && echo ok || echo missing)"`,
   `echo "SETUP_SHA=$(cat '${SETUP_SHA_FILE}' 2>/dev/null || echo none)"`,
 ].join("\n");
@@ -602,7 +601,7 @@ const extractTemplateVersions = (p: Record<string, string>) => ({
     p.PEACH?.match(/runtime\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/i)?.[1] ?? "none",
 });
 const probeNeedsFullSetup = (p: Record<string, string>, setupSha: string) =>
-  p.SETUP_SHA !== setupSha || !p.PW || p.PW === "none" || p.ONE === "none" || p.PEACH === "none";
+  p.SETUP_SHA !== setupSha || !p.CHROME || p.CHROME === "none" || p.ONE === "none" || p.PEACH === "none";
 
 async function fetchSetupAssets() {
   const load = async (url: string) => {

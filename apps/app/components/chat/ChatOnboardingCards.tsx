@@ -288,7 +288,7 @@ export function ChatBillingCard({
   const { openCheckout, refreshBalance, showToast } = useWorkspaceActions()
   const storeSession = usePaymentsSession()
   const [pendingProductId, setPendingProductId] = useState<string | null>(null)
-  const [awaitingWebCheckout, setAwaitingWebCheckout] = useState(false)
+  const [awaitingExternalCheckout, setAwaitingExternalCheckout] = useState(false)
 
   const effectiveCredits = storeSession?.status?.credits ?? credits
   const effectivePlanId = storeSession?.status?.plan ?? activePlan
@@ -296,27 +296,17 @@ export function ChatBillingCard({
   const needsConnections = connectionsLoaded && (!connections.github || !connections.convex)
 
   useEffect(() => {
-    if (IS_MOBILE || !awaitingWebCheckout || paymentComplete) return
+    if (IS_MOBILE || !awaitingExternalCheckout || paymentComplete) return
     const sync = () => void refreshBalance()
     const interval = setInterval(sync, 4000)
-    const stopTimer = setTimeout(() => setAwaitingWebCheckout(false), 120_000)
+    const stopTimer = setTimeout(() => setAwaitingExternalCheckout(false), 120_000)
     const unsubApp = One.AppState.subscribe((s) => s === 'active' && sync())
-    const onVis = () => document.visibilityState === 'visible' && sync()
-    const hasDom = typeof window !== 'undefined' && typeof document !== 'undefined'
-    if (hasDom) {
-      window.addEventListener('focus', sync)
-      document.addEventListener('visibilitychange', onVis)
-    }
     return () => {
       clearInterval(interval)
       clearTimeout(stopTimer)
       unsubApp()
-      if (hasDom) {
-        window.removeEventListener('focus', sync)
-        document.removeEventListener('visibilitychange', onVis)
-      }
     }
-  }, [awaitingWebCheckout, paymentComplete, refreshBalance])
+  }, [awaitingExternalCheckout, paymentComplete, refreshBalance])
 
   const { seenBlockedRef, autoStartedRef } = useAutoStart(
     paymentComplete && connectionsLoaded && !needsConnections,
@@ -351,7 +341,7 @@ export function ChatBillingCard({
         if (platform === 'web') {
           await navigateCheckoutUrl(url)
         } else {
-          setAwaitingWebCheckout(true)
+          setAwaitingExternalCheckout(true)
           await openExternalUrl(url)
         }
       }

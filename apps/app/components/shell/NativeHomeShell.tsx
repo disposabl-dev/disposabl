@@ -22,7 +22,8 @@ import { readStorage, writeStorage } from '../../lib/native'
 import { NativeAuthDialog } from '../auth/NativeAuthDialog'
 import { DisposablMark } from '../design/Brand'
 import { DisposablPaymentsProvider } from '../payments/PaymentsPanel'
-import { MobilePlansSheet, MobileSettingsSheet } from '../settings/MobileSettingsSheet'
+import { PlansDialog } from './PlansDialog'
+import { MobileSettingsSheet } from '../settings/MobileSettingsSheet'
 import { DesktopWelcome } from '../welcome/DesktopWelcome'
 import { Welcome } from '../welcome/Welcome'
 import { NativeTabsLayoutShell } from './WorkspaceShell'
@@ -116,7 +117,7 @@ function MobileShellChrome(p: {
         onOpenLogin={p.onOpenLogin}
         onOpenPlans={paymentsEnabled ? () => setPlansOpen(true) : undefined}
       />
-      <MobilePlansSheet
+      <PlansDialog
         open={plansOpen}
         onOpenChange={setPlansOpen}
         signedIn={p.signedIn}

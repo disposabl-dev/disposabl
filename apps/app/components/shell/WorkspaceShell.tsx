@@ -545,12 +545,10 @@ function DesktopSidebarBody() {
     !waitingForAuth &&
     ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)
   const isSettingsActive = settingsPageOpen || pathname === '/settings'
+  const showingSharedApp =
+    platform === 'web' && !isAuthenticated && !demoWorkspaceOpen && !webLandingOpen && routeAppId
   const mobileViewport = useMobileVisualViewport(
-    platform === 'web' &&
-      !useSidebar &&
-      !showingLanding &&
-      !waitingForAuth &&
-      !(routeAppId && !isAuthenticated && !demoWorkspaceOpen && !webLandingOpen),
+    platform === 'web' && !useSidebar && !showingLanding && !waitingForAuth && !showingSharedApp,
   )
 
   useAutoOpenSandboxSplit(duo, {
@@ -559,13 +557,7 @@ function DesktopSidebarBody() {
     hasApps: apps.length > 0,
   })
 
-  if (
-    platform === 'web' &&
-    !isAuthenticated &&
-    !demoWorkspaceOpen &&
-    !webLandingOpen &&
-    routeAppId
-  ) {
+  if (showingSharedApp) {
     const fallback = (
       <PublicPageShell activePage="showcase">
         <div className="flex min-h-[360px] w-full flex-1 flex-col items-center justify-center gap-3 px-5 py-12 text-center">

@@ -194,7 +194,7 @@ printf '%s\\n' $((NOW - SYNC_INTERVAL + 600)) > "$STAMP_FILE"
 ALL_OK=1
 
 sync_one() {
-  local origin="\${ONE_CLI_ORIGIN:-https://r2.rnxsim.com/one-cli}" channel="\${ONE_CHANNEL:-latest}" target="\${ONE_VERSION:-}" current="" arch tmp_dir url expected actual ver
+  local origin="\${ONE_CLI_ORIGIN:-https://r2.peachsim.com/one-cli}" channel="\${ONE_CHANNEL:-latest}" target="\${ONE_VERSION:-}" current="" arch tmp_dir url expected actual ver
   [ -z "$target" ] || [ "$target" = "latest" ] && target="$(curl -fsSL --max-time 10 "$origin/channels/$channel" 2>/dev/null | tr -d '[:space:]' || true)"
   printf '%s' "$target" | grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { log "one: could not resolve latest version; keeping current"; return 1; }
   [ -x /opt/disposabl/bin/one ] && current="$(/opt/disposabl/bin/one version 2>/dev/null | grep -Eo '[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?' | head -n 1 || true)"
