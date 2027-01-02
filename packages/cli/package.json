@@ -27,14 +27,15 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@disposabl/kit": "^1.41.0"
+    "@disposabl/kit": "^1.41.0",
+    "@posthog/core": "^1.75.0"
   },
   "scripts": {
     "build": "rm -rf dist && bun build index.mjs --target node --format esm --outfile dist/index.mjs && chmod +x dist/index.mjs",
     "prepack": "bun run build && node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.copyFileSync('../backend/platforms.generated.json','platforms.generated.json')\"",
     "postpack": "node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.rmSync('platforms.generated.json',{force:true})\"",
     "dev": "bun run build && bun -e \"import { runCliDev } from '@disposabl/kit/cli/dev'; runCliDev(process.cwd());\"",
-    "check": "node --check index.mjs && node --check auth-setup.mjs && node --check canvas.mjs && node --check notifications.mjs && node --check publish.mjs",
+    "check": "node --check index.mjs && node --check analytics.mjs && node --check telemetry.mjs && node --check auth-setup.mjs && node --check canvas.mjs && node --check notifications.mjs && node --check publish.mjs",
     "lint": "bun run check"
   }
 }

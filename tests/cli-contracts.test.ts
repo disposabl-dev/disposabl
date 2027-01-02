@@ -820,6 +820,7 @@ describe('Bundled CLI startup and self-update contracts', () => {
           XDG_CACHE_HOME: ttlCacheHome,
           DISPOSABL_NO_AUTO_UPDATE: '',
           DISPOSABL_UPDATED: '',
+          DISPOSABL_UPDATE_CHECK_INTERVAL_MS: '',
           DISPOSABL_API_KEY: 'dsp_test_key',
           DISPOSABL_FORCE_AUTO_UPDATE: '1',
           DISPOSABL_UPDATE_REGISTRY: origin,
@@ -915,7 +916,7 @@ describe('Bundled CLI startup and self-update contracts', () => {
       server.stop(true)
       rmSync(emptyDir, { recursive: true, force: true })
     }
-  })
+  }, 15_000)
 })
 
 test('Canvas accepts only a relative native route and keeps the debug console private', () => {

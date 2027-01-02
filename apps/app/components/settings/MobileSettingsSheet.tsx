@@ -9,6 +9,7 @@ import { One, platform, useWindowSize } from 'one'
 import { useEffect, useState } from 'react'
 import { api as backendApi } from '../../../../packages/backend/convex/_generated/api'
 import { plans } from '../../../../payments'
+import { useAnalyticsOptOut } from '../../lib/analytics'
 import { paymentsEnabled } from '../../lib/features'
 import {
   getMobileSettingsItem,
@@ -64,6 +65,7 @@ export type MobileSettingsSheetProps = {
 
 function SettingsSheetBody(p: MobileSettingsSheetProps & { accountLabel?: string }) {
   const chrome = useSheetChrome()
+  const analyticsPrivacy = useAnalyticsOptOut()
   const [extra, setExtra] = useState(getMobileSettingsItem)
 
   useEffect(() => {
@@ -120,19 +122,37 @@ function SettingsSheetBody(p: MobileSettingsSheetProps & { accountLabel?: string
         ) : null
       }
       appearanceRows={
-        <SettingsRow
-          label="Haptic feedback"
-          trailing={
-            <Switch
-              aria-label="Haptic feedback"
-              checked={p.haptics}
-              onCheckedChange={(n) => {
-                p.onHapticsChange(n)
-                if (n) One.Haptics.selection()
-              }}
+        <>
+          <SettingsRow
+            label="Haptic feedback"
+            trailing={
+              <Switch
+                aria-label="Haptic feedback"
+                checked={p.haptics}
+                onCheckedChange={(n) => {
+                  p.onHapticsChange(n)
+                  if (n) One.Haptics.selection()
+                }}
+              />
+            }
+          />
+          {analyticsPrivacy.enabled ? (
+            <SettingsRow
+              label="Usage analytics & crash reports"
+              subtitle="Share anonymous usage and crash diagnostics"
+              trailing={
+                <Switch
+                  aria-label="Usage analytics & crash reports"
+                  checked={!analyticsPrivacy.optedOut}
+                  onCheckedChange={(enabled) => {
+                    if (p.haptics) hapticSelection()
+                    analyticsPrivacy.setOptedOut(!enabled)
+                  }}
+                />
+              }
             />
-          }
-        />
+          ) : null}
+        </>
       }
       confirmDelete="dialog"
       deleteAccount={backendApi.users.deleteAccount}

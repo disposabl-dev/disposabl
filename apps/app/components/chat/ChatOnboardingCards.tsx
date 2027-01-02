@@ -3,7 +3,12 @@ import { cn } from '@disposabl/kit/client/ui/utils'
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isSubscription, plans, topups, type Product } from '../../../../payments'
-import { parseChatGate, type ChatGateKind, type ReconnectProvider } from '../../lib/chatGate'
+import {
+  parseChatGate,
+  stripPostHogGateMarker,
+  type ChatGateKind,
+  type ReconnectProvider,
+} from '../../lib/chatGate'
 import { hapticImpact, navigateCheckoutUrl, openExternalUrl } from '../../lib/native'
 import { DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
@@ -34,9 +39,14 @@ const CONN_COPY = {
     'Last step.',
     'Connect Convex so your database and auth stay in your control.',
   ],
+  posthog: [
+    'PostHog',
+    'Connect PostHog for analytics.',
+    'Authorize PostHog so Disposabl automatically creates your project, syncs keys, and configures Convex Pro streams.',
+  ],
 } as const
 
-export { parseChatGate, type ChatGateKind, type ReconnectProvider }
+export { parseChatGate, stripPostHogGateMarker, type ChatGateKind, type ReconnectProvider }
 
 const GateDone = ({ text }: { text: string }) => (
   <div className="flex w-full max-w-[440px] items-center justify-between gap-2.5 rounded-[14px] border border-ds-border bg-ds-surface px-[13px] py-2.5 box-border">
@@ -88,7 +98,7 @@ function ConnectionStep({
   label,
   onConfirmReconnected,
 }: {
-  provider: 'github' | 'convex'
+  provider: 'github' | 'convex' | 'posthog'
   connected: boolean
   reconnect?: boolean
   label?: string | null
@@ -111,7 +121,8 @@ function ConnectionStep({
   const startOrReopen = async (forceFresh = false) => {
     if (busy) return
     hapticImpact('light')
-    if (pendingUrl && !forceFresh) {
+    const alwaysFresh = provider === 'posthog'
+    if (pendingUrl && !forceFresh && !alwaysFresh) {
       try {
         await openExternalUrl(pendingUrl)
       } catch {
@@ -120,12 +131,18 @@ function ConnectionStep({
       return
     }
     setBusy(true)
+    let url: string | null = null
     try {
       const flow = await connectProvider(provider)
-      if (!flow?.url) return showToast(`Couldn't start ${name} connection`, 'error')
-      setPendingUrl(flow.url)
-      await openExternalUrl(flow.url)
+      url = flow?.url ?? null
+      if (!url) {
+        setPendingUrl(null)
+        return showToast(`Couldn't start ${name} connection`, 'error')
+      }
+      setPendingUrl(url)
+      await openExternalUrl(url)
     } catch {
+      if (alwaysFresh) setPendingUrl(url)
       showToast(`Couldn't connect ${name}`, 'error')
     } finally {
       setBusy(false)
@@ -150,7 +167,11 @@ function ConnectionStep({
           disabled={busy}
           onClick={() => void startOrReopen(false)}
         >
-          {busy ? <DisposablInlineLoader /> : <Glyph name={provider} size={15} />}
+          {busy ? (
+            <DisposablInlineLoader />
+          ) : (
+            <Glyph name={provider === 'posthog' ? 'analytics' : provider} size={15} />
+          )}
           <span>
             {busy
               ? `Opening ${name}…`
@@ -270,6 +291,57 @@ export function ChatConnectionsCard({
           }
         />
       )}
+    </div>
+  )
+}
+
+export function ChatPostHogCard({ reconnect = false }: { reconnect?: boolean }) {
+  const { connections, connectionsLoaded } = useWorkspaceBilling()
+  const [reconnected, setReconnected] = useState(false)
+  const baselineCapturedRef = useRef(false)
+  const initialConnectedAtRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    setReconnected(false)
+    baselineCapturedRef.current = false
+    initialConnectedAtRef.current = null
+  }, [reconnect])
+
+  useEffect(() => {
+    if (!connectionsLoaded) return
+    const currentConnectedAt = connections.posthog?.connectedAt ?? null
+    if (!baselineCapturedRef.current) {
+      baselineCapturedRef.current = true
+      initialConnectedAtRef.current = currentConnectedAt
+      return
+    }
+    if (
+      reconnect &&
+      currentConnectedAt !== null &&
+      currentConnectedAt !== initialConnectedAtRef.current
+    ) {
+      setReconnected(true)
+    }
+  }, [connectionsLoaded, reconnect, connections.posthog?.connectedAt])
+
+  if (!connectionsLoaded) return null
+  const ph = connections.posthog
+  const ready = Boolean(ph) && (!reconnect || reconnected)
+  if (ready && ph) {
+    return (
+      <GateDone
+        text={`PostHog connected (${ph.organizationName} · ${ph.region.toUpperCase()}) · Analytics provisioning automatically`}
+      />
+    )
+  }
+  return (
+    <div className="flex flex-col gap-2.5" role="region" aria-label="Connect PostHog">
+      <ConnectionStep
+        provider="posthog"
+        connected={false}
+        reconnect={reconnect}
+        label={ph?.organizationName}
+      />
     </div>
   )
 }

@@ -16,7 +16,7 @@ Wait for their reply before scaffolding.
 
 ## 3. Scaffold and Install
 
-Choose a clean slug `<dir>` and real display name `"<App Name>"` for the user's app. Default `--platforms` to `web,ios,android,macos` for apps (for a web-only game use `web`; for a mobile game use `web,ios,android`). Use `--features authentication` by default, or `--features none` when accounts are not needed (add `payments` or `notifications` when requested).
+Choose a clean slug `<dir>` and real display name `"<App Name>"` for the user's app. Default `--platforms` to `web,ios,android,macos` for apps (for a web-only game use `web`; for a mobile game use `web,ios,android`). Use `--features authentication` by default, or `--features none` when accounts are not needed (add `payments`, `notifications`, or `analytics` only when requested — `analytics` is pre-wired in every app and can also be enabled later after launch via `disposabl analytics enable --app <slug>`).
 
 **If `bun` is installed (recommended):**
 
@@ -61,7 +61,12 @@ If not signed in, choose whichever option is smoother for the user:
 ```sh
 LOGIN_DIR="$(mktemp -d)"
 nohup bunx disposabl login --no-browser >"$LOGIN_DIR/out" 2>"$LOGIN_DIR/err" </dev/null &
-sleep 2
+LOGIN_PID=$!
+for _ in $(seq 1 30); do
+  grep -q 'https://' "$LOGIN_DIR/err" "$LOGIN_DIR/out" 2>/dev/null && break
+  kill -0 "$LOGIN_PID" 2>/dev/null || break
+  sleep 0.5
+done
 cat "$LOGIN_DIR/err" "$LOGIN_DIR/out"
 ```
 
@@ -71,7 +76,7 @@ Share the printed approval link (and confirmation code) with the user — it wor
 
 ## 5. Provision Before Writing Backend or UI Code
 
-First lock the app's real `name`, lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, `platforms`, and `features` in `disposabl.json`. Then provision the hosted app, GitHub repo, and Convex deployment immediately — passing both `--platforms` and `--features` matching `disposabl.json` so requested capabilities (such as `authentication`, `payments`, or `notifications`) are provisioned right away:
+First lock the app's real `name`, lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, `platforms`, and `features` in `disposabl.json`. Then provision the hosted app, GitHub repo, and Convex deployment immediately — passing both `--platforms` and `--features` matching `disposabl.json` so requested capabilities (such as `authentication`, `payments`, `notifications`, or `analytics`) are provisioned right away:
 
 ```sh
 bunx disposabl apps create --name "<App Name>" --platforms <platforms> --features <features> --wait

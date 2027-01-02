@@ -7,6 +7,7 @@ import username from "@convex-dev/auth/components/username/convex.config.js";
 import google from "@convex-dev/auth/components/google/convex.config.js";
 import apple from "@convex-dev/auth/components/apple/convex.config.js";
 import resend from "@convex-dev/resend/convex.config.js";
+import posthog from "@posthog/convex/convex.config.js";
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
 import mcp from "@convex-dev/mcp/convex.config.js";
@@ -59,6 +60,16 @@ const app = defineApp({
     CLOUDFLARE_ACCOUNT_ID: opt,
     GOOGLE_CLOUD_OAUTH_CLIENT_ID: opt,
     GOOGLE_CLOUD_OAUTH_CLIENT_SECRET: opt,
+    POSTHOG_OAUTH_CLIENT_ID: opt,
+    POSTHOG_OAUTH_CLIENT_SECRET: opt,
+    POSTHOG_CIMD_VERIFICATION_TOKEN: opt,
+    POSTHOG_PROJECT_TOKEN: opt,
+    POSTHOG_HOST: opt,
+    POSTHOG_PERSONAL_API_KEY: opt,
+    POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS: opt,
+    POSTHOG_DISABLE_LOCAL_EVALUATION: opt,
+    POSTHOG_DISABLED: opt,
+    CONVEX_PREVIEW_NAME: opt,
     RESEND_WEBHOOK_SECRET: opt,
     RESEND_INBOUND_DOMAIN: opt,
   },
@@ -81,6 +92,15 @@ app.use(files, {
   env: Object.fromEntries(
     (Object.keys(fileEnv) as (keyof typeof fileEnv)[]).map((k) => [k, app.env[k]]),
   ),
+});
+app.use(posthog, {
+  env: {
+    POSTHOG_PROJECT_TOKEN: app.env.POSTHOG_PROJECT_TOKEN,
+    POSTHOG_HOST: app.env.POSTHOG_HOST,
+    POSTHOG_PERSONAL_API_KEY: app.env.POSTHOG_PERSONAL_API_KEY,
+    POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS: app.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS,
+    POSTHOG_DISABLE_LOCAL_EVALUATION: app.env.POSTHOG_DISABLE_LOCAL_EVALUATION,
+  },
 });
 
 export default app;

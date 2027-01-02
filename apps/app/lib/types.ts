@@ -29,6 +29,7 @@ export type AppDeployment = {
   artifacts?: Array<{ fileId: string; name: string; url?: string }>
 }
 
+export type AppFeatureKey = 'authentication' | 'payments' | 'notifications' | 'analytics'
 export type AppItem = {
   _id: string
   name: string
@@ -38,7 +39,7 @@ export type AppItem = {
   url?: string
   customDomain?: string
   platforms: PlatformKey[]
-  features?: Array<'authentication'>
+  features?: Array<AppFeatureKey>
   githubOwner?: string
   githubRepoName?: string
   visibility: AppVisibility
@@ -155,6 +156,12 @@ export type ConnectionsState = {
   github: { owner: string; login: string } | null
   convex: { teamSlug: string } | null
   googleCloud?: { email: string } | null
+  posthog?: {
+    organizationName: string
+    region: 'us' | 'eu'
+    email?: string
+    connectedAt?: number
+  } | null
   apple: boolean
   play: boolean
   appleAuth?: boolean

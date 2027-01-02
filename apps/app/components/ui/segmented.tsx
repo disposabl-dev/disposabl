@@ -36,7 +36,10 @@ export function Segmented<T extends string>({
         }
       }}
       aria-label={ariaLabel}
-      className={cn('w-full border border-border', className)}
+      className={cn(
+        'w-full max-w-full gap-0.5 overflow-x-auto border border-border sm:gap-1',
+        className,
+      )}
       style={style}
     >
       {options.map((opt) => (
@@ -44,7 +47,7 @@ export function Segmented<T extends string>({
           key={opt.value}
           value={opt.value}
           size="sm"
-          className="flex-1 whitespace-nowrap text-muted-foreground data-[pressed]:bg-card data-[pressed]:text-foreground data-[pressed]:shadow-xs"
+          className="flex-1 whitespace-nowrap px-1.5 text-[11px] text-muted-foreground data-[pressed]:bg-card data-[pressed]:text-foreground data-[pressed]:shadow-xs sm:px-3 sm:text-xs"
         >
           {opt.label}
         </ToggleGroupItem>

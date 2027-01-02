@@ -205,7 +205,7 @@ function AuthPageShell({
   getFile?: GetFileAction
 }) {
   return (
-    <div className="ds-desktop-surface">
+    <div data-ph-block="" data-ph-mask="" className="ds-desktop-surface">
       <KitAuthPage
         appName={app.name}
         logo={<DisposablMark size={38} />}

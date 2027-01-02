@@ -68,6 +68,7 @@ const GLYPHS = {
   'device-install': 't:R 5.5 2.5 13 19 3|M12 8v6.5m-2.8-2.6L12 14.7l2.8-2.8',
   globe: 'C 12 12 9|M3.5 9h17M3.5 15h17M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18',
   crosshair: 'C 12 12 7.5|M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2|s:C 12 12 1.4',
+  analytics: 'M5 19v-6M10 19V9M15 19V5M20 19v-8',
 } as const
 
 export type GlyphName = keyof typeof GLYPHS

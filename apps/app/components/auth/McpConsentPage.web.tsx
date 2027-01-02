@@ -5,7 +5,7 @@ import { DisposablMark } from '../design/Brand'
 
 export function McpConsentPage({ api }: { api: McpConsentApi }) {
   return (
-    <div className="ds-desktop-surface">
+    <div data-ph-block="" data-ph-mask="" className="ds-desktop-surface">
       <KitMcpConsentPage api={api} appName={app.name} logo={<DisposablMark size={38} />} />
     </div>
   )
