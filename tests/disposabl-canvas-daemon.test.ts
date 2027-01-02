@@ -948,6 +948,34 @@ describe('disposabl-canvas auth handoff, bridge navigation, and batch compatibil
     })
     expect(same).toEqual({ supported: true, skipped: true })
 
+    // Query-aware matching: `/` -> `/?demo=1` must navigate, reordered distinct keys skip,
+    // and repeated keys preserve value order (do not collapse distinct orderings).
+    current = '/'
+    const toDemo = await navigateViaCanvasBridge({
+      route: '/?demo=1',
+      evalTenantJs: evalFake,
+      pollIntervalMs: 5,
+    })
+    expect(toDemo).toEqual({ supported: true, skipped: false })
+    expect(current).toBe('/?demo=1')
+
+    current = '/?a=1&b=2'
+    const reorderedSame = await navigateViaCanvasBridge({
+      route: '/?b=2&a=1',
+      evalTenantJs: evalFake,
+      pollIntervalMs: 5,
+    })
+    expect(reorderedSame).toEqual({ supported: true, skipped: true })
+
+    current = '/?step=first&step=second'
+    const repeatedReordered = await navigateViaCanvasBridge({
+      route: '/?step=second&step=first',
+      evalTenantJs: evalFake,
+      pollIntervalMs: 5,
+    })
+    expect(repeatedReordered).toEqual({ supported: true, skipped: false })
+    expect(current).toBe('/?step=second&step=first')
+
     // Async navigate() without route getter must await the Promise and honor false/rejection
     const asyncFailGlobal: Record<string, unknown> = {
       __disposablCanvasBridge: {
