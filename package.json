@@ -19,7 +19,7 @@
     "verify:proof": "bun scripts/verify-proof.ts"
   },
   "devDependencies": {
-    "@disposabl/kit": "^1.41.0",
+    "@disposabl/kit": "^1.42.1",
     "@e2e-dev/html-reporter": "0.0.5-beta.2",
     "@e2e-dev/web": "0.18.0-beta.2",
     "convex": "^1.52.0",
