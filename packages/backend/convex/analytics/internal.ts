@@ -178,12 +178,13 @@ export async function bumpAnalyticsConfigSeq(
 export async function markAnalyticsInactive(
   ctx: AnalyticsDbCtx,
   appId: Id<"apps">,
+  opts?: { keepError?: boolean },
 ): Promise<void> {
   const existing = await readAppConn(ctx, appId);
   if (!existing) return;
   const patch: Partial<Doc<"appConnections">> = {
     posthogPending: undefined,
-    posthogError: undefined,
+    ...(opts?.keepError ? {} : { posthogError: undefined }),
     posthogProvisioning: undefined,
   };
   if (existing.posthog?.active) {
@@ -982,14 +983,80 @@ export const commitPostHogProvision = internalMutation({
   },
 });
 
+export const disableOnProjectLimit = internalMutation({
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    expectedConfigSeq: v.number(),
+    error: analyticsErrorView,
+  },
+  returns: v.object({
+    applied: v.boolean(),
+    needsRemoteCleanup: v.boolean(),
+    cleanupConfigSeq: v.number(),
+  }),
+  handler: async (ctx, { userId, appId, expectedConfigSeq, error }) => {
+    const app = await getOwnedApp(ctx, userId, appId);
+    if (
+      !app ||
+      app.state.kind === "deleting" ||
+      !app.features.includes("analytics") ||
+      (app.analyticsConfigSeq ?? 0) !== expectedConfigSeq
+    ) {
+      return {
+        applied: false,
+        needsRemoteCleanup: false,
+        cleanupConfigSeq: app?.analyticsConfigSeq ?? 0,
+      };
+    }
+    const existing = await readAppConn(ctx, appId);
+    const ph = existing?.posthog;
+    const needsRemoteCleanup = Boolean(
+      app.state.kind === "ready" &&
+        (ph?.active ||
+          ph?.convexLogsIntegrationId ||
+          ph?.convexErrorsIntegrationId ||
+          existing?.posthogUncertainStreams?.logs ||
+          existing?.posthogUncertainStreams?.errors),
+    );
+    const nextSeq = expectedConfigSeq + 1;
+    const nextFeatures = app.features.filter((f) => f !== "analytics");
+    await ctx.db.patch("apps", appId, {
+      features: nextFeatures,
+      analyticsConfigSeq: nextSeq,
+    });
+    const cleanErr = stripEphemeralErrorFields(error);
+    const patch: Partial<Doc<"appConnections">> = {
+      posthogPending: undefined,
+      posthogError: cleanErr,
+      posthogProvisioning: undefined,
+      ...(existing?.posthogCreatingLease?.configSeq === expectedConfigSeq
+        ? { posthogCreatingLease: undefined }
+        : {}),
+      ...(ph ? { posthog: { ...ph, active: false } } : {}),
+    };
+    if (existing) {
+      await ctx.db.patch("appConnections", existing._id, patch);
+    } else {
+      await upsertAppConn(ctx, appId, { posthogError: cleanErr }, existing);
+    }
+    return {
+      applied: true,
+      needsRemoteCleanup,
+      cleanupConfigSeq: nextSeq,
+    };
+  },
+});
+
 export const beginDisable = internalMutation({
   args: {
     userId: v.id("users"),
     appId: v.id("apps"),
     expectedConfigSeq: v.optional(v.number()),
+    keepError: v.optional(v.boolean()),
   },
   returns: v.object({ proceed: v.boolean(), configSeq: v.number() }),
-  handler: async (ctx, { userId, appId, expectedConfigSeq }) => {
+  handler: async (ctx, { userId, appId, expectedConfigSeq, keepError }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (expectedConfigSeq !== undefined) {
       if (
@@ -1000,7 +1067,7 @@ export const beginDisable = internalMutation({
       ) {
         return { proceed: false, configSeq: app?.analyticsConfigSeq ?? 0 };
       }
-      await markAnalyticsInactive(ctx, appId);
+      await markAnalyticsInactive(ctx, appId, { keepError });
       return { proceed: true, configSeq: expectedConfigSeq };
     }
 
@@ -1011,7 +1078,7 @@ export const beginDisable = internalMutation({
       analyticsConfigSeq: nextSeq,
       ...(features.length !== app.features.length ? { features } : {}),
     });
-    await markAnalyticsInactive(ctx, appId);
+    await markAnalyticsInactive(ctx, appId, { keepError });
     return { proceed: true, configSeq: nextSeq };
   },
 });
@@ -2002,30 +2069,14 @@ async function provisionAnalyticsForApp(
           throw err;
         }
         if (!created.ok) {
-          await ctx.runMutation(internal.analytics.internal.releaseProjectCreateLease, {
-            userId,
-            appId,
-            expectedConfigSeq: configSeq,
-          });
-          if (created.errorCode === "posthog_auth_revoked") {
-            const link = automatic ? {} : await startPostHogConnectLink(ctx, userId);
-            return failWith({
-              code: "posthog_auth_revoked",
-              title: "PostHog connection expired",
-              message: created.message,
-              action: "connect_posthog",
-              ...link,
-              cliCommand: "disposabl analytics connect-posthog",
-            });
-          }
           if (created.errorCode === "posthog_project_limit") {
             const tierLabel =
               created.limitTier === "free"
-                ? "PostHog Free plan limit (1 project)"
+                ? "Analytics disabled — PostHog Free limit (1 project)"
                 : created.limitTier === "pay_as_you_go"
-                  ? "PostHog Pay-as-you-go limit (6 projects)"
-                  : "PostHog project limit reached";
-            return failWith({
+                  ? "Analytics disabled — PostHog Pay-as-you-go limit (6 projects)"
+                  : "Analytics disabled — PostHog project limit reached";
+            const limitError: AnalyticsError = {
               code: "posthog_project_limit",
               title: tierLabel,
               message: created.message,
@@ -2042,6 +2093,50 @@ async function provisionAnalyticsForApp(
                   }
                 : {}),
               cliCommand: `disposabl analytics enable --app ${bundle.app.state.slug} --project-id <id>`,
+            };
+            const disabled = await ctx.runMutation(
+              internal.analytics.internal.disableOnProjectLimit,
+              {
+                userId,
+                appId,
+                expectedConfigSeq: configSeq,
+                error: limitError,
+              },
+            );
+            if (!disabled.applied) {
+              await ctx.runMutation(internal.analytics.internal.releaseProjectCreateLease, {
+                userId,
+                appId,
+                expectedConfigSeq: configSeq,
+              });
+            } else if (disabled.needsRemoteCleanup) {
+              return disableAnalyticsForApp(ctx, {
+                userId,
+                appId,
+                expectedConfigSeq: disabled.cleanupConfigSeq,
+                keepError: true,
+              });
+            }
+            const fresh: AnalyticsBundle | null = await ctx.runQuery(
+              internal.analytics.internal.getBundle,
+              { userId, appId },
+            );
+            return buildAnalyticsStatus(fresh ?? bundle, disabled.applied ? limitError : undefined);
+          }
+          await ctx.runMutation(internal.analytics.internal.releaseProjectCreateLease, {
+            userId,
+            appId,
+            expectedConfigSeq: configSeq,
+          });
+          if (created.errorCode === "posthog_auth_revoked") {
+            const link = automatic ? {} : await startPostHogConnectLink(ctx, userId);
+            return failWith({
+              code: "posthog_auth_revoked",
+              title: "PostHog connection expired",
+              message: created.message,
+              action: "connect_posthog",
+              ...link,
+              cliCommand: "disposabl analytics connect-posthog",
             });
           }
           return failWith({
@@ -2334,13 +2429,19 @@ async function provisionAnalyticsForApp(
 
 async function disableAnalyticsForApp(
   ctx: ActionCtx,
-  opts: { userId: Id<"users">; appId: Id<"apps">; expectedConfigSeq?: number },
+  opts: {
+    userId: Id<"users">;
+    appId: Id<"apps">;
+    expectedConfigSeq?: number;
+    keepError?: boolean;
+  },
 ): Promise<AnalyticsStatusView> {
-  const { userId, appId, expectedConfigSeq } = opts;
+  const { userId, appId, expectedConfigSeq, keepError } = opts;
   const started = await ctx.runMutation(internal.analytics.internal.beginDisable, {
     userId,
     appId,
     ...(expectedConfigSeq !== undefined ? { expectedConfigSeq } : {}),
+    ...(keepError ? { keepError: true } : {}),
   });
 
   const bundle: AnalyticsBundle | null = await ctx.runQuery(internal.analytics.internal.getBundle, {

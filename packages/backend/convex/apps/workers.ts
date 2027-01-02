@@ -20,7 +20,7 @@ import { appMachine } from "../machines";
 import { bumpAnalyticsConfigSeq } from "../analytics/internal";
 import { bumpNotificationConfigSeq } from "../notifications/internal";
 import { appConvexInfo, appErrorCode, appStage } from "../states";
-import { hasCustomGoogleServices } from "./access";
+import { hasCustomGoogleServices, upsertAppConn } from "./access";
 import { allocateSlug } from "./internal";
 
 type ErrorCode = Infer<typeof appErrorCode>;
@@ -367,12 +367,17 @@ export const onStepComplete = internalMutation({
             appId,
             configSeq: await bumpNotificationConfigSeq(ctx, appId),
           });
-        if (ready?.features.includes("analytics"))
+        if (ready?.features.includes("analytics")) {
+          const analyticsSeq = await bumpAnalyticsConfigSeq(ctx, appId);
+          await upsertAppConn(ctx, appId, {
+            posthogProvisioning: { configSeq: analyticsSeq, expiresAt: Date.now() + 120_000 },
+          });
           await ctx.scheduler.runAfter(0, internal.analytics.internal.configureGeneratedApp, {
             userId: ready.userId,
             appId,
-            configSeq: await bumpAnalyticsConfigSeq(ctx, appId),
+            configSeq: analyticsSeq,
           });
+        }
         const [row, hasCustomGs] = await Promise.all([
           ctx.db
             .query("notificationProviders")

@@ -797,8 +797,9 @@ export async function runTelemetryCommand({
       ].join("\n"),
     );
   }
-  const sub = tail[0] ?? "status";
-  if (tail.length > 1) throw new Error(`Unexpected argument "${tail[1]}".`);
+  const args = tail.filter((arg) => arg !== "--json");
+  const sub = args[0] ?? "status";
+  if (args.length > 1) throw new Error(`Unexpected argument "${args[1]}".`);
   const resolvedScheme = scheme || bin || "disposabl";
   if (sub === "status") {
     return output(

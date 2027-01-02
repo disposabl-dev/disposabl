@@ -42,7 +42,13 @@ import {
   useWorkspaceUI,
 } from '../shell/WorkspaceContext'
 import { AttachTrigger } from './AttachTrigger'
-import { ChatBillingCard, ChatConnectionsCard, parseChatGate } from './ChatOnboardingCards'
+import {
+  ChatBillingCard,
+  ChatConnectionsCard,
+  ChatPostHogCard,
+  parseChatGate,
+  stripPostHogGateMarker,
+} from './ChatOnboardingCards'
 import { DictationButton } from './DictationControls'
 import { MessageMarkdown } from './MessageMarkdown'
 
@@ -763,6 +769,21 @@ export function ChatScreen({
         )
       const gate = parseChatGate(msg.text)
       if (gate.kind) {
+        if (gate.kind === 'posthog') {
+          const cleanedText = stripPostHogGateMarker(msg.text)
+          return (
+            <div className={wrapClass}>
+              <article data-ph-mask className="flex min-w-0 flex-col gap-2.5 self-stretch">
+                {cleanedText ? (
+                  <div className="max-w-full wrap-anywhere text-[15px] leading-[1.6] text-ds-ink sm:text-sm">
+                    <MessageMarkdown text={cleanedText} />
+                  </div>
+                ) : null}
+                <ChatPostHogCard reconnect={gate.reconnectProvider === 'posthog'} />
+              </article>
+            </div>
+          )
+        }
         return (
           <div className={wrapClass}>
             <article className="flex min-w-0 flex-col gap-2 self-stretch">

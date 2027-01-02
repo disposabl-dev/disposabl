@@ -988,12 +988,19 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
         appId: limitAppId,
       });
       expect(limitStatus?.enabled).toBe(false);
-      expect(limitStatus?.status).toBe("needs_attention");
+      expect(limitStatus?.featureEnabled).toBe(false);
+      expect(limitStatus?.status).toBe("disabled");
       expect(limitStatus?.error?.code).toBe("posthog_project_limit");
       expect(limitStatus?.error?.limitTier).toBe("free");
       expect(limitStatus?.error?.projectLimit).toBe(1);
       expect(limitStatus?.error?.billingUrl).toBe("https://us.posthog.com/organization/billing");
       expect(limitStatus?.error?.existingProjects).toEqual([{ id: 55, name: "Ready App" }]);
+      const limitAppRow = await t.run((ctx) => ctx.db.get("apps", limitAppId));
+      expect(limitAppRow?.features).not.toContain("analytics");
+      const pendingAfterLimit = await t.query(internal.analytics.internal.listPendingApps, {
+        userId,
+      });
+      expect(pendingAfterLimit.some((p) => p.appId === limitAppId)).toBe(false);
     } finally {
       if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
       else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
@@ -2234,6 +2241,191 @@ describe("PostHog OAuth flow state machine, CIMD endpoint & live analytics statu
       expect(captured[1]).toMatchObject({ traceId: "thread_reoptin", model: "openai/gpt-5" });
     } finally {
       analytics.captureAiGeneration = origCaptureAi;
+      if (prevToken === undefined) delete process.env.POSTHOG_PROJECT_TOKEN;
+      else process.env.POSTHOG_PROJECT_TOKEN = prevToken;
+    }
+  });
+
+  test("auto-disables analytics on 6-project PAYG limit, cleans up remote secrets/streams on org-switch limit, and runs seamlessly without PostHog env vars", async () => {
+    const prevKey = process.env.CONNECTIONS_ENCRYPTION_KEY;
+    const prevSite = process.env.CONVEX_SITE_URL;
+    const prevToken = process.env.POSTHOG_PROJECT_TOKEN;
+    process.env.CONNECTIONS_ENCRYPTION_KEY = btoa("0123456789abcdef0123456789abcdef");
+    process.env.CONVEX_SITE_URL = "https://some.convex.site";
+    delete process.env.POSTHOG_PROJECT_TOKEN;
+    try {
+      const t = convexTest(schema, modules);
+      registerStateMachines(t);
+      t.registerComponent("staticHosting", defineSchema({}), { "./_generated/api.js": async () => ({}) });
+
+      // Without POSTHOG_PROJECT_TOKEN, public config cleanly reports disabled.
+      expect(await t.query(api.analytics.index.config, {})).toMatchObject({
+        enabled: false,
+        projectToken: null,
+      });
+
+      const { userId, paygAppId, activeOrgSwitchAppId } = await t.run(async (ctx) => {
+        const uid = await ctx.db.insert("users", {
+          provider: "google",
+          verifiedEmail: "payg@example.com",
+        });
+        await ctx.db.insert("connections", {
+          userId: uid,
+          posthog: {
+            region: "us",
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            organizationId: "org-payg",
+            organizationName: "Payg Org",
+            accessToken: await sealSecret(uid, "posthog:us:org-payg", "pha_payg"),
+            expiresAt: Date.now() + 3600_000,
+            scopes: [...POSTHOG_OAUTH_SCOPES],
+            connectedAt: Date.now(),
+          },
+        });
+        const makeReadyApp = async (slug: string, features: ("analytics")[]) => {
+          const id = await ctx.db.insert("apps", {
+            userId: uid,
+            idempotencyKey: `k-${slug}`,
+            name: slug,
+            platforms: ["web"],
+            features,
+            visibility: "private",
+            analyticsConfigSeq: 1,
+            state: {
+              kind: "ready",
+              slug,
+              github: { owner: "acme", installationId: "", repoName: slug, repositoryId: 700 },
+              convex: {
+                teamId: 1,
+                projectId: 2,
+                deploymentName: `${slug}-123`,
+                siteUrl: `https://${slug}-123.convex.site`,
+              },
+              readyAt: Date.now(),
+            },
+          });
+          await ctx.db.insert("appSecrets", {
+            appId: id,
+            name: "CONVEX_DEPLOY_KEY",
+            value: await sealSecret(
+              uid,
+              SCOPES.appSecret(id, "CONVEX_DEPLOY_KEY"),
+              `prod:${slug}-123|deploy_payg`,
+            ),
+            target: "github",
+          });
+          return id;
+        };
+        const paygId = await makeReadyApp("payg-limit-app", ["analytics"]);
+        const switchId = await makeReadyApp("switch-limit-app", ["analytics"]);
+        await ctx.db.insert("appConnections", {
+          appId: switchId,
+          posthog: {
+            active: true,
+            projectId: 44,
+            projectName: "Old Org Project",
+            organizationId: "org-old",
+            region: "us",
+            apiHost: "https://us.posthog.com",
+            ingestHost: "https://us.i.posthog.com",
+            projectToken: await sealSecret(uid, SCOPES.appPostHogToken(switchId), "phc_old_44"),
+            convexLogsIntegrationId: "old_logs_44",
+            convexErrorsIntegrationId: "old_errs_44",
+            convexIntegrationsStatus: "active",
+            provisionedAt: Date.now(),
+          },
+        });
+        return { userId: uid, paygAppId: paygId, activeOrgSwitchAppId: switchId };
+      });
+
+      const deletedStreamIds: string[] = [];
+      let clearedTokenOnSwitch = false;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "POST" && url === "https://us.posthog.com/api/organizations/org-payg/projects/") {
+          return new Response(
+            JSON.stringify({
+              code: "payment_required",
+              detail: "You have reached the maximum number of projects for your plan.",
+            }),
+            { status: 403, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://us.posthog.com/api/organizations/org-payg/") {
+          return new Response(
+            JSON.stringify({
+              id: "org-payg",
+              name: "Payg Org",
+              available_product_features: [{ key: "organizations_projects", limit: 6 }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/api/organizations/org-payg/projects/?limit=100")) {
+          return new Response(
+            JSON.stringify({
+              results: Array.from({ length: 6 }, (_, i) => ({
+                id: 300 + i,
+                name: `Proj ${i + 1}`,
+                api_token: `phc_${300 + i}`,
+                is_demo: false,
+              })),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/api/v1/update_environment_variables")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            changes?: Array<{ name: string; value: string | null }>;
+          };
+          if (body.changes?.some((c) => c.name === "POSTHOG_PROJECT_TOKEN" && c.value === null)) {
+            clearedTokenOnSwitch = true;
+          }
+          return new Response(null, { status: 200 });
+        }
+        if (method === "DELETE" && url.includes("/api/v1/integrations/")) {
+          const id = decodeURIComponent(url.split("/api/v1/integrations/")[1] ?? "");
+          deletedStreamIds.push(id);
+          return new Response(null, { status: 204 });
+        }
+        return new Response("Not Found", { status: 404 });
+      }) as typeof fetch;
+
+      // 1. Fresh app hitting 6-project PAYG limit -> automatically disabled (feature removed!).
+      const paygRes = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId: paygAppId,
+      });
+      expect(paygRes.enabled).toBe(false);
+      expect(paygRes.featureEnabled).toBe(false);
+      expect(paygRes.status).toBe("disabled");
+      expect(paygRes.error?.code).toBe("posthog_project_limit");
+      expect(paygRes.error?.limitTier).toBe("pay_as_you_go");
+      expect(paygRes.error?.projectLimit).toBe(6);
+      expect(paygRes.error?.existingProjects).toHaveLength(6);
+      const paygRow = await t.run((ctx) => ctx.db.get("apps", paygAppId));
+      expect(paygRow?.features).not.toContain("analytics");
+
+      // 2. Previously active app switching to org at 6-project limit -> disabled AND remote secrets/streams cleared!
+      const switchRes = await t.action(internal.analytics.internal.enable, {
+        userId,
+        appId: activeOrgSwitchAppId,
+      });
+      expect(switchRes.enabled).toBe(false);
+      expect(switchRes.featureEnabled).toBe(false);
+      expect(switchRes.status).toBe("disabled");
+      expect(switchRes.error?.code).toBe("posthog_project_limit");
+      expect(clearedTokenOnSwitch).toBe(true);
+      expect(deletedStreamIds.sort()).toEqual(["old_errs_44", "old_logs_44"]);
+      const switchRow = await t.run((ctx) => ctx.db.get("apps", activeOrgSwitchAppId));
+      expect(switchRow?.features).not.toContain("analytics");
+    } finally {
+      if (prevKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
+      else process.env.CONNECTIONS_ENCRYPTION_KEY = prevKey;
+      if (prevSite === undefined) delete process.env.CONVEX_SITE_URL;
+      else process.env.CONVEX_SITE_URL = prevSite;
       if (prevToken === undefined) delete process.env.POSTHOG_PROJECT_TOKEN;
       else process.env.POSTHOG_PROJECT_TOKEN = prevToken;
     }

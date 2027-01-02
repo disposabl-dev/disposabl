@@ -30,7 +30,7 @@ const REGION_ENDPOINTS = {
 } as const;
 
 const PROJECT_LIMIT_RE =
-  /maximum\s+limit\s+of\s+(?:allowed\s+)?projects|project.*limit|organizations_projects|upgrade\s+your\s+plan\s+to\s+be\s+able\s+to\s+create|includes\s+one\s+project\s+per\s+organization|max_projects/i;
+  /maximum\s+(?:number|limit)\s+of\s+(?:allowed\s+)?projects|project.*limit|organizations_projects|upgrade\s+your\s+plan\s+to\s+be\s+able\s+to\s+create|includes\s+one\s+project\s+per\s+organization|max_projects|multiple\s+projects|payment_required|add\s+a\s+(?:credit\s+)?card.*project/i;
 
 export type PostHogRegion = "us" | "eu";
 export type PostHogConn = NonNullable<Doc<"connections">["posthog"]>;
@@ -376,7 +376,7 @@ export function classifyPostHogProjectLimit(opts: {
       projectLimit: POSTHOG_FREE_PROJECT_LIMIT,
       billingUrl,
       message:
-        "PostHog Free plan limit reached (1 project). Upgrade to Pay-as-you-go (up to 6 projects) in PostHog Billing, delete an unused project, or link an existing PostHog project.",
+        "Analytics was automatically disabled because your PostHog Free plan is limited to 1 project (no payment card on file). Add a card in PostHog Billing for Pay-as-you-go (up to 6 projects), delete an unused project, or link an existing PostHog project.",
     };
   }
   if (effectiveLimit <= POSTHOG_PAYG_PROJECT_LIMIT) {
@@ -385,14 +385,14 @@ export function classifyPostHogProjectLimit(opts: {
       projectLimit: POSTHOG_PAYG_PROJECT_LIMIT,
       billingUrl,
       message:
-        "PostHog Pay-as-you-go plan limit reached (6 projects). Delete an unused PostHog project, upgrade your PostHog plan in Billing, or link an existing PostHog project.",
+        "Analytics was automatically disabled because your PostHog Pay-as-you-go plan reached its limit (6 projects). Delete an unused PostHog project, upgrade your PostHog plan in Billing, or link an existing PostHog project.",
     };
   }
   return {
     limitTier: "other",
     projectLimit: effectiveLimit,
     billingUrl,
-    message: `PostHog organization project limit reached (${effectiveLimit} projects). Delete an unused project, upgrade your plan, or link an existing PostHog project.`,
+    message: `Analytics was automatically disabled because your PostHog organization reached its project limit (${effectiveLimit} projects). Delete an unused project, upgrade your plan, or link an existing PostHog project.`,
   };
 }
 
@@ -552,7 +552,13 @@ export async function createPostHogProject(
   }
 
   // Only inspect and show project limits when PostHog actually rejects creation with a project limit error.
-  if (res.status === 402 || ((res.status === 400 || res.status === 403) && PROJECT_LIMIT_RE.test(err.message))) {
+  if (
+    res.status === 402 ||
+    ((res.status === 400 || res.status === 403) &&
+      (err.code === "payment_required" ||
+        PROJECT_LIMIT_RE.test(err.message) ||
+        PROJECT_LIMIT_RE.test(err.code ?? "")))
+  ) {
     const [orgRes, projectsRes] = await Promise.all([
       fetchJson<unknown>(`${apiHost}/api/organizations/${encodeURIComponent(organizationId)}/`, {
         token: accessToken,

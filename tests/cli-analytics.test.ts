@@ -641,4 +641,37 @@ describe('disposabl analytics CLI command', () => {
       rmSync(tmpHome, { recursive: true, force: true })
     }
   })
+
+  test('chatGate detects PostHog onboarding cards without interfering with GitHub, Convex, or billing gates', async () => {
+    const { parseChatGate, POSTHOG_GATE_MARKER, stripPostHogGateMarker } = await import(
+      '../apps/app/lib/chatGate.ts'
+    )
+    expect(parseChatGate('Built your app cleanly with no analytics.')).toEqual({
+      kind: null,
+      checkoutUrls: {},
+    })
+    expect(parseChatGate('[[disposabl:connections]]\n\nConnect GitHub to continue.')).toEqual({
+      kind: 'connections',
+      checkoutUrls: {},
+    })
+    expect(parseChatGate('Reconnect Convex to continue.')).toEqual({
+      kind: 'connections',
+      checkoutUrls: {},
+      reconnectProvider: 'convex',
+    })
+    expect(
+      parseChatGate(`Your app is ready.\n\n${POSTHOG_GATE_MARKER}`),
+    ).toEqual({
+      kind: 'posthog',
+      checkoutUrls: {},
+    })
+    expect(parseChatGate('Reconnect PostHog to continue.')).toEqual({
+      kind: 'posthog',
+      checkoutUrls: {},
+      reconnectProvider: 'posthog',
+    })
+    expect(
+      stripPostHogGateMarker(`Your app is ready!\n\n${POSTHOG_GATE_MARKER}\n\nNext steps.`),
+    ).toBe('Your app is ready!\n\nNext steps.')
+  })
 })

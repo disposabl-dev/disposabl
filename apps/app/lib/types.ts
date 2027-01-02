@@ -156,7 +156,12 @@ export type ConnectionsState = {
   github: { owner: string; login: string } | null
   convex: { teamSlug: string } | null
   googleCloud?: { email: string } | null
-  posthog?: { organizationName: string; region: 'us' | 'eu'; email?: string } | null
+  posthog?: {
+    organizationName: string
+    region: 'us' | 'eu'
+    email?: string
+    connectedAt?: number
+  } | null
   apple: boolean
   play: boolean
   appleAuth?: boolean

@@ -962,6 +962,7 @@ export function useLiveWorkspaceData(
               ? {
                   organizationName: liveConnections.posthog.organizationName,
                   region: liveConnections.posthog.region,
+                  connectedAt: liveConnections.posthog.connectedAt,
                   ...(liveConnections.posthog.email
                     ? { email: liveConnections.posthog.email }
                     : {}),
